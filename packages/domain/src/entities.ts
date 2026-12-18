@@ -240,6 +240,19 @@ export const ArtistSummarySchema: z.ZodType<ArtistSummary> = z.strictObject({
 });
 
 /**
+ * Aggregated Genre summary computed across indexed Tracks in SQLite.
+ */
+export interface GenreSummary {
+  readonly genre: string;
+  readonly trackCount: number;
+}
+
+export const GenreSummarySchema: z.ZodType<GenreSummary> = z.strictObject({
+  genre: NonEmptyStringSchema.max(100),
+  trackCount: z.int().positive(),
+});
+
+/**
  * Recorded execution of the LibraryIndexer against one or more LibraryRoots.
  */
 export const ScanRunStatusSchema = z.enum(["running", "completed", "failed"]);

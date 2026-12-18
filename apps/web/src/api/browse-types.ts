@@ -5,6 +5,8 @@ import {
   type ArtistListSortField,
   type ArtistSummary,
   ArtistSummarySchema,
+  type GenreSummary,
+  GenreSummarySchema,
   type SortDirection,
 } from "@hum/domain";
 import { z } from "zod";
@@ -31,6 +33,14 @@ export const ArtistPageResponseSchema: z.ZodType<ArtistPageResponse> = z.strictO
   items: z.array(ArtistSummarySchema),
   nextCursor: z.string().nullable(),
   totalCount: z.int().nonnegative(),
+});
+
+export interface GenresListResponse {
+  readonly items: readonly GenreSummary[];
+}
+
+export const GenresListResponseSchema: z.ZodType<GenresListResponse> = z.strictObject({
+  items: z.array(GenreSummarySchema),
 });
 
 export interface ListAlbumsParams {

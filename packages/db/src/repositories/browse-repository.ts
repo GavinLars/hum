@@ -7,6 +7,7 @@ import {
   ArtistListSortFieldSchema,
   type ArtistSummary,
   ArtworkHashSchema,
+  type GenreSummary,
   type SortDirection,
   SortDirectionSchema,
   extractPrimaryArtist,
@@ -73,9 +74,18 @@ export interface ArtistPage {
   readonly totalCount: number;
 }
 
+const ListGenresInputSchema: z.ZodType<ListGenresInput> = z.strictObject({
+  includeMissing: z.boolean().optional(),
+});
+
+export interface ListGenresInput {
+  readonly includeMissing?: boolean | undefined;
+}
+
 export interface BrowseRepository {
   listAlbums(input?: ListAlbumsInput): AlbumPage;
   listArtists(input?: ListArtistsInput): ArtistPage;
+  listGenres(input?: ListGenresInput): readonly GenreSummary[];
 }
 
 const RawAlbumSummaryRowSchema = z.strictObject({
@@ -94,6 +104,11 @@ const RawArtistSummaryRowSchema = z.strictObject({
   album_count: z.int().nonnegative(),
   track_count: z.int().positive(),
   total_duration_seconds: z.number().finite().nonnegative(),
+});
+
+const RawGenreSummaryRowSchema = z.strictObject({
+  genre: z.string().trim().min(1),
+  track_count: z.int().positive(),
 });
 
 const ALBUM_SELECT_EXPRESSIONS: Readonly<
@@ -120,8 +135,16 @@ const ARTIST_SELECT_EXPRESSIONS: Readonly<
   total_duration_seconds: "COALESCE(SUM(t.duration_seconds), 0) AS total_duration_seconds",
 };
 
+const GENRE_SELECT_EXPRESSIONS: Readonly<
+  Record<keyof typeof RawGenreSummaryRowSchema.shape, string>
+> = {
+  genre: "MIN(tg.genre) AS genre",
+  track_count: "COUNT(DISTINCT tg.track_id) AS track_count",
+};
+
 const ALBUM_SELECT_SQL = Object.values(ALBUM_SELECT_EXPRESSIONS).join(", ");
 const ARTIST_SELECT_SQL = Object.values(ARTIST_SELECT_EXPRESSIONS).join(", ");
+const GENRE_SELECT_SQL = Object.values(GENRE_SELECT_EXPRESSIONS).join(", ");
 
 function parseOrThrow<T>(schema: z.ZodType<T>, input: unknown, context: string): T {
   const result = schema.safeParse(input);
@@ -359,6 +382,31 @@ export function createBrowseRepository(rawClient: DatabaseSync): BrowseRepositor
         nextCursor,
         totalCount,
       };
+    },
+
+    listGenres(input: ListGenresInput = {}): readonly GenreSummary[] {
+      const parsed = parseOrThrow(ListGenresInputSchema, input, "Invalid Genre list query");
+      const includeMissing = parsed.includeMissing ?? false;
+      const whereSql = includeMissing ? "" : "WHERE t.missing = 0";
+
+      const rawRows = rawClient
+        .prepare(
+          `SELECT ${GENRE_SELECT_SQL}
+           FROM track_genres tg
+           INNER JOIN tracks t ON t.id = tg.track_id
+           ${whereSql}
+           GROUP BY tg.genre_normalized
+           ORDER BY track_count DESC, genre COLLATE NOCASE ASC`,
+        )
+        .all();
+
+      return rawRows.map((raw) => {
+        const row = parseOrThrow(RawGenreSummaryRowSchema, raw, "Corrupt GenreSummary row");
+        return {
+          genre: row.genre,
+          trackCount: row.track_count,
+        };
+      });
     },
   };
 }

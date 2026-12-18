@@ -215,4 +215,129 @@ describe("Browse API endpoints & web client contract", () => {
       db.close();
     }
   });
+
+  it("returns distinct library genres with track counts via GET /api/genres and excludes missing tracks by default", async () => {
+    const db = openHumDatabase({ path: ":memory:" });
+    try {
+      const root = db.libraryRoots.create({
+        id: "root-genres",
+        name: "Music",
+        path: "/music",
+        kind: "watched",
+      });
+
+      db.tracks.insertTracksBatch([
+        {
+          id: "t-g1",
+          libraryRootId: root.id,
+          relativePath: "g1.flac",
+          contentHash: "hg1",
+          codec: "flac",
+          bitrateKbps: 900,
+          durationSeconds: 180,
+          sizeBytes: 1000,
+          mtimeMs: 1,
+          metadata: {
+            title: "Track 1",
+            artist: "Artist A",
+            album: "Album A",
+            albumArtist: "Artist A",
+            trackNumber: 1,
+            year: 2021,
+            genres: ["Hip-Hop", "Electronic"],
+          },
+        },
+        {
+          id: "t-g2",
+          libraryRootId: root.id,
+          relativePath: "g2.flac",
+          contentHash: "hg2",
+          codec: "flac",
+          bitrateKbps: 900,
+          durationSeconds: 190,
+          sizeBytes: 1000,
+          mtimeMs: 2,
+          metadata: {
+            title: "Track 2",
+            artist: "Artist B",
+            album: "Album B",
+            albumArtist: "Artist B",
+            trackNumber: 1,
+            year: 2022,
+            genres: ["hip-hop", "Ambient"],
+          },
+        },
+        {
+          id: "t-g3",
+          libraryRootId: root.id,
+          relativePath: "g3.flac",
+          contentHash: "hg3",
+          codec: "flac",
+          bitrateKbps: 900,
+          durationSeconds: 200,
+          sizeBytes: 1000,
+          mtimeMs: 3,
+          metadata: {
+            title: "Track 3",
+            artist: "Artist C",
+            album: "Album C",
+            albumArtist: "Artist C",
+            trackNumber: 1,
+            year: 2023,
+            genres: ["Ambient", "Jazz"],
+          },
+        },
+        {
+          id: "t-g4-missing",
+          libraryRootId: root.id,
+          relativePath: "g4.flac",
+          contentHash: "hg4",
+          codec: "flac",
+          bitrateKbps: 900,
+          durationSeconds: 210,
+          sizeBytes: 1000,
+          mtimeMs: 4,
+          metadata: {
+            title: "Missing Track",
+            artist: "Artist D",
+            album: "Album D",
+            albumArtist: "Artist D",
+            trackNumber: 1,
+            year: 2020,
+            genres: ["Classical"],
+          },
+        },
+      ]);
+
+      db.tracks.setMissing("t-g4-missing", true);
+
+      const server = createServerApp({ db });
+      const client = createHumApiClient({
+        baseUrl: "http://hum.local",
+        fetchImpl: async (input, init) => server.app.fetch(new Request(input, init)),
+      });
+
+      const genres = await client.listGenres();
+      expect(genres).toEqual([
+        { genre: "Ambient", trackCount: 2 },
+        { genre: "Hip-Hop", trackCount: 2 },
+        { genre: "Electronic", trackCount: 1 },
+        { genre: "Jazz", trackCount: 1 },
+      ]);
+
+      // includeMissing=true includes genres from missing tracks
+      const withMissingRes = await server.app.request("/api/genres?includeMissing=true");
+      expect(withMissingRes.status).toBe(200);
+      const withMissingJson = (await withMissingRes.json()) as {
+        items: Array<{ genre: string; trackCount: number }>;
+      };
+      expect(withMissingJson.items.map((item) => item.genre)).toContain("Classical");
+
+      // Invalid query param rejected with 400
+      const badRes = await server.app.request("/api/genres?includeMissing=maybe");
+      expect(badRes.status).toBe(400);
+    } finally {
+      db.close();
+    }
+  });
 });

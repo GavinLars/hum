@@ -1,43 +1,46 @@
 import {
+  type ArtistSummary,
+  type GenreSummary,
   MAX_CONDITIONS_PER_GROUP,
   MAX_GROUPS_PER_GROUP,
   MAX_RULE_GROUP_DEPTH,
   MAX_SMART_PLAYLIST_LIMIT,
-  PreferenceSchema,
   type SmartPlaylist,
   SortFieldSchema,
   type Tag,
   type Track,
 } from "@hum/domain";
-import { ArrowDownUp, FolderPlus, Layers, Play, Plus, Sparkles, Trash2, X } from "lucide-react";
+import { ArrowDownUp, FolderPlus, Layers, Play, Plus, Sparkles, Trash2, Zap } from "lucide-react";
 import { type FormEvent, useEffect, useMemo, useState } from "react";
 import { type CreateSmartPlaylistInput, type HumApiClient, defaultApiClient } from "../api/client";
 import { useDebouncedValue } from "../hooks/use-debounced-value";
 import {
+  type DecadePreset,
+  STARTER_TEMPLATES,
+  type StarterTemplateId,
+  applyDecadePresetToGroup,
+  createDraftFromTemplate,
+  detectActiveDecadeInGroup,
+} from "../smart-playlist/presets";
+import {
   type DraftRuleCondition,
   type DraftRuleGroup,
   type DraftSmartPlaylist,
-  OPERATOR_LABELS,
-  RULE_FIELD_LABELS,
-  RuleConditionFieldSchema,
   SMART_PLAYLIST_SORT_LABELS,
   addConditionToGroup,
   addNestedGroupToGroup,
   compileDraftRuleGroup,
   compileDraftSmartPlaylist,
-  createDefaultDraftCondition,
   createEmptyDraftSmartPlaylist,
   draftFromSmartPlaylist,
   draftTargetsDisliked,
-  getOperatorsForField,
   parseLimitText,
   removeConditionFromGroup,
   removeNestedGroupFromGroup,
   updateConditionInGroup,
-  updateConditionOperator,
-  updateConditionValue,
   updateGroupCombinator,
 } from "../smart-playlist/rule-tree";
+import { SmartPlaylistRuleRow } from "./SmartPlaylistRuleRow";
 import { formatDuration } from "./format";
 
 export interface SmartPlaylistBuilderProps {
@@ -61,7 +64,10 @@ interface RuleGroupCardProps {
   readonly group: DraftRuleGroup;
   readonly depth: number;
   readonly isRoot: boolean;
+  readonly tags: readonly Tag[];
   readonly tagListId: string;
+  readonly libraryGenres: readonly GenreSummary[];
+  readonly libraryArtists: readonly ArtistSummary[];
   readonly onChangeCombinator: (groupId: string, combinator: "and" | "or") => void;
   readonly onAddCondition: (groupId: string) => void;
   readonly onUpdateCondition: (
@@ -70,172 +76,32 @@ interface RuleGroupCardProps {
     next: DraftRuleCondition,
   ) => void;
   readonly onRemoveCondition: (groupId: string, conditionId: string) => void;
+  readonly onApplyDecade: (groupId: string, conditionId: string, decade: DecadePreset) => void;
   readonly onAddNestedGroup: (groupId: string) => void;
   readonly onRemoveNestedGroup: (parentGroupId: string, childGroupId: string) => void;
   readonly parentGroupId: string | null;
-}
-
-function RuleConditionRow({
-  condition,
-  groupId,
-  tagListId,
-  onUpdate,
-  onRemove,
-}: {
-  readonly condition: DraftRuleCondition;
-  readonly groupId: string;
-  readonly tagListId: string;
-  readonly onUpdate: (groupId: string, conditionId: string, next: DraftRuleCondition) => void;
-  readonly onRemove: (groupId: string, conditionId: string) => void;
-}): React.JSX.Element {
-  const operators = getOperatorsForField(condition.field);
-
-  const renderValueControl = (): React.JSX.Element => {
-    switch (condition.field) {
-      case "preference":
-        return (
-          <select
-            className="rule-control rule-value"
-            aria-label="Preference value"
-            value={condition.value}
-            onChange={(event) =>
-              onUpdate(groupId, condition.id, updateConditionValue(condition, event.target.value))
-            }
-          >
-            {PreferenceSchema.options.map((pref) => (
-              <option key={pref} value={pref}>
-                {pref}
-              </option>
-            ))}
-          </select>
-        );
-      case "tag":
-        return (
-          <input
-            type="text"
-            className="rule-control rule-value"
-            list={tagListId}
-            aria-label="Tag value"
-            placeholder="e.g. late-night"
-            value={condition.value}
-            onChange={(event) =>
-              onUpdate(groupId, condition.id, updateConditionValue(condition, event.target.value))
-            }
-          />
-        );
-      case "playCount":
-      case "year":
-      case "durationSeconds":
-        return (
-          <input
-            type="number"
-            className="rule-control rule-value"
-            aria-label={`${RULE_FIELD_LABELS[condition.field]} value`}
-            min={condition.field === "year" ? 1000 : 0}
-            max={condition.field === "year" ? 9999 : undefined}
-            step={condition.field === "durationSeconds" ? "any" : 1}
-            value={condition.value}
-            onChange={(event) =>
-              onUpdate(groupId, condition.id, updateConditionValue(condition, event.target.value))
-            }
-          />
-        );
-      case "addedAt":
-        return (
-          <input
-            type="date"
-            className="rule-control rule-value"
-            aria-label="Date Added value"
-            value={condition.value}
-            onChange={(event) =>
-              onUpdate(groupId, condition.id, updateConditionValue(condition, event.target.value))
-            }
-          />
-        );
-      case "genre":
-      case "artist":
-      case "album":
-      case "title":
-        return (
-          <input
-            type="text"
-            className="rule-control rule-value"
-            aria-label={`${RULE_FIELD_LABELS[condition.field]} value`}
-            placeholder={`Enter ${RULE_FIELD_LABELS[condition.field].toLowerCase()}…`}
-            value={condition.value}
-            onChange={(event) =>
-              onUpdate(groupId, condition.id, updateConditionValue(condition, event.target.value))
-            }
-          />
-        );
-    }
-  };
-
-  return (
-    <div className="rule-condition-row" data-condition-field={condition.field}>
-      <select
-        className="rule-control rule-field"
-        aria-label="Condition field"
-        value={condition.field}
-        onChange={(event) => {
-          const parsed = RuleConditionFieldSchema.safeParse(event.target.value);
-          if (parsed.success) {
-            onUpdate(groupId, condition.id, createDefaultDraftCondition(parsed.data, condition.id));
-          }
-        }}
-      >
-        {RuleConditionFieldSchema.options.map((field) => (
-          <option key={field} value={field}>
-            {RULE_FIELD_LABELS[field]}
-          </option>
-        ))}
-      </select>
-
-      <select
-        className="rule-control rule-operator"
-        aria-label="Condition operator"
-        value={condition.operator}
-        onChange={(event) =>
-          onUpdate(groupId, condition.id, updateConditionOperator(condition, event.target.value))
-        }
-      >
-        {operators.map((op) => (
-          <option key={op} value={op}>
-            {OPERATOR_LABELS[op]}
-          </option>
-        ))}
-      </select>
-
-      {renderValueControl()}
-
-      <button
-        type="button"
-        className="icon-btn rule-remove-btn"
-        title="Remove condition"
-        aria-label="Remove condition"
-        onClick={() => onRemove(groupId, condition.id)}
-      >
-        <X size={14} />
-      </button>
-    </div>
-  );
 }
 
 function RuleGroupCard({
   group,
   depth,
   isRoot,
+  tags,
   tagListId,
+  libraryGenres,
+  libraryArtists,
   parentGroupId,
   onChangeCombinator,
   onAddCondition,
   onUpdateCondition,
   onRemoveCondition,
+  onApplyDecade,
   onAddNestedGroup,
   onRemoveNestedGroup,
 }: RuleGroupCardProps): React.JSX.Element {
   const canNest = depth < MAX_RULE_GROUP_DEPTH && group.groups.length < MAX_GROUPS_PER_GROUP;
   const canAddCondition = group.conditions.length < MAX_CONDITIONS_PER_GROUP;
+  const activeDecade = useMemo(() => detectActiveDecadeInGroup(group), [group]);
 
   return (
     <div
@@ -309,13 +175,18 @@ function RuleGroupCard({
         ) : null}
 
         {group.conditions.map((condition) => (
-          <RuleConditionRow
+          <SmartPlaylistRuleRow
             key={condition.id}
             condition={condition}
             groupId={group.id}
+            activeDecade={activeDecade}
+            tags={tags}
             tagListId={tagListId}
+            libraryGenres={libraryGenres}
+            libraryArtists={libraryArtists}
             onUpdate={onUpdateCondition}
             onRemove={onRemoveCondition}
+            onApplyDecade={onApplyDecade}
           />
         ))}
 
@@ -326,11 +197,15 @@ function RuleGroupCard({
             depth={depth + 1}
             isRoot={false}
             parentGroupId={group.id}
+            tags={tags}
             tagListId={tagListId}
+            libraryGenres={libraryGenres}
+            libraryArtists={libraryArtists}
             onChangeCombinator={onChangeCombinator}
             onAddCondition={onAddCondition}
             onUpdateCondition={onUpdateCondition}
             onRemoveCondition={onRemoveCondition}
+            onApplyDecade={onApplyDecade}
             onAddNestedGroup={onAddNestedGroup}
             onRemoveNestedGroup={onRemoveNestedGroup}
           />
@@ -352,6 +227,9 @@ export function SmartPlaylistBuilder({
   const [draft, setDraft] = useState<DraftSmartPlaylist>(() =>
     initialPlaylist ? draftFromSmartPlaylist(initialPlaylist) : createEmptyDraftSmartPlaylist(),
   );
+  const [activeTemplateId, setActiveTemplateId] = useState<StarterTemplateId | null>(null);
+  const [libraryGenres, setLibraryGenres] = useState<readonly GenreSummary[]>([]);
+  const [libraryArtists, setLibraryArtists] = useState<readonly ArtistSummary[]>([]);
   const [previewState, setPreviewState] = useState<PreviewState>({ status: "idle" });
   const [saveError, setSaveError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -362,8 +240,38 @@ export function SmartPlaylistBuilder({
     setDraft(
       initialPlaylist ? draftFromSmartPlaylist(initialPlaylist) : createEmptyDraftSmartPlaylist(),
     );
+    setActiveTemplateId(null);
     setSaveError(null);
   }, [initialPlaylist]);
+
+  useEffect(() => {
+    if (!isOnline) {
+      return;
+    }
+    const controller = new AbortController();
+
+    void Promise.allSettled([
+      apiClient.listGenres(controller.signal),
+      apiClient.listArtists(
+        { sortBy: "trackCount", sortDirection: "desc", limit: 200 },
+        controller.signal,
+      ),
+    ]).then(([genresResult, artistsResult]) => {
+      if (controller.signal.aborted) {
+        return;
+      }
+      if (genresResult.status === "fulfilled") {
+        setLibraryGenres(genresResult.value);
+      }
+      if (artistsResult.status === "fulfilled") {
+        setLibraryArtists(artistsResult.value.items);
+      }
+    });
+
+    return () => {
+      controller.abort();
+    };
+  }, [apiClient, isOnline]);
 
   const compiledPreviewPayload = useMemo(() => {
     const groupResult = compileDraftRuleGroup(draft.ruleGroup);
@@ -437,6 +345,13 @@ export function SmartPlaylistBuilder({
 
   const targetsDisliked = useMemo(() => draftTargetsDisliked(draft.ruleGroup), [draft.ruleGroup]);
 
+  const handleApplyTemplate = (templateId: StarterTemplateId): void => {
+    const topArtist = libraryArtists[0]?.artist;
+    setDraft(createDraftFromTemplate(templateId, { topArtist }));
+    setActiveTemplateId(templateId);
+    setSaveError(null);
+  };
+
   const handleSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
     setSaveError(null);
@@ -471,7 +386,7 @@ export function SmartPlaylistBuilder({
           <div>
             <h2>{initialPlaylist ? "Edit Smart Playlist" : "New Smart Playlist"}</h2>
             <p className="sp-builder-subtitle">
-              Combine nested AND / OR RuleGroups — evaluated live against your SQLite library.
+              Pick a starter template or build custom rules — evaluated live against your library.
             </p>
           </div>
         </div>
@@ -501,6 +416,32 @@ export function SmartPlaylistBuilder({
           )}
         </div>
       </div>
+
+      {!initialPlaylist ? (
+        <div className="sp-templates-section" aria-label="Starter Templates">
+          <div className="sp-templates-label">
+            <Zap size={13} />
+            <span>Starter Templates</span>
+          </div>
+          <div className="sp-templates-grid">
+            {STARTER_TEMPLATES.map((template) => {
+              const isActive = activeTemplateId === template.id;
+              return (
+                <button
+                  key={template.id}
+                  type="button"
+                  className={`sp-template-card ${isActive ? "sp-template-card--active" : ""}`}
+                  aria-pressed={isActive}
+                  onClick={() => handleApplyTemplate(template.id)}
+                >
+                  <span className="sp-template-title">{template.label}</span>
+                  <span className="sp-template-desc">{template.description}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
 
       <form className="sp-builder-form" onSubmit={(event) => void handleSubmit(event)}>
         <div className="sp-meta-grid">
@@ -590,7 +531,10 @@ export function SmartPlaylistBuilder({
           depth={1}
           isRoot={true}
           parentGroupId={null}
+          tags={tags}
           tagListId={tagListId}
+          libraryGenres={libraryGenres}
+          libraryArtists={libraryArtists}
           onChangeCombinator={(groupId, combinator) =>
             setDraft((prev) => ({
               ...prev,
@@ -613,6 +557,12 @@ export function SmartPlaylistBuilder({
             setDraft((prev) => ({
               ...prev,
               ruleGroup: removeConditionFromGroup(prev.ruleGroup, groupId, conditionId),
+            }))
+          }
+          onApplyDecade={(groupId, conditionId, decade) =>
+            setDraft((prev) => ({
+              ...prev,
+              ruleGroup: applyDecadePresetToGroup(prev.ruleGroup, groupId, conditionId, decade),
             }))
           }
           onAddNestedGroup={(groupId) =>

@@ -89,6 +89,10 @@ export const ListArtistsQuerySchema = z.strictObject({
   includeMissing: QueryBooleanSchema.optional(),
 });
 
+export const ListGenresQuerySchema = z.strictObject({
+  includeMissing: QueryBooleanSchema.optional(),
+});
+
 export const SearchTracksQuerySchema = z.strictObject({
   q: z.string().max(500).default(""),
   limit: createQueryIntSchema(1, MAX_PAGE_SIZE, "limit").optional(),

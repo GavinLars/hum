@@ -1,4 +1,5 @@
 import {
+  type GenreSummary,
   type LibraryRoot,
   type LibraryRootKind,
   LibraryRootSchema,
@@ -24,6 +25,7 @@ import {
   AlbumPageResponseSchema,
   type ArtistPageResponse,
   ArtistPageResponseSchema,
+  GenresListResponseSchema,
   type ListAlbumsParams,
   type ListArtistsParams,
   buildListAlbumsQueryString,
@@ -228,6 +230,7 @@ export interface HumApiClient
   listTracks(params?: ListTracksParams, signal?: AbortSignal): Promise<TrackPageResponse>;
   listAlbums(params?: ListAlbumsParams, signal?: AbortSignal): Promise<AlbumPageResponse>;
   listArtists(params?: ListArtistsParams, signal?: AbortSignal): Promise<ArtistPageResponse>;
+  listGenres(signal?: AbortSignal): Promise<readonly GenreSummary[]>;
   setTrackPreference(trackId: string, preference: Preference): Promise<Track>;
   updateTrackMetadata(trackId: string, patch: TrackMetadataUpdate): Promise<Track>;
   attachTrackTag(trackId: string, tagName: string): Promise<Track>;
@@ -420,6 +423,14 @@ export function createHumApiClient(
         method: "GET",
         ...(signal ? { signal } : {}),
       });
+    },
+
+    async listGenres(signal?: AbortSignal): Promise<readonly GenreSummary[]> {
+      const result = await requestJson("/api/genres", GenresListResponseSchema, {
+        method: "GET",
+        ...(signal ? { signal } : {}),
+      });
+      return result.items;
     },
 
     async setTrackPreference(trackId: string, preference: Preference): Promise<Track> {

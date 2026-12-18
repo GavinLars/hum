@@ -22,6 +22,7 @@ export type {
   BrowseRepository,
   ListAlbumsInput,
   ListArtistsInput,
+  ListGenresInput,
 } from "./repositories/browse-repository.js";
 export type {
   CreateListeningProfileInput,

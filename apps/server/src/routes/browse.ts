@@ -1,6 +1,11 @@
 import type { HumDatabase } from "@hum/db";
 import { Hono } from "hono";
-import { ListAlbumsQuerySchema, ListArtistsQuerySchema, parseQuery } from "../schemas.js";
+import {
+  ListAlbumsQuerySchema,
+  ListArtistsQuerySchema,
+  ListGenresQuerySchema,
+  parseQuery,
+} from "../schemas.js";
 
 export interface BrowseRoutesDeps {
   readonly db: HumDatabase;
@@ -34,6 +39,14 @@ export function createBrowseRoutes({ db }: BrowseRoutesDeps): Hono {
       includeMissing: query.includeMissing,
     });
     return c.json(page);
+  });
+
+  routes.get("/genres", (c) => {
+    const query = parseQuery(c, ListGenresQuerySchema);
+    const items = db.browse.listGenres({
+      includeMissing: query.includeMissing,
+    });
+    return c.json({ items });
   });
 
   return routes;

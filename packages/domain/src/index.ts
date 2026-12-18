@@ -30,6 +30,8 @@ export {
   type ArtworkMimeType,
   ArtworkMimeTypeSchema,
   ArtworkSchema,
+  type GenreSummary,
+  GenreSummarySchema,
   isDisliked,
   type LibraryRoot,
   type LibraryRootKind,
