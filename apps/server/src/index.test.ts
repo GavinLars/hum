@@ -1,0 +1,794 @@
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { type HumDatabase, openHumDatabase } from "@hum/db";
+import type { LibraryRoot, SmartPlaylist, Track } from "@hum/domain";
+import type { AudioMetadataReader } from "@hum/library-indexer";
+import { afterEach, describe, expect, it } from "vitest";
+import { SESSION_COOKIE_NAME, createServerApp } from "./index.js";
+
+const tempDirs: string[] = [];
+const openDatabases: HumDatabase[] = [];
+
+async function makeTempDir(prefix: string): Promise<string> {
+  const dir = await mkdtemp(path.join(os.tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+function openTestDb(): HumDatabase {
+  const db = openHumDatabase({ path: ":memory:" });
+  openDatabases.push(db);
+  return db;
+}
+
+function createStubMetadataReader(): AudioMetadataReader {
+  return async (_filePath, { relativePath, extension }) => {
+    const baseName = path.basename(relativePath, extension);
+    return {
+      codec: extension.slice(1),
+      bitrateKbps: 320,
+      durationSeconds: 185,
+      metadata: {
+        title: baseName,
+        artist: "Test Artist",
+        album: "Test Album",
+        albumArtist: "Test Artist",
+        trackNumber: 1,
+        year: 2025,
+        genres: ["ambient"],
+      },
+    };
+  };
+}
+
+function extractCookiePair(setCookieHeader: string | null): string {
+  if (!setCookieHeader) {
+    throw new Error("Expected Set-Cookie header");
+  }
+  const firstPart = setCookieHeader.split(";")[0];
+  if (!firstPart) {
+    throw new Error(`Malformed Set-Cookie header: ${setCookieHeader}`);
+  }
+  return firstPart;
+}
+
+afterEach(async () => {
+  while (openDatabases.length > 0) {
+    openDatabases.pop()?.close();
+  }
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+describe("@hum/server Hono HTTP API & Auth", () => {
+  describe("health & optional passphrase authentication", () => {
+    it("allows unauthenticated API access when passphrase auth is disabled", async () => {
+      const db = openTestDb();
+      const { app } = createServerApp({ db });
+
+      const healthRes = await app.request("/api/health");
+      expect(healthRes.status).toBe(200);
+      expect(await healthRes.json()).toEqual({
+        status: "ok",
+        version: "0.1.0",
+        authEnabled: false,
+      });
+
+      const statusRes = await app.request("/api/auth/status");
+      expect(statusRes.status).toBe(200);
+      expect(await statusRes.json()).toEqual({
+        authEnabled: false,
+        authenticated: true,
+      });
+
+      const tracksRes = await app.request("/api/tracks");
+      expect(tracksRes.status).toBe(200);
+      expect(await tracksRes.json()).toEqual({
+        items: [],
+        nextCursor: null,
+        totalCount: 0,
+      });
+    });
+
+    it("gates all protected API routes with an HMAC-signed HttpOnly cookie when passphrase is set", async () => {
+      const db = openTestDb();
+      let currentTimeMs = 1_750_000_000_000;
+      const { app } = createServerApp({
+        db,
+        auth: {
+          passphrase: "correct-horse-battery",
+          sessionSecret: "test-session-secret-key",
+          sessionTtlSeconds: 60,
+          now: () => currentTimeMs,
+        },
+      });
+
+      // Public health & auth status remain accessible
+      const healthRes = await app.request("/api/health");
+      expect(healthRes.status).toBe(200);
+      expect(await healthRes.json()).toEqual({
+        status: "ok",
+        version: "0.1.0",
+        authEnabled: true,
+      });
+
+      const statusBeforeRes = await app.request("/api/auth/status");
+      expect(statusBeforeRes.status).toBe(200);
+      expect(await statusBeforeRes.json()).toEqual({
+        authEnabled: true,
+        authenticated: false,
+      });
+
+      // Protected endpoints reject unauthenticated requests
+      const unauthTracksRes = await app.request("/api/tracks");
+      expect(unauthTracksRes.status).toBe(401);
+      expect(await unauthTracksRes.json()).toEqual({
+        error: {
+          code: "UNAUTHORIZED",
+          message: "Authentication required",
+        },
+      });
+
+      // Wrong passphrase fails with 401 and sets no cookie
+      const badLoginRes = await app.request("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ passphrase: "wrong-passphrase" }),
+      });
+      expect(badLoginRes.status).toBe(401);
+      expect(badLoginRes.headers.get("set-cookie")).toBeNull();
+
+      // Correct passphrase over HTTPS proxy sets HttpOnly, SameSite=Lax, Secure cookie
+      const loginRes = await app.request("/api/auth/login", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Forwarded-Proto": "https",
+        },
+        body: JSON.stringify({ passphrase: "correct-horse-battery" }),
+      });
+      expect(loginRes.status).toBe(200);
+      const setCookie = loginRes.headers.get("set-cookie");
+      expect(setCookie).toContain(`${SESSION_COOKIE_NAME}=`);
+      expect(setCookie).toContain("HttpOnly");
+      expect(setCookie).toContain("SameSite=Lax");
+      expect(setCookie).toContain("Secure");
+
+      const cookiePair = extractCookiePair(setCookie);
+
+      // Authenticated requests succeed
+      const authedStatusRes = await app.request("/api/auth/status", {
+        headers: { Cookie: cookiePair },
+      });
+      expect(await authedStatusRes.json()).toEqual({
+        authEnabled: true,
+        authenticated: true,
+      });
+
+      const authedTracksRes = await app.request("/api/tracks", {
+        headers: { Cookie: cookiePair },
+      });
+      expect(authedTracksRes.status).toBe(200);
+
+      // Tampered cookie signature is rejected
+      const tamperedCookie = `${cookiePair.slice(0, -2)}AA`;
+      const tamperedRes = await app.request("/api/tracks", {
+        headers: { Cookie: tamperedCookie },
+      });
+      expect(tamperedRes.status).toBe(401);
+
+      // Expired cookie is rejected
+      currentTimeMs += 61_000;
+      const expiredRes = await app.request("/api/tracks", {
+        headers: { Cookie: cookiePair },
+      });
+      expect(expiredRes.status).toBe(401);
+
+      // Logout clears the session cookie
+      const logoutRes = await app.request("/api/auth/logout", {
+        method: "POST",
+      });
+      expect(logoutRes.status).toBe(200);
+      const clearCookie = logoutRes.headers.get("set-cookie");
+      expect(clearCookie).toContain(`${SESSION_COOKIE_NAME}=`);
+      expect(clearCookie).toContain("Max-Age=0");
+    });
+  });
+
+  describe("library roots, scanning, and safe uploads", () => {
+    it("registers roots, scans audio files, and ingests multipart uploads without leaking host paths", async () => {
+      const db = openTestDb();
+      const watchedDir = await makeTempDir("hum-api-watched-");
+      const uploadsDir = await makeTempDir("hum-api-uploads-");
+
+      await writeFile(path.join(watchedDir, "Dawn.mp3"), Buffer.from("ID3-dawn-audio-bytes"));
+      await writeFile(path.join(watchedDir, "Dusk.flac"), Buffer.from("fLaC-dusk-audio-bytes"));
+
+      const { app } = createServerApp({
+        db,
+        readMetadata: createStubMetadataReader(),
+      });
+
+      // Register watched root
+      const createWatchedRes = await app.request("/api/library-roots", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "Main Music",
+          path: watchedDir,
+          kind: "watched",
+        }),
+      });
+      expect(createWatchedRes.status).toBe(201);
+      const { libraryRoot: watchedRoot } = (await createWatchedRes.json()) as {
+        libraryRoot: LibraryRoot;
+      };
+      expect(watchedRoot.kind).toBe("watched");
+
+      // Register uploads root
+      const createUploadsRes = await app.request("/api/library-roots", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "Uploads",
+          path: uploadsDir,
+          kind: "uploads",
+        }),
+      });
+      expect(createUploadsRes.status).toBe(201);
+
+      // Trigger scan on all roots
+      const scanRes = await app.request("/api/scans", {
+        method: "POST",
+      });
+      expect(scanRes.status).toBe(200);
+      const scanBody = (await scanRes.json()) as {
+        scanRuns: ReadonlyArray<{ addedCount: number; status: string }>;
+      };
+      expect(scanBody.scanRuns).toHaveLength(2);
+      expect(scanBody.scanRuns[0]?.status).toBe("completed");
+      expect(scanBody.scanRuns[0]?.addedCount).toBe(2);
+
+      // List recent scans
+      const listScansRes = await app.request("/api/scans?limit=5");
+      expect(listScansRes.status).toBe(200);
+      const listScansBody = (await listScansRes.json()) as { items: unknown[] };
+      expect(listScansBody.items).toHaveLength(2);
+
+      // Upload a new audio file via multipart/form-data (defaults to uploads root)
+      const uploadForm = new FormData();
+      uploadForm.set(
+        "file",
+        new File([Buffer.from("ID3-uploaded-track-data")], "Midnight Echo.mp3", {
+          type: "audio/mpeg",
+        }),
+      );
+      uploadForm.set("targetSubdirectory", "imports/2026");
+
+      const uploadRes = await app.request("/api/uploads", {
+        method: "POST",
+        body: uploadForm,
+      });
+      expect(uploadRes.status).toBe(201);
+      const uploadBody = (await uploadRes.json()) as Record<string, unknown>;
+      expect(uploadBody.relativePath).toBe("imports/2026/Midnight Echo.mp3");
+      expect("absolutePath" in uploadBody).toBe(false);
+
+      // Reject path traversal in targetSubdirectory
+      const badUploadForm = new FormData();
+      badUploadForm.set(
+        "file",
+        new File([Buffer.from("ID3-bad")], "evil.mp3", { type: "audio/mpeg" }),
+      );
+      badUploadForm.set("targetSubdirectory", "../outside");
+
+      const badUploadRes = await app.request("/api/uploads", {
+        method: "POST",
+        body: badUploadForm,
+      });
+      expect(badUploadRes.status).toBe(403);
+
+      // Reject unsupported file extension
+      const unsupportedForm = new FormData();
+      unsupportedForm.set(
+        "file",
+        new File([Buffer.from("not-audio")], "script.exe", { type: "application/octet-stream" }),
+      );
+      const unsupportedRes = await app.request("/api/uploads", {
+        method: "POST",
+        body: unsupportedForm,
+      });
+      expect(unsupportedRes.status).toBe(400);
+    });
+  });
+
+  describe("track pagination, FTS5 search, metadata, preference, and tags", () => {
+    it("supports cursor pagination, FTS5 search, non-destructive metadata edits, preferences, and tags", async () => {
+      const db = openTestDb();
+      const musicDir = await makeTempDir("hum-api-tracks-");
+      const originalFilePath = path.join(musicDir, "Alpha.mp3");
+      const originalFileBytes = Buffer.from("ID3-original-untouched-bytes-12345");
+      await writeFile(originalFilePath, originalFileBytes);
+
+      const root = db.libraryRoots.create({
+        name: "Music",
+        path: musicDir,
+        kind: "watched",
+      });
+
+      const tracks = [
+        db.tracks.upsertTrack({
+          libraryRootId: root.id,
+          relativePath: "Alpha.mp3",
+          contentHash: "hash-alpha",
+          codec: "mp3",
+          bitrateKbps: 320,
+          durationSeconds: 200,
+          sizeBytes: originalFileBytes.length,
+          mtimeMs: 1000,
+          metadata: {
+            title: "Alpha Horizon",
+            artist: "Boards of Canada",
+            album: "Geogaddi",
+            albumArtist: "Boards of Canada",
+            trackNumber: 1,
+            year: 2002,
+            genres: ["ambient", "idm"],
+          },
+          addedAt: "2026-01-01T00:00:00.000Z",
+        }),
+        db.tracks.upsertTrack({
+          libraryRootId: root.id,
+          relativePath: "Beta.mp3",
+          contentHash: "hash-beta",
+          codec: "mp3",
+          bitrateKbps: 256,
+          durationSeconds: 180,
+          sizeBytes: 1000,
+          mtimeMs: 1001,
+          metadata: {
+            title: "Beta Pulse",
+            artist: "Tycho",
+            album: "Dive",
+            albumArtist: "Tycho",
+            trackNumber: 2,
+            year: 2011,
+            genres: ["electronic"],
+          },
+          addedAt: "2026-01-02T00:00:00.000Z",
+        }),
+        db.tracks.upsertTrack({
+          libraryRootId: root.id,
+          relativePath: "Gamma.mp3",
+          contentHash: "hash-gamma",
+          codec: "mp3",
+          bitrateKbps: 192,
+          durationSeconds: 240,
+          sizeBytes: 1000,
+          mtimeMs: 1002,
+          metadata: {
+            title: "Gamma Drift",
+            artist: "Brian Eno",
+            album: "Apollo",
+            albumArtist: "Brian Eno",
+            trackNumber: 3,
+            year: 1983,
+            genres: ["ambient"],
+          },
+          addedAt: "2026-01-03T00:00:00.000Z",
+        }),
+      ];
+
+      const { app } = createServerApp({ db });
+
+      // Cursor pagination across all 3 tracks with limit=2
+      const page1Res = await app.request("/api/tracks?limit=2&sortBy=title&sortDirection=asc");
+      expect(page1Res.status).toBe(200);
+      const page1 = (await page1Res.json()) as {
+        items: Track[];
+        nextCursor: string | null;
+        totalCount: number;
+      };
+      expect(page1.totalCount).toBe(3);
+      expect(page1.items.map((t) => t.metadata.title)).toEqual(["Alpha Horizon", "Beta Pulse"]);
+      expect(page1.nextCursor).not.toBeNull();
+
+      const page2Res = await app.request(
+        `/api/tracks?limit=2&sortBy=title&sortDirection=asc&cursor=${encodeURIComponent(page1.nextCursor ?? "")}`,
+      );
+      expect(page2Res.status).toBe(200);
+      const page2 = (await page2Res.json()) as {
+        items: Track[];
+        nextCursor: string | null;
+        totalCount: number;
+      };
+      expect(page2.items.map((t) => t.metadata.title)).toEqual(["Gamma Drift"]);
+      expect(page2.nextCursor).toBeNull();
+
+      // FTS5 search via /api/tracks?q=... and /api/tracks/search?q=...
+      const searchRes = await app.request("/api/tracks?q=Tycho");
+      expect(searchRes.status).toBe(200);
+      const searchPage = (await searchRes.json()) as { items: Track[]; totalCount: number };
+      expect(searchPage.totalCount).toBe(1);
+      expect(searchPage.items[0]?.metadata.title).toBe("Beta Pulse");
+
+      const explicitSearchRes = await app.request("/api/tracks/search?q=Apollo");
+      expect(explicitSearchRes.status).toBe(200);
+      const explicitSearchPage = (await explicitSearchRes.json()) as { items: Track[] };
+      expect(explicitSearchPage.items[0]?.metadata.title).toBe("Gamma Drift");
+
+      // Non-destructive metadata patch
+      const alphaId = tracks[0]?.id ?? "";
+      const patchRes = await app.request(`/api/tracks/${alphaId}/metadata`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: "Alpha Horizon (Remastered)",
+          genres: ["ambient", "downtempo"],
+        }),
+      });
+      expect(patchRes.status).toBe(200);
+      const { track: patchedTrack } = (await patchRes.json()) as { track: Track };
+      expect(patchedTrack.metadata.title).toBe("Alpha Horizon (Remastered)");
+      expect(patchedTrack.metadata.genres).toEqual(["ambient", "downtempo"]);
+
+      // Verify original audio file on disk was NEVER modified
+      const diskBytesAfter = await readFile(originalFilePath);
+      expect(diskBytesAfter.equals(originalFileBytes)).toBe(true);
+
+      // Preference update & validation
+      const prefRes = await app.request(`/api/tracks/${alphaId}/preference`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ preference: "liked" }),
+      });
+      expect(prefRes.status).toBe(200);
+      const { track: likedTrack } = (await prefRes.json()) as { track: Track };
+      expect(likedTrack.preference).toBe("liked");
+
+      const badPrefRes = await app.request(`/api/tracks/${alphaId}/preference`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ preference: "favorite" }),
+      });
+      expect(badPrefRes.status).toBe(400);
+
+      // Play count increment
+      const playRes = await app.request(`/api/tracks/${alphaId}/play`, { method: "POST" });
+      expect(playRes.status).toBe(200);
+      const { track: playedTrack } = (await playRes.json()) as { track: Track };
+      expect(playedTrack.playCount).toBe(1);
+
+      // Tag attach, list, filter, and detach
+      const attachTagRes = await app.request(`/api/tracks/${alphaId}/tags`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "late-night" }),
+      });
+      expect(attachTagRes.status).toBe(200);
+      const { track: taggedTrack } = (await attachTagRes.json()) as { track: Track };
+      expect(taggedTrack.tags).toEqual(["late-night"]);
+
+      const invalidTagRes = await app.request(`/api/tracks/${alphaId}/tags`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "Invalid Tag!" }),
+      });
+      expect(invalidTagRes.status).toBe(400);
+
+      const tagFilterRes = await app.request("/api/tracks?tag=late-night&preference=liked");
+      expect(tagFilterRes.status).toBe(200);
+      const tagFilterPage = (await tagFilterRes.json()) as { items: Track[] };
+      expect(tagFilterPage.items.map((t) => t.id)).toEqual([alphaId]);
+
+      const detachTagRes = await app.request(`/api/tracks/${alphaId}/tags/late-night`, {
+        method: "DELETE",
+      });
+      expect(detachTagRes.status).toBe(200);
+      const { track: untaggedTrack } = (await detachTagRes.json()) as { track: Track };
+      expect(untaggedTrack.tags).toEqual([]);
+    });
+  });
+
+  describe("smart playlist CRUD, evaluation, and preview", () => {
+    it("evaluates nested RuleGroups, excludes disliked tracks by default, and supports live preview", async () => {
+      const db = openTestDb();
+      const root = db.libraryRoots.create({
+        name: "Library",
+        path: "/music",
+        kind: "watched",
+      });
+
+      const likedAmbient = db.tracks.upsertTrack({
+        libraryRootId: root.id,
+        relativePath: "1.mp3",
+        contentHash: "h1",
+        codec: "mp3",
+        bitrateKbps: 320,
+        durationSeconds: 200,
+        sizeBytes: 1000,
+        mtimeMs: 1,
+        metadata: {
+          title: "Starlight",
+          artist: "Artist A",
+          album: null,
+          albumArtist: null,
+          trackNumber: null,
+          year: 2024,
+          genres: ["ambient"],
+        },
+        preference: "liked",
+        tags: ["night"],
+      });
+
+      const dislikedAmbient = db.tracks.upsertTrack({
+        libraryRootId: root.id,
+        relativePath: "2.mp3",
+        contentHash: "h2",
+        codec: "mp3",
+        bitrateKbps: 320,
+        durationSeconds: 200,
+        sizeBytes: 1000,
+        mtimeMs: 2,
+        metadata: {
+          title: "Harsh Noise",
+          artist: "Artist B",
+          album: null,
+          albumArtist: null,
+          trackNumber: null,
+          year: 2024,
+          genres: ["ambient"],
+        },
+        preference: "disliked",
+        tags: ["night"],
+      });
+
+      const neutralGym = db.tracks.upsertTrack({
+        libraryRootId: root.id,
+        relativePath: "3.mp3",
+        contentHash: "h3",
+        codec: "mp3",
+        bitrateKbps: 320,
+        durationSeconds: 200,
+        sizeBytes: 1000,
+        mtimeMs: 3,
+        metadata: {
+          title: "Sprint",
+          artist: "Artist C",
+          album: null,
+          albumArtist: null,
+          trackNumber: null,
+          year: 2024,
+          genres: ["techno"],
+        },
+        preference: "neutral",
+        tags: ["gym"],
+      });
+
+      const { app } = createServerApp({ db });
+
+      // Create SmartPlaylist: genre contains 'ambient' (disliked excluded by default)
+      const createRes = await app.request("/api/smart-playlists", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "Night Ambient",
+          ruleGroup: {
+            combinator: "and",
+            conditions: [{ field: "genre", operator: "contains", value: "ambient" }],
+            groups: [],
+          },
+          sortOrder: { field: "title", direction: "asc" },
+          limit: 50,
+        }),
+      });
+      expect(createRes.status).toBe(201);
+      const { smartPlaylist } = (await createRes.json()) as { smartPlaylist: SmartPlaylist };
+
+      // Evaluate saved SmartPlaylist
+      const evalRes = await app.request(`/api/smart-playlists/${smartPlaylist.id}/tracks`);
+      expect(evalRes.status).toBe(200);
+      const evalBody = (await evalRes.json()) as { items: Track[]; totalCount: number };
+      expect(evalBody.totalCount).toBe(1);
+      expect(evalBody.items.map((t) => t.id)).toEqual([likedAmbient.id]);
+
+      // Preview explicitly targeting disliked tracks
+      const previewRes = await app.request("/api/smart-playlists/preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ruleGroup: {
+            combinator: "and",
+            conditions: [{ field: "preference", operator: "equals", value: "disliked" }],
+            groups: [],
+          },
+          sortOrder: { field: "title", direction: "asc" },
+          limit: null,
+        }),
+      });
+      expect(previewRes.status).toBe(200);
+      const previewBody = (await previewRes.json()) as { items: Track[] };
+      expect(previewBody.items.map((t) => t.id)).toEqual([dislikedAmbient.id]);
+
+      // Update SmartPlaylist to match tag 'gym'
+      const updateRes = await app.request(`/api/smart-playlists/${smartPlaylist.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "Gym Session",
+          ruleGroup: {
+            combinator: "and",
+            conditions: [{ field: "tag", operator: "includes", value: "gym" }],
+            groups: [],
+          },
+        }),
+      });
+      expect(updateRes.status).toBe(200);
+
+      const evalAfterUpdate = await app.request(`/api/smart-playlists/${smartPlaylist.id}/tracks`);
+      const updatedTracks = (await evalAfterUpdate.json()) as { items: Track[] };
+      expect(updatedTracks.items.map((t) => t.id)).toEqual([neutralGym.id]);
+
+      // Delete SmartPlaylist
+      const deleteRes = await app.request(`/api/smart-playlists/${smartPlaylist.id}`, {
+        method: "DELETE",
+      });
+      expect(deleteRes.status).toBe(204);
+
+      const afterDeleteRes = await app.request(`/api/smart-playlists/${smartPlaylist.id}`);
+      expect(afterDeleteRes.status).toBe(404);
+    });
+  });
+
+  describe("byte-range audio streaming", () => {
+    it("streams full 200, partial 206 byte ranges, HEAD, and 416 unsatisfiable ranges", async () => {
+      const db = openTestDb();
+      const musicDir = await makeTempDir("hum-api-stream-");
+      const audioPayload = Buffer.from("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+      await writeFile(path.join(musicDir, "track.mp3"), audioPayload);
+
+      const root = db.libraryRoots.create({
+        name: "Stream Root",
+        path: musicDir,
+        kind: "watched",
+      });
+      const track = db.tracks.upsertTrack({
+        libraryRootId: root.id,
+        relativePath: "track.mp3",
+        contentHash: "stream-hash-1",
+        codec: "mp3",
+        bitrateKbps: 192,
+        durationSeconds: 120,
+        sizeBytes: audioPayload.length,
+        mtimeMs: 12345,
+        metadata: {
+          title: "Stream Track",
+          artist: "Streamer",
+          album: null,
+          albumArtist: null,
+          trackNumber: null,
+          year: null,
+          genres: [],
+        },
+      });
+
+      const { app } = createServerApp({ db });
+
+      // Full 200 stream
+      const fullRes = await app.request(`/api/tracks/${track.id}/stream`);
+      expect(fullRes.status).toBe(200);
+      expect(fullRes.headers.get("accept-ranges")).toBe("bytes");
+      expect(fullRes.headers.get("content-type")).toBe("audio/mpeg");
+      expect(fullRes.headers.get("content-length")).toBe(String(audioPayload.length));
+      expect(fullRes.headers.get("x-hum-stream-profile")).toBe("direct");
+      const fullBody = Buffer.from(await fullRes.arrayBuffer());
+      expect(fullBody.equals(audioPayload)).toBe(true);
+
+      // Partial 206 Range request
+      const rangeRes = await app.request(`/api/tracks/${track.id}/stream`, {
+        headers: { Range: "bytes=10-19" },
+      });
+      expect(rangeRes.status).toBe(206);
+      expect(rangeRes.headers.get("content-range")).toBe(`bytes 10-19/${audioPayload.length}`);
+      expect(rangeRes.headers.get("content-length")).toBe("10");
+      expect(await rangeRes.text()).toBe("ABCDEFGHIJ");
+
+      // HEAD request returns metadata headers with empty body
+      const headRes = await app.request(`/api/tracks/${track.id}/stream`, {
+        method: "HEAD",
+      });
+      expect(headRes.status).toBe(200);
+      expect(headRes.headers.get("content-length")).toBe(String(audioPayload.length));
+      expect((await headRes.arrayBuffer()).byteLength).toBe(0);
+
+      // Unsatisfiable range returns 416
+      const unsatisfiableRes = await app.request(`/api/tracks/${track.id}/stream`, {
+        headers: { Range: "bytes=9999-" },
+      });
+      expect(unsatisfiableRes.status).toBe(416);
+      expect(unsatisfiableRes.headers.get("content-range")).toBe(`bytes */${audioPayload.length}`);
+
+      // Invalid query parameter rejected with 400
+      const invalidQueryRes = await app.request(`/api/tracks/${track.id}/stream?profile=lossless`);
+      expect(invalidQueryRes.status).toBe(400);
+
+      // Non-existent track returns 404
+      const missingRes = await app.request("/api/tracks/non-existent-id/stream");
+      expect(missingRes.status).toBe(404);
+    });
+  });
+
+  describe("production static PWA assets & containment", () => {
+    it("serves static PWA assets, falls back to index.html for SPA routes, and blocks traversal/symlinks", async () => {
+      const db = openTestDb();
+      const staticDir = await makeTempDir("hum-api-static-");
+      const outsideDir = await makeTempDir("hum-api-outside-");
+
+      await mkdir(path.join(staticDir, "assets"), { recursive: true });
+      await writeFile(path.join(staticDir, "index.html"), "<!doctype html><title>hum</title>");
+      await writeFile(path.join(staticDir, "assets", "app.js"), "console.log('hum');");
+      await writeFile(path.join(outsideDir, "secret.txt"), "TOP-SECRET");
+
+      let symlinkCreated = false;
+      try {
+        await symlink(
+          path.join(outsideDir, "secret.txt"),
+          path.join(staticDir, "assets", "escape.txt"),
+        );
+        symlinkCreated = true;
+      } catch {
+        // Symlink creation may require Developer Mode on Windows; skip symlink assertion if unavailable.
+      }
+
+      const { app } = createServerApp({
+        db,
+        staticAssetsDir: staticDir,
+      });
+
+      const rootRes = await app.request("/");
+      expect(rootRes.status).toBe(200);
+      expect(rootRes.headers.get("content-type")).toBe("text/html; charset=utf-8");
+      expect(await rootRes.text()).toContain("<title>hum</title>");
+
+      const assetRes = await app.request("/assets/app.js");
+      expect(assetRes.status).toBe(200);
+      expect(assetRes.headers.get("content-type")).toBe("text/javascript; charset=utf-8");
+      expect(await assetRes.text()).toBe("console.log('hum');");
+
+      // SPA route falls back to index.html
+      const spaRes = await app.request("/playlists/late-night");
+      expect(spaRes.status).toBe(200);
+      expect(await spaRes.text()).toContain("<title>hum</title>");
+
+      // Unknown /api/* route returns JSON 404, NOT index.html
+      const unknownApiRes = await app.request("/api/unknown-endpoint");
+      expect(unknownApiRes.status).toBe(404);
+      expect(await unknownApiRes.json()).toEqual({
+        error: {
+          code: "NOT_FOUND",
+          message: "API route not found: GET /api/unknown-endpoint",
+        },
+      });
+
+      // Traversal attempts are blocked and never serve outside files
+      const dotTraversalRes = await app.request("/%2e%2e/secret.txt");
+      expect(dotTraversalRes.status).toBe(404);
+      expect(await dotTraversalRes.text()).not.toContain("TOP-SECRET");
+
+      const encodedSlashTraversalRes = await app.request("/assets/..%2f..%2fsecret.txt");
+      expect(encodedSlashTraversalRes.status).toBe(403);
+      expect(await encodedSlashTraversalRes.text()).not.toContain("TOP-SECRET");
+
+      // Symlink escape is blocked
+      if (symlinkCreated) {
+        const symlinkRes = await app.request("/assets/escape.txt");
+        expect(symlinkRes.status).toBe(404);
+      }
+    });
+  });
+});

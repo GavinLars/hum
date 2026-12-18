@@ -1,0 +1,190 @@
+import { MAX_PAGE_SIZE, TrackListSortFieldSchema } from "@hum/db";
+import {
+  LibraryRootKindSchema,
+  MAX_SMART_PLAYLIST_LIMIT,
+  PreferenceSchema,
+  RuleGroupSchema,
+  SortDirectionSchema,
+  SortOrderSchema,
+  StreamProfileSchema,
+  TagNameSchema,
+} from "@hum/domain";
+import {
+  MAX_TRANSCODE_BITRATE_KBPS,
+  MIN_TRANSCODE_BITRATE_KBPS,
+  TRANSCODE_FORMATS,
+} from "@hum/media-streamer";
+import type { Context } from "hono";
+import { z } from "zod";
+import { ApiError } from "./errors.js";
+
+const NonEmptyStringSchema = z.string().trim().min(1);
+
+const QueryBooleanSchema = z
+  .enum(["true", "false"])
+  .transform((value): boolean => value === "true");
+
+function createQueryIntSchema(min: number, max: number, label: string): z.ZodType<number> {
+  return z
+    .string()
+    .regex(/^\d+$/, `${label} must be an integer`)
+    .transform((value) => Number.parseInt(value, 10))
+    .pipe(z.int().min(min).max(max));
+}
+
+export const LoginBodySchema = z.strictObject({
+  passphrase: z.string().min(1, "passphrase is required").max(500),
+});
+
+export const CreateLibraryRootBodySchema = z.strictObject({
+  name: NonEmptyStringSchema.max(200),
+  path: NonEmptyStringSchema.max(2000),
+  kind: LibraryRootKindSchema,
+});
+
+export const TriggerScanBodySchema = z.strictObject({
+  libraryRootId: NonEmptyStringSchema.optional(),
+});
+
+export const ListScansQuerySchema = z.strictObject({
+  limit: createQueryIntSchema(1, 100, "limit").optional(),
+});
+
+export const ListTracksQuerySchema = z.strictObject({
+  q: z.string().max(500).optional(),
+  limit: createQueryIntSchema(1, MAX_PAGE_SIZE, "limit").optional(),
+  cursor: z.string().min(1).optional(),
+  sortBy: TrackListSortFieldSchema.optional(),
+  sortDirection: SortDirectionSchema.optional(),
+  preference: PreferenceSchema.optional(),
+  tag: TagNameSchema.optional(),
+  genre: NonEmptyStringSchema.max(100).optional(),
+  libraryRootId: NonEmptyStringSchema.optional(),
+  includeMissing: QueryBooleanSchema.optional(),
+});
+
+export const SearchTracksQuerySchema = z.strictObject({
+  q: z.string().max(500).default(""),
+  limit: createQueryIntSchema(1, MAX_PAGE_SIZE, "limit").optional(),
+  cursor: z.string().min(1).optional(),
+  preference: PreferenceSchema.optional(),
+  libraryRootId: NonEmptyStringSchema.optional(),
+  includeMissing: QueryBooleanSchema.optional(),
+});
+
+export const PatchTrackMetadataBodySchema = z
+  .strictObject({
+    title: NonEmptyStringSchema.max(500).optional(),
+    artist: NonEmptyStringSchema.max(500).nullable().optional(),
+    album: NonEmptyStringSchema.max(500).nullable().optional(),
+    albumArtist: NonEmptyStringSchema.max(500).nullable().optional(),
+    trackNumber: z.int().positive().max(9999).nullable().optional(),
+    year: z.int().min(1000).max(9999).nullable().optional(),
+    genres: z.array(NonEmptyStringSchema.max(100)).max(50).optional(),
+  })
+  .refine((value) => Object.keys(value).length > 0, {
+    message: "At least one TrackMetadata field must be provided",
+  });
+
+export const SetPreferenceBodySchema = z.strictObject({
+  preference: PreferenceSchema,
+});
+
+export const TagBodySchema = z.strictObject({
+  name: TagNameSchema,
+});
+
+export const CreateSmartPlaylistBodySchema = z.strictObject({
+  name: NonEmptyStringSchema.max(200),
+  ruleGroup: RuleGroupSchema,
+  sortOrder: SortOrderSchema,
+  limit: z.int().positive().max(MAX_SMART_PLAYLIST_LIMIT).nullable(),
+});
+
+export const UpdateSmartPlaylistBodySchema = z
+  .strictObject({
+    name: NonEmptyStringSchema.max(200).optional(),
+    ruleGroup: RuleGroupSchema.optional(),
+    sortOrder: SortOrderSchema.optional(),
+    limit: z.int().positive().max(MAX_SMART_PLAYLIST_LIMIT).nullable().optional(),
+  })
+  .refine((value) => Object.keys(value).length > 0, {
+    message: "At least one SmartPlaylist field must be provided",
+  });
+
+export const EvaluateSmartPlaylistQuerySchema = z.strictObject({
+  includeMissing: QueryBooleanSchema.optional(),
+});
+
+export const PreviewSmartPlaylistBodySchema = z.strictObject({
+  ruleGroup: RuleGroupSchema,
+  sortOrder: SortOrderSchema,
+  limit: z.int().positive().max(MAX_SMART_PLAYLIST_LIMIT).nullable(),
+  includeMissing: z.boolean().optional(),
+});
+
+export const StreamTrackQuerySchema = z.strictObject({
+  profile: StreamProfileSchema.optional(),
+  maxBitrateKbps: createQueryIntSchema(
+    MIN_TRANSCODE_BITRATE_KBPS,
+    MAX_TRANSCODE_BITRATE_KBPS,
+    "maxBitrateKbps",
+  ).optional(),
+  format: z.enum(TRANSCODE_FORMATS).optional(),
+});
+
+export const IdParamSchema = NonEmptyStringSchema.max(200);
+
+function formatZodIssues(error: z.ZodError): string {
+  return error.issues
+    .map((issue) => {
+      const pathPrefix = issue.path.length > 0 ? `${issue.path.join(".")}: ` : "";
+      return `${pathPrefix}${issue.message}`;
+    })
+    .join("; ");
+}
+
+export function parseValue<T>(schema: z.ZodType<T>, input: unknown, label: string): T {
+  const result = schema.safeParse(input);
+  if (!result.success) {
+    throw new ApiError(400, "VALIDATION_ERROR", `${label}: ${formatZodIssues(result.error)}`);
+  }
+  return result.data;
+}
+
+export async function parseJsonBody<T>(c: Context, schema: z.ZodType<T>): Promise<T> {
+  let raw: unknown;
+  try {
+    raw = await c.req.json();
+  } catch (err) {
+    throw new ApiError(400, "VALIDATION_ERROR", "Request body must be valid JSON", { cause: err });
+  }
+  return parseValue(schema, raw, "Invalid request body");
+}
+
+export async function parseOptionalJsonBody<T>(
+  c: Context,
+  schema: z.ZodType<T>,
+  defaultValue: T,
+): Promise<T> {
+  const rawText = await c.req.text();
+  if (rawText.trim().length === 0) {
+    return defaultValue;
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(rawText);
+  } catch (err) {
+    throw new ApiError(400, "VALIDATION_ERROR", "Request body must be valid JSON", { cause: err });
+  }
+  return parseValue(schema, raw, "Invalid request body");
+}
+
+export function parseQuery<T>(c: Context, schema: z.ZodType<T>): T {
+  const rawQuery: Record<string, string> = {};
+  const url = new URL(c.req.url);
+  for (const [key, value] of url.searchParams.entries()) {
+    rawQuery[key] = value;
+  }
+  return parseValue(schema, rawQuery, "Invalid query parameters");
+}
