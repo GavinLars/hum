@@ -1,0 +1,22 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs
+dist/
+build/
+coverage/
+*.tsbuildinfo
+
+# Local data & caches
+data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+.hum-cache/
+
+# Environment & OS
+.env
+.env.local
+.DS_Store
+Thumbs.db

@@ -1,0 +1,15 @@
+{
+  "name": "@hum/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@hum/domain": "workspace:*",
+    "@hum/library-indexer": "workspace:*",
+    "@hum/media-streamer": "workspace:*",
+    "@hum/playlist-engine": "workspace:*"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  }
+}

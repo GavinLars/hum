@@ -1,0 +1,24 @@
+# Glossary (Ubiquitous Language)
+
+> Inspired by Eric Evans' *Domain-Driven Design*. Every database table, TypeScript type, API route, React component, spec, and prompt MUST use these exact terms.
+> When a new domain concept emerges during grilling, mint it here before writing code.
+
+| Term | Canonical Code Name | Definition |
+| :--- | :--- | :--- |
+| **Library Root** | `LibraryRoot` | A directory on the host PC registered with `hum`. Either a `watched` root (user's existing music folders, read-only) or the `uploads` root (app-managed directory for files uploaded via the web UI). |
+| **Track** | `Track` | A single indexed audio file in SQLite. Combines immutable **File Info** (relative path, `LibraryRoot` ID, content hash, codec, bitrate, duration, size) with editable, non-destructive **Track Metadata**. |
+| **Track Metadata** | `TrackMetadata` | Editable descriptive fields stored in SQLite (`title`, `artist`, `album`, `albumArtist`, `trackNumber`, `year`, `genres`). Seeded from audio tags on import; edits never touch the audio file on disk. |
+| **Preference** | `Preference` | A 3-state taste signal on a `Track`: `'liked' \| 'neutral' \| 'disliked'`. Defaults to `'neutral'`. |
+| **Tag** | `Tag` | A user-defined lowercase label attached to one or more `Track`s (e.g., `gym`, `late-night`, `instrumental`), used for filtering and `SmartPlaylist` rules. |
+| **Smart Playlist** | `SmartPlaylist` | A saved dynamic playlist defined by a `RuleGroup`, a `SortOrder`, and an optional `limit`. Evaluated on the server against SQLite. By default, `disliked` tracks are excluded unless a rule explicitly targets `preference = 'disliked'`. |
+| **Rule Group** | `RuleGroup` | A recursive boolean filter node (`combinator: 'and' \| 'or'`) containing `RuleCondition` leaves and/or nested `RuleGroup` children. |
+| **Rule Condition** | `RuleCondition` | A single predicate on a `Track` field (e.g., `genre contains 'ambient'`, `preference equals 'liked'`, `tag includes 'night'`, `durationSeconds >= 180`). |
+| **Playback Queue** | `PlaybackQueue` | The client-side ordered list of `Track` IDs currently queued for playback, along with current index, shuffle state, and repeat mode (`'off' \| 'all' \| 'one'`). |
+| **Stream Profile** | `StreamProfile` | How a `Track` is delivered over HTTP: `'direct'` (raw byte-range stream of original file) or `'transcoded'` (on-the-fly FFmpeg stream to AAC/MP3 for iOS-incompatible codecs or mobile bandwidth limits). |
+| **Offline Bundle** | `OfflineBundle` | A `SmartPlaylist` (or explicit set of `Track`s) cached locally on a client device (PWA Cache Storage + IndexedDB manifest) for offline playback, particularly on iPhone. |
+| **Scan Run** | `ScanRun` | A recorded execution of the `LibraryIndexer` against one or more `LibraryRoot`s, tracking added, updated, missing, and errored files. |
+
+## Naming Rules
+
+- **Do NOT use**: `Song`, `AudioItem`, `MusicFile`, `Favorite`, `ThumbUp`, `Mix` (unless explicitly minted in this glossary).
+- **Always use**: `Track`, `Preference` (`liked` / `neutral` / `disliked`), `Tag`, `SmartPlaylist`, `OfflineBundle`.
