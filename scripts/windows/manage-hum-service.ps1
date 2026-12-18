@@ -42,7 +42,12 @@ function Stop-HumServer {
 }
 
 function Start-HumServer {
-  Start-Process -FilePath "wscript.exe" -ArgumentList "//B", "//Nologo", "`"$VbsPath`"" -WindowStyle Hidden
+  $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+  if ($task) {
+    Start-ScheduledTask -TaskName $TaskName
+  } else {
+    Start-Process -FilePath "wscript.exe" -ArgumentList "//B", "//Nologo", "`"$VbsPath`"" -WindowStyle Hidden
+  }
   for ($i = 0; $i -lt 30; $i++) {
     Start-Sleep -Milliseconds 250
     try {
