@@ -7,6 +7,7 @@ import {
   type Track,
 } from "@hum/domain";
 import {
+  ArrowLeft,
   CheckCircle2,
   CloudDownload,
   HardDrive,
@@ -101,10 +102,11 @@ export function OfflineBundlesView({
             <div className="sp-detail-title-row">
               <button
                 type="button"
-                className="btn-ghost btn-xs"
+                className="btn-secondary btn-xs"
                 onClick={() => setSelectedBundleId(null)}
               >
-                All Offline Bundles
+                <ArrowLeft size={14} />
+                <span>All Offline</span>
               </button>
               <span className="offline-pill offline-pill--ready">
                 <CheckCircle2 size={12} />

@@ -8,6 +8,7 @@ import {
   type Track,
 } from "@hum/domain";
 import {
+  ArrowLeft,
   CheckCircle2,
   CloudDownload,
   Pencil,
@@ -236,10 +237,11 @@ export function SmartPlaylistsView({
           <div className="sp-detail-title-row">
             <button
               type="button"
-              className="btn-ghost btn-xs"
+              className="btn-secondary btn-xs"
               onClick={() => onSelectPlaylist(null)}
             >
-              All Smart Playlists
+              <ArrowLeft size={14} />
+              <span>All Playlists</span>
             </button>
             {isUsingOfflineCache ? (
               <span className="offline-pill offline-pill--cached">
