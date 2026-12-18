@@ -82,6 +82,11 @@ export function MainSectionView({
           browse={libraryBrowse}
           activeTrackId={activeTrackId}
           isPlaying={player.isPlaying}
+          isOnline={offline.isOnline}
+          activeDownload={offline.activeDownload}
+          getBundleForAlbum={offline.getBundleForAlbum}
+          onDownloadAlbumOffline={offline.downloadAlbumBundle}
+          onDeleteOfflineBundle={offline.deleteBundle}
           onPlayTrack={(track, contextTracks) => player.playTrackFromList(track, contextTracks)}
           onShuffleTracks={onShuffleTracks}
           onTogglePlayPause={player.togglePlayPause}

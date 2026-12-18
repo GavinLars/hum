@@ -1,22 +1,41 @@
-import type { AlbumSummary, ArtistSummary, Preference, Track } from "@hum/domain";
+import type { AlbumSummary, ArtistSummary, OfflineBundle, Preference, Track } from "@hum/domain";
 import {
   ArrowLeft,
+  CheckCircle2,
+  CloudDownload,
   ListPlus,
   ListStart,
   Pause,
   Play,
+  RefreshCw,
   Shuffle,
   SlidersHorizontal,
+  Trash2,
 } from "lucide-react";
 import type { LibraryBrowseController } from "../hooks/use-library-browse";
+import {
+  type AlbumBundleTarget,
+  type OfflineBundleDownloadProgress,
+  getBundleIdForAlbum,
+} from "../offline/offline-manager";
+import type { OfflineDownloadQuality } from "../offline/profile-selection";
 import { PreferenceButtons } from "./PreferenceButtons";
 import { TrackArtwork } from "./TrackArtwork";
-import { formatDuration } from "./format";
+import { formatDuration, formatFileSize } from "./format";
 
 export interface LibraryBrowseViewProps {
   readonly browse: LibraryBrowseController;
   readonly activeTrackId: string | null;
   readonly isPlaying: boolean;
+  readonly isOnline: boolean;
+  readonly activeDownload: OfflineBundleDownloadProgress | null;
+  readonly getBundleForAlbum: (artist: string, album: string) => OfflineBundle | null;
+  readonly onDownloadAlbumOffline: (
+    albumSummary: AlbumBundleTarget,
+    tracks: readonly Track[],
+    quality?: OfflineDownloadQuality,
+  ) => Promise<OfflineBundle | null>;
+  readonly onDeleteOfflineBundle: (bundleId: string) => Promise<void>;
   readonly onPlayTrack: (track: Track, contextTracks: readonly Track[]) => void;
   readonly onShuffleTracks: (tracks: readonly Track[]) => void;
   readonly onTogglePlayPause: () => void;
@@ -256,6 +275,11 @@ export function LibraryBrowseView({
   browse,
   activeTrackId,
   isPlaying,
+  isOnline,
+  activeDownload,
+  getBundleForAlbum,
+  onDownloadAlbumOffline,
+  onDeleteOfflineBundle,
   onPlayTrack,
   onShuffleTracks,
   onTogglePlayPause,
@@ -282,6 +306,18 @@ export function LibraryBrowseView({
         ? tracks.reduce((sum, t) => sum + t.durationSeconds, 0)
         : (summary?.totalDurationSeconds ?? 0);
     const trackCount = tracks.length > 0 ? tracks.length : (summary?.trackCount ?? 0);
+    const albumBundleId = getBundleIdForAlbum(artistLabel, albumTarget.album);
+    const albumBundle = getBundleForAlbum(artistLabel, albumTarget.album);
+    const isDownloadingThisAlbum =
+      activeDownload !== null && activeDownload.bundleId === albumBundleId;
+    const albumDownloadPercent =
+      isDownloadingThisAlbum && activeDownload.totalTracks > 0
+        ? Math.round((activeDownload.completedTracks / activeDownload.totalTracks) * 100)
+        : 0;
+    const albumBundleTarget: AlbumBundleTarget = {
+      album: albumTarget.album,
+      artist: artistLabel === "Unknown Artist" ? null : artistLabel,
+    };
 
     return (
       <section className="browse-scroll" aria-label={`Album: ${albumTarget.album}`}>
@@ -300,7 +336,17 @@ export function LibraryBrowseView({
               <TrackArtwork artworkHash={heroArtwork} title={albumTarget.album} variant="hero" />
             </div>
             <div className="browse-hero-info">
-              <span className="browse-hero-eyebrow">Album</span>
+              <div className="browse-hero-eyebrow-row">
+                <span className="browse-hero-eyebrow">Album</span>
+                {albumBundle?.status === "ready" ? (
+                  <span className="offline-pill offline-pill--ready">
+                    <CheckCircle2 size={12} />
+                    Offline Ready · {formatFileSize(albumBundle.totalBytes)}
+                  </span>
+                ) : albumBundle?.status === "error" ? (
+                  <span className="offline-pill offline-pill--error">Offline Incomplete</span>
+                ) : null}
+              </div>
               <h2 className="browse-hero-title">{albumTarget.album}</h2>
               <div className="browse-hero-meta">
                 {artistLabel !== "Unknown Artist" ? (
@@ -345,7 +391,57 @@ export function LibraryBrowseView({
                   <Shuffle size={15} />
                   <span>Shuffle</span>
                 </button>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  disabled={!isOnline || tracks.length === 0 || activeDownload !== null}
+                  onClick={() => void onDownloadAlbumOffline(albumBundleTarget, tracks)}
+                >
+                  {albumBundle?.status === "ready" && !isDownloadingThisAlbum ? (
+                    <RefreshCw size={15} />
+                  ) : (
+                    <CloudDownload size={15} />
+                  )}
+                  <span>
+                    {isDownloadingThisAlbum
+                      ? `Caching ${activeDownload.completedTracks}/${activeDownload.totalTracks}…`
+                      : albumBundle?.status === "ready"
+                        ? "Re-sync Offline"
+                        : "Download Album"}
+                  </span>
+                </button>
+                {albumBundle ? (
+                  <button
+                    type="button"
+                    className="btn-ghost btn-danger-ghost"
+                    disabled={activeDownload !== null}
+                    onClick={() => void onDeleteOfflineBundle(albumBundle.id)}
+                  >
+                    <Trash2 size={15} />
+                    <span>Remove Offline</span>
+                  </button>
+                ) : null}
               </div>
+
+              {isDownloadingThisAlbum ? (
+                <div className="offline-progress-wrap browse-hero-progress" aria-live="polite">
+                  <div className="offline-progress-bar">
+                    <div
+                      className="offline-progress-fill"
+                      style={{ width: `${albumDownloadPercent}%` }}
+                    />
+                  </div>
+                  <div className="offline-progress-meta">
+                    <span>
+                      Caching {activeDownload.completedTracks}/{activeDownload.totalTracks}…
+                      {activeDownload.currentTrackTitle
+                        ? ` — ${activeDownload.currentTrackTitle}`
+                        : ""}
+                    </span>
+                    <span>{formatFileSize(activeDownload.downloadedBytes)}</span>
+                  </div>
+                </div>
+              ) : null}
             </div>
           </header>
 

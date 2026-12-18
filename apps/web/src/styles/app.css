@@ -4035,6 +4035,13 @@ button:disabled {
   flex: 1;
 }
 
+.browse-hero-eyebrow-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 .browse-hero-eyebrow {
   font-size: 11px;
   font-weight: 700;
@@ -4081,10 +4088,17 @@ button:disabled {
 }
 
 .browse-hero-actions .btn-primary,
-.browse-hero-actions .btn-secondary {
+.browse-hero-actions .btn-secondary,
+.browse-hero-actions .btn-ghost {
   display: inline-flex;
   align-items: center;
   gap: 7px;
+}
+
+.browse-hero-progress {
+  margin-top: 6px;
+  max-width: 420px;
+  width: 100%;
 }
 
 .browse-section {
@@ -4265,6 +4279,7 @@ button:disabled {
     align-items: center;
   }
 
+  .browse-hero-eyebrow-row,
   .browse-hero-meta,
   .browse-hero-actions {
     justify-content: center;

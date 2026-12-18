@@ -7,9 +7,11 @@ import {
   type StoragePersistenceAdapter,
   createMemoryAudioCacheAdapter,
   createOfflineBundleManager,
+  getBundleIdForAlbum,
   getCanonicalArtworkCacheKey,
   getCanonicalSquareArtworkCacheKey,
   getCanonicalTrackCacheKey,
+  isAlbumBundleId,
 } from "./offline-manager.js";
 import { createMemoryOfflineStore } from "./offline-store.js";
 
@@ -558,5 +560,166 @@ describe("OfflineBundleManager", () => {
     expect(syncResult.failedEventIds).toHaveLength(1);
     expect(syncResult.remainingCount).toBe(1);
     expect((await manager.listPendingPlayEvents()).map((e) => e.trackId)).toEqual(["trk-retry"]);
+  });
+
+  it("produces deterministic album bundle IDs and distinguishes them from Smart Playlist bundles", () => {
+    const id1 = getBundleIdForAlbum("Ambient Artist", "Night Sessions");
+    const id2 = getBundleIdForAlbum("  AMBIENT   artist ", "  night sessions  ");
+    const unknownArtist1 = getBundleIdForAlbum("", "Solo EP");
+    const unknownArtist2 = getBundleIdForAlbum("Unknown Artist", "Solo EP");
+
+    expect(id1).toBe("album:ambient artist::night sessions");
+    expect(id2).toBe(id1);
+    expect(unknownArtist1).toBe("album:unknown artist::solo ep");
+    expect(unknownArtist2).toBe(unknownArtist1);
+    expect(isAlbumBundleId(id1)).toBe(true);
+    expect(isAlbumBundleId("bundle:sp:sp-1")).toBe(false);
+  });
+
+  it("downloads, lists, plays, and deletes an album OfflineBundle without affecting Smart Playlist bundles", async () => {
+    const albumArtworkHash = "b".repeat(64);
+    const track1 = makeTrack("trk-alb-1", {
+      codec: "flac",
+      bitrateKbps: 960,
+      artworkHash: albumArtworkHash,
+      metadata: {
+        title: "Opening Horizon",
+        artist: "Aurora Drift",
+        album: "Skyline Echoes",
+        albumArtist: "Aurora Drift",
+        trackNumber: 1,
+        year: 2026,
+        genres: ["ambient"],
+      },
+    });
+    const track2 = makeTrack("trk-alb-2", {
+      codec: "mp3",
+      bitrateKbps: 192,
+      relativePath: "music/trk-alb-2.mp3",
+      artworkHash: albumArtworkHash,
+      metadata: {
+        title: "Final Light",
+        artist: "Aurora Drift",
+        album: "Skyline Echoes",
+        albumArtist: "Aurora Drift",
+        trackNumber: 2,
+        year: 2026,
+        genres: ["ambient"],
+      },
+    });
+    const playlist = makePlaylist("sp-keep", "Favorites Mix");
+
+    const apiFetch: FetchLike = async (input) => {
+      if (input.endsWith("/api/smart-playlists/sp-keep/tracks")) {
+        return new Response(
+          JSON.stringify({ smartPlaylist: playlist, items: [track2], totalCount: 1 }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (input.endsWith("/api/tracks/trk-alb-1/lyrics")) {
+        return new Response(
+          JSON.stringify({
+            lyrics: {
+              trackId: "trk-alb-1",
+              status: "found",
+              source: "sidecar",
+              plainLyrics: "Opening sky",
+              syncedLrc: "[00:01.00]Opening sky",
+              syncedLines: [
+                { startTimeMs: 1000, endTimeMs: null, text: "Opening sky", words: null },
+              ],
+              hasWordTimings: false,
+              fetchedAt: "2026-12-18T00:00:00.000Z",
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("Not Found", { status: 404 });
+    };
+
+    const requestedUrls: string[] = [];
+    const mediaFetch: FetchLike = async (input) => {
+      requestedUrls.push(input);
+      if (input.includes("/api/artwork/")) {
+        return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+          status: 200,
+          headers: { "Content-Type": "image/png" },
+        });
+      }
+      if (input.includes("trk-alb-1")) {
+        return new Response(new Uint8Array(3072), {
+          status: 200,
+          headers: { "Content-Type": "audio/mp4", "X-Hum-Stream-Profile": "transcoded" },
+        });
+      }
+      return new Response(new Uint8Array(1536), {
+        status: 200,
+        headers: { "Content-Type": "audio/mpeg", "X-Hum-Stream-Profile": "direct" },
+      });
+    };
+
+    const store = createMemoryOfflineStore();
+    const audioCache = createMemoryAudioCacheAdapter();
+    const artworkCache = createMemoryAudioCacheAdapter();
+    const manager = createOfflineBundleManager({
+      apiClient: createHumApiClient({ fetchImpl: apiFetch }),
+      store,
+      audioCache,
+      artworkCache,
+      fetchImpl: mediaFetch,
+    });
+
+    // Download a Smart Playlist bundle first (contains shared track2)
+    const playlistBundle = await manager.downloadSmartPlaylist(playlist);
+    expect(playlistBundle.status).toBe("ready");
+
+    // Download the full album bundle (uses mobile-compact default)
+    const progressEvents: OfflineBundleDownloadProgress[] = [];
+    const albumBundle = await manager.downloadAlbumBundle(
+      { album: "Skyline Echoes", artist: "Aurora Drift" },
+      [track1, track2],
+      { onProgress: (progress) => progressEvents.push(progress) },
+    );
+
+    expect(albumBundle.id).toBe(getBundleIdForAlbum("Aurora Drift", "Skyline Echoes"));
+    expect(albumBundle.name).toBe("Skyline Echoes — Aurora Drift");
+    expect(albumBundle.smartPlaylistId).toBeNull();
+    expect(albumBundle.status).toBe("ready");
+    expect(albumBundle.streamProfile).toBe("transcoded");
+    expect(albumBundle.cachedTrackIds).toEqual(["trk-alb-1", "trk-alb-2"]);
+    expect(albumBundle.totalBytes).toBe(3072 + 1536);
+    expect(progressEvents.length).toBeGreaterThanOrEqual(3);
+    expect(progressEvents[progressEvents.length - 1]?.completedTracks).toBe(2);
+
+    // Both bundles are listed together without collision
+    const listedBundles = await manager.listBundles();
+    expect(listedBundles.map((b) => b.id).sort()).toEqual(
+      [albumBundle.id, playlistBundle.id].sort(),
+    );
+
+    // Album tracks, audio, square artwork, and lyrics are all available offline for playback
+    const playableTracks = await manager.getBundleTracks(albumBundle.id);
+    expect(playableTracks.map((t) => t.id)).toEqual(["trk-alb-1", "trk-alb-2"]);
+    expect(await manager.getCachedAudioResponse("trk-alb-1")).not.toBeNull();
+    expect(
+      await manager.getCachedArtworkResponse(albumArtworkHash, { square: true }),
+    ).not.toBeNull();
+    expect((await manager.getCachedLyrics("trk-alb-1"))?.status).toBe("found");
+
+    // Deleting the album bundle evicts album-only track1 + its lyrics, while preserving playlistBundle + shared track2 + artwork
+    await manager.deleteBundle(albumBundle.id);
+    const remainingBundles = await manager.listBundles();
+    expect(remainingBundles).toHaveLength(1);
+    expect(remainingBundles[0]?.id).toBe(playlistBundle.id);
+    expect(await manager.getCachedAudioResponse("trk-alb-1")).toBeNull();
+    expect(await manager.getCachedLyrics("trk-alb-1")).toBeNull();
+    expect(await manager.getCachedAudioResponse("trk-alb-2")).not.toBeNull();
+    expect(
+      await manager.getCachedArtworkResponse(albumArtworkHash, { square: true }),
+    ).not.toBeNull();
+    expect((await manager.getBundleTracks(playlistBundle.id)).map((t) => t.id)).toEqual([
+      "trk-alb-2",
+    ]);
   });
 });

@@ -30,3 +30,19 @@ export function getCanonicalSquareArtworkCacheKey(artworkHash: string): string {
 export function getBundleIdForSmartPlaylist(smartPlaylistId: string): string {
   return `bundle:sp:${smartPlaylistId}`;
 }
+
+const ALBUM_BUNDLE_ID_PREFIX = "album:";
+
+function normalizeAlbumKeyPart(value: string): string {
+  return value.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+export function getBundleIdForAlbum(artist: string, album: string): string {
+  const normalizedArtist = normalizeAlbumKeyPart(artist) || "unknown artist";
+  const normalizedAlbum = normalizeAlbumKeyPart(album) || "unknown album";
+  return `${ALBUM_BUNDLE_ID_PREFIX}${normalizedArtist}::${normalizedAlbum}`;
+}
+
+export function isAlbumBundleId(bundleId: string): boolean {
+  return bundleId.startsWith(ALBUM_BUNDLE_ID_PREFIX);
+}

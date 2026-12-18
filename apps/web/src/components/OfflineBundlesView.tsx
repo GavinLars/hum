@@ -10,6 +10,7 @@ import {
   ArrowLeft,
   CheckCircle2,
   CloudDownload,
+  Disc3,
   HardDrive,
   Play,
   RefreshCw,
@@ -18,6 +19,7 @@ import {
   WifiOff,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { isAlbumBundleId } from "../offline/offline-manager";
 import type { OfflineBundlesController } from "../offline/use-offline-bundles";
 import { TrackList } from "./TrackList";
 import { formatFileSize } from "./format";
@@ -113,6 +115,12 @@ export function OfflineBundlesView({
                 {selectedBundle.cachedTrackIds.length} / {selectedBundle.trackIds.length} tracks ·{" "}
                 {formatFileSize(selectedBundle.totalBytes)}
               </span>
+              {isAlbumBundleId(selectedBundle.id) ? (
+                <span className="offline-pill offline-pill--cached">
+                  <Disc3 size={12} />
+                  Album
+                </span>
+              ) : null}
               <span className="offline-pill">
                 {selectedBundle.streamProfile === "transcoded"
                   ? "Compact AAC Profile"
@@ -296,8 +304,8 @@ export function OfflineBundlesView({
           <div className="offline-empty-box">
             <p className="empty-title">No Offline Bundles downloaded on this device</p>
             <p className="empty-subtitle">
-              Download any Smart Playlist below to cache its audio locally for offline playback and
-              seeking.
+              Download any album or Smart Playlist to cache its audio, artwork, and lyrics locally
+              for offline playback and seeking.
             </p>
           </div>
         ) : (
@@ -306,11 +314,18 @@ export function OfflineBundlesView({
               const linkedPlaylist = bundle.smartPlaylistId
                 ? (smartPlaylists.find((p) => p.id === bundle.smartPlaylistId) ?? null)
                 : null;
+              const isAlbumBundle = isAlbumBundleId(bundle.id);
               return (
                 <article key={bundle.id} className="offline-bundle-card">
                   <div className="offline-bundle-info">
                     <div className="offline-bundle-title-row">
                       <h3>{bundle.name}</h3>
+                      {isAlbumBundle ? (
+                        <span className="offline-pill offline-pill--cached">
+                          <Disc3 size={12} />
+                          Album
+                        </span>
+                      ) : null}
                       <span
                         className={`offline-pill ${
                           bundle.status === "ready"
