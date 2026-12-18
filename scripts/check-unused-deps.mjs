@@ -1,7 +1,7 @@
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 
-const WORKSPACE_ROOTS = ["packages"];
+const WORKSPACE_ROOTS = ["packages", "apps"];
 const IMPORT_PATTERN =
   /(?:from\s+["']([^"']+)["']|import\s*\(\s*["']([^"']+)["']\s*\)|require\s*\(\s*["']([^"']+)["']\s*\))/g;
 

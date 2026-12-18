@@ -212,6 +212,7 @@ describe("@hum/server Hono HTTP API & Auth", () => {
       const { app } = createServerApp({
         db,
         readMetadata: createStubMetadataReader(),
+        maxUploadBytes: 1024,
       });
 
       // Register watched root
@@ -304,6 +305,18 @@ describe("@hum/server Hono HTTP API & Auth", () => {
         body: unsupportedForm,
       });
       expect(unsupportedRes.status).toBe(400);
+
+      // Reject oversized upload before buffering
+      const oversizedForm = new FormData();
+      oversizedForm.set(
+        "file",
+        new File([Buffer.alloc(2048, 0x41)], "too-big.mp3", { type: "audio/mpeg" }),
+      );
+      const oversizedRes = await app.request("/api/uploads", {
+        method: "POST",
+        body: oversizedForm,
+      });
+      expect(oversizedRes.status).toBe(400);
     });
   });
 
