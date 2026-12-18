@@ -6,6 +6,10 @@ import {
 } from "@hum/domain";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type CreateLibraryRootInput, type HumApiClient, defaultApiClient } from "../api/client";
+import {
+  type MetadataEnrichmentController,
+  useMetadataEnrichment,
+} from "./use-metadata-enrichment";
 
 const DEFAULT_SCAN_HISTORY_LIMIT = 20;
 
@@ -101,6 +105,7 @@ export interface LibraryRootsController {
   readonly isSubmittingRoot: boolean;
   readonly deletingRootId: string | null;
   readonly errorMessage: string | null;
+  readonly enrichment: MetadataEnrichmentController;
   refresh(): Promise<void>;
   createRoot(input: CreateLibraryRootInput): Promise<LibraryRoot>;
   deleteRoot(id: string): Promise<void>;
@@ -126,6 +131,19 @@ export function useLibraryRoots(options: UseLibraryRootsOptions): LibraryRootsCo
 
   const onLibraryChangedRef = useRef(onLibraryChanged);
   onLibraryChangedRef.current = onLibraryChanged;
+
+  const handleEnrichmentLibraryChanged = useCallback((): void => {
+    onLibraryChangedRef.current?.();
+  }, []);
+
+  const enrichment = useMetadataEnrichment({
+    apiClient,
+    isAuthenticated,
+    isOnline,
+    isActiveSection,
+    onLibraryChanged: handleEnrichmentLibraryChanged,
+  });
+  const refreshEnrichment = enrichment.refresh;
 
   const loadData = useCallback(
     async (signal?: AbortSignal): Promise<void> => {
@@ -194,8 +212,8 @@ export function useLibraryRoots(options: UseLibraryRootsOptions): LibraryRootsCo
   }, [isActiveSection, isAuthenticated, isOnline, loadData]);
 
   const refresh = useCallback(async (): Promise<void> => {
-    await loadData();
-  }, [loadData]);
+    await Promise.all([loadData(), refreshEnrichment()]);
+  }, [loadData, refreshEnrichment]);
 
   const createRoot = useCallback(
     async (input: CreateLibraryRootInput): Promise<LibraryRoot> => {
@@ -301,6 +319,7 @@ export function useLibraryRoots(options: UseLibraryRootsOptions): LibraryRootsCo
       isSubmittingRoot,
       deletingRootId,
       errorMessage,
+      enrichment,
       refresh,
       createRoot,
       deleteRoot,
@@ -313,6 +332,7 @@ export function useLibraryRoots(options: UseLibraryRootsOptions): LibraryRootsCo
       createRoot,
       deleteRoot,
       deletingRootId,
+      enrichment,
       errorMessage,
       isLoading,
       isSubmittingRoot,

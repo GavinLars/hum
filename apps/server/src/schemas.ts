@@ -188,6 +188,10 @@ export const AnalyzeTrackAudioBodySchema = z.strictObject({
   force: z.boolean().optional(),
 });
 
+export const StartMetadataEnrichmentBodySchema = z.strictObject({
+  overwrite: z.boolean().optional(),
+});
+
 export const RecordPlayEventBodySchema = RecordPlayEventInputSchema;
 
 export const GetRecapQuerySchema = z.strictObject({

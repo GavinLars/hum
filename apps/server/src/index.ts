@@ -42,6 +42,18 @@ export {
   createLyricsResolver,
 } from "./lyrics-resolver.js";
 export {
+  DEFAULT_MUSICBRAINZ_BASE_URL,
+  DEFAULT_MUSICBRAINZ_MIN_INTERVAL_MS,
+  DEFAULT_MUSICBRAINZ_TIMEOUT_MS,
+  MUSICBRAINZ_USER_AGENT_PRODUCT,
+  type MetadataEnricher,
+  type MetadataEnricherFetchLike,
+  type MetadataEnricherOptions,
+  type MetadataEnricherSleepFn,
+  type StartMetadataEnrichmentOptions,
+  createMetadataEnricher,
+} from "./metadata-enricher.js";
+export {
   type WatcherManager,
   type WatcherManagerOptions,
   createWatcherManager,
@@ -153,6 +165,11 @@ export function startServer(
     lyricsResolver: overrides.lyricsResolver,
     lrclibFetch: overrides.lrclibFetch,
     lrclibTimeoutMs: overrides.lrclibTimeoutMs,
+    metadataEnricher: overrides.metadataEnricher,
+    musicBrainzFetch: overrides.musicBrainzFetch,
+    musicBrainzMinIntervalMs: overrides.musicBrainzMinIntervalMs,
+    musicBrainzTimeoutMs: overrides.musicBrainzTimeoutMs,
+    musicBrainzSleep: overrides.musicBrainzSleep,
     readMetadata: overrides.readMetadata,
     maxUploadBytes: overrides.maxUploadBytes,
     artworkCacheDir: overrides.artworkCacheDir ?? config.artworkCacheDir,
@@ -181,6 +198,8 @@ export function startServer(
     config,
     async close(): Promise<void> {
       await humApp.watcherManager.close();
+      humApp.metadataEnricher.stop();
+      await humApp.metadataEnricher.waitForIdle();
       await humApp.audioAnalysisRunner.waitForIdle();
       await new Promise<void>((resolve, reject) => {
         server.close((err) => {

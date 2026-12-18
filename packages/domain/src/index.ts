@@ -142,6 +142,21 @@ export {
 } from "./lyrics.js";
 
 export {
+  DEFAULT_MAX_ENRICHED_GENRES,
+  type MetadataEnrichmentState,
+  MetadataEnrichmentStateSchema,
+  type MetadataEnrichmentStatus,
+  MetadataEnrichmentStatusSchema,
+  type MusicBrainzTagInput,
+  cleanAlbumTitleForLookup,
+  hasOnlyGenericOrEmptyGenres,
+  isGenericGenre,
+  normalizeMusicBrainzGenre,
+  normalizeMusicBrainzTags,
+  parseReleaseYear,
+} from "./metadata-enrichment.js";
+
+export {
   hasPathControlCharacters,
   isSafeRelativePath,
   isWindowsReservedPathSegment,

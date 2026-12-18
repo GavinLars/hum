@@ -13,6 +13,10 @@ import { type BrowseRepository, createBrowseRepository } from "./repositories/br
 import { type EqRepository, createEqRepository } from "./repositories/eq-repository.js";
 import { type LyricsRepository, createLyricsRepository } from "./repositories/lyrics-repository.js";
 import {
+  type MetadataEnrichmentRepository,
+  createMetadataEnrichmentRepository,
+} from "./repositories/metadata-enrichment-repository.js";
+import {
   type LibraryRootRepository,
   type ScanRunRepository,
   type SettingsRepository,
@@ -64,6 +68,7 @@ export interface HumDatabase {
   readonly lyrics: LyricsRepository;
   readonly eq: EqRepository;
   readonly stats: StatsRepository;
+  readonly metadataEnrichment: MetadataEnrichmentRepository;
   /** Narrow read-only SQLite query seam for query engines such as `@hum/playlist-engine`. */
   readonly queryClient: ReadOnlySqliteQueryClient;
   migrate(): MigrationResult;
@@ -171,6 +176,7 @@ export function openHumDatabase(options: OpenDatabaseOptions): HumDatabase {
     lyrics: createLyricsRepository(db),
     eq: createEqRepository(db),
     stats: createStatsRepository(db, client, tracks),
+    metadataEnrichment: createMetadataEnrichmentRepository(db, client),
     queryClient,
 
     migrate(): MigrationResult {

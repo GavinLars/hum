@@ -34,6 +34,13 @@ export type {
 } from "./repositories/eq-repository.js";
 export type { LyricsRepository, UpsertTrackLyricsInput } from "./repositories/lyrics-repository.js";
 export type {
+  AlbumEnrichmentTarget,
+  ApplyAlbumEnrichmentInput,
+  ApplyAlbumEnrichmentResult,
+  ListAlbumTargetsInput,
+  MetadataEnrichmentRepository,
+} from "./repositories/metadata-enrichment-repository.js";
+export type {
   GetRecapInput,
   RecordPlayEventResult,
   StatsRepository,

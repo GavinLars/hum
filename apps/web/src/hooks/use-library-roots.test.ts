@@ -1,10 +1,11 @@
-import type { ScanRun } from "@hum/domain";
+import type { MetadataEnrichmentStatus, ScanRun } from "@hum/domain";
 import { describe, expect, it } from "vitest";
 import {
   getLatestScanRunForRoot,
   mergeScanRuns,
   validateLibraryRootDraft,
 } from "./use-library-roots.js";
+import { computeEnrichmentProgressPercent } from "./use-metadata-enrichment.js";
 
 function makeScanRun(overrides: Partial<ScanRun> & { id: string }): ScanRun {
   return {
@@ -94,5 +95,45 @@ describe("use-library-roots helpers", () => {
     expect(getLatestScanRunForRoot(runs, "root-1")?.id).toBe("run-root1");
     expect(getLatestScanRunForRoot(runs, "root-2")?.id).toBe("run-new");
     expect(getLatestScanRunForRoot(runs, "root-missing")).toBeNull();
+  });
+
+  it("computes bounded enrichment progress percentages across idle, running, and completed states", () => {
+    const base: MetadataEnrichmentStatus = {
+      state: "idle",
+      totalAlbums: 0,
+      processedAlbums: 0,
+      updatedTracks: 0,
+      skippedAlbums: 0,
+      failedAlbums: 0,
+      overwrite: false,
+      startedAt: null,
+      finishedAt: null,
+    };
+    expect(computeEnrichmentProgressPercent(null)).toBe(0);
+    expect(computeEnrichmentProgressPercent(base)).toBe(0);
+    expect(
+      computeEnrichmentProgressPercent({
+        ...base,
+        state: "completed",
+        totalAlbums: 0,
+        processedAlbums: 0,
+      }),
+    ).toBe(100);
+    expect(
+      computeEnrichmentProgressPercent({
+        ...base,
+        state: "running",
+        totalAlbums: 200,
+        processedAlbums: 50,
+      }),
+    ).toBe(25);
+    expect(
+      computeEnrichmentProgressPercent({
+        ...base,
+        state: "completed",
+        totalAlbums: 197,
+        processedAlbums: 197,
+      }),
+    ).toBe(100);
   });
 });

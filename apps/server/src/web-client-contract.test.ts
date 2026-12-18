@@ -87,7 +87,7 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
   it("round-trips auth, uploads, track listing, metadata, tags, preferences, and play counts against the real server", async () => {
     const db = openTestDb();
     const uploadsDir = await makeTempDir("hum-contract-uploads-");
-    const { app, audioAnalysisRunner } = createServerApp({
+    const { app, audioAnalysisRunner, metadataEnricher } = createServerApp({
       db,
       readMetadata: createStubMetadataReader(),
       auth: { passphrase: "contract-secret-passphrase" },
@@ -96,6 +96,22 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
           JSON.stringify({
             plainLyrics: "Midnight drift across the city",
             syncedLyrics: "[00:05.00]Midnight drift across the city",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      musicBrainzMinIntervalMs: 0,
+      musicBrainzFetch: async () =>
+        new Response(
+          JSON.stringify({
+            "release-groups": [
+              {
+                score: 100,
+                title: "Contract Album",
+                "primary-type": "Album",
+                "first-release-date": "1998-05-12",
+                tags: [{ name: "electronic", count: 10 }],
+              },
+            ],
           }),
           { status: 200, headers: { "Content-Type": "application/json" } },
         ),
@@ -349,6 +365,20 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
     const statusAfterBatch = await client.getLibraryAudioAnalysisStatus();
     expect(statusAfterBatch.state).toBe("completed");
     expect(statusAfterBatch.totalTracks).toBe(2);
+
+    // MusicBrainz metadata enrichment round-trip
+    const initialEnrichStatus = await client.getMetadataEnrichmentStatus();
+    expect(initialEnrichStatus.state).toBe("idle");
+
+    const startedEnrich = await client.startMetadataEnrichment({ overwrite: false });
+    expect(["running", "completed"]).toContain(startedEnrich.state);
+    await metadataEnricher.waitForIdle();
+
+    const completedEnrich = await client.getMetadataEnrichmentStatus();
+    expect(completedEnrich.state).toBe("completed");
+    expect(completedEnrich.totalAlbums).toBe(1);
+    expect(completedEnrich.processedAlbums).toBe(1);
+    expect(completedEnrich.updatedTracks).toBe(2);
 
     // Logout
     const loggedOut = await client.logout();

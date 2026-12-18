@@ -1,0 +1,26 @@
+import { Hono } from "hono";
+import type { MetadataEnricher } from "../metadata-enricher.js";
+import { StartMetadataEnrichmentBodySchema, parseOptionalJsonBody } from "../schemas.js";
+
+export interface MetadataRoutesDeps {
+  readonly metadataEnricher: MetadataEnricher;
+}
+
+export function createMetadataRoutes({ metadataEnricher }: MetadataRoutesDeps): Hono {
+  const routes = new Hono();
+
+  routes.post("/metadata/enrich", async (c) => {
+    const body = await parseOptionalJsonBody(c, StartMetadataEnrichmentBodySchema, {});
+    const status = metadataEnricher.start({
+      overwrite: body.overwrite,
+    });
+    return c.json({ status }, status.state === "running" ? 202 : 200);
+  });
+
+  routes.get("/metadata/enrich/status", (c) => {
+    const status = metadataEnricher.getStatus();
+    return c.json({ status });
+  });
+
+  return routes;
+}

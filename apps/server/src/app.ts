@@ -19,11 +19,18 @@ import {
   type LyricsResolver,
   createLyricsResolver,
 } from "./lyrics-resolver.js";
+import {
+  type MetadataEnricher,
+  type MetadataEnricherFetchLike,
+  type MetadataEnricherSleepFn,
+  createMetadataEnricher,
+} from "./metadata-enricher.js";
 import { createArtworkRoutes } from "./routes/artwork.js";
 import { createAuthRoutes } from "./routes/auth.js";
 import { createBrowseRoutes } from "./routes/browse.js";
 import { createEqRoutes } from "./routes/eq.js";
 import { createLibraryRoutes } from "./routes/library.js";
+import { createMetadataRoutes } from "./routes/metadata.js";
 import { createSmartPlaylistRoutes } from "./routes/smart-playlists.js";
 import { createStatsRoutes } from "./routes/stats.js";
 import { createTagRoutes } from "./routes/tags.js";
@@ -44,6 +51,15 @@ export interface CreateServerAppOptions {
   readonly lrclibFetch?: LyricsFetchLike | undefined;
   /** Optional LRCLIB HTTP timeout in milliseconds. */
   readonly lrclibTimeoutMs?: number | undefined;
+  readonly metadataEnricher?: MetadataEnricher | undefined;
+  /** Optional fetch implementation override for MusicBrainz lookups (used in tests). */
+  readonly musicBrainzFetch?: MetadataEnricherFetchLike | undefined;
+  /** Optional minimum interval between MusicBrainz requests in ms (defaults to 1100ms). */
+  readonly musicBrainzMinIntervalMs?: number | undefined;
+  /** Optional MusicBrainz HTTP timeout in milliseconds. */
+  readonly musicBrainzTimeoutMs?: number | undefined;
+  /** Optional sleep override for MusicBrainz rate-limiting (used in tests). */
+  readonly musicBrainzSleep?: MetadataEnricherSleepFn | undefined;
   /** Optional metadata reader override passed to default LibraryIndexer. */
   readonly readMetadata?: AudioMetadataReader | undefined;
   /** Optional max upload size in bytes passed to default LibraryIndexer. */
@@ -73,6 +89,7 @@ export interface HumServerApp {
   readonly mediaStreamer: MediaStreamer;
   readonly audioAnalysisRunner: AudioAnalysisRunner;
   readonly lyricsResolver: LyricsResolver;
+  readonly metadataEnricher: MetadataEnricher;
   readonly watcherManager: WatcherManager;
 }
 
@@ -119,6 +136,16 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
       fetchImpl: options.lrclibFetch,
       lrclibTimeoutMs: options.lrclibTimeoutMs,
     });
+  const metadataEnricher =
+    options.metadataEnricher ??
+    createMetadataEnricher({
+      db,
+      serverVersion: SERVER_VERSION,
+      fetchImpl: options.musicBrainzFetch,
+      minRequestIntervalMs: options.musicBrainzMinIntervalMs,
+      timeoutMs: options.musicBrainzTimeoutMs,
+      sleep: options.musicBrainzSleep,
+    });
   const autoWatch = options.autoWatch ?? false;
   const watcherManager = createWatcherManager({
     db,
@@ -147,6 +174,7 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
   protectedApi.route("/", createArtworkRoutes({ db, indexer, mediaStreamer }));
   protectedApi.route("/", createBrowseRoutes({ db }));
   protectedApi.route("/", createEqRoutes({ db, audioAnalysisRunner }));
+  protectedApi.route("/", createMetadataRoutes({ metadataEnricher }));
   protectedApi.route("/", createStatsRoutes({ db }));
   protectedApi.route("/", createTrackRoutes({ db, mediaStreamer, lyricsResolver }));
   protectedApi.route("/", createTagRoutes({ db }));
@@ -181,6 +209,7 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
     mediaStreamer,
     audioAnalysisRunner,
     lyricsResolver,
+    metadataEnricher,
     watcherManager,
   };
 }
