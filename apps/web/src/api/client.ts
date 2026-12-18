@@ -5,13 +5,9 @@ import {
   type Lyrics,
   LyricsSchema,
   type Preference,
-  type RuleGroup,
   type ScanRun,
   ScanRunSchema,
-  type SmartPlaylist,
-  SmartPlaylistSchema,
   type SortDirection,
-  type SortOrder,
   type StreamProfile,
   type Tag,
   TagSchema,
@@ -34,12 +30,30 @@ import {
   buildListArtistsQueryString,
 } from "./browse-types.js";
 import { type EqApiClientMethods, createEqApiMethods } from "./eq-types.js";
+import {
+  type SmartPlaylistApiClientMethods,
+  createSmartPlaylistApiMethods,
+} from "./smart-playlist-types.js";
+import { type StatsApiClientMethods, createStatsApiMethods } from "./stats-types.js";
 
 export type {
   CreateListeningProfileInput,
   UpdateListeningProfileInput,
   UpsertTrackEqOverrideInput,
 } from "./eq-types.js";
+export type {
+  CreateSmartPlaylistInput,
+  PreviewSmartPlaylistInput,
+  SmartPlaylistPreviewResponse,
+  SmartPlaylistTracksResponse,
+  UpdateSmartPlaylistInput,
+} from "./smart-playlist-types.js";
+export {
+  type GetRecapParams,
+  type RecordPlayEventOptions,
+  type RecordPlayEventResponse,
+  buildGetRecapQueryString,
+} from "./stats-types.js";
 export {
   type AlbumPageResponse,
   type ArtistPageResponse,
@@ -110,57 +124,6 @@ export interface CreateLibraryRootInput {
   readonly name: string;
   readonly path: string;
   readonly kind: LibraryRootKind;
-}
-
-const SmartPlaylistsListResponseSchema = z.strictObject({
-  items: z.array(SmartPlaylistSchema),
-});
-
-const SmartPlaylistEnvelopeSchema = z.strictObject({
-  smartPlaylist: SmartPlaylistSchema,
-});
-
-export interface SmartPlaylistPreviewResponse {
-  readonly items: readonly Track[];
-  readonly totalCount: number;
-}
-
-const SmartPlaylistPreviewResponseSchema: z.ZodType<SmartPlaylistPreviewResponse> = z.strictObject({
-  items: z.array(TrackSchema),
-  totalCount: z.int().nonnegative(),
-});
-
-export interface SmartPlaylistTracksResponse {
-  readonly smartPlaylist: SmartPlaylist;
-  readonly items: readonly Track[];
-  readonly totalCount: number;
-}
-
-const SmartPlaylistTracksResponseSchema: z.ZodType<SmartPlaylistTracksResponse> = z.strictObject({
-  smartPlaylist: SmartPlaylistSchema,
-  items: z.array(TrackSchema),
-  totalCount: z.int().nonnegative(),
-});
-
-export interface CreateSmartPlaylistInput {
-  readonly name: string;
-  readonly ruleGroup: RuleGroup;
-  readonly sortOrder: SortOrder;
-  readonly limit: number | null;
-}
-
-export interface UpdateSmartPlaylistInput {
-  readonly name?: string | undefined;
-  readonly ruleGroup?: RuleGroup | undefined;
-  readonly sortOrder?: SortOrder | undefined;
-  readonly limit?: number | null | undefined;
-}
-
-export interface PreviewSmartPlaylistInput {
-  readonly ruleGroup: RuleGroup;
-  readonly sortOrder: SortOrder;
-  readonly limit: number | null;
-  readonly includeMissing?: boolean | undefined;
 }
 
 const ApiErrorEnvelopeSchema = z.object({
@@ -255,7 +218,10 @@ const PrewarmTrackResponseSchema: z.ZodType<PrewarmTrackResponse> = z.discrimina
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
-export interface HumApiClient extends EqApiClientMethods {
+export interface HumApiClient
+  extends EqApiClientMethods,
+    SmartPlaylistApiClientMethods,
+    StatsApiClientMethods {
   getAuthStatus(signal?: AbortSignal): Promise<AuthStatusResponse>;
   login(passphrase: string): Promise<AuthStatusResponse>;
   logout(): Promise<AuthStatusResponse>;
@@ -280,18 +246,6 @@ export interface HumApiClient extends EqApiClientMethods {
   listScanRuns(limit?: number, signal?: AbortSignal): Promise<readonly ScanRun[]>;
   triggerScan(libraryRootId?: string): Promise<readonly ScanRun[]>;
   uploadTrackFile(file: File, libraryRootId?: string): Promise<UploadTrackResult>;
-  listSmartPlaylists(signal?: AbortSignal): Promise<readonly SmartPlaylist[]>;
-  createSmartPlaylist(input: CreateSmartPlaylistInput): Promise<SmartPlaylist>;
-  updateSmartPlaylist(id: string, patch: UpdateSmartPlaylistInput): Promise<SmartPlaylist>;
-  deleteSmartPlaylist(id: string): Promise<void>;
-  previewSmartPlaylist(
-    input: PreviewSmartPlaylistInput,
-    signal?: AbortSignal,
-  ): Promise<SmartPlaylistPreviewResponse>;
-  evaluateSmartPlaylistTracks(
-    id: string,
-    signal?: AbortSignal,
-  ): Promise<SmartPlaylistTracksResponse>;
   getTrackStreamUrl(trackId: string, options?: StreamUrlOptions): string;
   getArtworkUrl(artworkHash: string, options?: ArtworkUrlOptions): string;
 }
@@ -421,6 +375,8 @@ export function createHumApiClient(
 
   return {
     ...createEqApiMethods(requestJson, requestVoid),
+    ...createSmartPlaylistApiMethods(requestJson, requestVoid),
+    ...createStatsApiMethods(requestJson),
     getAuthStatus(signal?: AbortSignal): Promise<AuthStatusResponse> {
       return requestJson("/api/auth/status", AuthStatusResponseSchema, {
         method: "GET",
@@ -618,68 +574,6 @@ export function createHumApiClient(
         method: "POST",
         body: formData,
       });
-    },
-
-    async listSmartPlaylists(signal?: AbortSignal): Promise<readonly SmartPlaylist[]> {
-      const result = await requestJson("/api/smart-playlists", SmartPlaylistsListResponseSchema, {
-        method: "GET",
-        ...(signal ? { signal } : {}),
-      });
-      return result.items;
-    },
-
-    async createSmartPlaylist(input: CreateSmartPlaylistInput): Promise<SmartPlaylist> {
-      const result = await requestJson("/api/smart-playlists", SmartPlaylistEnvelopeSchema, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(input),
-      });
-      return result.smartPlaylist;
-    },
-
-    async updateSmartPlaylist(id: string, patch: UpdateSmartPlaylistInput): Promise<SmartPlaylist> {
-      const result = await requestJson(
-        `/api/smart-playlists/${encodeURIComponent(id)}`,
-        SmartPlaylistEnvelopeSchema,
-        {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(patch),
-        },
-      );
-      return result.smartPlaylist;
-    },
-
-    deleteSmartPlaylist(id: string): Promise<void> {
-      return requestVoid(`/api/smart-playlists/${encodeURIComponent(id)}`, {
-        method: "DELETE",
-      });
-    },
-
-    previewSmartPlaylist(
-      input: PreviewSmartPlaylistInput,
-      signal?: AbortSignal,
-    ): Promise<SmartPlaylistPreviewResponse> {
-      return requestJson("/api/smart-playlists/preview", SmartPlaylistPreviewResponseSchema, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(input),
-        ...(signal ? { signal } : {}),
-      });
-    },
-
-    evaluateSmartPlaylistTracks(
-      id: string,
-      signal?: AbortSignal,
-    ): Promise<SmartPlaylistTracksResponse> {
-      return requestJson(
-        `/api/smart-playlists/${encodeURIComponent(id)}/tracks`,
-        SmartPlaylistTracksResponseSchema,
-        {
-          method: "GET",
-          ...(signal ? { signal } : {}),
-        },
-      );
     },
 
     getTrackStreamUrl(trackId: string, streamOptions: StreamUrlOptions = {}): string {

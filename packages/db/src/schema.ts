@@ -61,6 +61,7 @@ export const tracksTable = sqliteTable(
     updatedAt: text("updated_at").notNull(),
     missing: integer("missing", { mode: "boolean" }).notNull().default(false),
     artworkHash: text("artwork_hash"),
+    lastPlayedAt: text("last_played_at"),
   },
   (table) => [
     uniqueIndex("idx_tracks_root_relative_path").on(table.libraryRootId, table.relativePath),
@@ -304,6 +305,25 @@ export const trackEqOverridesTable = sqliteTable(
   ],
 );
 
+export const playEventsTable = sqliteTable(
+  "play_events",
+  {
+    id: text("id").primaryKey(),
+    trackId: text("track_id")
+      .notNull()
+      .references(() => tracksTable.id, { onDelete: "cascade" }),
+    playedAt: text("played_at").notNull(),
+    listenedSeconds: real("listened_seconds").notNull(),
+    completed: integer("completed", { mode: "boolean" }).notNull().default(false),
+  },
+  (table) => [
+    index("idx_play_events_played_at").on(table.playedAt),
+    index("idx_play_events_track_id").on(table.trackId),
+    check("chk_play_events_listened_seconds", sql`${table.listenedSeconds} > 0`),
+    check("chk_play_events_completed", sql`${table.completed} IN (0, 1)`),
+  ],
+);
+
 export const humSchema = {
   libraryRootsTable,
   tracksTable,
@@ -317,6 +337,7 @@ export const humSchema = {
   trackLyricsTable,
   listeningProfilesTable,
   trackEqOverridesTable,
+  playEventsTable,
 };
 
 export type HumSchema = typeof humSchema;

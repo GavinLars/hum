@@ -71,6 +71,19 @@ CREATE TABLE IF NOT EXISTS track_eq_overrides (
 );
 `;
 
+const PLAY_EVENTS_MIGRATION_SQL = `
+CREATE TABLE IF NOT EXISTS play_events (
+  id TEXT PRIMARY KEY NOT NULL,
+  track_id TEXT NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+  played_at TEXT NOT NULL,
+  listened_seconds REAL NOT NULL CHECK (listened_seconds > 0),
+  completed INTEGER NOT NULL DEFAULT 0 CHECK (completed IN (0, 1))
+);
+
+CREATE INDEX IF NOT EXISTS idx_play_events_played_at ON play_events(played_at);
+CREATE INDEX IF NOT EXISTS idx_play_events_track_id ON play_events(track_id);
+`;
+
 export interface MigrationResult {
   readonly appliedIds: readonly string[];
   readonly totalApplied: number;
@@ -265,6 +278,19 @@ END;
           now,
         );
       }
+    },
+  },
+  {
+    id: "0006_play_events",
+    description: "Add nullable last_played_at column to tracks and create play_events table",
+    sql: PLAY_EVENTS_MIGRATION_SQL,
+    apply(client: DatabaseSync): void {
+      const columns = client.prepare('PRAGMA table_info("tracks")').all();
+      const hasLastPlayedAt = columns.some((row) => row.name === "last_played_at");
+      if (!hasLastPlayedAt) {
+        client.exec("ALTER TABLE tracks ADD COLUMN last_played_at TEXT;");
+      }
+      client.exec(PLAY_EVENTS_MIGRATION_SQL);
     },
   },
 ];

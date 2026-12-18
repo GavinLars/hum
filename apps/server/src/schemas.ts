@@ -8,6 +8,8 @@ import {
   ListeningProfileNameSchema,
   MAX_SMART_PLAYLIST_LIMIT,
   PreferenceSchema,
+  RecapRangeSchema,
+  RecordPlayEventInputSchema,
   RuleGroupSchema,
   SortDirectionSchema,
   SortOrderSchema,
@@ -176,6 +178,13 @@ export const UpdateListeningProfileBodySchema = z
 export const UpsertTrackEqOverrideBodySchema = z.strictObject({
   bands: EqBandsSchema,
   preampDb: EqGainDbSchema,
+});
+
+export const RecordPlayEventBodySchema = RecordPlayEventInputSchema;
+
+export const GetRecapQuerySchema = z.strictObject({
+  range: RecapRangeSchema.optional(),
+  limit: createQueryIntSchema(1, 50, "limit").optional(),
 });
 
 export const IdParamSchema = NonEmptyStringSchema.max(200);

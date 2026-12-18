@@ -488,4 +488,75 @@ describe("OfflineBundleManager", () => {
     await manager.deleteBundle(bundle2.id);
     expect(await manager.getCachedLyrics("trk-lyr-2")).toBeNull();
   });
+
+  it("queues offline PlayEvents, syncs them on reconnect, drops permanent 4xx poison pills, and retains transient 5xx failures", async () => {
+    const syncedTrack = makeTrack("trk-ok", { playCount: 2 });
+    const apiFetch: FetchLike = async (input) => {
+      if (input.endsWith("/api/tracks/trk-ok/play-events")) {
+        return new Response(
+          JSON.stringify({
+            playEvent: {
+              id: "pe-server-1",
+              trackId: "trk-ok",
+              playedAt: "2026-06-15T10:00:00.000Z",
+              listenedSeconds: 120,
+              completed: true,
+            },
+            track: syncedTrack,
+            countedAsPlay: true,
+          }),
+          { status: 201, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (input.endsWith("/api/tracks/trk-deleted/play-events")) {
+        return new Response(
+          JSON.stringify({ error: { code: "NOT_FOUND", message: "Track gone" } }),
+          { status: 404, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (input.endsWith("/api/tracks/trk-retry/play-events")) {
+        return new Response(
+          JSON.stringify({ error: { code: "INTERNAL_ERROR", message: "DB busy" } }),
+          { status: 503, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("Not Found", { status: 404 });
+    };
+
+    const store = createMemoryOfflineStore();
+    const manager = createOfflineBundleManager({
+      apiClient: createHumApiClient({ fetchImpl: apiFetch }),
+      store,
+      audioCache: createMemoryAudioCacheAdapter(),
+      artworkCache: createMemoryAudioCacheAdapter(),
+    });
+
+    await manager.queuePlayEvent({
+      trackId: "trk-ok",
+      listenedSeconds: 120,
+      completed: true,
+      playedAt: "2026-06-15T10:00:00.000Z",
+    });
+    await manager.queuePlayEvent({
+      trackId: "trk-deleted",
+      listenedSeconds: 60,
+      completed: false,
+      playedAt: "2026-06-15T10:05:00.000Z",
+    });
+    await manager.queuePlayEvent({
+      trackId: "trk-retry",
+      listenedSeconds: 45,
+      completed: false,
+      playedAt: "2026-06-15T10:10:00.000Z",
+    });
+
+    expect(await manager.listPendingPlayEvents()).toHaveLength(3);
+
+    const syncResult = await manager.syncPendingPlayEvents();
+    expect(syncResult.syncedTracks.map((t) => t.id)).toEqual(["trk-ok"]);
+    expect(syncResult.droppedEventIds).toHaveLength(1);
+    expect(syncResult.failedEventIds).toHaveLength(1);
+    expect(syncResult.remainingCount).toBe(1);
+    expect((await manager.listPendingPlayEvents()).map((e) => e.trackId)).toEqual(["trk-retry"]);
+  });
 });

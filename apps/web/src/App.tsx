@@ -25,6 +25,7 @@ import { OfflineBundlesView } from "./components/OfflineBundlesView";
 import { OfflineLocalShell } from "./components/OfflineLocalShell";
 import { PlayerBar } from "./components/PlayerBar";
 import { QueuePanel } from "./components/QueuePanel";
+import { RecapView } from "./components/RecapView";
 import { type NavigationSection, Sidebar } from "./components/Sidebar";
 import { SmartPlaylistsView } from "./components/SmartPlaylistsView";
 import { TrackList } from "./components/TrackList";
@@ -38,9 +39,11 @@ import { useGlobalShortcuts } from "./hooks/use-global-shortcuts";
 import { useLibraryBrowse } from "./hooks/use-library-browse";
 import { useLibraryRoots } from "./hooks/use-library-roots";
 import { usePaginatedTracks } from "./hooks/use-paginated-tracks";
+import { useRecap } from "./hooks/use-recap";
 import { useSmartPlaylists } from "./hooks/use-smart-playlists";
 import type { OfflineDownloadQuality } from "./offline/profile-selection";
 import { useOfflineBundles } from "./offline/use-offline-bundles";
+import { shuffleArray } from "./player/playback-queue";
 import { useAudioPlayer } from "./player/use-audio-player";
 
 export function App(): React.JSX.Element {
@@ -60,6 +63,8 @@ export function App(): React.JSX.Element {
   const syncTrackRef = useRef<(updated: Track) => void>(() => undefined);
   const clearPlayerQueueRef = useRef<() => void>(() => undefined);
   const triggerSmartPlaylistRefreshRef = useRef<() => void>(() => undefined);
+  const refreshRecapRef = useRef<() => void>(() => undefined);
+  const syncRecapTrackRef = useRef<(updated: Track) => void>(() => undefined);
 
   const debouncedSearch = useDebouncedValue(searchInput, 220);
 
@@ -75,10 +80,18 @@ export function App(): React.JSX.Element {
     triggerSmartPlaylistRefreshRef.current();
   }, []);
 
+  const handlePlayEventsSynced = useCallback((syncedTracks: readonly Track[]): void => {
+    for (const track of syncedTracks) {
+      syncTrackRef.current(track);
+    }
+    refreshRecapRef.current();
+  }, []);
+
   const offline = useOfflineBundles({
     apiClient: defaultApiClient,
     enabled: isAuthenticated,
     onPreferencesSynced: handlePreferencesSynced,
+    onPlayEventsSynced: handlePlayEventsSynced,
   });
 
   const refreshTags = useCallback((): void => {
@@ -154,6 +167,7 @@ export function App(): React.JSX.Element {
       replacePaginatedTrack(updated);
       syncSmartPlaylistTrack(updated);
       syncBrowseTrack(updated);
+      syncRecapTrackRef.current(updated);
     },
     [replacePaginatedTrack, syncBrowseTrack, syncSmartPlaylistTrack],
   );
@@ -161,7 +175,15 @@ export function App(): React.JSX.Element {
   const player = useAudioPlayer(defaultApiClient, {
     onTrackPlayed: handleTrackPlayed,
     resolveOfflineAudioUrl: offline.resolveOfflineAudioBlobUrl,
+    onQueueOfflinePlayEvent: offline.queuePlayEvent,
   });
+
+  const recap = useRecap({
+    enabled: isAuthenticated && offline.isOnline && activeSection === "recap",
+    onPlayTrack: player.playTrackFromList,
+  });
+  refreshRecapRef.current = recap.refresh;
+  syncRecapTrackRef.current = recap.syncTrack;
 
   const eq = useEqualizer({
     isAuthenticated,
@@ -184,6 +206,7 @@ export function App(): React.JSX.Element {
       syncPlayerTrack(updated);
       syncSmartPlaylistTrack(updated);
       syncBrowseTrack(updated);
+      syncRecapTrackRef.current(updated);
       setEditingTrack((prev) => (prev?.id === updated.id ? updated : prev));
       void syncOfflineCachedTrack(updated);
     },
@@ -294,19 +317,7 @@ export function App(): React.JSX.Element {
   const playTrackFromList = player.playTrackFromList;
   const handleShuffleTracks = useCallback(
     (tracks: readonly Track[]): void => {
-      if (tracks.length === 0) {
-        return;
-      }
-      const shuffled = [...tracks];
-      for (let i = shuffled.length - 1; i > 0; i -= 1) {
-        const j = Math.floor(Math.random() * (i + 1));
-        const current = shuffled[i];
-        const swap = shuffled[j];
-        if (current && swap) {
-          shuffled[i] = swap;
-          shuffled[j] = current;
-        }
-      }
+      const shuffled = shuffleArray(tracks);
       const first = shuffled[0];
       if (first) {
         playTrackFromList(first, shuffled);
@@ -578,6 +589,15 @@ export function App(): React.JSX.Element {
             onSelectTag={handleSelectTagFromTrack}
             onEditMetadata={setEditingTrack}
             onEnqueueTrack={player.enqueueTrack}
+          />
+        ) : activeSection === "recap" ? (
+          <RecapView
+            controller={recap}
+            isOnline={offline.isOnline}
+            activeTrackId={player.currentTrack?.id ?? null}
+            isPlaying={player.isPlaying}
+            onPlayTrack={(track, contextTracks) => player.playTrackFromList(track, contextTracks)}
+            onTogglePlayPause={player.togglePlayPause}
           />
         ) : activeSection === "library-roots" ? (
           <LibraryFoldersView controller={libraryRoots} isOnline={offline.isOnline} />

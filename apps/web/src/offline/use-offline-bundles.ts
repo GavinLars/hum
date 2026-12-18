@@ -4,10 +4,11 @@ import { type HumApiClient, defaultApiClient } from "../api/client";
 import {
   type OfflineBundleDownloadProgress,
   type OfflineBundleManager,
+  type PendingPlayEventInput,
   type StoragePersistenceInfo,
   createOfflineBundleManager,
 } from "./offline-manager";
-import type { PendingPreferenceMutation } from "./offline-store";
+import type { PendingPlayEvent, PendingPreferenceMutation } from "./offline-store";
 import type { OfflineDownloadQuality } from "./profile-selection";
 import { registerHumServiceWorker } from "./sw-register";
 
@@ -17,6 +18,7 @@ export interface OfflineBundlesController {
   readonly bundles: readonly OfflineBundle[];
   readonly cachedTrackIds: ReadonlySet<string>;
   readonly pendingPreferences: readonly PendingPreferenceMutation[];
+  readonly pendingPlayEvents: readonly PendingPlayEvent[];
   readonly storageInfo: StoragePersistenceInfo;
   readonly activeDownload: OfflineBundleDownloadProgress | null;
   readonly isSyncingPreferences: boolean;
@@ -30,8 +32,10 @@ export interface OfflineBundlesController {
   getBundleTracks(bundleId: string): Promise<readonly Track[]>;
   getBundleForSmartPlaylist(smartPlaylistId: string): OfflineBundle | null;
   queuePreference(trackId: string, preference: Preference): Promise<void>;
+  queuePlayEvent(input: PendingPlayEventInput): Promise<void>;
   syncCachedTrack(track: Track): Promise<void>;
   syncPendingPreferences(): Promise<void>;
+  syncPendingPlayEvents(): Promise<void>;
   requestPersistentStorage(): Promise<void>;
   resolveOfflineAudioBlobUrl(trackId: string): Promise<string | null>;
   getCachedLyrics(trackId: string): Promise<Lyrics | null>;
@@ -49,10 +53,13 @@ export function useOfflineBundles(options: {
   readonly apiClient?: HumApiClient | undefined;
   readonly enabled: boolean;
   readonly onPreferencesSynced?: ((tracks: readonly Track[]) => void) | undefined;
+  readonly onPlayEventsSynced?: ((tracks: readonly Track[]) => void) | undefined;
 }): OfflineBundlesController {
   const apiClient = options.apiClient ?? defaultApiClient;
   const onPreferencesSyncedRef = useRef(options.onPreferencesSynced);
   onPreferencesSyncedRef.current = options.onPreferencesSynced;
+  const onPlayEventsSyncedRef = useRef(options.onPlayEventsSynced);
+  onPlayEventsSyncedRef.current = options.onPlayEventsSynced;
 
   const managerRef = useRef<OfflineBundleManager | null>(null);
   const getManager = useCallback((): OfflineBundleManager => {
@@ -72,6 +79,7 @@ export function useOfflineBundles(options: {
   const [pendingPreferences, setPendingPreferences] = useState<
     readonly PendingPreferenceMutation[]
   >([]);
+  const [pendingPlayEvents, setPendingPlayEvents] = useState<readonly PendingPlayEvent[]>([]);
   const [storageInfo, setStorageInfo] = useState<StoragePersistenceInfo>(DEFAULT_STORAGE_INFO);
   const [activeDownload, setActiveDownload] = useState<OfflineBundleDownloadProgress | null>(null);
   const [isSyncingPreferences, setIsSyncingPreferences] = useState(false);
@@ -80,16 +88,19 @@ export function useOfflineBundles(options: {
   const refreshState = useCallback(async (): Promise<void> => {
     const manager = getManager();
     try {
-      const [nextBundles, nextCachedTracks, nextPending, nextStorage] = await Promise.all([
-        manager.listBundles(),
-        manager.listCachedTracks(),
-        manager.listPendingPreferences(),
-        manager.getStorageInfo(),
-      ]);
+      const [nextBundles, nextCachedTracks, nextPending, nextPendingPlays, nextStorage] =
+        await Promise.all([
+          manager.listBundles(),
+          manager.listCachedTracks(),
+          manager.listPendingPreferences(),
+          manager.listPendingPlayEvents(),
+          manager.getStorageInfo(),
+        ]);
       setBundles(nextBundles);
       setCachedTrackIds(new Set(nextCachedTracks.map((record) => record.id)));
       setTotalCachedBytes(nextCachedTracks.reduce((sum, record) => sum + record.cachedBytes, 0));
       setPendingPreferences(nextPending);
+      setPendingPlayEvents(nextPendingPlays);
       setStorageInfo(nextStorage);
     } catch (err: unknown) {
       setErrorMessage(err instanceof Error ? err.message : "Unable to read offline bundle storage");
@@ -127,6 +138,32 @@ export function useOfflineBundles(options: {
     }
   }, [getManager, refreshState]);
 
+  const syncPendingPlayEvents = useCallback(async (): Promise<void> => {
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      return;
+    }
+    const manager = getManager();
+    let pending: readonly PendingPlayEvent[];
+    try {
+      pending = await manager.listPendingPlayEvents();
+    } catch {
+      return;
+    }
+    if (pending.length === 0) {
+      return;
+    }
+
+    try {
+      const result = await manager.syncPendingPlayEvents();
+      if (result.syncedTracks.length > 0) {
+        onPlayEventsSyncedRef.current?.(result.syncedTracks);
+      }
+      await refreshState();
+    } catch {
+      // Non-fatal; queued play events remain stored for the next reconnect.
+    }
+  }, [getManager, refreshState]);
+
   // Register Service Worker once on mount.
   useEffect(() => {
     void registerHumServiceWorker().then((res) => {
@@ -134,12 +171,13 @@ export function useOfflineBundles(options: {
     });
   }, []);
 
-  // Track browser online / offline transitions and auto-flush queued preferences when back online.
+  // Track browser online / offline transitions and auto-flush queued mutations when back online.
   useEffect(() => {
     const handleOnline = (): void => {
       setIsOnline(true);
       if (options.enabled) {
         void syncPendingPreferences();
+        void syncPendingPlayEvents();
       }
     };
     const handleOffline = (): void => {
@@ -152,22 +190,23 @@ export function useOfflineBundles(options: {
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
     };
-  }, [options.enabled, syncPendingPreferences]);
+  }, [options.enabled, syncPendingPlayEvents, syncPendingPreferences]);
 
   // Load IndexedDB manifest unconditionally so cold-start offline mode can discover local bundles.
   useEffect(() => {
     void refreshState();
   }, [refreshState]);
 
-  // Attempt initial preference sync only when authenticated (`options.enabled`) and online.
+  // Attempt initial sync only when authenticated (`options.enabled`) and online.
   useEffect(() => {
     if (!options.enabled) {
       return;
     }
     if (typeof navigator === "undefined" || navigator.onLine) {
       void syncPendingPreferences();
+      void syncPendingPlayEvents();
     }
-  }, [options.enabled, syncPendingPreferences]);
+  }, [options.enabled, syncPendingPlayEvents, syncPendingPreferences]);
 
   const downloadSmartPlaylist = useCallback(
     async (
@@ -231,6 +270,14 @@ export function useOfflineBundles(options: {
     [getManager],
   );
 
+  const queuePlayEvent = useCallback(
+    async (input: PendingPlayEventInput): Promise<void> => {
+      const updated = await getManager().queuePlayEvent(input);
+      setPendingPlayEvents(updated);
+    },
+    [getManager],
+  );
+
   const syncCachedTrack = useCallback(
     async (track: Track): Promise<void> => {
       await getManager().syncCachedTrack(track);
@@ -281,6 +328,7 @@ export function useOfflineBundles(options: {
       bundles,
       cachedTrackIds,
       pendingPreferences,
+      pendingPlayEvents,
       storageInfo,
       activeDownload,
       isSyncingPreferences,
@@ -291,8 +339,10 @@ export function useOfflineBundles(options: {
       getBundleTracks,
       getBundleForSmartPlaylist,
       queuePreference,
+      queuePlayEvent,
       syncCachedTrack,
       syncPendingPreferences,
+      syncPendingPlayEvents,
       requestPersistentStorage,
       resolveOfflineAudioBlobUrl,
       getCachedLyrics,
@@ -311,13 +361,16 @@ export function useOfflineBundles(options: {
       getCachedLyrics,
       isOnline,
       isSyncingPreferences,
+      pendingPlayEvents,
       pendingPreferences,
+      queuePlayEvent,
       queuePreference,
       requestPersistentStorage,
       resolveOfflineAudioBlobUrl,
       storageInfo,
       swRegistered,
       syncCachedTrack,
+      syncPendingPlayEvents,
       syncPendingPreferences,
       totalCachedBytes,
     ],

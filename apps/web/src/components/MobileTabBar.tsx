@@ -1,4 +1,4 @@
-import { CloudDownload, Disc3, FolderOpen, ListMusic, Sparkles } from "lucide-react";
+import { BarChart3, CloudDownload, Disc3, FolderOpen, ListMusic, Sparkles } from "lucide-react";
 import type { NavigationSection } from "./Sidebar";
 
 export interface MobileTabBarProps {
@@ -30,6 +30,18 @@ export function MobileTabBar({
       >
         <Disc3 size={20} />
         <span>Library</span>
+      </button>
+
+      <button
+        type="button"
+        className={`mobile-tab ${activeSection === "recap" ? "mobile-tab--active" : ""}`}
+        onClick={() => {
+          onClearTag();
+          onSelectSection("recap");
+        }}
+      >
+        <BarChart3 size={20} />
+        <span>Recap</span>
       </button>
 
       <button

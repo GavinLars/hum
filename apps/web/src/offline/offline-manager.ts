@@ -21,6 +21,7 @@ import {
 import {
   type CachedTrackRecord,
   type OfflineMetadataStore,
+  type PendingPlayEvent,
   type PendingPreferenceMutation,
   createIndexedDbOfflineStore,
   createMemoryOfflineStore,
@@ -77,6 +78,20 @@ export interface PreferenceSyncResult {
   readonly droppedTrackIds: readonly string[];
 }
 
+export interface PendingPlayEventInput {
+  readonly trackId: string;
+  readonly listenedSeconds: number;
+  readonly completed: boolean;
+  readonly playedAt?: string | undefined;
+}
+
+export interface PlayEventSyncResult {
+  readonly syncedTracks: readonly Track[];
+  readonly remainingCount: number;
+  readonly failedEventIds: readonly string[];
+  readonly droppedEventIds: readonly string[];
+}
+
 export interface OfflineBundleManager {
   listBundles(): Promise<readonly OfflineBundle[]>;
   getBundleTracks(bundleId: string): Promise<readonly Track[]>;
@@ -102,6 +117,9 @@ export interface OfflineBundleManager {
   syncCachedTrack(updated: Track): Promise<void>;
   listPendingPreferences(): Promise<readonly PendingPreferenceMutation[]>;
   syncPendingPreferences(): Promise<PreferenceSyncResult>;
+  queuePlayEvent(input: PendingPlayEventInput): Promise<readonly PendingPlayEvent[]>;
+  listPendingPlayEvents(): Promise<readonly PendingPlayEvent[]>;
+  syncPendingPlayEvents(): Promise<PlayEventSyncResult>;
 }
 
 export interface CreateOfflineBundleManagerOptions {
@@ -605,6 +623,67 @@ export function createOfflineBundleManager(
         remainingCount: remaining.length,
         failedTrackIds,
         droppedTrackIds,
+      };
+    },
+
+    async queuePlayEvent(input: PendingPlayEventInput): Promise<readonly PendingPlayEvent[]> {
+      const id =
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `pe-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      await store.putPendingPlayEvent({
+        id,
+        trackId: input.trackId,
+        listenedSeconds: input.listenedSeconds,
+        completed: input.completed,
+        playedAt: input.playedAt ?? now(),
+      });
+      return store.listPendingPlayEvents();
+    },
+
+    listPendingPlayEvents(): Promise<readonly PendingPlayEvent[]> {
+      return store.listPendingPlayEvents();
+    },
+
+    async syncPendingPlayEvents(): Promise<PlayEventSyncResult> {
+      const pending = await store.listPendingPlayEvents();
+      const syncedTracks: Track[] = [];
+      const failedEventIds: string[] = [];
+      const droppedEventIds: string[] = [];
+
+      for (const item of pending) {
+        try {
+          const saved = await apiClient.recordTrackPlayEvent(item.trackId, {
+            listenedSeconds: item.listenedSeconds,
+            completed: item.completed,
+            playedAt: item.playedAt,
+          });
+          await store.deletePendingPlayEvent(item.id);
+          syncedTracks.push(saved.track);
+
+          const cached = await store.getCachedTrack(item.trackId);
+          if (cached) {
+            await store.putCachedTrack({
+              ...cached,
+              track: saved.track,
+            });
+          }
+        } catch (err: unknown) {
+          if (isPermanentClientSyncError(err)) {
+            await store.deletePendingPlayEvent(item.id);
+            droppedEventIds.push(item.id);
+          } else {
+            failedEventIds.push(item.id);
+          }
+        }
+      }
+
+      const remaining = await store.listPendingPlayEvents();
+      return {
+        syncedTracks,
+        remainingCount: remaining.length,
+        failedEventIds,
+        droppedEventIds,
       };
     },
   };

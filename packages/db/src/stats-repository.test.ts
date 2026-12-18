@@ -1,0 +1,285 @@
+import { RecapRangeSchema } from "@hum/domain";
+import { afterEach, describe, expect, it } from "vitest";
+import { type HumDatabase, openHumDatabase } from "./index.js";
+
+const openDatabases: HumDatabase[] = [];
+
+function createTestDb(): HumDatabase {
+  const db = openHumDatabase({ path: ":memory:" });
+  openDatabases.push(db);
+  return db;
+}
+
+afterEach(() => {
+  while (openDatabases.length > 0) {
+    openDatabases.pop()?.close();
+  }
+});
+
+const ARTWORK_A = "a".repeat(64);
+const ARTWORK_B = "b".repeat(64);
+
+describe("@hum/db StatsRepository", () => {
+  it("records PlayEvents and increments tracks.play_count only when threshold is met", () => {
+    const db = createTestDb();
+    const root = db.libraryRoots.create({ name: "Music", path: "/music", kind: "watched" });
+
+    const longTrack = db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "long.flac",
+      contentHash: "hash-long",
+      artworkHash: ARTWORK_A,
+      codec: "flac",
+      bitrateKbps: 1000,
+      durationSeconds: 240,
+      sizeBytes: 30_000_000,
+      mtimeMs: 1_700_000_000_000,
+      metadata: {
+        title: "Long Drift",
+        artist: "Boards of Canada",
+        album: "Geogaddi",
+        albumArtist: "Boards of Canada",
+        trackNumber: 1,
+        year: 2002,
+        genres: ["electronic"],
+      },
+    });
+
+    const shortInterlude = db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "short.mp3",
+      contentHash: "hash-short",
+      artworkHash: ARTWORK_B,
+      codec: "mp3",
+      bitrateKbps: 320,
+      durationSeconds: 20,
+      sizeBytes: 800_000,
+      mtimeMs: 1_700_000_000_001,
+      metadata: {
+        title: "Brief Interlude",
+        artist: "Four Tet",
+        album: "Rounds",
+        albumArtist: "Four Tet",
+        trackNumber: 2,
+        year: 2003,
+        genres: ["electronic"],
+      },
+    });
+
+    // Sub-threshold skip on 240s track (12s < 30s and < 50%) records PlayEvent but does NOT increment play_count.
+    const skipped = db.stats.recordPlayEvent(longTrack.id, {
+      listenedSeconds: 12,
+      completed: false,
+      playedAt: "2026-06-15T10:00:00.000Z",
+    });
+    expect(skipped).not.toBeNull();
+    expect(skipped?.countedAsPlay).toBe(false);
+    expect(skipped?.track.playCount).toBe(0);
+
+    // Threshold met (>= 30s) increments play_count and sets last_played_at.
+    const qualified = db.stats.recordPlayEvent(longTrack.id, {
+      listenedSeconds: 45,
+      completed: false,
+      playedAt: "2026-06-15T11:00:00.000Z",
+    });
+    expect(qualified?.countedAsPlay).toBe(true);
+    expect(qualified?.track.playCount).toBe(1);
+
+    // Out-of-order earlier offline event increments play_count but preserves newer last_played_at.
+    const olderBackfill = db.stats.recordPlayEvent(longTrack.id, {
+      listenedSeconds: 60,
+      completed: true,
+      playedAt: "2026-06-14T09:00:00.000Z",
+    });
+    expect(olderBackfill?.countedAsPlay).toBe(true);
+    expect(olderBackfill?.track.playCount).toBe(2);
+
+    const lastPlayedRow = db.queryClient
+      .prepare("SELECT last_played_at FROM tracks WHERE id = ?")
+      .all(longTrack.id)[0] as { last_played_at: string | null } | undefined;
+    expect(lastPlayedRow?.last_played_at).toBe("2026-06-15T11:00:00.000Z");
+
+    // 50% threshold on short 20s track (11s >= 10s) counts as a play.
+    const shortPlay = db.stats.recordPlayEvent(shortInterlude.id, {
+      listenedSeconds: 11,
+      completed: false,
+      playedAt: "2026-06-15T12:00:00.000Z",
+    });
+    expect(shortPlay?.countedAsPlay).toBe(true);
+    expect(shortPlay?.track.playCount).toBe(1);
+
+    // Unknown track returns null.
+    expect(db.stats.recordPlayEvent("missing-track", { listenedSeconds: 30 })).toBeNull();
+  });
+
+  it("aggregates Top Artists by totalListenedSeconds, Top Tracks, Top Albums, and filters 7d/30d/year/all accurately", () => {
+    const db = createTestDb();
+    const root = db.libraryRoots.create({ name: "Music", path: "/music", kind: "watched" });
+
+    const trackAlpha1 = db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "alpha-1.flac",
+      contentHash: "hash-a1",
+      artworkHash: ARTWORK_A,
+      codec: "flac",
+      bitrateKbps: 1000,
+      durationSeconds: 300,
+      sizeBytes: 25_000_000,
+      mtimeMs: 1_700_000_000_000,
+      metadata: {
+        title: "Alpha One",
+        artist: "Artist Alpha",
+        album: "Alpha LP",
+        albumArtist: "Artist Alpha",
+        trackNumber: 1,
+        year: 2024,
+        genres: ["ambient"],
+      },
+      tags: ["late-night"],
+    });
+
+    const trackAlpha2 = db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "alpha-2.flac",
+      contentHash: "hash-a2",
+      artworkHash: ARTWORK_A,
+      codec: "flac",
+      bitrateKbps: 1000,
+      durationSeconds: 180,
+      sizeBytes: 18_000_000,
+      mtimeMs: 1_700_000_000_001,
+      metadata: {
+        title: "Alpha Two",
+        artist: "Artist Alpha",
+        album: "Alpha LP",
+        albumArtist: "Artist Alpha",
+        trackNumber: 2,
+        year: 2024,
+        genres: ["ambient"],
+      },
+    });
+
+    const trackBeta = db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "beta.mp3",
+      contentHash: "hash-b1",
+      artworkHash: ARTWORK_B,
+      codec: "mp3",
+      bitrateKbps: 320,
+      durationSeconds: 120,
+      sizeBytes: 5_000_000,
+      mtimeMs: 1_700_000_000_002,
+      metadata: {
+        title: "Beta Pulse",
+        artist: "Artist Beta",
+        album: "Beta EP",
+        albumArtist: "Artist Beta",
+        trackNumber: 1,
+        year: 2025,
+        genres: ["house"],
+      },
+    });
+
+    const now = new Date("2026-06-15T18:00:00.000Z");
+
+    // Within 7d: Artist Beta has 3 short plays (3 * 50s = 150s), Artist Alpha has 1 long play (280s) -> Alpha ranks #1 by time!
+    db.stats.recordPlayEvent(trackAlpha1.id, {
+      listenedSeconds: 280,
+      completed: true,
+      playedAt: "2026-06-14T10:00:00.000Z",
+    });
+    db.stats.recordPlayEvent(trackBeta.id, {
+      listenedSeconds: 50,
+      completed: false,
+      playedAt: "2026-06-15T09:00:00.000Z",
+    });
+    db.stats.recordPlayEvent(trackBeta.id, {
+      listenedSeconds: 50,
+      completed: false,
+      playedAt: "2026-06-15T10:00:00.000Z",
+    });
+    db.stats.recordPlayEvent(trackBeta.id, {
+      listenedSeconds: 50,
+      completed: false,
+      playedAt: "2026-06-15T11:00:00.000Z",
+    });
+
+    // Within 30d (outside 7d): 20 days ago -> 180s on Alpha Two
+    db.stats.recordPlayEvent(trackAlpha2.id, {
+      listenedSeconds: 180,
+      completed: true,
+      playedAt: "2026-05-26T14:00:00.000Z",
+    });
+
+    // Within this year (outside 30d): Feb 2026 -> 400s on Beta
+    db.stats.recordPlayEvent(trackBeta.id, {
+      listenedSeconds: 400,
+      completed: true,
+      playedAt: "2026-02-10T20:00:00.000Z",
+    });
+
+    // Previous year (only in 'all'): Nov 2025 -> 600s on Alpha One
+    db.stats.recordPlayEvent(trackAlpha1.id, {
+      listenedSeconds: 600,
+      completed: true,
+      playedAt: "2025-11-05T08:00:00.000Z",
+    });
+
+    // 7d recap
+    const recap7d = db.stats.getRecap({ range: "7d", now });
+    expect(recap7d.totalListenedSeconds).toBe(430);
+    expect(recap7d.totalPlays).toBe(4);
+    expect(recap7d.uniqueTracksPlayed).toBe(2);
+    expect(recap7d.uniqueArtistsPlayed).toBe(2);
+    // Top Artists ranked strictly by totalListenedSeconds (Alpha 280s > Beta 150s, even though Beta has 3 plays).
+    expect(recap7d.topArtists.map((a) => [a.artist, a.totalListenedSeconds, a.playCount])).toEqual([
+      ["Artist Alpha", 280, 1],
+      ["Artist Beta", 150, 3],
+    ]);
+    expect(recap7d.topArtists[0]?.artworkHash).toBe(ARTWORK_A);
+    // Top Tracks ranked by playCount & totalListenedSeconds (Beta has 3 plays, Alpha One has 1 play).
+    expect(
+      recap7d.topTracks.map((t) => [t.track.metadata.title, t.playCount, t.totalListenedSeconds]),
+    ).toEqual([
+      ["Beta Pulse", 3, 150],
+      ["Alpha One", 1, 280],
+    ]);
+    expect(recap7d.topTracks[1]?.track.tags).toEqual(["late-night"]);
+    expect(recap7d.topAlbums.map((a) => [a.album, a.totalListenedSeconds])).toEqual([
+      ["Alpha LP", 280],
+      ["Beta EP", 150],
+    ]);
+    expect(recap7d.dailyActivity.length).toBeGreaterThanOrEqual(7);
+    const sum7dDaily = recap7d.dailyActivity.reduce((acc, d) => acc + d.listenedSeconds, 0);
+    expect(sum7dDaily).toBe(430);
+
+    // 30d recap adds the 180s play from May 26
+    const recap30d = db.stats.getRecap({ range: "30d", now });
+    expect(recap30d.totalListenedSeconds).toBe(610);
+    expect(recap30d.totalPlays).toBe(5);
+    expect(recap30d.uniqueTracksPlayed).toBe(3);
+    expect(recap30d.dailyActivity.length).toBeGreaterThanOrEqual(30);
+
+    // year recap adds the Feb 2026 400s play -> Beta total = 550s, Alpha total = 460s -> Beta takes #1!
+    const recapYear = db.stats.getRecap({ range: "year", now });
+    expect(recapYear.totalListenedSeconds).toBe(1010);
+    expect(recapYear.totalPlays).toBe(6);
+    expect(recapYear.topArtists[0]?.artist).toBe("Artist Beta");
+    expect(recapYear.topArtists[0]?.totalListenedSeconds).toBe(550);
+
+    // all recap adds the Nov 2025 600s play -> Alpha total = 1060s > Beta 550s -> Alpha retakes #1!
+    const recapAll = db.stats.getRecap({ range: "all", now });
+    expect(recapAll.from).toBeNull();
+    expect(recapAll.totalListenedSeconds).toBe(1610);
+    expect(recapAll.totalPlays).toBe(7);
+    expect(recapAll.topArtists[0]?.artist).toBe("Artist Alpha");
+    expect(recapAll.topArtists[0]?.totalListenedSeconds).toBe(1060);
+
+    // Exhaustive range enum coverage check: dailyActivity sum always equals totalListenedSeconds.
+    for (const range of RecapRangeSchema.options) {
+      const recap = db.stats.getRecap({ range, now });
+      const dailyTotal = recap.dailyActivity.reduce((sum, entry) => sum + entry.listenedSeconds, 0);
+      expect(Math.round(dailyTotal * 100) / 100).toBe(recap.totalListenedSeconds);
+    }
+  });
+});

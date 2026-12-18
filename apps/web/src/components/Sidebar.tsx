@@ -1,5 +1,6 @@
 import type { SmartPlaylist, Tag } from "@hum/domain";
 import {
+  BarChart3,
   CloudDownload,
   Disc3,
   FolderOpen,
@@ -16,6 +17,7 @@ import {
 
 export type NavigationSection =
   | "library"
+  | "recap"
   | "liked"
   | "disliked"
   | "tags"
@@ -95,6 +97,19 @@ export function Sidebar({
         >
           <Disc3 size={16} />
           <span>All Tracks</span>
+        </button>
+
+        <button
+          type="button"
+          className={`nav-item ${activeSection === "recap" ? "nav-item--active" : ""}`}
+          onClick={() => {
+            onSelectTag(null);
+            onSelectSmartPlaylist(null);
+            onSelectSection("recap");
+          }}
+        >
+          <BarChart3 size={16} />
+          <span>Recap</span>
         </button>
 
         <button

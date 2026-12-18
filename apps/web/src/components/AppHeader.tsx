@@ -60,6 +60,8 @@ export function computeSectionHeading(ctx: SectionHeadingContext): string {
   switch (ctx.activeSection) {
     case "queue":
       return "Playback Queue";
+    case "recap":
+      return "Recap";
     case "offline":
       return "Offline Bundles";
     case "library-roots":

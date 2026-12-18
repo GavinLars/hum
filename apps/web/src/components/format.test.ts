@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { formatBitrate, formatDuration, formatFileSize, formatTimestamp } from "./format.js";
+import {
+  formatBitrate,
+  formatDuration,
+  formatFileSize,
+  formatListeningTime,
+  formatTimestamp,
+} from "./format.js";
 
 describe("format helpers", () => {
   it("formats seconds as M:SS or H:MM:SS", () => {
@@ -23,5 +29,14 @@ describe("format helpers", () => {
     expect(formatted.length).toBeGreaterThan(0);
     expect(formatted).not.toBe("2026-01-15T14:30:00.000Z");
     expect(formatTimestamp("not-a-date")).toBe("not-a-date");
+  });
+
+  it("formats listening durations for Recap stat cards", () => {
+    expect(formatListeningTime(0)).toBe("0m");
+    expect(formatListeningTime(-10)).toBe("0m");
+    expect(formatListeningTime(42)).toBe("42s");
+    expect(formatListeningTime(900)).toBe("15m");
+    expect(formatListeningTime(3600)).toBe("1h");
+    expect(formatListeningTime(5520)).toBe("1h 32m");
   });
 });

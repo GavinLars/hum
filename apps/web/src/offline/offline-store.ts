@@ -1,6 +1,7 @@
 import {
   type Lyrics,
   LyricsSchema,
+  MAX_PLAY_EVENT_SECONDS,
   type OfflineBundle,
   OfflineBundleSchema,
   type Preference,
@@ -13,12 +14,13 @@ import {
 import { z } from "zod";
 
 export const OFFLINE_DB_NAME = "hum-offline-v1";
-export const OFFLINE_DB_VERSION = 2;
+export const OFFLINE_DB_VERSION = 3;
 
 const BUNDLES_STORE = "bundles";
 const TRACKS_STORE = "tracks";
 const PENDING_PREFS_STORE = "pendingPreferences";
 const LYRICS_STORE = "lyrics";
+const PENDING_PLAY_EVENTS_STORE = "pendingPlayEvents";
 const INDEXED_DB_OPEN_TIMEOUT_MS = 2500;
 
 export interface CachedTrackRecord {
@@ -49,6 +51,22 @@ const PendingPreferenceMutationSchema: z.ZodType<PendingPreferenceMutation> = z.
   queuedAt: z.iso.datetime({ offset: true }),
 });
 
+export interface PendingPlayEvent {
+  readonly id: string;
+  readonly trackId: string;
+  readonly listenedSeconds: number;
+  readonly completed: boolean;
+  readonly playedAt: string;
+}
+
+const PendingPlayEventSchema: z.ZodType<PendingPlayEvent> = z.strictObject({
+  id: z.string().min(1),
+  trackId: z.string().min(1),
+  listenedSeconds: z.number().finite().positive().max(MAX_PLAY_EVENT_SECONDS),
+  completed: z.boolean(),
+  playedAt: z.iso.datetime({ offset: true }),
+});
+
 export interface OfflineMetadataStore {
   listBundles(): Promise<readonly OfflineBundle[]>;
   getBundle(id: string): Promise<OfflineBundle | null>;
@@ -67,6 +85,10 @@ export interface OfflineMetadataStore {
   getCachedLyrics(trackId: string): Promise<Lyrics | null>;
   putCachedLyrics(lyrics: Lyrics): Promise<void>;
   deleteCachedLyrics(trackId: string): Promise<void>;
+
+  listPendingPlayEvents(): Promise<readonly PendingPlayEvent[]>;
+  putPendingPlayEvent(event: PendingPlayEvent): Promise<void>;
+  deletePendingPlayEvent(id: string): Promise<void>;
 }
 
 function idbRequestToPromise<T>(request: IDBRequest<T>): Promise<T> {
@@ -134,6 +156,9 @@ function openOfflineDatabase(
       }
       if (!db.objectStoreNames.contains(LYRICS_STORE)) {
         db.createObjectStore(LYRICS_STORE, { keyPath: "trackId" });
+      }
+      if (!db.objectStoreNames.contains(PENDING_PLAY_EVENTS_STORE)) {
+        db.createObjectStore(PENDING_PLAY_EVENTS_STORE, { keyPath: "id" });
       }
     };
     request.onblocked = () => {
@@ -283,6 +308,32 @@ export function createIndexedDbOfflineStore(
       tx.objectStore(LYRICS_STORE).delete(trackId);
       await idbTransactionComplete(tx);
     },
+
+    async listPendingPlayEvents(): Promise<readonly PendingPlayEvent[]> {
+      const db = await getDb();
+      const tx = db.transaction(PENDING_PLAY_EVENTS_STORE, "readonly");
+      const raw: unknown[] = await idbRequestToPromise(
+        tx.objectStore(PENDING_PLAY_EVENTS_STORE).getAll(),
+      );
+      return parseValidRecords(raw, PendingPlayEventSchema).sort((a, b) =>
+        a.playedAt.localeCompare(b.playedAt),
+      );
+    },
+
+    async putPendingPlayEvent(event: PendingPlayEvent): Promise<void> {
+      const validated = PendingPlayEventSchema.parse(event);
+      const db = await getDb();
+      const tx = db.transaction(PENDING_PLAY_EVENTS_STORE, "readwrite");
+      tx.objectStore(PENDING_PLAY_EVENTS_STORE).put(validated);
+      await idbTransactionComplete(tx);
+    },
+
+    async deletePendingPlayEvent(id: string): Promise<void> {
+      const db = await getDb();
+      const tx = db.transaction(PENDING_PLAY_EVENTS_STORE, "readwrite");
+      tx.objectStore(PENDING_PLAY_EVENTS_STORE).delete(id);
+      await idbTransactionComplete(tx);
+    },
   };
 }
 
@@ -294,6 +345,7 @@ export function createMemoryOfflineStore(): OfflineMetadataStore {
   const tracks = new Map<string, CachedTrackRecord>();
   const pendingPrefs = new Map<string, PendingPreferenceMutation>();
   const lyricsMap = new Map<string, Lyrics>();
+  const pendingPlayEvents = new Map<string, PendingPlayEvent>();
 
   return {
     async listBundles(): Promise<readonly OfflineBundle[]> {
@@ -354,6 +406,21 @@ export function createMemoryOfflineStore(): OfflineMetadataStore {
 
     async deleteCachedLyrics(trackId: string): Promise<void> {
       lyricsMap.delete(trackId);
+    },
+
+    async listPendingPlayEvents(): Promise<readonly PendingPlayEvent[]> {
+      return Array.from(pendingPlayEvents.values()).sort((a, b) =>
+        a.playedAt.localeCompare(b.playedAt),
+      );
+    },
+
+    async putPendingPlayEvent(event: PendingPlayEvent): Promise<void> {
+      const validated = PendingPlayEventSchema.parse(event);
+      pendingPlayEvents.set(validated.id, validated);
+    },
+
+    async deletePendingPlayEvent(id: string): Promise<void> {
+      pendingPlayEvents.delete(id);
     },
   };
 }

@@ -172,6 +172,23 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
     const played = await client.recordTrackPlay(uploaded.track.id);
     expect(played.playCount).toBe(1);
 
+    // PlayEvent ingestion + ListeningRecap contract round-trip
+    const playEventRes = await client.recordTrackPlayEvent(uploaded.track.id, {
+      listenedSeconds: 150,
+      completed: true,
+    });
+    expect(playEventRes.countedAsPlay).toBe(true);
+    expect(playEventRes.track.playCount).toBe(2);
+    expect(playEventRes.playEvent.listenedSeconds).toBe(150);
+
+    const recap = await client.getListeningRecap({ range: "7d" });
+    expect(recap.range).toBe("7d");
+    expect(recap.totalListenedSeconds).toBe(150);
+    expect(recap.totalPlays).toBe(1);
+    expect(recap.topArtists[0]?.artist).toBe("Contract Artist");
+    expect(recap.topTracks[0]?.track.id).toBe(uploaded.track.id);
+    expect(recap.topAlbums[0]?.album).toBe("Contract Album");
+
     const prewarmed = await client.prewarmTrack(uploaded.track.id);
     expect(prewarmed).toEqual({
       status: "not_needed",

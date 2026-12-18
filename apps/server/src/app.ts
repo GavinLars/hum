@@ -24,6 +24,7 @@ import { createBrowseRoutes } from "./routes/browse.js";
 import { createEqRoutes } from "./routes/eq.js";
 import { createLibraryRoutes } from "./routes/library.js";
 import { createSmartPlaylistRoutes } from "./routes/smart-playlists.js";
+import { createStatsRoutes } from "./routes/stats.js";
 import { createTagRoutes } from "./routes/tags.js";
 import { createTrackRoutes } from "./routes/tracks.js";
 import { createStaticAssetsMiddleware } from "./static-assets.js";
@@ -140,6 +141,7 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
   protectedApi.route("/", createArtworkRoutes({ db, indexer, mediaStreamer }));
   protectedApi.route("/", createBrowseRoutes({ db }));
   protectedApi.route("/", createEqRoutes({ db }));
+  protectedApi.route("/", createStatsRoutes({ db }));
   protectedApi.route("/", createTrackRoutes({ db, mediaStreamer, lyricsResolver }));
   protectedApi.route("/", createTagRoutes({ db }));
   protectedApi.route("/", createSmartPlaylistRoutes({ db, playlistEngine }));

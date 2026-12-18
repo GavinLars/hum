@@ -2,6 +2,12 @@ import type { PlaybackQueue, Track } from "@hum/domain";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type HumApiClient, defaultApiClient } from "../api/client";
 import {
+  type FlushedPlayEvent,
+  type ListeningTracker,
+  createListeningTracker,
+  dispatchPlayEvent,
+} from "./listening-tracker";
+import {
   registerMediaSessionActionHandlers,
   updateMediaSessionMetadata,
   updateMediaSessionPosition,
@@ -54,6 +60,9 @@ const DEFAULT_VOLUME = 0.9;
 export interface UseAudioPlayerOptions {
   readonly onTrackPlayed?: ((updatedTrack: Track) => void) | undefined;
   readonly resolveOfflineAudioUrl?: ((trackId: string) => Promise<string | null>) | undefined;
+  readonly onQueueOfflinePlayEvent?:
+    | ((event: FlushedPlayEvent) => Promise<void> | void)
+    | undefined;
 }
 
 export function useAudioPlayer(
@@ -68,7 +77,10 @@ export function useAudioPlayer(
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const loadedTrackIdRef = useRef<string | null>(null);
   const autoPlayNextLoadRef = useRef<boolean>(false);
-  const recordedPlayTrackIdRef = useRef<string | null>(null);
+  const listeningTrackerRef = useRef<ListeningTracker | null>(null);
+  if (!listeningTrackerRef.current) {
+    listeningTrackerRef.current = createListeningTracker();
+  }
   const activeBlobUrlRef = useRef<string | null>(null);
   const offlineFallbackTriedTrackRef = useRef<string | null>(null);
   const loadNonceRef = useRef(0);
@@ -76,6 +88,8 @@ export function useAudioPlayer(
   onTrackPlayedRef.current = options.onTrackPlayed;
   const resolveOfflineAudioUrlRef = useRef(options.resolveOfflineAudioUrl);
   resolveOfflineAudioUrlRef.current = options.resolveOfflineAudioUrl;
+  const onQueueOfflinePlayEventRef = useRef(options.onQueueOfflinePlayEvent);
+  onQueueOfflinePlayEventRef.current = options.onQueueOfflinePlayEvent;
 
   const revokeActiveBlobUrl = useCallback((): void => {
     if (activeBlobUrlRef.current) {
@@ -161,6 +175,25 @@ export function useAudioPlayer(
     });
   }, []);
 
+  const emitPlayEvent = useCallback(
+    (event: FlushedPlayEvent | null, keepalive = false): void => {
+      if (!event) {
+        return;
+      }
+      void dispatchPlayEvent(event, {
+        recordTrackPlayEvent: (trackId, input, reqOptions) =>
+          apiClient.recordTrackPlayEvent(trackId, input, reqOptions),
+        onTrackUpdated: (updated) => {
+          syncTrack(updated);
+          onTrackPlayedRef.current?.(updated);
+        },
+        onQueueOffline: (queued) => onQueueOfflinePlayEventRef.current?.(queued),
+        keepalive,
+      });
+    },
+    [apiClient, syncTrack],
+  );
+
   const playTrackFromList = useCallback(
     (track: Track, contextTracks: readonly Track[]): void => {
       setErrorMessage(null);
@@ -180,6 +213,7 @@ export function useAudioPlayer(
 
       const audio = getOrCreateAudio();
       if (loadedTrackIdRef.current === track.id) {
+        emitPlayEvent(listeningTrackerRef.current?.flush({ completed: false }) ?? null);
         audio.currentTime = 0;
         startPlayback(audio);
         setQueueState((prev) => startPlaybackQueue(contextIds, track.id, prev));
@@ -189,7 +223,7 @@ export function useAudioPlayer(
       autoPlayNextLoadRef.current = true;
       setQueueState((prev) => startPlaybackQueue(contextIds, track.id, prev));
     },
-    [getOrCreateAudio, startPlayback],
+    [emitPlayEvent, getOrCreateAudio, startPlayback],
   );
 
   const togglePlayPause = useCallback((): void => {
@@ -209,6 +243,7 @@ export function useAudioPlayer(
     const prev = queueStateRef.current;
     const next = advancePlaybackQueue(prev, "manual");
     if (next.queue.currentIndex === prev.queue.currentIndex && next.queue.trackIds.length > 0) {
+      emitPlayEvent(listeningTrackerRef.current?.flush({ completed: false }) ?? null);
       const audio = getOrCreateAudio();
       audio.currentTime = 0;
       startPlayback(audio);
@@ -216,7 +251,7 @@ export function useAudioPlayer(
     }
     autoPlayNextLoadRef.current = true;
     setQueueState(next);
-  }, [getOrCreateAudio, startPlayback]);
+  }, [emitPlayEvent, getOrCreateAudio, startPlayback]);
 
   const playPrevious = useCallback((): void => {
     const audio = getOrCreateAudio();
@@ -285,6 +320,7 @@ export function useAudioPlayer(
         return;
       }
       if (targetId === loadedTrackIdRef.current) {
+        emitPlayEvent(listeningTrackerRef.current?.flush({ completed: false }) ?? null);
         const audio = getOrCreateAudio();
         audio.currentTime = 0;
         startPlayback(audio);
@@ -293,7 +329,7 @@ export function useAudioPlayer(
       autoPlayNextLoadRef.current = true;
       setQueueState((prev) => jumpToQueueIndex(prev, index));
     },
-    [getOrCreateAudio, startPlayback],
+    [emitPlayEvent, getOrCreateAudio, startPlayback],
   );
 
   const enqueueTrack = useCallback((track: Track): void => {
@@ -310,6 +346,9 @@ export function useAudioPlayer(
   }, []);
 
   const clearQueue = useCallback((): void => {
+    emitPlayEvent(
+      listeningTrackerRef.current?.flush({ completed: false, resetTrack: true }) ?? null,
+    );
     loadNonceRef.current += 1;
     prewarmScheduler.cancel();
     const audio = audioRef.current;
@@ -320,7 +359,6 @@ export function useAudioPlayer(
     }
     revokeActiveBlobUrl();
     loadedTrackIdRef.current = null;
-    recordedPlayTrackIdRef.current = null;
     offlineFallbackTriedTrackRef.current = null;
     setIsPlaying(false);
     setIsBuffering(false);
@@ -328,7 +366,7 @@ export function useAudioPlayer(
     setDuration(0);
     setErrorMessage(null);
     setQueueState(createEmptyPlaybackQueueState());
-  }, [prewarmScheduler, revokeActiveBlobUrl]);
+  }, [emitPlayEvent, prewarmScheduler, revokeActiveBlobUrl]);
 
   // Attach persistent single <audio> event listeners once.
   useEffect(() => {
@@ -340,23 +378,18 @@ export function useAudioPlayer(
       if (typeof navigator !== "undefined" && "mediaSession" in navigator) {
         navigator.mediaSession.playbackState = "playing";
       }
-      const activeId = loadedTrackIdRef.current;
-      if (activeId && recordedPlayTrackIdRef.current !== activeId) {
-        recordedPlayTrackIdRef.current = activeId;
-        void apiClient
-          .recordTrackPlay(activeId)
-          .then((updated) => {
-            syncTrack(updated);
-            onTrackPlayedRef.current?.(updated);
-          })
-          .catch(() => {
-            // Play count tracking is best-effort and should never interrupt playback.
-          });
-      }
+      listeningTrackerRef.current?.onPlay();
+    };
+
+    const handlePlaying = (): void => {
+      setIsPlaying(true);
+      setIsBuffering(false);
+      listeningTrackerRef.current?.onPlaying();
     };
 
     const handlePause = (): void => {
       setIsPlaying(false);
+      listeningTrackerRef.current?.onPause();
       if (typeof navigator !== "undefined" && "mediaSession" in navigator) {
         navigator.mediaSession.playbackState = "paused";
       }
@@ -379,13 +412,16 @@ export function useAudioPlayer(
 
     const handleWaiting = (): void => {
       setIsBuffering(true);
+      listeningTrackerRef.current?.onWaiting();
     };
 
     const handleCanPlay = (): void => {
       setIsBuffering(false);
+      listeningTrackerRef.current?.onCanPlay();
     };
 
     const handleEnded = (): void => {
+      emitPlayEvent(listeningTrackerRef.current?.flush({ completed: true }) ?? null);
       const current = queueStateRef.current;
       if (current.queue.repeatMode === "one") {
         audio.currentTime = 0;
@@ -438,7 +474,12 @@ export function useAudioPlayer(
       setErrorMessage("Unable to stream this track");
     };
 
+    const handlePageHide = (): void => {
+      emitPlayEvent(listeningTrackerRef.current?.flush({ completed: false }) ?? null, true);
+    };
+
     audio.addEventListener("play", handlePlay);
+    audio.addEventListener("playing", handlePlaying);
     audio.addEventListener("pause", handlePause);
     audio.addEventListener("timeupdate", handleTimeUpdate);
     audio.addEventListener("loadedmetadata", handleLoadedMetadata);
@@ -446,9 +487,17 @@ export function useAudioPlayer(
     audio.addEventListener("canplay", handleCanPlay);
     audio.addEventListener("ended", handleEnded);
     audio.addEventListener("error", handleError);
+    if (typeof window !== "undefined") {
+      window.addEventListener("pagehide", handlePageHide);
+    }
 
     return () => {
+      emitPlayEvent(
+        listeningTrackerRef.current?.flush({ completed: false, resetTrack: true }) ?? null,
+        true,
+      );
       audio.removeEventListener("play", handlePlay);
+      audio.removeEventListener("playing", handlePlaying);
       audio.removeEventListener("pause", handlePause);
       audio.removeEventListener("timeupdate", handleTimeUpdate);
       audio.removeEventListener("loadedmetadata", handleLoadedMetadata);
@@ -456,17 +505,13 @@ export function useAudioPlayer(
       audio.removeEventListener("canplay", handleCanPlay);
       audio.removeEventListener("ended", handleEnded);
       audio.removeEventListener("error", handleError);
+      if (typeof window !== "undefined") {
+        window.removeEventListener("pagehide", handlePageHide);
+      }
       audio.pause();
       revokeActiveBlobUrl();
     };
-  }, [
-    apiClient,
-    getOrCreateAudio,
-    prewarmScheduler,
-    revokeActiveBlobUrl,
-    startPlayback,
-    syncTrack,
-  ]);
+  }, [emitPlayEvent, getOrCreateAudio, prewarmScheduler, revokeActiveBlobUrl, startPlayback]);
 
   // Load new track source into the single persistent <audio> element when currentTrackId changes.
   useEffect(() => {
@@ -474,13 +519,13 @@ export function useAudioPlayer(
 
     if (!currentTrack) {
       if (loadedTrackIdRef.current !== null) {
+        emitPlayEvent(listeningTrackerRef.current?.selectTrack(null) ?? null);
         loadNonceRef.current += 1;
         audio.pause();
         audio.removeAttribute("src");
         audio.load();
         revokeActiveBlobUrl();
         loadedTrackIdRef.current = null;
-        recordedPlayTrackIdRef.current = null;
         offlineFallbackTriedTrackRef.current = null;
       }
       setCurrentTime(0);
@@ -496,10 +541,10 @@ export function useAudioPlayer(
       return;
     }
 
+    emitPlayEvent(listeningTrackerRef.current?.selectTrack(currentTrack.id) ?? null);
     loadNonceRef.current += 1;
     const currentLoadNonce = loadNonceRef.current;
     loadedTrackIdRef.current = currentTrack.id;
-    recordedPlayTrackIdRef.current = null;
     offlineFallbackTriedTrackRef.current = null;
     revokeActiveBlobUrl();
     setErrorMessage(null);
@@ -548,7 +593,14 @@ export function useAudioPlayer(
     }
 
     loadNetworkOrSwStream();
-  }, [apiClient, currentTrack, getOrCreateAudio, revokeActiveBlobUrl, startPlayback]);
+  }, [
+    apiClient,
+    currentTrack,
+    emitPlayEvent,
+    getOrCreateAudio,
+    revokeActiveBlobUrl,
+    startPlayback,
+  ]);
 
   // Fire-and-forget pre-warming for the next 1–2 tracks in PlaybackQueue while playing online.
   useEffect(() => {

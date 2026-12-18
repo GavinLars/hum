@@ -806,11 +806,13 @@ export function createTrackRepository(
 
     incrementPlayCount(trackId: string): Track | null {
       const validId = parseOrThrow(NonEmptyStringSchema, trackId, "Invalid Track id");
+      const nowIso = new Date().toISOString();
       const result = db
         .update(tracksTable)
         .set({
           playCount: sql`${tracksTable.playCount} + 1`,
-          updatedAt: new Date().toISOString(),
+          lastPlayedAt: nowIso,
+          updatedAt: nowIso,
         })
         .where(eq(tracksTable.id, validId))
         .run();

@@ -1,0 +1,176 @@
+import type { ListeningRecap, RecapRange, Track } from "@hum/domain";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type HumApiClient, defaultApiClient } from "../api/client";
+
+export interface RecapController {
+  readonly range: RecapRange;
+  readonly recap: ListeningRecap | null;
+  readonly isLoading: boolean;
+  readonly isLaunchingPlayback: boolean;
+  readonly errorMessage: string | null;
+  setRange(nextRange: RecapRange): void;
+  refresh(): void;
+  syncTrack(updated: Track): void;
+  playArtist(artist: string): Promise<void>;
+  playAlbum(album: string): Promise<void>;
+}
+
+export interface UseRecapOptions {
+  readonly apiClient?: HumApiClient | undefined;
+  readonly enabled: boolean;
+  readonly onPlayTrack: (track: Track, contextTracks: readonly Track[]) => void;
+}
+
+export function useRecap(options: UseRecapOptions): RecapController {
+  const apiClient = options.apiClient ?? defaultApiClient;
+  const onPlayTrackRef = useRef(options.onPlayTrack);
+  onPlayTrackRef.current = options.onPlayTrack;
+
+  const [range, setRangeState] = useState<RecapRange>("30d");
+  const [recap, setRecap] = useState<ListeningRecap | null>(null);
+  const [isLoading, setIsLoading] = useState(false);
+  const [isLaunchingPlayback, setIsLaunchingPlayback] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const activeFetchControllerRef = useRef<AbortController | null>(null);
+
+  const fetchRecap = useCallback(
+    (targetRange: RecapRange): void => {
+      activeFetchControllerRef.current?.abort();
+      const controller = new AbortController();
+      activeFetchControllerRef.current = controller;
+      setIsLoading(true);
+      setErrorMessage(null);
+
+      void apiClient
+        .getListeningRecap({ range: targetRange, limit: 10 }, controller.signal)
+        .then((data) => {
+          if (!controller.signal.aborted) {
+            setRecap(data);
+            setIsLoading(false);
+          }
+        })
+        .catch((err: unknown) => {
+          if (controller.signal.aborted) {
+            return;
+          }
+          setErrorMessage(err instanceof Error ? err.message : "Failed to load listening recap");
+          setIsLoading(false);
+        });
+    },
+    [apiClient],
+  );
+
+  const setRange = useCallback((nextRange: RecapRange): void => {
+    setRangeState(nextRange);
+  }, []);
+
+  const refresh = useCallback((): void => {
+    if (!options.enabled) {
+      return;
+    }
+    fetchRecap(range);
+  }, [fetchRecap, options.enabled, range]);
+
+  useEffect(() => {
+    if (!options.enabled) {
+      return;
+    }
+    fetchRecap(range);
+    return () => {
+      activeFetchControllerRef.current?.abort();
+      activeFetchControllerRef.current = null;
+    };
+  }, [fetchRecap, options.enabled, range]);
+
+  const syncTrack = useCallback((updated: Track): void => {
+    setRecap((prev) => {
+      if (!prev) {
+        return prev;
+      }
+      let changed = false;
+      const nextTopTracks = prev.topTracks.map((entry) => {
+        if (entry.track.id === updated.id) {
+          changed = true;
+          return { ...entry, track: updated };
+        }
+        return entry;
+      });
+      return changed ? { ...prev, topTracks: nextTopTracks } : prev;
+    });
+  }, []);
+
+  const playArtist = useCallback(
+    async (artist: string): Promise<void> => {
+      setIsLaunchingPlayback(true);
+      setErrorMessage(null);
+      try {
+        const page = await apiClient.listTracks({
+          artist,
+          sortBy: "playCount",
+          sortDirection: "desc",
+          limit: 200,
+        });
+        const first = page.items[0];
+        if (first) {
+          onPlayTrackRef.current(first, page.items);
+        }
+      } catch (err: unknown) {
+        setErrorMessage(err instanceof Error ? err.message : `Unable to play tracks by ${artist}`);
+      } finally {
+        setIsLaunchingPlayback(false);
+      }
+    },
+    [apiClient],
+  );
+
+  const playAlbum = useCallback(
+    async (album: string): Promise<void> => {
+      setIsLaunchingPlayback(true);
+      setErrorMessage(null);
+      try {
+        const page = await apiClient.listTracks({
+          album,
+          sortBy: "trackNumber",
+          sortDirection: "asc",
+          limit: 200,
+        });
+        const first = page.items[0];
+        if (first) {
+          onPlayTrackRef.current(first, page.items);
+        }
+      } catch (err: unknown) {
+        setErrorMessage(err instanceof Error ? err.message : `Unable to play album "${album}"`);
+      } finally {
+        setIsLaunchingPlayback(false);
+      }
+    },
+    [apiClient],
+  );
+
+  return useMemo(
+    () => ({
+      range,
+      recap,
+      isLoading,
+      isLaunchingPlayback,
+      errorMessage,
+      setRange,
+      refresh,
+      syncTrack,
+      playArtist,
+      playAlbum,
+    }),
+    [
+      errorMessage,
+      isLaunchingPlayback,
+      isLoading,
+      playAlbum,
+      playArtist,
+      range,
+      recap,
+      refresh,
+      setRange,
+      syncTrack,
+    ],
+  );
+}
