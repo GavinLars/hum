@@ -84,6 +84,32 @@ export function getCurrentTrackId(queue: PlaybackQueue): string | null {
   return queue.trackIds[queue.currentIndex] ?? null;
 }
 
+export function getUpcomingQueueTrackIds(queue: PlaybackQueue, count = 2): readonly string[] {
+  if (queue.trackIds.length === 0 || queue.currentIndex < 0 || count <= 0) {
+    return [];
+  }
+
+  const currentId = getCurrentTrackId(queue);
+  const upcoming: string[] = [];
+  const seen = new Set<string>(currentId ? [currentId] : []);
+  const shouldWrap = queue.repeatMode === "all" || queue.repeatMode === "one";
+
+  for (let offset = 1; offset <= queue.trackIds.length && upcoming.length < count; offset += 1) {
+    const rawIndex = queue.currentIndex + offset;
+    const nextIndex = shouldWrap ? rawIndex % queue.trackIds.length : rawIndex;
+    if (nextIndex >= queue.trackIds.length) {
+      break;
+    }
+    const trackId = queue.trackIds[nextIndex];
+    if (trackId && !seen.has(trackId)) {
+      seen.add(trackId);
+      upcoming.push(trackId);
+    }
+  }
+
+  return upcoming;
+}
+
 export function advancePlaybackQueue(
   state: PlaybackQueueState,
   reason: "manual" | "ended",

@@ -8,7 +8,9 @@ import { MediaStreamerError } from "./errors.js";
 import { resolveContainedTrackFile } from "./path-containment.js";
 import {
   DEFAULT_TRANSCODE_BITRATE_KBPS,
+  type ResolvedDirectStream,
   type ResolvedStream,
+  type ResolvedTranscodedStream,
   type StreamProfileContext,
   type StreamableTrack,
   type TranscodeFormat,
@@ -34,7 +36,7 @@ export interface MediaStreamerOptions {
   readonly libraryRoots: LibraryRootLookup;
   /** Local directory for bounded FFmpeg transcode cache. Defaults to OS temp dir. */
   readonly cacheDir?: string | undefined;
-  /** Maximum retained bytes in the local transcode cache. Defaults to 512 MiB. */
+  /** Maximum retained bytes in the local transcode cache. Defaults to 2 GiB. */
   readonly maxCacheBytes?: number | undefined;
   /** FFmpeg executable name or path. Defaults to `"ffmpeg"`. */
   readonly ffmpegPath?: string | undefined;
@@ -132,9 +134,34 @@ export type OpenStreamResult =
   | OpenStreamPartialResult
   | OpenStreamRangeNotSatisfiableResult;
 
+export type PrewarmTrackInput = Omit<OpenStreamInput, "rangeHeader">;
+
+export interface PrewarmNotNeededResult {
+  readonly status: "not_needed";
+  readonly resolved: ResolvedDirectStream;
+}
+
+export interface PrewarmCachedResult {
+  readonly status: "cached";
+  readonly resolved: ResolvedTranscodedStream;
+  readonly sizeBytes: number;
+}
+
+export interface PrewarmWarmingResult {
+  readonly status: "warming";
+  readonly resolved: ResolvedTranscodedStream;
+}
+
+export type PrewarmTrackResult =
+  | PrewarmNotNeededResult
+  | PrewarmCachedResult
+  | PrewarmWarmingResult;
+
 export interface MediaStreamer {
   resolveStreamProfile(track: StreamableTrack, context?: StreamProfileContext): ResolvedStream;
   openStream(input: OpenStreamInput): Promise<OpenStreamResult>;
+  prewarmTrack(input: PrewarmTrackInput): Promise<PrewarmTrackResult>;
+  waitForPrewarms(): Promise<void>;
 }
 
 function buildDirectEtag(contentHash: string, sizeBytes: number, mtimeMs: number): string {
@@ -307,8 +334,65 @@ export function createMediaStreamer(options: MediaStreamerOptions): MediaStreame
     };
   }
 
+  async function prewarmTrack(input: PrewarmTrackInput): Promise<PrewarmTrackResult> {
+    const { track } = input;
+    const root = await resolveRoot(track.libraryRootId);
+    if (root === null) {
+      throw new MediaStreamerError(
+        "ROOT_NOT_FOUND",
+        `LibraryRoot "${track.libraryRootId}" is not registered with MediaStreamer`,
+      );
+    }
+
+    // Always validate canonicalized path containment before profile execution or background FFmpeg work.
+    const containedFile = await resolveContainedTrackFile(root, track.relativePath);
+
+    const resolved = resolveStreamProfile(track, {
+      userAgent: input.userAgent,
+      accept: input.accept,
+      requestedProfile: input.requestedProfile,
+      maxBitrateKbps: input.maxBitrateKbps,
+      preferredTranscodeFormat: input.preferredTranscodeFormat,
+    });
+
+    if (resolved.profile === "direct") {
+      return {
+        status: "not_needed",
+        resolved,
+      };
+    }
+
+    const result = await transcodeCache.prewarm({
+      sourceFileRealPath: containedFile.fileRealPath,
+      contentHash: track.contentHash,
+      sourceSizeBytes: containedFile.sizeBytes,
+      sourceMtimeMs: containedFile.mtimeMs,
+      format: resolved.transcodeFormat,
+      bitrateKbps: resolved.targetBitrateKbps,
+    });
+
+    if (result.status === "cached") {
+      return {
+        status: "cached",
+        resolved,
+        sizeBytes: result.sizeBytes,
+      };
+    }
+
+    return {
+      status: "warming",
+      resolved,
+    };
+  }
+
+  async function waitForPrewarms(): Promise<void> {
+    await transcodeCache.waitForPrewarms();
+  }
+
   return {
     resolveStreamProfile,
     openStream,
+    prewarmTrack,
+    waitForPrewarms,
   };
 }

@@ -18,6 +18,7 @@ import {
   TrackListSortFieldSchema,
   TrackSchema,
   type TranscodeFormat,
+  TranscodeFormatSchema,
 } from "@hum/domain";
 import { z } from "zod";
 
@@ -183,6 +184,38 @@ export interface StreamUrlOptions {
   readonly format?: TranscodeFormat | undefined;
 }
 
+export type PrewarmTrackResponse =
+  | {
+      readonly status: "not_needed";
+      readonly profile: "direct";
+      readonly transcodeFormat: null;
+      readonly targetBitrateKbps: null;
+    }
+  | {
+      readonly status: "cached" | "warming";
+      readonly profile: "transcoded";
+      readonly transcodeFormat: TranscodeFormat;
+      readonly targetBitrateKbps: number;
+    };
+
+const PrewarmTrackResponseSchema: z.ZodType<PrewarmTrackResponse> = z.discriminatedUnion(
+  "profile",
+  [
+    z.strictObject({
+      status: z.literal("not_needed"),
+      profile: z.literal("direct"),
+      transcodeFormat: z.null(),
+      targetBitrateKbps: z.null(),
+    }),
+    z.strictObject({
+      status: z.enum(["cached", "warming"]),
+      profile: z.literal("transcoded"),
+      transcodeFormat: TranscodeFormatSchema,
+      targetBitrateKbps: z.int().positive(),
+    }),
+  ],
+);
+
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
 export interface HumApiClient {
@@ -195,6 +228,11 @@ export interface HumApiClient {
   attachTrackTag(trackId: string, tagName: string): Promise<Track>;
   detachTrackTag(trackId: string, tagName: string): Promise<Track>;
   recordTrackPlay(trackId: string): Promise<Track>;
+  prewarmTrack(
+    trackId: string,
+    options?: StreamUrlOptions,
+    signal?: AbortSignal,
+  ): Promise<PrewarmTrackResponse>;
   listTags(signal?: AbortSignal): Promise<readonly Tag[]>;
   listLibraryRoots(signal?: AbortSignal): Promise<readonly LibraryRoot[]>;
   createLibraryRoot(input: CreateLibraryRootInput): Promise<LibraryRoot>;
@@ -287,6 +325,21 @@ export function buildListTracksQueryString(params: ListTracksParams = {}): strin
   }
   const query = search.toString();
   return query.length > 0 ? `?${query}` : "";
+}
+
+function buildStreamOptionsQueryString(streamOptions: StreamUrlOptions = {}): string {
+  const params = new URLSearchParams();
+  if (streamOptions.profile !== undefined) {
+    params.set("profile", streamOptions.profile);
+  }
+  if (streamOptions.maxBitrateKbps !== undefined) {
+    params.set("maxBitrateKbps", String(streamOptions.maxBitrateKbps));
+  }
+  if (streamOptions.format !== undefined) {
+    params.set("format", streamOptions.format);
+  }
+  const qs = params.toString();
+  return qs.length > 0 ? `?${qs}` : "";
 }
 
 export function createHumApiClient(
@@ -399,6 +452,22 @@ export function createHumApiClient(
         },
       );
       return result.track;
+    },
+
+    prewarmTrack(
+      trackId: string,
+      streamOptions: StreamUrlOptions = {},
+      signal?: AbortSignal,
+    ): Promise<PrewarmTrackResponse> {
+      const suffix = buildStreamOptionsQueryString(streamOptions);
+      return requestJson(
+        `/api/tracks/${encodeURIComponent(trackId)}/prewarm${suffix}`,
+        PrewarmTrackResponseSchema,
+        {
+          method: "POST",
+          ...(signal ? { signal } : {}),
+        },
+      );
     },
 
     async listTags(signal?: AbortSignal): Promise<readonly Tag[]> {
@@ -537,18 +606,7 @@ export function createHumApiClient(
     },
 
     getTrackStreamUrl(trackId: string, streamOptions: StreamUrlOptions = {}): string {
-      const params = new URLSearchParams();
-      if (streamOptions.profile !== undefined) {
-        params.set("profile", streamOptions.profile);
-      }
-      if (streamOptions.maxBitrateKbps !== undefined) {
-        params.set("maxBitrateKbps", String(streamOptions.maxBitrateKbps));
-      }
-      if (streamOptions.format !== undefined) {
-        params.set("format", streamOptions.format);
-      }
-      const qs = params.toString();
-      const suffix = qs.length > 0 ? `?${qs}` : "";
+      const suffix = buildStreamOptionsQueryString(streamOptions);
       return `${baseUrl}/api/tracks/${encodeURIComponent(trackId)}/stream${suffix}`;
     },
 

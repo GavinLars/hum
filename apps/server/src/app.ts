@@ -40,6 +40,8 @@ export interface CreateServerAppOptions {
   readonly maxArtworkBytes?: number | undefined;
   /** Optional transcode cache directory passed to default MediaStreamer. */
   readonly transcodeCacheDir?: string | undefined;
+  /** Optional max bytes retained in the default MediaStreamer transcode cache. */
+  readonly transcodeCacheMaxBytes?: number | undefined;
   /** Optional FFmpeg path passed to default MediaStreamer. */
   readonly ffmpegPath?: string | undefined;
   /** Optional directory containing built `apps/web` static PWA assets. */
@@ -86,6 +88,7 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
     createMediaStreamer({
       libraryRoots: (id) => db.libraryRoots.getById(id),
       cacheDir: options.transcodeCacheDir,
+      maxCacheBytes: options.transcodeCacheMaxBytes,
       ffmpegPath: options.ffmpegPath,
     });
   const autoWatch = options.autoWatch ?? false;

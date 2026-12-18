@@ -17,11 +17,14 @@ import type { Readable } from "node:stream";
 import type { LibraryRoot } from "@hum/domain";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  DEFAULT_MAX_TRANSCODE_CACHE_BYTES,
+  LOSSY_TRANSCODE_FLOOR_BITRATE_KBPS,
   MediaStreamerError,
   type StreamTrackDescriptor,
   createMediaStreamer,
   resolveStreamProfile,
 } from "./index.js";
+import { buildFfmpegTranscodeArgs } from "./profile.js";
 
 const IOS_SAFARI_UA =
   "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1";
@@ -264,6 +267,87 @@ describe("@hum/media-streamer", () => {
           MediaStreamerError,
         );
       }
+    });
+
+    it("caps lossy transcode bitrate cleanly without upscaling 130kbps Opus while preserving lossless targets and explicit lower caps", () => {
+      // 130kbps Opus on iOS Safari snaps down to 128kbps AAC instead of upscaling to 192kbps.
+      const opus130 = resolveStreamProfile(
+        { relativePath: "sets/club.opus", codec: "Opus", bitrateKbps: 130 },
+        { userAgent: IOS_SAFARI_UA },
+      );
+      expect(opus130.profile).toBe("transcoded");
+      expect(opus130.transcodeFormat).toBe("aac");
+      expect(opus130.targetBitrateKbps).toBe(128);
+
+      // 165kbps Opus snaps cleanly to 160kbps.
+      const opus165 = resolveStreamProfile(
+        { relativePath: "sets/mid.opus", codec: "Opus", bitrateKbps: 165 },
+        { userAgent: IOS_SAFARI_UA },
+      );
+      expect(opus165.profile).toBe("transcoded");
+      expect(opus165.targetBitrateKbps).toBe(160);
+
+      // 112kbps OGG Vorbis uses the 128kbps lossy floor instead of upscaling to 192kbps.
+      const vorbis112 = resolveStreamProfile(
+        { relativePath: "ambient/night.ogg", codec: "Vorbis I", bitrateKbps: 112 },
+        { userAgent: IOS_SAFARI_UA },
+      );
+      expect(vorbis112.profile).toBe("transcoded");
+      expect(vorbis112.targetBitrateKbps).toBe(LOSSY_TRANSCODE_FLOOR_BITRATE_KBPS);
+
+      // Explicit lower maxBitrateKbps cap is strictly respected even below the 128kbps lossy floor.
+      const opusCapped96 = resolveStreamProfile(
+        { relativePath: "sets/low.opus", codec: "Opus", bitrateKbps: 64 },
+        { userAgent: IOS_SAFARI_UA, maxBitrateKbps: 96 },
+      );
+      expect(opusCapped96.profile).toBe("transcoded");
+      expect(opusCapped96.targetBitrateKbps).toBe(96);
+
+      // High-bitrate lossy (320kbps) still caps at default 192kbps.
+      const highVorbis = resolveStreamProfile(
+        { relativePath: "sets/high.ogg", codec: "Vorbis I", bitrateKbps: 320 },
+        { userAgent: IOS_SAFARI_UA },
+      );
+      expect(highVorbis.profile).toBe("transcoded");
+      expect(highVorbis.targetBitrateKbps).toBe(192);
+
+      // Unknown bitrate lossy source keeps default 192kbps.
+      const unknownOpus = resolveStreamProfile(
+        { relativePath: "sets/unknown.opus", codec: "Opus", bitrateKbps: null },
+        { userAgent: IOS_SAFARI_UA },
+      );
+      expect(unknownOpus.profile).toBe("transcoded");
+      expect(unknownOpus.targetBitrateKbps).toBe(192);
+
+      // Lossless sources (FLAC/ALAC/WAV) keep the full default target bitrate.
+      const flacForced = resolveStreamProfile(
+        { relativePath: "lossless/master.flac", codec: "FLAC", bitrateKbps: 1024 },
+        { userAgent: IOS_SAFARI_UA, requestedProfile: "transcoded" },
+      );
+      expect(flacForced.profile).toBe("transcoded");
+      expect(flacForced.targetBitrateKbps).toBe(192);
+
+      // Default transcode cache budget is 2 GiB.
+      expect(DEFAULT_MAX_TRANSCODE_CACHE_BYTES).toBe(2 * 1024 * 1024 * 1024);
+
+      // FFmpeg argv includes `-threads 0`, `-movflags +faststart`, and keeps sandbox flags before `-i`.
+      const aacArgs = buildFfmpegTranscodeArgs(
+        path.resolve("/tmp/input.opus"),
+        path.resolve("/tmp/output.m4a"),
+        "aac",
+        128,
+      );
+      const inputIdx = aacArgs.indexOf("-i");
+      expect(inputIdx).toBeGreaterThan(0);
+      expect(aacArgs.indexOf("-protocol_whitelist")).toBeLessThan(inputIdx);
+      expect(aacArgs.indexOf("-format_whitelist")).toBeLessThan(inputIdx);
+      expect(aacArgs.slice(aacArgs.indexOf("-threads"), aacArgs.indexOf("-threads") + 2)).toEqual([
+        "-threads",
+        "0",
+      ]);
+      expect(aacArgs.slice(aacArgs.indexOf("-movflags"), aacArgs.indexOf("-movflags") + 2)).toEqual(
+        ["-movflags", "+faststart"],
+      );
     });
   });
 
@@ -820,6 +904,203 @@ describe("@hum/media-streamer", () => {
       const remaining = await readdir(cacheDir);
       expect(remaining).not.toContain(staleTmpName);
       expect(remaining).toContain(freshTmpName);
+    });
+
+    it("transcodes a real 130kbps Opus track at 128kbps with faststart moov placement, smaller size than 192kbps, and <20ms cached startup", async () => {
+      const seedWavPath = path.join(tempRootDir, "opus-seed.wav");
+      const opusRelPath = "electronic/fast-start.opus";
+      const opusAbsPath = path.join(musicDir, "electronic", "fast-start.opus");
+      await mkdir(path.dirname(opusAbsPath), { recursive: true });
+      await writeFile(
+        seedWavPath,
+        createToneWavFixture({ frequencyHz: 440, durationMs: 1500, sampleRate: 48_000 }),
+      );
+
+      const gen = spawnSync(
+        "ffmpeg",
+        [
+          "-hide_banner",
+          "-loglevel",
+          "error",
+          "-y",
+          "-i",
+          seedWavPath,
+          "-c:a",
+          "libopus",
+          "-b:a",
+          "130k",
+          opusAbsPath,
+        ],
+        { shell: false, windowsHide: true },
+      );
+      expect(gen.status).toBe(0);
+
+      const opusBytes = await readFile(opusAbsPath);
+      expect(opusBytes.subarray(0, 4).toString("ascii")).toBe("OggS");
+
+      const opus130Track = makeTrackDescriptor(musicRoot.id, opusRelPath, opusBytes, {
+        id: "opus-130",
+        codec: "Opus",
+        bitrateKbps: 130,
+      });
+
+      const streamer = createMediaStreamer({
+        libraryRoots: [musicRoot],
+        cacheDir,
+      });
+
+      // Cold transcode on iOS Safari automatically caps 130kbps Opus -> 128kbps AAC.
+      const coldStartMs = performance.now();
+      const coldRes = await streamer.openStream({
+        track: opus130Track,
+        userAgent: IOS_SAFARI_UA,
+      });
+      const coldElapsedMs = performance.now() - coldStartMs;
+      expect(coldRes.status).toBe(200);
+      expect(coldRes.resolved.profile).toBe("transcoded");
+      expect(coldRes.resolved.targetBitrateKbps).toBe(128);
+      expect(coldRes.cacheHit).toBe(false);
+      if (coldRes.status !== 200) {
+        throw new Error("Expected 200 cold Opus transcode");
+      }
+      const m4a128Bytes = await readStreamToBuffer(coldRes.stream);
+      expect(m4a128Bytes.subarray(4, 8).toString("ascii")).toBe("ftyp");
+
+      // `-movflags +faststart` places `moov` before `mdat` for instant iOS progressive playback.
+      const moovIndex = m4a128Bytes.indexOf(Buffer.from("moov", "ascii"));
+      const mdatIndex = m4a128Bytes.indexOf(Buffer.from("mdat", "ascii"));
+      expect(moovIndex).toBeGreaterThan(0);
+      expect(mdatIndex).toBeGreaterThan(moovIndex);
+
+      // Cached playback serves in < 20ms.
+      const cachedStartMs = performance.now();
+      const cachedRes = await streamer.openStream({
+        track: opus130Track,
+        userAgent: IOS_SAFARI_UA,
+        rangeHeader: "bytes=0-1023",
+      });
+      const cachedElapsedMs = performance.now() - cachedStartMs;
+      expect(cachedRes.status).toBe(206);
+      expect(cachedRes.cacheHit).toBe(true);
+      expect(cachedElapsedMs).toBeLessThan(20);
+      expect(cachedElapsedMs).toBeLessThan(coldElapsedMs);
+      if (cachedRes.status === 206) {
+        await readStreamToBuffer(cachedRes.stream);
+      }
+
+      // Compare against an explicit 192kbps baseline to verify 128kbps output is smaller.
+      const baseline192Track = makeTrackDescriptor(musicRoot.id, opusRelPath, opusBytes, {
+        id: "opus-192-baseline",
+        codec: "Opus",
+        bitrateKbps: 192,
+      });
+      const baselineRes = await streamer.openStream({
+        track: baseline192Track,
+        userAgent: IOS_SAFARI_UA,
+      });
+      expect(baselineRes.status).toBe(200);
+      expect(baselineRes.resolved.profile).toBe("transcoded");
+      expect(baselineRes.resolved.targetBitrateKbps).toBe(192);
+      if (baselineRes.status !== 200) {
+        throw new Error("Expected 200 baseline transcode");
+      }
+      const m4a192Bytes = await readStreamToBuffer(baselineRes.stream);
+      expect(m4a128Bytes.byteLength).toBeLessThan(m4a192Bytes.byteLength);
+    });
+
+    it("prewarms transcoded tracks asynchronously, deduplicates concurrent calls, serves cached streams in <20ms, and enforces path containment", async () => {
+      const seedWavPath = path.join(tempRootDir, "prewarm-seed.wav");
+      const opusRelPath = "queue/next-up.opus";
+      const opusAbsPath = path.join(musicDir, "queue", "next-up.opus");
+      await mkdir(path.dirname(opusAbsPath), { recursive: true });
+      await writeFile(seedWavPath, createToneWavFixture({ frequencyHz: 660, durationMs: 400 }));
+
+      const gen = spawnSync(
+        "ffmpeg",
+        [
+          "-hide_banner",
+          "-loglevel",
+          "error",
+          "-y",
+          "-i",
+          seedWavPath,
+          "-c:a",
+          "libopus",
+          "-b:a",
+          "130k",
+          opusAbsPath,
+        ],
+        { shell: false, windowsHide: true },
+      );
+      expect(gen.status).toBe(0);
+
+      const opusBytes = await readFile(opusAbsPath);
+      const opusTrack = makeTrackDescriptor(musicRoot.id, opusRelPath, opusBytes, {
+        id: "prewarm-opus",
+        codec: "Opus",
+        bitrateKbps: 130,
+      });
+
+      const streamer = createMediaStreamer({
+        libraryRoots: [musicRoot],
+        cacheDir,
+      });
+
+      // Desktop Chrome plays Opus directly -> prewarm is a fast no-op.
+      const directPrewarm = await streamer.prewarmTrack({
+        track: opusTrack,
+        userAgent: DESKTOP_CHROME_UA,
+      });
+      expect(directPrewarm.status).toBe("not_needed");
+      expect(directPrewarm.resolved.profile).toBe("direct");
+
+      // iOS Safari triggers non-blocking background transcode and deduplicates concurrent calls.
+      const [firstWarm, secondWarm] = await Promise.all([
+        streamer.prewarmTrack({ track: opusTrack, userAgent: IOS_SAFARI_UA }),
+        streamer.prewarmTrack({ track: opusTrack, userAgent: IOS_SAFARI_UA }),
+      ]);
+      expect(firstWarm.status).toBe("warming");
+      expect(firstWarm.resolved.targetBitrateKbps).toBe(128);
+      expect(secondWarm.status).toBe("warming");
+
+      await streamer.waitForPrewarms();
+
+      // Repeat call after completion immediately reports cached.
+      const cachedPrewarm = await streamer.prewarmTrack({
+        track: opusTrack,
+        userAgent: IOS_SAFARI_UA,
+      });
+      expect(cachedPrewarm.status).toBe("cached");
+      if (cachedPrewarm.status !== "cached") {
+        throw new Error("Expected cached prewarm status");
+      }
+      expect(cachedPrewarm.sizeBytes).toBeGreaterThan(500);
+
+      // Subsequent stream opens directly from cache in < 20ms.
+      const streamStartMs = performance.now();
+      const warmedStream = await streamer.openStream({
+        track: opusTrack,
+        userAgent: IOS_SAFARI_UA,
+      });
+      const streamElapsedMs = performance.now() - streamStartMs;
+      expect(warmedStream.status).toBe(200);
+      expect(warmedStream.cacheHit).toBe(true);
+      expect(streamElapsedMs).toBeLessThan(20);
+      if (warmedStream.status === 200) {
+        await readStreamToBuffer(warmedStream.stream);
+      }
+
+      // Traversal paths are rejected synchronously before any background FFmpeg work.
+      await expect(
+        streamer.prewarmTrack({
+          track: makeTrackDescriptor(musicRoot.id, "../outside-secret/secret.wav", opusBytes, {
+            codec: "Opus",
+          }),
+          userAgent: IOS_SAFARI_UA,
+        }),
+      ).rejects.toSatisfy(
+        (err: unknown) => err instanceof MediaStreamerError && err.code === "PATH_TRAVERSAL",
+      );
     });
   });
 });

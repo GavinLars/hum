@@ -15,6 +15,7 @@ import {
   togglePlaybackRepeat,
   togglePlaybackShuffle,
 } from "./playback-queue";
+import { createQueuePrewarmScheduler } from "./prewarm-scheduler";
 
 export interface AudioPlayerController {
   readonly queue: PlaybackQueue;
@@ -104,6 +105,20 @@ export function useAudioPlayer(
 
   const queueStateRef = useRef(queueState);
   queueStateRef.current = queueState;
+
+  const prewarmScheduler = useMemo(
+    () =>
+      createQueuePrewarmScheduler({
+        prewarmTrack: (trackId, signal) => apiClient.prewarmTrack(trackId, undefined, signal),
+      }),
+    [apiClient],
+  );
+
+  useEffect(() => {
+    return () => {
+      prewarmScheduler.dispose();
+    };
+  }, [prewarmScheduler]);
 
   const getOrCreateAudio = useCallback((): HTMLAudioElement => {
     if (!audioRef.current) {
@@ -291,6 +306,7 @@ export function useAudioPlayer(
 
   const clearQueue = useCallback((): void => {
     loadNonceRef.current += 1;
+    prewarmScheduler.cancel();
     const audio = audioRef.current;
     if (audio) {
       audio.pause();
@@ -307,7 +323,7 @@ export function useAudioPlayer(
     setDuration(0);
     setErrorMessage(null);
     setQueueState(createEmptyPlaybackQueueState());
-  }, [revokeActiveBlobUrl]);
+  }, [prewarmScheduler, revokeActiveBlobUrl]);
 
   // Attach persistent single <audio> event listeners once.
   useEffect(() => {
@@ -402,6 +418,7 @@ export function useAudioPlayer(
             return;
           }
           revokeActiveBlobUrl();
+          prewarmScheduler.cancel();
           activeBlobUrlRef.current = blobUrl;
           setErrorMessage(null);
           audio.src = blobUrl;
@@ -437,7 +454,14 @@ export function useAudioPlayer(
       audio.pause();
       revokeActiveBlobUrl();
     };
-  }, [apiClient, getOrCreateAudio, revokeActiveBlobUrl, startPlayback, syncTrack]);
+  }, [
+    apiClient,
+    getOrCreateAudio,
+    prewarmScheduler,
+    revokeActiveBlobUrl,
+    startPlayback,
+    syncTrack,
+  ]);
 
   // Load new track source into the single persistent <audio> element when currentTrackId changes.
   useEffect(() => {
@@ -520,6 +544,14 @@ export function useAudioPlayer(
 
     loadNetworkOrSwStream();
   }, [apiClient, currentTrack, getOrCreateAudio, revokeActiveBlobUrl, startPlayback]);
+
+  // Fire-and-forget pre-warming for the next 1–2 tracks in PlaybackQueue while playing online.
+  useEffect(() => {
+    if (!isPlaying || activeBlobUrlRef.current !== null) {
+      return;
+    }
+    prewarmScheduler.schedule(queueState.queue);
+  }, [isPlaying, prewarmScheduler, queueState.queue]);
 
   // Wire navigator.mediaSession action handlers for iOS Lock Screen & Control Center.
   useEffect(() => {

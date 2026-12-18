@@ -169,6 +169,61 @@ export function createTrackRoutes({ db, mediaStreamer }: TrackRoutesDeps): Hono 
     });
   };
 
+  routes.post("/tracks/:id/prewarm", async (c) => {
+    const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Track id");
+    const query = parseQuery(c, StreamTrackQuerySchema);
+    const track = db.tracks.getById(id);
+    if (!track) {
+      throw new ApiError(404, "NOT_FOUND", `Track "${id}" not found`);
+    }
+
+    const result = await mediaStreamer.prewarmTrack({
+      track,
+      userAgent: c.req.header("user-agent"),
+      accept: c.req.header("accept"),
+      requestedProfile: query.profile,
+      maxBitrateKbps: query.maxBitrateKbps,
+      preferredTranscodeFormat: query.format,
+    });
+
+    c.header("X-Hum-Stream-Profile", result.resolved.profile);
+    c.header("Cache-Control", "no-store");
+
+    if (result.status === "warming") {
+      return c.json(
+        {
+          status: "warming" as const,
+          profile: result.resolved.profile,
+          transcodeFormat: result.resolved.transcodeFormat,
+          targetBitrateKbps: result.resolved.targetBitrateKbps,
+        },
+        202,
+      );
+    }
+
+    if (result.status === "cached") {
+      return c.json(
+        {
+          status: "cached" as const,
+          profile: result.resolved.profile,
+          transcodeFormat: result.resolved.transcodeFormat,
+          targetBitrateKbps: result.resolved.targetBitrateKbps,
+        },
+        200,
+      );
+    }
+
+    return c.json(
+      {
+        status: "not_needed" as const,
+        profile: result.resolved.profile,
+        transcodeFormat: result.resolved.transcodeFormat,
+        targetBitrateKbps: result.resolved.targetBitrateKbps,
+      },
+      200,
+    );
+  });
+
   routes.on(["GET", "HEAD"], "/tracks/:id/stream", handleTrackStream);
 
   return routes;

@@ -5,11 +5,13 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const MAX_LOG_BYTES = 5 * 1024 * 1024; // 5 MiB
+const DEFAULT_TRANSCODE_CACHE_MAX_BYTES = 2 * 1024 * 1024 * 1024; // 2 GiB
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(scriptDir, "../..");
 const serverDir = path.join(repoRoot, "apps", "server");
 const dataDir = path.join(repoRoot, "data");
+const transcodeCacheDir = path.join(dataDir, "transcode-cache");
 const logFile = path.join(dataDir, "hum-server.log");
 const prevLogFile = path.join(dataDir, "hum-server.prev.log");
 const pidFile = path.join(dataDir, "hum-server.pid");
@@ -45,6 +47,9 @@ async function main() {
       HUM_PORT: process.env.HUM_PORT ?? "4173",
       HUM_SECURE_COOKIES: process.env.HUM_SECURE_COOKIES ?? "true",
       HUM_DB_PATH: process.env.HUM_DB_PATH ?? path.join(serverDir, "hum.sqlite"),
+      HUM_TRANSCODE_CACHE_DIR: process.env.HUM_TRANSCODE_CACHE_DIR ?? transcodeCacheDir,
+      HUM_TRANSCODE_CACHE_MAX_BYTES:
+        process.env.HUM_TRANSCODE_CACHE_MAX_BYTES ?? String(DEFAULT_TRANSCODE_CACHE_MAX_BYTES),
     },
     stdio: ["ignore", "pipe", "pipe"],
   });

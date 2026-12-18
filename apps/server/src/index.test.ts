@@ -6,7 +6,7 @@ import { type HumDatabase, openHumDatabase } from "@hum/db";
 import type { LibraryRoot, SmartPlaylist, Track } from "@hum/domain";
 import type { AudioMetadataReader } from "@hum/library-indexer";
 import { afterEach, describe, expect, it } from "vitest";
-import { SESSION_COOKIE_NAME, createServerApp } from "./index.js";
+import { SESSION_COOKIE_NAME, createServerApp, loadServerConfig } from "./index.js";
 
 const tempDirs: string[] = [];
 const openDatabases: HumDatabase[] = [];
@@ -734,6 +734,224 @@ describe("@hum/server Hono HTTP API & Auth", () => {
       // Non-existent track returns 404
       const missingRes = await app.request("/api/tracks/non-existent-id/stream");
       expect(missingRes.status).toBe(404);
+    });
+
+    it("pre-warms transcoded tracks via POST /api/tracks/:id/prewarm (202 -> 200 idempotent), respects auth/UA, and serves cached stream in <20ms", async () => {
+      const db = openTestDb();
+      const musicDir = await makeTempDir("hum-api-prewarm-music-");
+      const outsideDir = await makeTempDir("hum-api-prewarm-outside-");
+      const transcodeCacheDir = await makeTempDir("hum-api-prewarm-cache-");
+
+      // Generate a valid 16-bit PCM WAV buffer (no subprocess needed in server tests).
+      const sampleRate = 22_050;
+      const numSamples = Math.floor((sampleRate * 300) / 1000);
+      const dataByteLength = numSamples * 2;
+      const wavHeader = Buffer.alloc(44);
+      wavHeader.write("RIFF", 0, "ascii");
+      wavHeader.writeUInt32LE(36 + dataByteLength, 4);
+      wavHeader.write("WAVE", 8, "ascii");
+      wavHeader.write("fmt ", 12, "ascii");
+      wavHeader.writeUInt32LE(16, 16);
+      wavHeader.writeUInt16LE(1, 20);
+      wavHeader.writeUInt16LE(1, 22);
+      wavHeader.writeUInt32LE(sampleRate, 24);
+      wavHeader.writeUInt32LE(sampleRate * 2, 28);
+      wavHeader.writeUInt16LE(2, 32);
+      wavHeader.writeUInt16LE(16, 34);
+      wavHeader.write("data", 36, "ascii");
+      wavHeader.writeUInt32LE(dataByteLength, 40);
+      const pcm = Buffer.alloc(dataByteLength);
+      for (let i = 0; i < numSamples; i += 1) {
+        pcm.writeInt16LE(Math.round(Math.sin((2 * Math.PI * 440 * i) / sampleRate) * 12000), i * 2);
+      }
+      const audioBytes = Buffer.concat([wavHeader, pcm]);
+      await writeFile(path.join(musicDir, "queued-track.opus"), audioBytes);
+      await writeFile(path.join(outsideDir, "secret.opus"), audioBytes);
+      await symlink(
+        outsideDir,
+        path.join(musicDir, "linked-outside"),
+        process.platform === "win32" ? "junction" : "dir",
+      );
+
+      const root = db.libraryRoots.create({
+        name: "Prewarm Root",
+        path: musicDir,
+        kind: "watched",
+      });
+      const opusTrack = db.tracks.upsertTrack({
+        libraryRootId: root.id,
+        relativePath: "queued-track.opus",
+        contentHash: "prewarm-hash-1",
+        codec: "Opus",
+        bitrateKbps: 130,
+        durationSeconds: 180,
+        sizeBytes: audioBytes.byteLength,
+        mtimeMs: 1_700_000_000_000,
+        metadata: {
+          title: "Next Up",
+          artist: "Prewarm Artist",
+          album: null,
+          albumArtist: null,
+          trackNumber: null,
+          year: null,
+          genres: [],
+        },
+      });
+      const escapingTrack = db.tracks.upsertTrack({
+        libraryRootId: root.id,
+        relativePath: "linked-outside/secret.opus",
+        contentHash: "prewarm-escape-hash",
+        codec: "Opus",
+        bitrateKbps: 130,
+        durationSeconds: 10,
+        sizeBytes: audioBytes.byteLength,
+        mtimeMs: 1_700_000_000_001,
+        metadata: {
+          title: "Escape",
+          artist: null,
+          album: null,
+          albumArtist: null,
+          trackNumber: null,
+          year: null,
+          genres: [],
+        },
+      });
+
+      const { app, mediaStreamer } = createServerApp({
+        db,
+        transcodeCacheDir,
+        auth: {
+          passphrase: "prewarm-secret-passphrase",
+          sessionSecret: "prewarm-session-secret",
+        },
+      });
+
+      const iosUa =
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1";
+      const desktopUa =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
+
+      // Protected by passphrase auth
+      const unauthRes = await app.request(`/api/tracks/${opusTrack.id}/prewarm`, {
+        method: "POST",
+        headers: { "User-Agent": iosUa },
+      });
+      expect(unauthRes.status).toBe(401);
+
+      const loginRes = await app.request("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ passphrase: "prewarm-secret-passphrase" }),
+      });
+      expect(loginRes.status).toBe(200);
+      const cookie = extractCookiePair(loginRes.headers.get("set-cookie"));
+
+      // Desktop Chrome plays Opus directly -> 200 not_needed
+      const desktopRes = await app.request(`/api/tracks/${opusTrack.id}/prewarm`, {
+        method: "POST",
+        headers: { Cookie: cookie, "User-Agent": desktopUa },
+      });
+      expect(desktopRes.status).toBe(200);
+      expect(desktopRes.headers.get("x-hum-stream-profile")).toBe("direct");
+      expect(desktopRes.headers.get("cache-control")).toBe("no-store");
+      expect(await desktopRes.json()).toEqual({
+        status: "not_needed",
+        profile: "direct",
+        transcodeFormat: null,
+        targetBitrateKbps: null,
+      });
+
+      // iOS Safari -> 202 Accepted (non-blocking) at capped 128kbps AAC
+      const warmRes = await app.request(`/api/tracks/${opusTrack.id}/prewarm`, {
+        method: "POST",
+        headers: { Cookie: cookie, "User-Agent": iosUa },
+      });
+      expect(warmRes.status).toBe(202);
+      expect(warmRes.headers.get("x-hum-stream-profile")).toBe("transcoded");
+      const warmBody = (await warmRes.json()) as Record<string, unknown>;
+      expect(warmBody).toEqual({
+        status: "warming",
+        profile: "transcoded",
+        transcodeFormat: "aac",
+        targetBitrateKbps: 128,
+      });
+      expect("filePath" in warmBody).toBe(false);
+      expect("absolutePath" in warmBody).toBe(false);
+
+      // Wait for background transcode to populate cache, then verify idempotent 200 cached
+      await mediaStreamer.waitForPrewarms();
+
+      const cachedRes = await app.request(`/api/tracks/${opusTrack.id}/prewarm`, {
+        method: "POST",
+        headers: { Cookie: cookie, "User-Agent": iosUa },
+      });
+      expect(cachedRes.status).toBe(200);
+      expect(await cachedRes.json()).toEqual({
+        status: "cached",
+        profile: "transcoded",
+        transcodeFormat: "aac",
+        targetBitrateKbps: 128,
+      });
+
+      // Subsequent iOS stream serves directly from the warm cache in < 20ms
+      const streamStartMs = performance.now();
+      const streamRes = await app.request(`/api/tracks/${opusTrack.id}/stream`, {
+        headers: { Cookie: cookie, "User-Agent": iosUa },
+      });
+      const streamElapsedMs = performance.now() - streamStartMs;
+      expect(streamRes.status).toBe(200);
+      expect(streamRes.headers.get("content-type")).toBe("audio/mp4");
+      expect(streamElapsedMs).toBeLessThan(20);
+      const streamBytes = Buffer.from(await streamRes.arrayBuffer());
+      expect(streamBytes.subarray(4, 8).toString("ascii")).toBe("ftyp");
+
+      // Validation, 404, and path traversal containment
+      const invalidQueryRes = await app.request(
+        `/api/tracks/${opusTrack.id}/prewarm?profile=lossless`,
+        { method: "POST", headers: { Cookie: cookie } },
+      );
+      expect(invalidQueryRes.status).toBe(400);
+
+      const missingRes = await app.request("/api/tracks/non-existent/prewarm", {
+        method: "POST",
+        headers: { Cookie: cookie },
+      });
+      expect(missingRes.status).toBe(404);
+
+      const traversalRes = await app.request(`/api/tracks/${escapingTrack.id}/prewarm`, {
+        method: "POST",
+        headers: { Cookie: cookie, "User-Agent": iosUa },
+      });
+      expect(traversalRes.status).toBe(403);
+    });
+  });
+
+  describe("server configuration defaults", () => {
+    it("defaults transcodeCacheDir to persistent <repo>/data/transcode-cache with a 2 GiB cap and honors env overrides", () => {
+      const defaults = loadServerConfig({
+        HUM_DB_PATH: path.resolve("apps/server/hum.sqlite"),
+      });
+      expect(defaults.transcodeCacheDir).toBe(path.resolve("data", "transcode-cache"));
+      expect(defaults.transcodeCacheMaxBytes).toBe(2 * 1024 * 1024 * 1024);
+
+      const memoryConfig = loadServerConfig({
+        HUM_DB_PATH: ":memory:",
+      });
+      expect(memoryConfig.transcodeCacheDir).toBeUndefined();
+      expect(memoryConfig.transcodeCacheMaxBytes).toBe(2 * 1024 * 1024 * 1024);
+
+      const overridden = loadServerConfig({
+        HUM_DB_PATH: ":memory:",
+        HUM_TRANSCODE_CACHE_DIR: "/custom/cache",
+        HUM_TRANSCODE_CACHE_MAX_BYTES: "1073741824",
+      });
+      expect(overridden.transcodeCacheDir).toBe("/custom/cache");
+      expect(overridden.transcodeCacheMaxBytes).toBe(1_073_741_824);
+
+      const malformedMax = loadServerConfig({
+        HUM_TRANSCODE_CACHE_MAX_BYTES: "2gb",
+      });
+      expect(malformedMax.transcodeCacheMaxBytes).toBe(2 * 1024 * 1024 * 1024);
     });
   });
 

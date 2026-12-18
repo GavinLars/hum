@@ -164,6 +164,14 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
     const played = await client.recordTrackPlay(uploaded.track.id);
     expect(played.playCount).toBe(1);
 
+    const prewarmed = await client.prewarmTrack(uploaded.track.id);
+    expect(prewarmed).toEqual({
+      status: "not_needed",
+      profile: "direct",
+      transcodeFormat: null,
+      targetBitrateKbps: null,
+    });
+
     // SmartPlaylist CRUD + nested AND/OR preview + track evaluation
     const nestedRuleGroup = {
       combinator: "and" as const,

@@ -11,6 +11,11 @@ import { MediaStreamerError } from "./errors.js";
 export const MIN_TRANSCODE_BITRATE_KBPS = 32;
 export const MAX_TRANSCODE_BITRATE_KBPS = 512;
 export const DEFAULT_TRANSCODE_BITRATE_KBPS = 192;
+export const LOSSY_TRANSCODE_FLOOR_BITRATE_KBPS = 128;
+
+const CLEAN_TRANSCODE_BITRATE_TIERS_KBPS = [
+  32, 48, 64, 96, 128, 160, 192, 256, 320, 384, 512,
+] as const;
 
 export const TRANSCODE_FORMATS = TranscodeFormatSchema.options;
 export type { TranscodeFormat };
@@ -281,6 +286,39 @@ function chooseTranscodeFormat(
   return "aac";
 }
 
+function snapDownToCleanBitrateTier(bitrateKbps: number): number {
+  let snapped: number = MIN_TRANSCODE_BITRATE_KBPS;
+  for (const tier of CLEAN_TRANSCODE_BITRATE_TIERS_KBPS) {
+    if (tier <= bitrateKbps) {
+      snapped = tier;
+    } else {
+      break;
+    }
+  }
+  return snapped;
+}
+
+/**
+ * Avoids upscaling lossy sources (e.g., 130kbps Opus -> 128kbps AAC instead of 192kbps)
+ * while maintaining a sensible floor for lossy-to-lossy transcoding and strictly honoring
+ * any explicit lower bitrate cap.
+ */
+function computeTargetTranscodeBitrateKbps(
+  format: NormalizedTrackFormat,
+  sourceBitrateKbps: number | null,
+  requestedCapKbps: number,
+): number {
+  if (format.lossless || sourceBitrateKbps === null || sourceBitrateKbps <= 0) {
+    return requestedCapKbps;
+  }
+  if (sourceBitrateKbps >= requestedCapKbps) {
+    return requestedCapKbps;
+  }
+  const snapped = snapDownToCleanBitrateTier(sourceBitrateKbps);
+  const floor = Math.min(requestedCapKbps, LOSSY_TRANSCODE_FLOOR_BITRATE_KBPS);
+  return Math.min(requestedCapKbps, Math.max(floor, snapped));
+}
+
 /**
  * Negotiates whether a Track should be served as a `'direct'` byte-range stream or
  * `'transcoded'` via FFmpeg based on client capabilities (e.g. iOS Safari vs desktop)
@@ -316,7 +354,11 @@ export function resolveStreamProfile(
       : undefined;
 
   const transcodeFormat = chooseTranscodeFormat(context?.preferredTranscodeFormat, acceptTypes);
-  const targetBitrateKbps = maxBitrateKbps ?? defaultBitrate;
+  const targetBitrateKbps = computeTargetTranscodeBitrateKbps(
+    format,
+    track.bitrateKbps,
+    maxBitrateKbps ?? defaultBitrate,
+  );
 
   if (requestedProfile === "transcoded") {
     return {
@@ -419,6 +461,8 @@ export function buildFfmpegTranscodeArgs(
     "-vn",
     "-sn",
     "-dn",
+    "-threads",
+    "0",
   ];
 
   switch (format) {

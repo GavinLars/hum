@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { type ServerType, serve } from "@hono/node-server";
 import { type HumDatabase, openHumDatabase } from "@hum/db";
+import { DEFAULT_MAX_TRANSCODE_CACHE_BYTES } from "@hum/media-streamer";
 import {
   type CreateServerAppOptions,
   type HumServerApp,
@@ -39,6 +40,7 @@ export interface ServerConfig {
   readonly secureCookies: boolean;
   readonly artworkCacheDir?: string | undefined;
   readonly transcodeCacheDir?: string | undefined;
+  readonly transcodeCacheMaxBytes: number;
   readonly ffmpegPath?: string | undefined;
   readonly staticAssetsDir?: string | undefined;
 }
@@ -57,6 +59,11 @@ function resolveDefaultWebDistDir(): string | undefined {
   const currentDir = path.dirname(fileURLToPath(import.meta.url));
   const candidate = path.resolve(currentDir, "../../web/dist");
   return existsSync(candidate) ? candidate : undefined;
+}
+
+function resolveDefaultTranscodeCacheDir(): string {
+  const currentDir = path.dirname(fileURLToPath(import.meta.url));
+  return path.resolve(currentDir, "../../../data/transcode-cache");
 }
 
 export function loadServerConfig(
@@ -79,7 +86,18 @@ export function loadServerConfig(
     (dbPath !== ":memory:"
       ? path.resolve(path.dirname(dbPath), ".hum-cache", "artwork")
       : undefined);
-  const transcodeCacheDir = env.HUM_TRANSCODE_CACHE_DIR?.trim() || undefined;
+  const transcodeCacheDir =
+    env.HUM_TRANSCODE_CACHE_DIR?.trim() ||
+    (dbPath !== ":memory:" ? resolveDefaultTranscodeCacheDir() : undefined);
+  const rawMaxCacheBytes = env.HUM_TRANSCODE_CACHE_MAX_BYTES?.trim();
+  const parsedMaxCacheBytes =
+    rawMaxCacheBytes && /^\d+$/.test(rawMaxCacheBytes)
+      ? Number.parseInt(rawMaxCacheBytes, 10)
+      : Number.NaN;
+  const transcodeCacheMaxBytes =
+    Number.isSafeInteger(parsedMaxCacheBytes) && parsedMaxCacheBytes > 0
+      ? parsedMaxCacheBytes
+      : DEFAULT_MAX_TRANSCODE_CACHE_BYTES;
   const ffmpegPath = env.HUM_FFMPEG_PATH?.trim() || undefined;
 
   const explicitStaticDir = env.HUM_STATIC_DIR?.trim() || undefined;
@@ -95,6 +113,7 @@ export function loadServerConfig(
     secureCookies,
     artworkCacheDir,
     transcodeCacheDir,
+    transcodeCacheMaxBytes,
     ffmpegPath,
     staticAssetsDir,
   };
@@ -120,6 +139,7 @@ export function startServer(
     artworkCacheDir: overrides.artworkCacheDir ?? config.artworkCacheDir,
     maxArtworkBytes: overrides.maxArtworkBytes,
     transcodeCacheDir: overrides.transcodeCacheDir ?? config.transcodeCacheDir,
+    transcodeCacheMaxBytes: overrides.transcodeCacheMaxBytes ?? config.transcodeCacheMaxBytes,
     ffmpegPath: overrides.ffmpegPath ?? config.ffmpegPath,
     staticAssetsDir: overrides.staticAssetsDir ?? config.staticAssetsDir,
     autoWatch: overrides.autoWatch ?? true,

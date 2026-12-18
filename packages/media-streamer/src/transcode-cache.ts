@@ -11,8 +11,10 @@ import {
   getTranscodeExtension,
 } from "./profile.js";
 
-export const DEFAULT_MAX_TRANSCODE_CACHE_BYTES = 512 * 1024 * 1024; // 512 MiB
+export const DEFAULT_MAX_TRANSCODE_CACHE_BYTES = 2 * 1024 * 1024 * 1024; // 2 GiB
 export const DEFAULT_TRANSCODE_TIMEOUT_MS = 120_000;
+const DEFAULT_MAX_CONCURRENT_PREWARMS = 2;
+const DEFAULT_MAX_QUEUED_PREWARMS = 8;
 
 const CACHE_SCHEMA_VERSION = "v1";
 const MAX_STDERR_BYTES = 4096;
@@ -41,6 +43,20 @@ export interface TranscodeArtifactResult {
   readonly cacheKey: string;
   readonly cacheHit: boolean;
 }
+
+export interface PrewarmCachedArtifactResult {
+  readonly status: "cached";
+  readonly cacheKey: string;
+  readonly filePath: string;
+  readonly sizeBytes: number;
+}
+
+export interface PrewarmWarmingArtifactResult {
+  readonly status: "warming";
+  readonly cacheKey: string;
+}
+
+export type PrewarmArtifactResult = PrewarmCachedArtifactResult | PrewarmWarmingArtifactResult;
 
 interface CompletedJobResult {
   readonly filePath: string;
@@ -148,6 +164,13 @@ export class BoundedTranscodeCache {
   private readonly ffmpegPath: string;
   private readonly transcodeTimeoutMs: number;
   private readonly inFlight = new Map<string, Promise<CompletedJobResult>>();
+  private readonly activePrewarms = new Set<Promise<void>>();
+  private readonly activePrewarmKeys = new Set<string>();
+  private readonly pendingPrewarmQueue: Array<{
+    readonly cacheKey: string;
+    readonly request: TranscodeArtifactRequest;
+  }> = [];
+  private readonly pendingPrewarmKeys = new Set<string>();
   private readonly accessOrderMs = new Map<string, number>();
   private lastAccessClockMs = 0;
   private evictionQueue: Promise<void> = Promise.resolve();
@@ -455,6 +478,95 @@ export class BoundedTranscodeCache {
       };
     } finally {
       this.inFlight.delete(cacheKey);
+    }
+  }
+
+  private launchBackgroundPrewarm(cacheKey: string, request: TranscodeArtifactRequest): void {
+    this.activePrewarmKeys.add(cacheKey);
+    const task = this.getOrTranscode(request)
+      .then(
+        () => undefined,
+        () => undefined,
+      )
+      .finally(() => {
+        this.activePrewarmKeys.delete(cacheKey);
+        this.activePrewarms.delete(task);
+        this.pumpPrewarmQueue();
+      });
+    this.activePrewarms.add(task);
+  }
+
+  private pumpPrewarmQueue(): void {
+    while (
+      this.activePrewarms.size < DEFAULT_MAX_CONCURRENT_PREWARMS &&
+      this.pendingPrewarmQueue.length > 0
+    ) {
+      const next = this.pendingPrewarmQueue.shift();
+      if (!next) {
+        break;
+      }
+      this.pendingPrewarmKeys.delete(next.cacheKey);
+      if (this.inFlight.has(next.cacheKey) || this.activePrewarmKeys.has(next.cacheKey)) {
+        continue;
+      }
+      this.launchBackgroundPrewarm(next.cacheKey, next.request);
+    }
+  }
+
+  async prewarm(request: TranscodeArtifactRequest): Promise<PrewarmArtifactResult> {
+    const cacheRootRealPath = await this.ensureCacheRoot();
+    const cacheKey = computeCacheKey(request);
+    const ext = getTranscodeExtension(request.format);
+    const finalFileName = `${cacheKey}.${ext}`;
+    const finalPath = assertPathContained(
+      cacheRootRealPath,
+      path.join(cacheRootRealPath, finalFileName),
+      false,
+    );
+
+    const cached = await this.tryReadCachedFile(cacheRootRealPath, finalFileName, finalPath);
+    if (cached !== null) {
+      return {
+        status: "cached",
+        cacheKey,
+        filePath: cached.filePath,
+        sizeBytes: cached.sizeBytes,
+      };
+    }
+
+    if (
+      this.inFlight.has(cacheKey) ||
+      this.activePrewarmKeys.has(cacheKey) ||
+      this.pendingPrewarmKeys.has(cacheKey)
+    ) {
+      return {
+        status: "warming",
+        cacheKey,
+      };
+    }
+
+    if (this.activePrewarms.size < DEFAULT_MAX_CONCURRENT_PREWARMS) {
+      this.launchBackgroundPrewarm(cacheKey, request);
+    } else {
+      if (this.pendingPrewarmQueue.length >= DEFAULT_MAX_QUEUED_PREWARMS) {
+        const dropped = this.pendingPrewarmQueue.shift();
+        if (dropped) {
+          this.pendingPrewarmKeys.delete(dropped.cacheKey);
+        }
+      }
+      this.pendingPrewarmKeys.add(cacheKey);
+      this.pendingPrewarmQueue.push({ cacheKey, request });
+    }
+
+    return {
+      status: "warming",
+      cacheKey,
+    };
+  }
+
+  async waitForPrewarms(): Promise<void> {
+    while (this.activePrewarms.size > 0) {
+      await Promise.allSettled([...this.activePrewarms]);
     }
   }
 }

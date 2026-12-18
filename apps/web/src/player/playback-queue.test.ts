@@ -6,6 +6,7 @@ import {
   createEmptyPlaybackQueueState,
   cycleRepeatMode,
   getCurrentTrackId,
+  getUpcomingQueueTrackIds,
   jumpToQueueIndex,
   removeTrackFromQueue,
   retreatPlaybackQueue,
@@ -97,5 +98,33 @@ describe("PlaybackQueue transitions", () => {
     expect(state.queue.trackIds).toEqual([]);
     expect(state.queue.currentIndex).toBe(-1);
     expect(PlaybackQueueSchema.parse(state.queue)).toEqual(state.queue);
+  });
+
+  it("returns the next 1-2 upcoming track IDs across repeatMode off, all, one, and end-of-queue boundaries", () => {
+    const empty = createEmptyPlaybackQueueState();
+    expect(getUpcomingQueueTrackIds(empty.queue, 2)).toEqual([]);
+
+    const start = startPlaybackQueue(["t1", "t2", "t3", "t4"], "t1", empty);
+    expect(getUpcomingQueueTrackIds(start.queue, 2)).toEqual(["t2", "t3"]);
+
+    const nearEnd = jumpToQueueIndex(start, 2);
+    expect(getUpcomingQueueTrackIds(nearEnd.queue, 2)).toEqual(["t4"]);
+
+    const atEndOff = jumpToQueueIndex(start, 3);
+    expect(getUpcomingQueueTrackIds(atEndOff.queue, 2)).toEqual([]);
+
+    const atEndRepeatAll = togglePlaybackRepeat(atEndOff);
+    expect(atEndRepeatAll.queue.repeatMode).toBe("all");
+    expect(getUpcomingQueueTrackIds(atEndRepeatAll.queue, 2)).toEqual(["t1", "t2"]);
+
+    const twoTrackRepeatAll = togglePlaybackRepeat(
+      startPlaybackQueue(["t1", "t2"], "t2", createEmptyPlaybackQueueState()),
+    );
+    expect(getUpcomingQueueTrackIds(twoTrackRepeatAll.queue, 2)).toEqual(["t1"]);
+
+    const singleTrackRepeatAll = togglePlaybackRepeat(
+      startPlaybackQueue(["t1"], "t1", createEmptyPlaybackQueueState()),
+    );
+    expect(getUpcomingQueueTrackIds(singleTrackRepeatAll.queue, 2)).toEqual([]);
   });
 });

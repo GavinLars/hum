@@ -194,4 +194,80 @@ describe("HumApiClient", () => {
       "DELETE /api/library-roots/root-2",
     ]);
   });
+
+  it("posts prewarm requests with optional StreamProfile query params and validates discriminated responses", async () => {
+    const requests: Array<{ url: string; method: string }> = [];
+    let callIndex = 0;
+    const fetchImpl: FetchLike = async (input, init) => {
+      requests.push({ url: input, method: init?.method ?? "GET" });
+      callIndex += 1;
+      if (callIndex === 1) {
+        return jsonResponse(
+          {
+            status: "warming",
+            profile: "transcoded",
+            transcodeFormat: "aac",
+            targetBitrateKbps: 128,
+          },
+          202,
+        );
+      }
+      if (callIndex === 2) {
+        return jsonResponse(
+          {
+            status: "not_needed",
+            profile: "direct",
+            transcodeFormat: null,
+            targetBitrateKbps: null,
+          },
+          200,
+        );
+      }
+      return jsonResponse(
+        { status: "warming", profile: "direct", transcodeFormat: null, targetBitrateKbps: null },
+        200,
+      );
+    };
+
+    const client = createHumApiClient({ fetchImpl });
+    const warming = await client.prewarmTrack("trk/1", {
+      profile: "transcoded",
+      maxBitrateKbps: 128,
+      format: "aac",
+    });
+    expect(warming).toEqual({
+      status: "warming",
+      profile: "transcoded",
+      transcodeFormat: "aac",
+      targetBitrateKbps: 128,
+    });
+
+    const direct = await client.prewarmTrack("trk-2");
+    expect(direct).toEqual({
+      status: "not_needed",
+      profile: "direct",
+      transcodeFormat: null,
+      targetBitrateKbps: null,
+    });
+
+    await expect(client.prewarmTrack("trk-bad")).rejects.toMatchObject({
+      name: "HumApiError",
+      code: "INVALID_RESPONSE",
+    });
+
+    expect(requests).toEqual([
+      {
+        url: "/api/tracks/trk%2F1/prewarm?profile=transcoded&maxBitrateKbps=128&format=aac",
+        method: "POST",
+      },
+      {
+        url: "/api/tracks/trk-2/prewarm",
+        method: "POST",
+      },
+      {
+        url: "/api/tracks/trk-bad/prewarm",
+        method: "POST",
+      },
+    ]);
+  });
 });
