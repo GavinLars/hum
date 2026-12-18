@@ -291,7 +291,7 @@ function buildOrderBySql(sortBy: TrackListSortField, sortDirection: SortDirectio
   }
 }
 
-const RawTrackRowSchema = z.object({
+const RawTrackRowSchema = z.strictObject({
   id: z.string(),
   library_root_id: z.string(),
   relative_path: z.string(),
@@ -314,7 +314,12 @@ const RawTrackRowSchema = z.object({
   missing: z.number(),
 });
 
-const RawSearchTrackRowSchema = RawTrackRowSchema.extend({
+const TRACK_SELECT_COLUMNS: string = Object.keys(RawTrackRowSchema.shape)
+  .map((column) => `t.${column}`)
+  .join(", ");
+
+const RawSearchTrackRowSchema = z.strictObject({
+  ...RawTrackRowSchema.shape,
   rank: z.number(),
 });
 
@@ -693,7 +698,9 @@ export function createTrackRepository(
       const orderBySql = buildOrderBySql(sortBy, sortDirection);
 
       const rawRows = rawClient
-        .prepare(`SELECT t.* FROM tracks t ${pageWhereSql} ORDER BY ${orderBySql} LIMIT ?`)
+        .prepare(
+          `SELECT ${TRACK_SELECT_COLUMNS} FROM tracks t ${pageWhereSql} ORDER BY ${orderBySql} LIMIT ?`,
+        )
         .all(...pageParams, limit + 1);
 
       const hasMore = rawRows.length > limit;
@@ -770,7 +777,7 @@ export function createTrackRepository(
 
       const rawRows = rawClient
         .prepare(
-          `SELECT t.*, bm25(tracks_fts) AS rank
+          `SELECT ${TRACK_SELECT_COLUMNS}, bm25(tracks_fts) AS rank
            FROM tracks_fts
            INNER JOIN tracks t ON t.rowid = tracks_fts.rowid
            ${pageWhereSql}
