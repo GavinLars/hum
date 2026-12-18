@@ -17,6 +17,7 @@ import {
   HumDatabaseError,
   MAX_PAGE_SIZE,
   type TrackListSortField,
+  TrackListSortFieldSchema,
   type UpsertTrackInput,
   openHumDatabase,
 } from "./index.js";
@@ -267,15 +268,12 @@ describe("@hum/db SQLite Schema, WAL, FTS5 & Repositories", () => {
       HumDatabaseError,
     );
 
-    // Exhaustive cursor traversal across all sort fields (including nullable artist & tied values).
-    const sortCases: Array<{ sortBy: TrackListSortField; sortDirection: "asc" | "desc" }> = [
-      { sortBy: "addedAt", sortDirection: "desc" },
-      { sortBy: "addedAt", sortDirection: "asc" },
-      { sortBy: "title", sortDirection: "asc" },
-      { sortBy: "artist", sortDirection: "asc" },
-      { sortBy: "artist", sortDirection: "desc" },
-      { sortBy: "playCount", sortDirection: "desc" },
-    ];
+    // Exhaustive cursor traversal across every sort field x direction (including nullable artist & tied values).
+    const directions = ["asc", "desc"] as const;
+    const sortCases: Array<{ sortBy: TrackListSortField; sortDirection: "asc" | "desc" }> =
+      TrackListSortFieldSchema.options.flatMap((sortBy) =>
+        directions.map((sortDirection) => ({ sortBy, sortDirection })),
+      );
 
     for (const sortCase of sortCases) {
       const seenIds = new Set<string>();
@@ -339,6 +337,23 @@ describe("@hum/db SQLite Schema, WAL, FTS5 & Repositories", () => {
           const b = curr.metadata.title.toLowerCase();
           const cmp = a === b ? (prev.id < curr.id ? -1 : 1) : a < b ? -1 : 1;
           expect(sortCase.sortDirection === "asc" ? cmp <= 0 : cmp >= 0).toBe(true);
+        } else if (sortCase.sortBy === "artist") {
+          const prevArtist = prev.metadata.artist?.toLowerCase() ?? null;
+          const currArtist = curr.metadata.artist?.toLowerCase() ?? null;
+          if (prevArtist !== null && currArtist !== null) {
+            const cmp =
+              prevArtist === currArtist
+                ? prev.id < curr.id
+                  ? -1
+                  : 1
+                : prevArtist < currArtist
+                  ? -1
+                  : 1;
+            expect(sortCase.sortDirection === "asc" ? cmp <= 0 : cmp >= 0).toBe(true);
+          } else if (prevArtist === null && currArtist === null) {
+            const idCmp = prev.id < curr.id ? -1 : 1;
+            expect(sortCase.sortDirection === "asc" ? idCmp <= 0 : idCmp >= 0).toBe(true);
+          }
         }
       }
     }

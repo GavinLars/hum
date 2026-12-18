@@ -1,5 +1,15 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rename,
+  rm,
+  stat,
+  symlink,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { type HumDatabase, openHumDatabase } from "@hum/db";
@@ -552,6 +562,52 @@ describe("@hum/library-indexer", () => {
     ).rejects.toThrow();
 
     await expect(stat(path.join(uploadsDir, "broken.flac"))).rejects.toThrow();
+  });
+
+  it("blocks symlink escapes during both scanRoot and ingestUpload", async () => {
+    const outsideDir = path.join(tempRootDir, "outside-secret");
+    await mkdir(outsideDir, { recursive: true });
+    await writeFile(
+      path.join(outsideDir, "external.wav"),
+      createWavFixture({ title: "External Secret", seedByte: 88 }),
+    );
+
+    const linkType = process.platform === "win32" ? "junction" : "dir";
+    await symlink(outsideDir, path.join(watchedDir, "linked-outside"), linkType);
+    await symlink(outsideDir, path.join(uploadsDir, "linked-outside"), linkType);
+
+    const watchedRoot = db.libraryRoots.create({
+      name: "Watched With Symlink",
+      path: watchedDir,
+      kind: "watched",
+    });
+    const uploadsRoot = db.libraryRoots.create({
+      name: "Uploads With Symlink",
+      path: uploadsDir,
+      kind: "uploads",
+    });
+
+    const indexer = createLibraryIndexer({ store: db });
+
+    // scanRoot must ignore directories behind symlinks escaping the LibraryRoot.
+    const run = await indexer.scanRoot(watchedRoot.id);
+    expect(run.addedCount).toBe(0);
+    expect(db.tracks.list({ libraryRootId: watchedRoot.id }).items).toHaveLength(0);
+
+    // ingestUpload must reject writing through a symlinked subdirectory and create nothing outside.
+    await expect(
+      indexer.ingestUpload({
+        libraryRootId: uploadsRoot.id,
+        originalFilename: "escape.wav",
+        targetSubdirectory: "linked-outside/nested",
+        data: createWavFixture({ title: "Escape Attempt" }),
+      }),
+    ).rejects.toSatisfy(
+      (err: unknown) => err instanceof LibraryIndexerError && err.code === "PATH_TRAVERSAL",
+    );
+
+    await expect(stat(path.join(outsideDir, "nested"))).rejects.toThrow();
+    await expect(stat(path.join(outsideDir, "escape.wav"))).rejects.toThrow();
   });
 
   it("watches a LibraryRoot and triggers an incremental scan on new files", async () => {

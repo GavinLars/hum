@@ -34,5 +34,37 @@
         "noUnusedVariables": "error"
       }
     }
-  }
+  },
+  "overrides": [
+    {
+      "include": ["packages/domain/**", "apps/web/**"],
+      "linter": {
+        "rules": {
+          "correctness": {
+            "noNodejsModules": "error"
+          }
+        }
+      }
+    },
+    {
+      "include": ["apps/**"],
+      "linter": {
+        "rules": {
+          "nursery": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "node:sqlite": "Do not import node:sqlite in apps; go through @hum/db repositories.",
+                  "better-sqlite3": "Do not import better-sqlite3 in apps; go through @hum/db repositories.",
+                  "drizzle-orm": "Do not import drizzle-orm in apps; go through @hum/db or @hum/playlist-engine.",
+                  "drizzle-orm/sqlite-core": "Do not import drizzle-orm/sqlite-core in apps; go through @hum/db or @hum/playlist-engine."
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
 }

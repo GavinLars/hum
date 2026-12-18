@@ -42,7 +42,7 @@ function parseOrThrow<T>(schema: z.ZodType<T>, input: unknown, context: string):
 
 // --- LibraryRootRepository ---
 
-const CreateLibraryRootInputSchema = z.strictObject({
+const CreateLibraryRootInputSchema: z.ZodType<CreateLibraryRootInput> = z.strictObject({
   id: NonEmptyStringSchema.optional(),
   name: NonEmptyStringSchema.max(200),
   path: NonEmptyStringSchema,
@@ -161,7 +161,7 @@ export function createTagRepository(db: NodeSQLiteDatabase<HumSchema>): TagRepos
 
 // --- SmartPlaylistRepository ---
 
-const CreateSmartPlaylistInputSchema = z.strictObject({
+const CreateSmartPlaylistInputSchema: z.ZodType<CreateSmartPlaylistInput> = z.strictObject({
   id: NonEmptyStringSchema.optional(),
   name: NonEmptyStringSchema.max(200),
   ruleGroup: RuleGroupSchema,
@@ -177,7 +177,7 @@ export interface CreateSmartPlaylistInput {
   readonly limit: number | null;
 }
 
-const UpdateSmartPlaylistInputSchema = z.strictObject({
+const UpdateSmartPlaylistInputSchema: z.ZodType<UpdateSmartPlaylistInput> = z.strictObject({
   name: NonEmptyStringSchema.max(200).optional(),
   ruleGroup: RuleGroupSchema.optional(),
   sortOrder: SortOrderSchema.optional(),
@@ -333,7 +333,7 @@ export function createSmartPlaylistRepository(
 
 const MAX_SCAN_RUNS_LIMIT = 100;
 
-const CreateScanRunInputSchema = z.strictObject({
+const CreateScanRunInputSchema: z.ZodType<CreateScanRunInput> = z.strictObject({
   id: NonEmptyStringSchema.optional(),
   libraryRootIds: z.array(NonEmptyStringSchema).min(1),
   startedAt: IsoDateTimeSchema.optional(),
@@ -345,7 +345,7 @@ export interface CreateScanRunInput {
   readonly startedAt?: string | undefined;
 }
 
-const FinishScanRunInputSchema = z.strictObject({
+const FinishScanRunInputSchema: z.ZodType<FinishScanRunInput> = z.strictObject({
   status: z.enum(["completed", "failed"]),
   finishedAt: IsoDateTimeSchema.optional(),
   addedCount: z.int().nonnegative(),

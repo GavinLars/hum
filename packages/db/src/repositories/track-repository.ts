@@ -44,7 +44,7 @@ const PageLimitSchema = z
   .min(1, "limit must be at least 1")
   .max(MAX_PAGE_SIZE, `limit must not exceed ${MAX_PAGE_SIZE}`);
 
-const UpsertTrackInputSchema = z.strictObject({
+const UpsertTrackInputSchema: z.ZodType<UpsertTrackInput> = z.strictObject({
   id: NonEmptyStringSchema.optional(),
   libraryRootId: NonEmptyStringSchema,
   relativePath: RelativePathSchema,
@@ -82,7 +82,7 @@ export interface UpsertTrackInput {
   readonly missing?: boolean | undefined;
 }
 
-const TrackMetadataPatchSchema = z.strictObject({
+const TrackMetadataPatchSchema: z.ZodType<TrackMetadataPatch> = z.strictObject({
   title: NonEmptyStringSchema.max(500).optional(),
   artist: NonEmptyStringSchema.max(500).nullable().optional(),
   album: NonEmptyStringSchema.max(500).nullable().optional(),
@@ -102,7 +102,7 @@ export interface TrackMetadataPatch {
   readonly genres?: readonly string[] | undefined;
 }
 
-const ListTracksInputSchema = z.strictObject({
+const ListTracksInputSchema: z.ZodType<ListTracksInput> = z.strictObject({
   limit: PageLimitSchema.optional(),
   cursor: z.string().min(1).optional(),
   sortBy: TrackListSortFieldSchema.optional(),
@@ -126,7 +126,7 @@ export interface ListTracksInput {
   readonly includeMissing?: boolean | undefined;
 }
 
-const SearchTracksInputSchema = z.strictObject({
+const SearchTracksInputSchema: z.ZodType<SearchTracksInput> = z.strictObject({
   query: z.string().max(500),
   limit: PageLimitSchema.optional(),
   cursor: z.string().min(1).optional(),

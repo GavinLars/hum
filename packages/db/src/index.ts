@@ -35,15 +35,3 @@ export {
   type TrackRepository,
   type UpsertTrackInput,
 } from "./repositories/track-repository.js";
-export {
-  type HumSchema,
-  humSchema,
-  libraryRootsTable,
-  scanRunsTable,
-  settingsTable,
-  smartPlaylistsTable,
-  tagsTable,
-  trackGenresTable,
-  tracksTable,
-  trackTagsTable,
-} from "./schema.js";
