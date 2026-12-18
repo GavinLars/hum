@@ -16,6 +16,7 @@
 | **Playback Queue** | `PlaybackQueue` | The client-side ordered list of `Track` IDs currently queued for playback, along with current index, shuffle state, and repeat mode (`'off' \| 'all' \| 'one'`). |
 | **Stream Profile** | `StreamProfile` | How a `Track` is delivered over HTTP: `'direct'` (raw byte-range stream of original file) or `'transcoded'` (on-the-fly FFmpeg stream to AAC/MP3 for iOS-incompatible codecs or mobile bandwidth limits). |
 | **Offline Bundle** | `OfflineBundle` | A `SmartPlaylist` (or explicit set of `Track`s) cached locally on a client device (PWA Cache Storage + IndexedDB manifest) for offline playback, particularly on iPhone. |
+| **Artwork** | `Artwork` | Content-addressed cover image extracted read-only from embedded audio tags (or folder cover art), deduplicated by hash on disk so all tracks on an album share one cached image, referenced by `Track.artworkHash`. |
 | **Scan Run** | `ScanRun` | A recorded execution of the `LibraryIndexer` against one or more `LibraryRoot`s, tracking added, updated, missing, and errored files. |
 
 ## Naming Rules
