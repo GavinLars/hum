@@ -1,0 +1,146 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { type HumDatabase, openHumDatabase } from "@hum/db";
+import { TrackListSortFieldSchema } from "@hum/domain";
+import type { AudioMetadataReader } from "@hum/library-indexer";
+import { type FetchLike, createHumApiClient } from "@hum/web/api-client";
+import { afterEach, describe, expect, it } from "vitest";
+import { createServerApp } from "./index.js";
+
+const tempDirs: string[] = [];
+const openDatabases: HumDatabase[] = [];
+
+async function makeTempDir(prefix: string): Promise<string> {
+  const dir = await mkdtemp(path.join(os.tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+function openTestDb(): HumDatabase {
+  const db = openHumDatabase({ path: ":memory:" });
+  openDatabases.push(db);
+  return db;
+}
+
+function createStubMetadataReader(): AudioMetadataReader {
+  return async (_filePath, { relativePath, extension }) => ({
+    codec: extension.slice(1),
+    bitrateKbps: 320,
+    durationSeconds: 185,
+    metadata: {
+      title: path.basename(relativePath, extension),
+      artist: "Contract Artist",
+      album: "Contract Album",
+      albumArtist: "Contract Artist",
+      trackNumber: 1,
+      year: 2025,
+      genres: ["ambient"],
+    },
+  });
+}
+
+afterEach(async () => {
+  while (openDatabases.length > 0) {
+    openDatabases.pop()?.close();
+  }
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
+  it("round-trips auth, uploads, track listing, metadata, tags, preferences, and play counts against the real server", async () => {
+    const db = openTestDb();
+    const uploadsDir = await makeTempDir("hum-contract-uploads-");
+    const { app } = createServerApp({
+      db,
+      readMetadata: createStubMetadataReader(),
+      auth: { passphrase: "contract-secret-passphrase" },
+    });
+
+    db.libraryRoots.create({
+      name: "Uploads",
+      path: uploadsDir,
+      kind: "uploads",
+    });
+
+    let cookieHeader: string | null = null;
+    const fetchImpl: FetchLike = async (input, init) => {
+      const headers = new Headers(init?.headers);
+      if (cookieHeader) {
+        headers.set("Cookie", cookieHeader);
+      }
+      const response = await app.request(input, { ...init, headers });
+      const setCookie = response.headers.get("set-cookie");
+      if (setCookie) {
+        const pair = setCookie.split(";")[0] ?? null;
+        if (pair && !pair.endsWith("=")) {
+          cookieHeader = pair;
+        } else {
+          cookieHeader = null;
+        }
+      }
+      return response;
+    };
+
+    const client = createHumApiClient({ fetchImpl });
+
+    // Auth status + login
+    const initialAuth = await client.getAuthStatus();
+    expect(initialAuth).toEqual({ authEnabled: true, authenticated: false });
+
+    const loggedIn = await client.login("contract-secret-passphrase");
+    expect(loggedIn).toEqual({ authEnabled: true, authenticated: true });
+
+    // Library roots
+    const roots = await client.listLibraryRoots();
+    expect(roots).toHaveLength(1);
+    expect(roots[0]?.kind).toBe("uploads");
+
+    // Upload audio file
+    const audioFile = new File([new Uint8Array([0x49, 0x44, 0x33, 0x03])], "midnight-drift.mp3", {
+      type: "audio/mpeg",
+    });
+    const uploaded = await client.uploadTrackFile(audioFile);
+    expect(uploaded.track.metadata.title).toBe("midnight-drift");
+    expect(uploaded.relativePath).toContain("midnight-drift.mp3");
+
+    // List tracks across every canonical TrackListSortField
+    for (const sortBy of TrackListSortFieldSchema.options) {
+      const page = await client.listTracks({ sortBy, sortDirection: "desc", limit: 25 });
+      expect(page.totalCount).toBe(1);
+      expect(page.items[0]?.id).toBe(uploaded.track.id);
+    }
+
+    // Preference + metadata + tags + play count
+    const liked = await client.setTrackPreference(uploaded.track.id, "liked");
+    expect(liked.preference).toBe("liked");
+
+    const patched = await client.updateTrackMetadata(uploaded.track.id, {
+      title: "Midnight Drift (Remastered)",
+      year: 2026,
+    });
+    expect(patched.metadata.title).toBe("Midnight Drift (Remastered)");
+    expect(patched.metadata.year).toBe(2026);
+
+    const tagged = await client.attachTrackTag(uploaded.track.id, "late-night");
+    expect(tagged.tags).toEqual(["late-night"]);
+
+    const tags = await client.listTags();
+    expect(tags.map((t) => t.name)).toEqual(["late-night"]);
+
+    const untagged = await client.detachTrackTag(uploaded.track.id, "late-night");
+    expect(untagged.tags).toEqual([]);
+
+    const played = await client.recordTrackPlay(uploaded.track.id);
+    expect(played.playCount).toBe(1);
+
+    // Logout
+    const loggedOut = await client.logout();
+    expect(loggedOut).toEqual({ authEnabled: true, authenticated: false });
+  });
+});

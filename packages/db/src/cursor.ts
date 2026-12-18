@@ -1,9 +1,13 @@
-import { type SortDirection, SortDirectionSchema } from "@hum/domain";
+import {
+  type SortDirection,
+  SortDirectionSchema,
+  type TrackListSortField,
+  TrackListSortFieldSchema,
+} from "@hum/domain";
 import { z } from "zod";
 import { HumDatabaseError } from "./errors.js";
 
-export const TrackListSortFieldSchema = z.enum(["addedAt", "title", "artist", "playCount"]);
-export type TrackListSortField = z.infer<typeof TrackListSortFieldSchema>;
+export { type TrackListSortField, TrackListSortFieldSchema };
 
 const ListCursorPayloadSchema = z.discriminatedUnion("sortBy", [
   z.strictObject({

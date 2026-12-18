@@ -92,6 +92,8 @@ function updateMediaSessionPosition(
   }
 }
 
+const DEFAULT_VOLUME = 0.9;
+
 export function useAudioPlayer(
   apiClient: HumApiClient = defaultApiClient,
   onTrackPlayed?: (updatedTrack: Track) => void,
@@ -109,7 +111,7 @@ export function useAudioPlayer(
   const [isBuffering, setIsBuffering] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
-  const [volume, setVolumeState] = useState(0.9);
+  const [volume, setVolumeState] = useState(DEFAULT_VOLUME);
   const [muted, setMuted] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -134,12 +136,12 @@ export function useAudioPlayer(
     if (!audioRef.current) {
       const audio = new Audio();
       audio.preload = "metadata";
-      audio.volume = volume;
-      audio.muted = muted;
+      audio.volume = DEFAULT_VOLUME;
+      audio.muted = false;
       audioRef.current = audio;
     }
     return audioRef.current;
-  }, [muted, volume]);
+  }, []);
 
   const startPlayback = useCallback((audio: HTMLAudioElement): void => {
     const playPromise = audio.play();

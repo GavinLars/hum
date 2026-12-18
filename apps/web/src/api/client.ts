@@ -7,12 +7,14 @@ import {
   type Tag,
   TagSchema,
   type Track,
+  type TrackListSortField,
+  TrackListSortFieldSchema,
   TrackSchema,
+  type TranscodeFormat,
 } from "@hum/domain";
 import { z } from "zod";
 
-export const TrackSortFieldSchema = z.enum(["addedAt", "title", "artist", "playCount"]);
-export type TrackSortField = z.infer<typeof TrackSortFieldSchema>;
+export { type TrackListSortField, TrackListSortFieldSchema };
 
 export interface TrackPageResponse {
   readonly items: readonly Track[];
@@ -76,7 +78,7 @@ export interface ListTracksParams {
   readonly q?: string | undefined;
   readonly limit?: number | undefined;
   readonly cursor?: string | undefined;
-  readonly sortBy?: TrackSortField | undefined;
+  readonly sortBy?: TrackListSortField | undefined;
   readonly sortDirection?: SortDirection | undefined;
   readonly preference?: Preference | undefined;
   readonly tag?: string | undefined;
@@ -102,7 +104,7 @@ export interface UploadTrackResult {
 export interface StreamUrlOptions {
   readonly profile?: StreamProfile | undefined;
   readonly maxBitrateKbps?: number | undefined;
-  readonly format?: "aac" | "mp3" | undefined;
+  readonly format?: TranscodeFormat | undefined;
 }
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;

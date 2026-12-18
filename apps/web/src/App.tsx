@@ -1,4 +1,11 @@
-import type { Preference, SortDirection, Tag, Track } from "@hum/domain";
+import {
+  type Preference,
+  type SortDirection,
+  type Tag,
+  type Track,
+  type TrackListSortField,
+  TrackListSortFieldSchema,
+} from "@hum/domain";
 import { ArrowDownUp, Hash, Search, Upload, X } from "lucide-react";
 import {
   type ChangeEvent,
@@ -9,13 +16,7 @@ import {
   useRef,
   useState,
 } from "react";
-import {
-  type AuthStatusResponse,
-  type TrackMetadataUpdate,
-  type TrackSortField,
-  TrackSortFieldSchema,
-  defaultApiClient,
-} from "./api/client";
+import { type TrackMetadataUpdate, defaultApiClient } from "./api/client";
 import { AuthGate } from "./components/AuthGate";
 import { MobileNowPlaying } from "./components/MobileNowPlaying";
 import { MobileTabBar } from "./components/MobileTabBar";
@@ -29,20 +30,29 @@ import { useDebouncedValue } from "./hooks/use-debounced-value";
 import { usePaginatedTracks } from "./hooks/use-paginated-tracks";
 import { useAudioPlayer } from "./player/use-audio-player";
 
-const SORT_LABELS: Readonly<Record<TrackSortField, string>> = {
+const SORT_LABELS: Readonly<Record<TrackListSortField, string>> = {
   addedAt: "Date Added",
   title: "Title",
   artist: "Artist",
   playCount: "Play Count",
 };
 
+type AuthBootstrapState =
+  | { readonly status: "loading" }
+  | { readonly status: "error"; readonly message: string }
+  | {
+      readonly status: "ready";
+      readonly authEnabled: boolean;
+      readonly authenticated: boolean;
+    };
+
 export function App(): React.JSX.Element {
-  const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
-  const [authLoading, setAuthLoading] = useState(true);
+  const [authState, setAuthState] = useState<AuthBootstrapState>({ status: "loading" });
+  const [authRetryNonce, setAuthRetryNonce] = useState(0);
   const [activeSection, setActiveSection] = useState<NavigationSection>("library");
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
   const [searchInput, setSearchInput] = useState("");
-  const [sortBy, setSortBy] = useState<TrackSortField>("addedAt");
+  const [sortBy, setSortBy] = useState<TrackListSortField>("addedAt");
   const [sortDirection, setSortDirection] = useState<SortDirection>("desc");
   const [tags, setTags] = useState<readonly Tag[]>([]);
   const [editingTrack, setEditingTrack] = useState<Track | null>(null);
@@ -58,29 +68,36 @@ export function App(): React.JSX.Element {
   const debouncedSearch = useDebouncedValue(searchInput, 220);
 
   const isAuthenticated =
-    authStatus !== null && (!authStatus.authEnabled || authStatus.authenticated);
+    authState.status === "ready" && (!authState.authEnabled || authState.authenticated);
 
-  // Check server auth status on mount
+  // Check server auth status on mount (fail closed on network/server errors)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: authRetryNonce intentionally retriggers bootstrap.
   useEffect(() => {
     const controller = new AbortController();
+    setAuthState({ status: "loading" });
     void defaultApiClient
       .getAuthStatus(controller.signal)
       .then((status) => {
         if (!controller.signal.aborted) {
-          setAuthStatus(status);
-          setAuthLoading(false);
+          setAuthState({
+            status: "ready",
+            authEnabled: status.authEnabled,
+            authenticated: status.authenticated,
+          });
         }
       })
-      .catch(() => {
+      .catch((err: unknown) => {
         if (!controller.signal.aborted) {
-          setAuthStatus({ authEnabled: false, authenticated: true });
-          setAuthLoading(false);
+          setAuthState({
+            status: "error",
+            message: err instanceof Error ? err.message : "Unable to reach the hum server",
+          });
         }
       });
     return () => {
       controller.abort();
     };
-  }, []);
+  }, [authRetryNonce]);
 
   const refreshTags = useCallback((): void => {
     if (!isAuthenticated) {
@@ -294,20 +311,44 @@ export function App(): React.JSX.Element {
 
   const handleLogin = async (passphrase: string): Promise<void> => {
     const status = await defaultApiClient.login(passphrase);
-    setAuthStatus(status);
+    setAuthState({
+      status: "ready",
+      authEnabled: status.authEnabled,
+      authenticated: status.authenticated,
+    });
   };
 
   const handleLogout = (): void => {
     void defaultApiClient.logout().then((status) => {
       player.clearQueue();
-      setAuthStatus(status);
+      setAuthState({
+        status: "ready",
+        authEnabled: status.authEnabled,
+        authenticated: status.authenticated,
+      });
     });
   };
 
-  if (authLoading) {
+  if (authState.status === "loading") {
     return (
       <div className="boot-screen">
         <div className="pulse-orb" />
+      </div>
+    );
+  }
+
+  if (authState.status === "error") {
+    return (
+      <div className="boot-screen" role="alert">
+        <p className="empty-title">Unable to connect to hum</p>
+        <p className="empty-subtitle">{authState.message}</p>
+        <button
+          type="button"
+          className="btn-primary"
+          onClick={() => setAuthRetryNonce((prev) => prev + 1)}
+        >
+          Retry
+        </button>
       </div>
     );
   }
@@ -355,7 +396,7 @@ export function App(): React.JSX.Element {
         selectedTag={selectedTag}
         tags={tags}
         queueCount={player.queue.trackIds.length}
-        authEnabled={authStatus?.authEnabled ?? false}
+        authEnabled={authState.authEnabled}
         onSelectSection={setActiveSection}
         onSelectTag={setSelectedTag}
         onTriggerUpload={() => fileInputRef.current?.click()}
@@ -406,13 +447,13 @@ export function App(): React.JSX.Element {
                     value={sortBy}
                     disabled={debouncedSearch.trim().length > 0}
                     onChange={(event) => {
-                      const parsed = TrackSortFieldSchema.safeParse(event.target.value);
+                      const parsed = TrackListSortFieldSchema.safeParse(event.target.value);
                       if (parsed.success) {
                         setSortBy(parsed.data);
                       }
                     }}
                   >
-                    {TrackSortFieldSchema.options.map((field) => (
+                    {TrackListSortFieldSchema.options.map((field) => (
                       <option key={field} value={field}>
                         {SORT_LABELS[field]}
                       </option>

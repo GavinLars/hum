@@ -1,13 +1,19 @@
 import path from "node:path";
-import { type StreamProfile, StreamProfileSchema, type Track } from "@hum/domain";
+import {
+  type StreamProfile,
+  StreamProfileSchema,
+  type Track,
+  type TranscodeFormat,
+  TranscodeFormatSchema,
+} from "@hum/domain";
 import { MediaStreamerError } from "./errors.js";
 
 export const MIN_TRANSCODE_BITRATE_KBPS = 32;
 export const MAX_TRANSCODE_BITRATE_KBPS = 512;
 export const DEFAULT_TRANSCODE_BITRATE_KBPS = 192;
 
-export const TRANSCODE_FORMATS = ["aac", "mp3"] as const;
-export type TranscodeFormat = (typeof TRANSCODE_FORMATS)[number];
+export const TRANSCODE_FORMATS = TranscodeFormatSchema.options;
+export type { TranscodeFormat };
 
 /**
  * Explicit libavformat audio demuxer allowlist passed to FFmpeg via `-format_whitelist`.
@@ -83,15 +89,6 @@ interface NormalizedTrackFormat {
   readonly codec: CanonicalAudioCodec;
   readonly contentType: string;
   readonly lossless: boolean;
-}
-
-function isTranscodeFormat(value: string): value is TranscodeFormat {
-  for (const format of TRANSCODE_FORMATS) {
-    if (format === value) {
-      return true;
-    }
-  }
-  return false;
 }
 
 export function validateBitrateKbps(value: number, label: string): number {
@@ -263,13 +260,14 @@ function chooseTranscodeFormat(
   acceptTypes: readonly string[] | null,
 ): TranscodeFormat {
   if (preferred !== undefined) {
-    if (!isTranscodeFormat(preferred)) {
+    const parsedFormat = TranscodeFormatSchema.safeParse(preferred);
+    if (!parsedFormat.success) {
       throw new MediaStreamerError(
         "VALIDATION_ERROR",
         `Unsupported preferredTranscodeFormat: "${String(preferred)}"`,
       );
     }
-    return preferred;
+    return parsedFormat.data;
   }
 
   if (

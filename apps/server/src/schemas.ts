@@ -1,4 +1,4 @@
-import { MAX_PAGE_SIZE, TrackListSortFieldSchema } from "@hum/db";
+import { MAX_PAGE_SIZE } from "@hum/db";
 import {
   LibraryRootKindSchema,
   MAX_SMART_PLAYLIST_LIMIT,
@@ -8,12 +8,10 @@ import {
   SortOrderSchema,
   StreamProfileSchema,
   TagNameSchema,
+  TrackListSortFieldSchema,
+  TranscodeFormatSchema,
 } from "@hum/domain";
-import {
-  MAX_TRANSCODE_BITRATE_KBPS,
-  MIN_TRANSCODE_BITRATE_KBPS,
-  TRANSCODE_FORMATS,
-} from "@hum/media-streamer";
+import { MAX_TRANSCODE_BITRATE_KBPS, MIN_TRANSCODE_BITRATE_KBPS } from "@hum/media-streamer";
 import type { Context } from "hono";
 import { z } from "zod";
 import { ApiError } from "./errors.js";
@@ -130,7 +128,7 @@ export const StreamTrackQuerySchema = z.strictObject({
     MAX_TRANSCODE_BITRATE_KBPS,
     "maxBitrateKbps",
   ).optional(),
-  format: z.enum(TRANSCODE_FORMATS).optional(),
+  format: TranscodeFormatSchema.optional(),
 });
 
 export const IdParamSchema = NonEmptyStringSchema.max(200);

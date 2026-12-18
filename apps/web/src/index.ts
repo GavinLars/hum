@@ -4,10 +4,10 @@ export {
   type HumApiClient,
   HumApiError,
   type ListTracksParams,
+  type TrackListSortField,
+  TrackListSortFieldSchema,
   type TrackMetadataUpdate,
   type TrackPageResponse,
-  type TrackSortField,
-  TrackSortFieldSchema,
   buildListTracksQueryString,
   createHumApiClient,
 } from "./api/client";

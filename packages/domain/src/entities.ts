@@ -29,6 +29,18 @@ export const StreamProfileSchema = z.enum(["direct", "transcoded"]);
 export type StreamProfile = z.infer<typeof StreamProfileSchema>;
 
 /**
+ * Output container/codec targets supported for on-the-fly FFmpeg transcoding.
+ */
+export const TranscodeFormatSchema = z.enum(["aac", "mp3"]);
+export type TranscodeFormat = z.infer<typeof TranscodeFormatSchema>;
+
+/**
+ * Canonical sort fields supported by paginated Track list queries.
+ */
+export const TrackListSortFieldSchema = z.enum(["addedAt", "title", "artist", "playCount"]);
+export type TrackListSortField = z.infer<typeof TrackListSortFieldSchema>;
+
+/**
  * Directory registered with hum: read-only watched folder or app-managed uploads directory.
  */
 export const LibraryRootKindSchema = z.enum(["watched", "uploads"]);

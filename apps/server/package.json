@@ -13,6 +13,9 @@
     "hono": "^4.7.6",
     "zod": "^4.6.7"
   },
+  "devDependencies": {
+    "@hum/web": "workspace:*"
+  },
   "scripts": {
     "dev": "node --watch --experimental-strip-types src/main.ts",
     "start": "node --experimental-strip-types src/main.ts",

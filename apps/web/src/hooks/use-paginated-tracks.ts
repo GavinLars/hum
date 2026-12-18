@@ -1,13 +1,159 @@
-import type { Preference, SortDirection, Track } from "@hum/domain";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { type HumApiClient, type TrackSortField, defaultApiClient } from "../api/client";
+import type { Preference, SortDirection, Track, TrackListSortField } from "@hum/domain";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { type HumApiClient, defaultApiClient } from "../api/client";
 
 export interface TrackQueryFilter {
   readonly searchQuery: string;
   readonly preference?: Preference | undefined;
   readonly tag?: string | undefined;
-  readonly sortBy: TrackSortField;
+  readonly sortBy: TrackListSortField;
   readonly sortDirection: SortDirection;
+}
+
+export interface PaginatedTracksSnapshot {
+  readonly tracks: readonly Track[];
+  readonly totalCount: number;
+  readonly nextCursor: string | null;
+  readonly isInitialLoading: boolean;
+  readonly isLoadingMore: boolean;
+  readonly errorMessage: string | null;
+}
+
+export type PaginatedTracksAction =
+  | { readonly type: "initialLoadStart" }
+  | {
+      readonly type: "initialLoadSuccess";
+      readonly items: readonly Track[];
+      readonly totalCount: number;
+      readonly nextCursor: string | null;
+    }
+  | { readonly type: "initialLoadError"; readonly message: string }
+  | { readonly type: "loadMoreStart" }
+  | {
+      readonly type: "loadMoreSuccess";
+      readonly items: readonly Track[];
+      readonly totalCount: number;
+      readonly nextCursor: string | null;
+    }
+  | { readonly type: "loadMoreError"; readonly message: string }
+  | {
+      readonly type: "replaceTrack";
+      readonly track: Track;
+      readonly preference: Preference | undefined;
+      readonly tag: string | undefined;
+    }
+  | {
+      readonly type: "prependTrack";
+      readonly track: Track;
+      readonly preference: Preference | undefined;
+      readonly tag: string | undefined;
+      readonly searchQuery: string;
+    };
+
+export const INITIAL_PAGINATED_TRACKS_SNAPSHOT: PaginatedTracksSnapshot = {
+  tracks: [],
+  totalCount: 0,
+  nextCursor: null,
+  isInitialLoading: false,
+  isLoadingMore: false,
+  errorMessage: null,
+};
+
+export function paginatedTracksReducer(
+  state: PaginatedTracksSnapshot,
+  action: PaginatedTracksAction,
+): PaginatedTracksSnapshot {
+  switch (action.type) {
+    case "initialLoadStart":
+      return {
+        ...state,
+        isInitialLoading: true,
+        isLoadingMore: false,
+        errorMessage: null,
+      };
+    case "initialLoadSuccess":
+      return {
+        tracks: action.items,
+        totalCount: action.totalCount,
+        nextCursor: action.nextCursor,
+        isInitialLoading: false,
+        isLoadingMore: false,
+        errorMessage: null,
+      };
+    case "initialLoadError":
+      return {
+        ...state,
+        isInitialLoading: false,
+        errorMessage: action.message,
+      };
+    case "loadMoreStart":
+      return {
+        ...state,
+        isLoadingMore: true,
+      };
+    case "loadMoreSuccess": {
+      const seen = new Set(state.tracks.map((track) => track.id));
+      const appended = action.items.filter((track) => !seen.has(track.id));
+      return {
+        ...state,
+        tracks: [...state.tracks, ...appended],
+        totalCount: action.totalCount,
+        nextCursor: action.nextCursor,
+        isLoadingMore: false,
+      };
+    }
+    case "loadMoreError":
+      return {
+        ...state,
+        isLoadingMore: false,
+        errorMessage: action.message,
+      };
+    case "replaceTrack": {
+      const matchesPreference =
+        action.preference === undefined || action.track.preference === action.preference;
+      const matchesTag = action.tag === undefined || action.track.tags.includes(action.tag);
+
+      if (!matchesPreference || !matchesTag) {
+        const existed = state.tracks.some((track) => track.id === action.track.id);
+        if (!existed) {
+          return state;
+        }
+        return {
+          ...state,
+          tracks: state.tracks.filter((track) => track.id !== action.track.id),
+          totalCount: Math.max(0, state.totalCount - 1),
+        };
+      }
+
+      return {
+        ...state,
+        tracks: state.tracks.map((track) => (track.id === action.track.id ? action.track : track)),
+      };
+    }
+    case "prependTrack": {
+      const matchesPreference =
+        action.preference === undefined || action.track.preference === action.preference;
+      const matchesTag = action.tag === undefined || action.track.tags.includes(action.tag);
+      if (!matchesPreference || !matchesTag || action.searchQuery.trim().length > 0) {
+        return state;
+      }
+
+      if (state.tracks.some((track) => track.id === action.track.id)) {
+        return {
+          ...state,
+          tracks: state.tracks.map((track) =>
+            track.id === action.track.id ? action.track : track,
+          ),
+        };
+      }
+
+      return {
+        ...state,
+        tracks: [action.track, ...state.tracks],
+        totalCount: state.totalCount + 1,
+      };
+    }
+  }
 }
 
 export interface PaginatedTracksState {
@@ -30,12 +176,7 @@ export function usePaginatedTracks(
   enabled: boolean,
   apiClient: HumApiClient = defaultApiClient,
 ): PaginatedTracksState {
-  const [tracks, setTracks] = useState<readonly Track[]>([]);
-  const [totalCount, setTotalCount] = useState(0);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [isInitialLoading, setIsInitialLoading] = useState(false);
-  const [isLoadingMore, setIsLoadingMore] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [state, dispatch] = useReducer(paginatedTracksReducer, INITIAL_PAGINATED_TRACKS_SNAPSHOT);
   const [refreshNonce, setRefreshNonce] = useState(0);
 
   const loadingMoreRef = useRef(false);
@@ -54,8 +195,7 @@ export function usePaginatedTracks(
     queryVersionRef.current = version;
     loadingMoreRef.current = false;
 
-    setIsInitialLoading(true);
-    setErrorMessage(null);
+    dispatch({ type: "initialLoadStart" });
 
     void apiClient
       .listTracks(
@@ -73,17 +213,21 @@ export function usePaginatedTracks(
         if (controller.signal.aborted || queryVersionRef.current !== version) {
           return;
         }
-        setTracks(page.items);
-        setTotalCount(page.totalCount);
-        setNextCursor(page.nextCursor);
-        setIsInitialLoading(false);
+        dispatch({
+          type: "initialLoadSuccess",
+          items: page.items,
+          totalCount: page.totalCount,
+          nextCursor: page.nextCursor,
+        });
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted || queryVersionRef.current !== version) {
           return;
         }
-        setErrorMessage(err instanceof Error ? err.message : "Failed to load tracks");
-        setIsInitialLoading(false);
+        dispatch({
+          type: "initialLoadError",
+          message: err instanceof Error ? err.message : "Failed to load tracks",
+        });
       });
 
     return () => {
@@ -92,13 +236,13 @@ export function usePaginatedTracks(
   }, [apiClient, enabled, preference, refreshNonce, searchQuery, sortBy, sortDirection, tag]);
 
   const loadMore = useCallback((): void => {
-    if (!enabled || !nextCursor || loadingMoreRef.current || isInitialLoading) {
+    if (!enabled || !state.nextCursor || loadingMoreRef.current || state.isInitialLoading) {
       return;
     }
 
     loadingMoreRef.current = true;
     const version = queryVersionRef.current;
-    setIsLoadingMore(true);
+    dispatch({ type: "loadMoreStart" });
 
     void apiClient
       .listTracks({
@@ -108,39 +252,39 @@ export function usePaginatedTracks(
         sortBy,
         sortDirection,
         limit: PAGE_LIMIT,
-        cursor: nextCursor,
+        cursor: state.nextCursor,
       })
       .then((page) => {
         if (queryVersionRef.current !== version) {
           return;
         }
-        setTracks((prev) => {
-          const seen = new Set(prev.map((track) => track.id));
-          const appended = page.items.filter((track) => !seen.has(track.id));
-          return [...prev, ...appended];
-        });
-        setTotalCount(page.totalCount);
-        setNextCursor(page.nextCursor);
         loadingMoreRef.current = false;
-        setIsLoadingMore(false);
+        dispatch({
+          type: "loadMoreSuccess",
+          items: page.items,
+          totalCount: page.totalCount,
+          nextCursor: page.nextCursor,
+        });
       })
       .catch((err: unknown) => {
         if (queryVersionRef.current !== version) {
           return;
         }
-        setErrorMessage(err instanceof Error ? err.message : "Failed to load more tracks");
         loadingMoreRef.current = false;
-        setIsLoadingMore(false);
+        dispatch({
+          type: "loadMoreError",
+          message: err instanceof Error ? err.message : "Failed to load more tracks",
+        });
       });
   }, [
     apiClient,
     enabled,
-    isInitialLoading,
-    nextCursor,
     preference,
     searchQuery,
     sortBy,
     sortDirection,
+    state.isInitialLoading,
+    state.nextCursor,
     tag,
   ]);
 
@@ -150,55 +294,25 @@ export function usePaginatedTracks(
 
   const replaceTrack = useCallback(
     (updated: Track): void => {
-      let removedFromFilteredView = false;
-      setTracks((prev) => {
-        const matchesPreference = preference === undefined || updated.preference === preference;
-        const matchesTag = tag === undefined || updated.tags.includes(tag);
-
-        if (!matchesPreference || !matchesTag) {
-          const existed = prev.some((track) => track.id === updated.id);
-          if (existed) {
-            removedFromFilteredView = true;
-            return prev.filter((track) => track.id !== updated.id);
-          }
-          return prev;
-        }
-
-        return prev.map((track) => (track.id === updated.id ? updated : track));
-      });
-      if (removedFromFilteredView) {
-        setTotalCount((count) => Math.max(0, count - 1));
-      }
+      dispatch({ type: "replaceTrack", track: updated, preference, tag });
     },
     [preference, tag],
   );
 
   const prependTrack = useCallback(
     (created: Track): void => {
-      const matchesPreference = preference === undefined || created.preference === preference;
-      const matchesTag = tag === undefined || created.tags.includes(tag);
-      if (!matchesPreference || !matchesTag || searchQuery.trim().length > 0) {
-        return;
-      }
-
-      setTracks((prev) => {
-        if (prev.some((track) => track.id === created.id)) {
-          return prev.map((track) => (track.id === created.id ? created : track));
-        }
-        return [created, ...prev];
-      });
-      setTotalCount((count) => count + 1);
+      dispatch({ type: "prependTrack", track: created, preference, tag, searchQuery });
     },
     [preference, searchQuery, tag],
   );
 
   return {
-    tracks,
-    totalCount,
-    hasMore: nextCursor !== null,
-    isInitialLoading,
-    isLoadingMore,
-    errorMessage,
+    tracks: state.tracks,
+    totalCount: state.totalCount,
+    hasMore: state.nextCursor !== null,
+    isInitialLoading: state.isInitialLoading,
+    isLoadingMore: state.isLoadingMore,
+    errorMessage: state.errorMessage,
     loadMore,
     refresh,
     replaceTrack,

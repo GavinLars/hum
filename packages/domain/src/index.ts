@@ -32,9 +32,13 @@ export {
   TagNameSchema,
   TagSchema,
   type Track,
+  type TrackListSortField,
+  TrackListSortFieldSchema,
   type TrackMetadata,
   TrackMetadataSchema,
   TrackSchema,
+  type TranscodeFormat,
+  TranscodeFormatSchema,
 } from "./entities.js";
 
 export {

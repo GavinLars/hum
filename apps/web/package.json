@@ -3,6 +3,10 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./api-client": "./src/api/client.ts"
+  },
   "dependencies": {
     "@hum/domain": "workspace:*",
     "@tanstack/react-virtual": "^3.15.3",
