@@ -1,10 +1,21 @@
-import type { Preference } from "@hum/domain";
-
 /**
- * Deep module entry point for compiling SmartPlaylist RuleGroups into parameterized SQLite queries.
- * Implemented in Ticket 004.
+ * Deep module entry point for compiling and evaluating SmartPlaylist RuleGroups
+ * into strictly parameterized SQLite queries.
  */
-export interface CompiledPlaylistQuery {
-  readonly sql: string;
-  readonly params: readonly (string | number | Preference)[];
-}
+
+export {
+  type CompileSmartPlaylistOptions,
+  type CompiledPlaylistQuery,
+  type PlaylistQueryParam,
+  type SmartPlaylistQuerySpec,
+  compileSmartPlaylistQuery,
+} from "./compiler.js";
+export {
+  type PlaylistEngine,
+  type PlaylistEngineOptions,
+  type PlaylistEvaluationResult,
+  type SqlitePreparedStatement,
+  type SqliteQueryClient,
+  createPlaylistEngine,
+} from "./engine.js";
+export { PlaylistEngineError, type PlaylistEngineErrorCode } from "./errors.js";
