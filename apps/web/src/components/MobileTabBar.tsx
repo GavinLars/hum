@@ -1,4 +1,4 @@
-import { CloudDownload, Disc3, ListMusic, Sparkles } from "lucide-react";
+import { CloudDownload, Disc3, FolderOpen, ListMusic, Sparkles } from "lucide-react";
 import type { NavigationSection } from "./Sidebar";
 
 export interface MobileTabBarProps {
@@ -42,6 +42,18 @@ export function MobileTabBar({
       >
         <Sparkles size={20} />
         <span>Smart</span>
+      </button>
+
+      <button
+        type="button"
+        className={`mobile-tab ${activeSection === "library-roots" ? "mobile-tab--active" : ""}`}
+        onClick={() => {
+          onClearTag();
+          onSelectSection("library-roots");
+        }}
+      >
+        <FolderOpen size={20} />
+        <span>Folders</span>
       </button>
 
       <button

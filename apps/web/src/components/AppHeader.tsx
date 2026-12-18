@@ -36,6 +36,8 @@ export function computeSectionHeading(ctx: SectionHeadingContext): string {
       return "Playback Queue";
     case "offline":
       return "Offline Bundles";
+    case "library-roots":
+      return "Library Folders";
     case "smart-playlists":
       if (ctx.smartPlaylistBuilderMode === "create") {
         return "New Smart Playlist";

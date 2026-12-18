@@ -2,6 +2,7 @@ import type { SmartPlaylist, Tag } from "@hum/domain";
 import {
   CloudDownload,
   Disc3,
+  FolderOpen,
   Hash,
   Heart,
   ListMusic,
@@ -19,6 +20,7 @@ export type NavigationSection =
   | "disliked"
   | "tags"
   | "smart-playlists"
+  | "library-roots"
   | "offline"
   | "queue";
 
@@ -28,6 +30,7 @@ export interface SidebarProps {
   readonly selectedSmartPlaylistId: string | null;
   readonly tags: readonly Tag[];
   readonly smartPlaylists: readonly SmartPlaylist[];
+  readonly libraryRootCount: number;
   readonly queueCount: number;
   readonly offlineBundleCount: number;
   readonly pendingPreferenceCount: number;
@@ -47,6 +50,7 @@ export function Sidebar({
   selectedSmartPlaylistId,
   tags,
   smartPlaylists,
+  libraryRootCount,
   queueCount,
   offlineBundleCount,
   pendingPreferenceCount,
@@ -117,6 +121,20 @@ export function Sidebar({
         >
           <ThumbsDown size={16} />
           <span>Disliked</span>
+        </button>
+
+        <button
+          type="button"
+          className={`nav-item ${activeSection === "library-roots" ? "nav-item--active" : ""}`}
+          onClick={() => {
+            onSelectTag(null);
+            onSelectSmartPlaylist(null);
+            onSelectSection("library-roots");
+          }}
+        >
+          <FolderOpen size={16} />
+          <span>Library Folders</span>
+          {libraryRootCount > 0 ? <span className="nav-badge">{libraryRootCount}</span> : null}
         </button>
 
         <button

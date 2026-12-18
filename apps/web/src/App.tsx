@@ -15,6 +15,7 @@ import {
 } from "./api/client";
 import { AppHeader, computeSectionHeading, isLibraryTrackSection } from "./components/AppHeader";
 import { AuthGate } from "./components/AuthGate";
+import { LibraryFoldersView } from "./components/LibraryFoldersView";
 import { MobileNowPlaying } from "./components/MobileNowPlaying";
 import { MobileTabBar } from "./components/MobileTabBar";
 import { OfflineBundlesView } from "./components/OfflineBundlesView";
@@ -29,6 +30,7 @@ import { UploadDropzone } from "./components/UploadDropzone";
 import { useAuthBootstrap } from "./hooks/use-auth-bootstrap";
 import { useDebouncedValue } from "./hooks/use-debounced-value";
 import { useFileUploads } from "./hooks/use-file-uploads";
+import { useLibraryRoots } from "./hooks/use-library-roots";
 import { usePaginatedTracks } from "./hooks/use-paginated-tracks";
 import { useSmartPlaylists } from "./hooks/use-smart-playlists";
 import type { OfflineDownloadQuality } from "./offline/profile-selection";
@@ -114,7 +116,21 @@ export function App(): React.JSX.Element {
   const paginatedTracks = usePaginatedTracks(trackQueryFilter, isAuthenticated && offline.isOnline);
   const replacePaginatedTrack = paginatedTracks.replaceTrack;
   const prependPaginatedTrack = paginatedTracks.prependTrack;
+  const refreshPaginatedTracks = paginatedTracks.refresh;
   const syncSmartPlaylistTrack = smartPlaylists.syncTrack;
+
+  const handleLibraryChanged = useCallback((): void => {
+    refreshPaginatedTracks();
+    refreshTags();
+    triggerSmartPlaylistRefreshRef.current();
+  }, [refreshPaginatedTracks, refreshTags]);
+
+  const libraryRoots = useLibraryRoots({
+    isAuthenticated,
+    isOnline: offline.isOnline,
+    isActiveSection: activeSection === "library-roots",
+    onLibraryChanged: handleLibraryChanged,
+  });
 
   const handleTrackPlayed = useCallback(
     (updated: Track): void => {
@@ -377,6 +393,7 @@ export function App(): React.JSX.Element {
         selectedSmartPlaylistId={smartPlaylists.selectedPlaylistId}
         tags={tags}
         smartPlaylists={smartPlaylists.smartPlaylists}
+        libraryRootCount={libraryRoots.libraryRoots.length}
         queueCount={player.queue.trackIds.length}
         offlineBundleCount={offline.bundles.length}
         pendingPreferenceCount={offline.pendingPreferences.length}
@@ -476,6 +493,8 @@ export function App(): React.JSX.Element {
             onEditMetadata={setEditingTrack}
             onEnqueueTrack={player.enqueueTrack}
           />
+        ) : activeSection === "library-roots" ? (
+          <LibraryFoldersView controller={libraryRoots} isOnline={offline.isOnline} />
         ) : activeSection === "offline" ? (
           <OfflineBundlesView
             offline={offline}

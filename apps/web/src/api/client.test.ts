@@ -119,4 +119,79 @@ describe("HumApiClient", () => {
       "http://127.0.0.1:4173/api/tracks/trk-1/stream?profile=transcoded&maxBitrateKbps=192&format=aac",
     );
   });
+
+  it("validates LibraryRoot and ScanRun responses at the API boundary", async () => {
+    const calls: Array<{ url: string; method: string; body: string | null }> = [];
+    const fetchImpl: FetchLike = async (input, init) => {
+      calls.push({
+        url: input,
+        method: init?.method ?? "GET",
+        body: typeof init?.body === "string" ? init.body : null,
+      });
+
+      if (input.endsWith("/api/library-roots") && init?.method === "POST") {
+        return jsonResponse(
+          {
+            libraryRoot: {
+              id: "root-2",
+              name: "Desktop Music",
+              path: "C:\\Users\\gavin\\Music",
+              kind: "watched",
+              createdAt: "2026-01-01T00:00:00.000Z",
+            },
+          },
+          201,
+        );
+      }
+      if (input.includes("/api/scans") && init?.method === "POST") {
+        return jsonResponse({
+          scanRuns: [
+            {
+              id: "scan-1",
+              libraryRootIds: ["root-2"],
+              status: "completed",
+              startedAt: "2026-01-01T00:00:00.000Z",
+              finishedAt: "2026-01-01T00:00:02.000Z",
+              addedCount: 3,
+              updatedCount: 1,
+              missingCount: 0,
+              errorCount: 0,
+              errorMessage: null,
+            },
+          ],
+        });
+      }
+      if (input.includes("/api/scans") && init?.method === "GET") {
+        return jsonResponse({ items: [] });
+      }
+      if (input.endsWith("/api/library-roots/root-2") && init?.method === "DELETE") {
+        return new Response(null, { status: 204 });
+      }
+      return jsonResponse({ error: { code: "NOT_FOUND", message: "Not found" } }, 404);
+    };
+
+    const client = createHumApiClient({ fetchImpl });
+    const created = await client.createLibraryRoot({
+      name: "Desktop Music",
+      path: "C:\\Users\\gavin\\Music",
+      kind: "watched",
+    });
+    expect(created.id).toBe("root-2");
+
+    const scanRuns = await client.triggerScan("root-2");
+    expect(scanRuns).toHaveLength(1);
+    expect(scanRuns[0]?.addedCount).toBe(3);
+
+    const recent = await client.listScanRuns(10);
+    expect(recent).toEqual([]);
+
+    await client.deleteLibraryRoot("root-2");
+
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      "POST /api/library-roots",
+      "POST /api/scans",
+      "GET /api/scans?limit=10",
+      "DELETE /api/library-roots/root-2",
+    ]);
+  });
 });

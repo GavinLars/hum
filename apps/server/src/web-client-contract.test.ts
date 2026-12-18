@@ -96,10 +96,35 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
     const loggedIn = await client.login("contract-secret-passphrase");
     expect(loggedIn).toEqual({ authEnabled: true, authenticated: true });
 
-    // Library roots
+    // Library roots CRUD + manual ScanRun triggers
     const roots = await client.listLibraryRoots();
     expect(roots).toHaveLength(1);
     expect(roots[0]?.kind).toBe("uploads");
+
+    const watchedDir = await makeTempDir("hum-contract-watched-");
+    const createdRoot = await client.createLibraryRoot({
+      name: "Contract Watched",
+      path: watchedDir,
+      kind: "watched",
+    });
+    expect(createdRoot.name).toBe("Contract Watched");
+    expect(createdRoot.kind).toBe("watched");
+
+    const triggeredRuns = await client.triggerScan(createdRoot.id);
+    expect(triggeredRuns).toHaveLength(1);
+    expect(triggeredRuns[0]?.status).toBe("completed");
+    expect(triggeredRuns[0]?.libraryRootIds).toEqual([createdRoot.id]);
+
+    const allTriggeredRuns = await client.triggerScan();
+    expect(allTriggeredRuns.length).toBeGreaterThanOrEqual(2);
+
+    const recentScans = await client.listScanRuns(10);
+    expect(recentScans.length).toBeGreaterThanOrEqual(2);
+    expect(recentScans[0]?.status).toBe("completed");
+
+    await client.deleteLibraryRoot(createdRoot.id);
+    const remainingRoots = await client.listLibraryRoots();
+    expect(remainingRoots.map((r) => r.id)).toEqual([roots[0]?.id]);
 
     // Upload audio file
     const audioFile = new File([new Uint8Array([0x49, 0x44, 0x33, 0x03])], "midnight-drift.mp3", {

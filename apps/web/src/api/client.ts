@@ -1,8 +1,11 @@
 import {
   type LibraryRoot,
+  type LibraryRootKind,
   LibraryRootSchema,
   type Preference,
   type RuleGroup,
+  type ScanRun,
+  ScanRunSchema,
   type SmartPlaylist,
   SmartPlaylistSchema,
   type SortDirection,
@@ -58,6 +61,24 @@ const TagsListResponseSchema = z.strictObject({
 const LibraryRootsResponseSchema = z.strictObject({
   items: z.array(LibraryRootSchema),
 });
+
+const LibraryRootEnvelopeSchema = z.strictObject({
+  libraryRoot: LibraryRootSchema,
+});
+
+const ScanRunsListResponseSchema = z.strictObject({
+  items: z.array(ScanRunSchema),
+});
+
+const TriggerScanResponseSchema = z.strictObject({
+  scanRuns: z.array(ScanRunSchema),
+});
+
+export interface CreateLibraryRootInput {
+  readonly name: string;
+  readonly path: string;
+  readonly kind: LibraryRootKind;
+}
 
 const SmartPlaylistsListResponseSchema = z.strictObject({
   items: z.array(SmartPlaylistSchema),
@@ -176,6 +197,10 @@ export interface HumApiClient {
   recordTrackPlay(trackId: string): Promise<Track>;
   listTags(signal?: AbortSignal): Promise<readonly Tag[]>;
   listLibraryRoots(signal?: AbortSignal): Promise<readonly LibraryRoot[]>;
+  createLibraryRoot(input: CreateLibraryRootInput): Promise<LibraryRoot>;
+  deleteLibraryRoot(id: string): Promise<void>;
+  listScanRuns(limit?: number, signal?: AbortSignal): Promise<readonly ScanRun[]>;
+  triggerScan(libraryRootId?: string): Promise<readonly ScanRun[]>;
   uploadTrackFile(file: File, libraryRootId?: string): Promise<UploadTrackResult>;
   listSmartPlaylists(signal?: AbortSignal): Promise<readonly SmartPlaylist[]>;
   createSmartPlaylist(input: CreateSmartPlaylistInput): Promise<SmartPlaylist>;
@@ -390,6 +415,47 @@ export function createHumApiClient(
         ...(signal ? { signal } : {}),
       });
       return result.items;
+    },
+
+    async createLibraryRoot(input: CreateLibraryRootInput): Promise<LibraryRoot> {
+      const result = await requestJson("/api/library-roots", LibraryRootEnvelopeSchema, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      });
+      return result.libraryRoot;
+    },
+
+    async deleteLibraryRoot(id: string): Promise<void> {
+      const response = await fetchFn(`${baseUrl}/api/library-roots/${encodeURIComponent(id)}`, {
+        credentials: "same-origin",
+        method: "DELETE",
+      });
+      if (!response.ok) {
+        throw await readErrorResponse(response);
+      }
+    },
+
+    async listScanRuns(limit?: number, signal?: AbortSignal): Promise<readonly ScanRun[]> {
+      const query = limit !== undefined ? `?limit=${encodeURIComponent(String(limit))}` : "";
+      const result = await requestJson(`/api/scans${query}`, ScanRunsListResponseSchema, {
+        method: "GET",
+        ...(signal ? { signal } : {}),
+      });
+      return result.items;
+    },
+
+    async triggerScan(libraryRootId?: string): Promise<readonly ScanRun[]> {
+      const body =
+        libraryRootId !== undefined && libraryRootId.trim().length > 0
+          ? { libraryRootId: libraryRootId.trim() }
+          : {};
+      const result = await requestJson("/api/scans", TriggerScanResponseSchema, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      return result.scanRuns;
     },
 
     uploadTrackFile(file: File, libraryRootId?: string): Promise<UploadTrackResult> {
