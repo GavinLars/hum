@@ -3,6 +3,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  readdir,
   rename,
   rm,
   stat,
@@ -113,6 +114,21 @@ function createId3v23TextFrame(frameId: string, text: string): Buffer {
   return Buffer.concat([header, payload]);
 }
 
+function createId3v23ApicFrame(mimeType: string, imageData: Uint8Array): Buffer {
+  const payload = Buffer.concat([
+    Buffer.from([0x00]), // ISO-8859-1
+    Buffer.from(`${mimeType}\0`, "ascii"),
+    Buffer.from([0x03]), // Cover (front)
+    Buffer.from("\0", "ascii"), // Empty description
+    Buffer.from(imageData),
+  ]);
+  const header = Buffer.alloc(10);
+  header.write("APIC", 0, "ascii");
+  header.writeUInt32BE(payload.length, 4);
+  header.writeUInt16BE(0, 8);
+  return Buffer.concat([header, payload]);
+}
+
 /**
  * Generates a minimal, spec-valid MP3 file with ID3v2.3 tags and MPEG1 Layer III frames.
  */
@@ -125,6 +141,7 @@ function createMp3Fixture(options?: {
   readonly trackNumber?: string;
   readonly frameCount?: number;
   readonly seedByte?: number;
+  readonly picture?: { readonly mimeType: string; readonly data: Uint8Array } | undefined;
 }): Buffer {
   const frames: Buffer[] = [];
   if (options?.title) frames.push(createId3v23TextFrame("TIT2", options.title));
@@ -133,6 +150,9 @@ function createMp3Fixture(options?: {
   if (options?.genre) frames.push(createId3v23TextFrame("TCON", options.genre));
   if (options?.year) frames.push(createId3v23TextFrame("TYER", options.year));
   if (options?.trackNumber) frames.push(createId3v23TextFrame("TRCK", options.trackNumber));
+  if (options?.picture) {
+    frames.push(createId3v23ApicFrame(options.picture.mimeType, options.picture.data));
+  }
 
   const id3Body = Buffer.concat(frames);
   const id3Header = Buffer.concat([
@@ -667,6 +687,353 @@ describe("@hum/library-indexer", () => {
       );
     } finally {
       await handle.close();
+    }
+  });
+
+  it("extracts and SHA-256 deduplicates embedded artwork read-only across scans and uploads without mutating audio files", async () => {
+    const artworkCacheDir = path.join(tempRootDir, "artwork-cache");
+    const watchedRoot = db.libraryRoots.create({
+      name: "Album Watch",
+      path: watchedDir,
+      kind: "watched",
+    });
+    const uploadsRoot = db.libraryRoots.create({
+      name: "Uploads",
+      path: uploadsDir,
+      kind: "uploads",
+    });
+
+    const sharedJpeg = Buffer.from([
+      0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00,
+      0x01, 0xff, 0xd9,
+    ]);
+    const uniquePng = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+      0x52,
+    ]);
+    const expectedJpegHash = createHash("sha256").update(sharedJpeg).digest("hex");
+    const expectedPngHash = createHash("sha256").update(uniquePng).digest("hex");
+
+    const track1Path = path.join(watchedDir, "album", "01-opening.mp3");
+    const track2Path = path.join(watchedDir, "album", "02-closing.mp3");
+    const track3Path = path.join(watchedDir, "single-png.mp3");
+    await mkdir(path.dirname(track1Path), { recursive: true });
+
+    await writeFile(
+      track1Path,
+      createMp3Fixture({
+        title: "Opening",
+        artist: "Boards of Canada",
+        album: "Shared Cover Album",
+        seedByte: 1,
+        picture: { mimeType: "image/jpeg", data: sharedJpeg },
+      }),
+    );
+    await writeFile(
+      track2Path,
+      createMp3Fixture({
+        title: "Closing",
+        artist: "Boards of Canada",
+        album: "Shared Cover Album",
+        seedByte: 2,
+        picture: { mimeType: "image/jpg", data: sharedJpeg },
+      }),
+    );
+    await writeFile(
+      track3Path,
+      createMp3Fixture({
+        title: "PNG Single",
+        artist: "Aphex Twin",
+        seedByte: 3,
+        picture: { mimeType: "image/png", data: uniquePng },
+      }),
+    );
+
+    const track1HashBefore = await sha256File(track1Path);
+    const track2HashBefore = await sha256File(track2Path);
+    const track3HashBefore = await sha256File(track3Path);
+    const track1MtimeBefore = (await stat(track1Path)).mtimeMs;
+    const track2MtimeBefore = (await stat(track2Path)).mtimeMs;
+
+    const indexer = createLibraryIndexer({
+      store: db,
+      artworkCacheDir,
+    });
+
+    const scanRun = await indexer.scanRoot(watchedRoot.id);
+    expect(scanRun.status).toBe("completed");
+    expect(scanRun.addedCount).toBe(3);
+    expect(scanRun.errorCount).toBe(0);
+
+    const t1 = db.tracks.getByLibraryRootAndPath(watchedRoot.id, "album/01-opening.mp3");
+    const t2 = db.tracks.getByLibraryRootAndPath(watchedRoot.id, "album/02-closing.mp3");
+    const t3 = db.tracks.getByLibraryRootAndPath(watchedRoot.id, "single-png.mp3");
+
+    expect(t1?.artworkHash).toBe(expectedJpegHash);
+    expect(t2?.artworkHash).toBe(expectedJpegHash);
+    expect(t3?.artworkHash).toBe(expectedPngHash);
+
+    const cachedFilesAfterScan = (await readdir(artworkCacheDir)).sort();
+    expect(cachedFilesAfterScan).toEqual(
+      [`${expectedJpegHash}.jpg`, `${expectedPngHash}.png`].sort(),
+    );
+
+    const jpegFilePath = path.join(artworkCacheDir, `${expectedJpegHash}.jpg`);
+    const jpegStatBeforeUpload = await stat(jpegFilePath);
+    expect(await readFile(jpegFilePath)).toEqual(sharedJpeg);
+
+    // Upload a new track containing the exact same cover art: must deduplicate and never overwrite.
+    const uploadResult = await indexer.ingestUpload({
+      libraryRootId: uploadsRoot.id,
+      originalFilename: "bonus-track.mp3",
+      data: createMp3Fixture({
+        title: "Bonus Track",
+        artist: "Boards of Canada",
+        seedByte: 9,
+        picture: { mimeType: "image/jpeg", data: sharedJpeg },
+      }),
+    });
+    expect(uploadResult.track.artworkHash).toBe(expectedJpegHash);
+
+    const cachedFilesAfterUpload = (await readdir(artworkCacheDir)).sort();
+    expect(cachedFilesAfterUpload).toEqual(cachedFilesAfterScan);
+    const jpegStatAfterUpload = await stat(jpegFilePath);
+    expect(jpegStatAfterUpload.ino).toBe(jpegStatBeforeUpload.ino);
+    expect(jpegStatAfterUpload.mtimeMs).toBe(jpegStatBeforeUpload.mtimeMs);
+
+    // Original watched audio files remain byte-for-byte untouched.
+    expect(await sha256File(track1Path)).toBe(track1HashBefore);
+    expect(await sha256File(track2Path)).toBe(track2HashBefore);
+    expect(await sha256File(track3Path)).toBe(track3HashBefore);
+    expect((await stat(track1Path)).mtimeMs).toBe(track1MtimeBefore);
+    expect((await stat(track2Path)).mtimeMs).toBe(track2MtimeBefore);
+
+    // Artwork metadata rows match disk contents.
+    expect(db.artwork.getByHash(expectedJpegHash)).toMatchObject({
+      hash: expectedJpegHash,
+      mimeType: "image/jpeg",
+      sizeBytes: sharedJpeg.byteLength,
+    });
+    expect(db.artwork.getByHash(expectedPngHash)).toMatchObject({
+      hash: expectedPngHash,
+      mimeType: "image/png",
+      sizeBytes: uniquePng.byteLength,
+    });
+  });
+
+  it("ignores unsafe MIME types, spoofed non-image bytes, and oversized artwork while still indexing tracks", async () => {
+    const artworkCacheDir = path.join(tempRootDir, "artwork-validation-cache");
+    const root = db.libraryRoots.create({
+      name: "Validation Root",
+      path: watchedDir,
+      kind: "watched",
+    });
+
+    const svgBytes = Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'></svg>", "utf8");
+    const spoofedHtml = Buffer.from("<html><script>alert(1)</script></html>", "utf8");
+    const oversizedWebp = Buffer.concat([
+      Buffer.from([0x52, 0x49, 0x46, 0x46, 0x00, 0x04, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50]),
+      Buffer.alloc(2048, 0x42),
+    ]);
+
+    await writeFile(
+      path.join(watchedDir, "svg-cover.mp3"),
+      createMp3Fixture({
+        title: "SVG Track",
+        seedByte: 1,
+        picture: { mimeType: "image/svg+xml", data: svgBytes },
+      }),
+    );
+    await writeFile(
+      path.join(watchedDir, "spoofed-cover.mp3"),
+      createMp3Fixture({
+        title: "Spoofed Track",
+        seedByte: 2,
+        picture: { mimeType: "image/jpeg", data: spoofedHtml },
+      }),
+    );
+    await writeFile(
+      path.join(watchedDir, "oversized-cover.mp3"),
+      createMp3Fixture({
+        title: "Oversized Track",
+        seedByte: 3,
+        picture: { mimeType: "image/webp", data: oversizedWebp },
+      }),
+    );
+
+    const indexer = createLibraryIndexer({
+      store: db,
+      artworkCacheDir,
+      maxArtworkBytes: 512,
+    });
+
+    const run = await indexer.scanRoot(root.id);
+    expect(run.status).toBe("completed");
+    expect(run.addedCount).toBe(3);
+    expect(run.errorCount).toBe(0);
+
+    expect(db.tracks.getByLibraryRootAndPath(root.id, "svg-cover.mp3")?.artworkHash).toBeNull();
+    expect(db.tracks.getByLibraryRootAndPath(root.id, "spoofed-cover.mp3")?.artworkHash).toBeNull();
+    expect(
+      db.tracks.getByLibraryRootAndPath(root.id, "oversized-cover.mp3")?.artworkHash,
+    ).toBeNull();
+    await expect(stat(artworkCacheDir)).rejects.toThrow();
+  });
+
+  it("backfills artworkHash for existing unchanged tracks missing artwork_hash without clobbering edits or losing incremental skip", async () => {
+    const artworkCacheDir = path.join(tempRootDir, "artwork-backfill-cache");
+    const root = db.libraryRoots.create({
+      name: "Legacy Watched",
+      path: watchedDir,
+      kind: "watched",
+    });
+
+    const coverJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x11, 0x22, 0xff, 0xd9]);
+    const expectedHash = createHash("sha256").update(coverJpeg).digest("hex");
+
+    const coveredPath = path.join(watchedDir, "legacy-covered.mp3");
+    const plainPath = path.join(watchedDir, "legacy-plain.mp3");
+    await writeFile(
+      coveredPath,
+      createMp3Fixture({
+        title: "Original Tag Title",
+        artist: "Original Tag Artist",
+        seedByte: 5,
+        picture: { mimeType: "image/jpeg", data: coverJpeg },
+      }),
+    );
+    await writeFile(
+      plainPath,
+      createMp3Fixture({
+        title: "Plain Track",
+        artist: "Plain Artist",
+        seedByte: 6,
+      }),
+    );
+
+    const coveredStats = await stat(coveredPath);
+    const plainStats = await stat(plainPath);
+    const coveredFileHashBefore = await sha256File(coveredPath);
+
+    // Seed pre-v2 tracks with matching sizeBytes & mtimeMs and artworkHash: null.
+    db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "legacy-covered.mp3",
+      contentHash: "sha256:pre-v2-covered",
+      artworkHash: null,
+      codec: "mp3",
+      bitrateKbps: 128,
+      durationSeconds: 1,
+      sizeBytes: Math.trunc(coveredStats.size),
+      mtimeMs: coveredStats.mtimeMs,
+      metadata: {
+        title: "User Edited Title",
+        artist: "User Edited Artist",
+        album: "Custom Album",
+        albumArtist: null,
+        trackNumber: 1,
+        year: 2024,
+        genres: ["Ambient"],
+      },
+      preference: "liked",
+      tags: ["late-night"],
+      playCount: 7,
+    });
+    db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "legacy-plain.mp3",
+      contentHash: "sha256:pre-v2-plain",
+      artworkHash: null,
+      codec: "mp3",
+      bitrateKbps: 128,
+      durationSeconds: 1,
+      sizeBytes: Math.trunc(plainStats.size),
+      mtimeMs: plainStats.mtimeMs,
+      metadata: {
+        title: "Plain Track",
+        artist: "Plain Artist",
+        album: null,
+        albumArtist: null,
+        trackNumber: null,
+        year: null,
+        genres: [],
+      },
+    });
+
+    let metadataReads = 0;
+    const indexer = createLibraryIndexer({
+      store: db,
+      artworkCacheDir,
+      readMetadata: async (filePath, context) => {
+        metadataReads += 1;
+        return readAudioMetadata(filePath, context);
+      },
+    });
+
+    // First scan backfills the covered track and preserves user metadata/preference/tags.
+    const backfillRun = await indexer.scanRoot(root.id);
+    expect(backfillRun.status).toBe("completed");
+    expect(backfillRun.addedCount).toBe(0);
+    expect(backfillRun.updatedCount).toBe(1);
+    expect(backfillRun.errorCount).toBe(0);
+    expect(metadataReads).toBe(2);
+
+    const backfilledTrack = db.tracks.getByLibraryRootAndPath(root.id, "legacy-covered.mp3");
+    expect(backfilledTrack?.artworkHash).toBe(expectedHash);
+    expect(backfilledTrack?.metadata.title).toBe("User Edited Title");
+    expect(backfilledTrack?.metadata.artist).toBe("User Edited Artist");
+    expect(backfilledTrack?.preference).toBe("liked");
+    expect(backfilledTrack?.tags).toEqual(["late-night"]);
+    expect(backfilledTrack?.playCount).toBe(7);
+
+    const plainTrack = db.tracks.getByLibraryRootAndPath(root.id, "legacy-plain.mp3");
+    expect(plainTrack?.artworkHash).toBeNull();
+    expect(await sha256File(coveredPath)).toBe(coveredFileHashBefore);
+
+    // Subsequent scan must skip both unchanged tracks with 0 metadata reads.
+    metadataReads = 0;
+    const subsequentRun = await indexer.scanRoot(root.id);
+    expect(subsequentRun.status).toBe("completed");
+    expect(subsequentRun.addedCount).toBe(0);
+    expect(subsequentRun.updatedCount).toBe(0);
+    expect(metadataReads).toBe(0);
+  });
+
+  it("rejects traversal hashes and symlink escapes in openArtwork", async () => {
+    const artworkCacheDir = path.join(tempRootDir, "artwork-sec-cache");
+    const outsideDir = path.join(tempRootDir, "outside-secrets");
+    await mkdir(artworkCacheDir, { recursive: true });
+    await mkdir(outsideDir, { recursive: true });
+
+    const secretFile = path.join(outsideDir, "secret.jpg");
+    await writeFile(secretFile, Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+
+    const indexer = createLibraryIndexer({
+      store: db,
+      artworkCacheDir,
+    });
+
+    await expect(
+      indexer.openArtwork({ hash: "../outside-secrets/secret", mimeType: "image/jpeg" }),
+    ).rejects.toSatisfy(
+      (err: unknown) => err instanceof LibraryIndexerError && err.code === "VALIDATION_ERROR",
+    );
+
+    const validHash = "c".repeat(64);
+    let symlinkCreated = false;
+    try {
+      await symlink(secretFile, path.join(artworkCacheDir, `${validHash}.jpg`));
+      symlinkCreated = true;
+    } catch {
+      // Skip symlink assertion if OS lacks symlink privilege.
+    }
+
+    if (symlinkCreated) {
+      await expect(
+        indexer.openArtwork({ hash: validHash, mimeType: "image/jpeg" }),
+      ).rejects.toSatisfy(
+        (err: unknown) => err instanceof LibraryIndexerError && err.code === "PATH_TRAVERSAL",
+      );
     }
   });
 });

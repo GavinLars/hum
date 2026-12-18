@@ -1,4 +1,5 @@
 import type {
+  ArtworkMimeType,
   LibraryRootKind,
   Preference,
   ScanRunStatus,
@@ -57,10 +58,12 @@ export const tracksTable = sqliteTable(
     addedAt: text("added_at").notNull(),
     updatedAt: text("updated_at").notNull(),
     missing: integer("missing", { mode: "boolean" }).notNull().default(false),
+    artworkHash: text("artwork_hash"),
   },
   (table) => [
     uniqueIndex("idx_tracks_root_relative_path").on(table.libraryRootId, table.relativePath),
     index("idx_tracks_content_hash").on(table.contentHash),
+    index("idx_tracks_artwork_hash").on(table.artworkHash),
     index("idx_tracks_preference").on(table.preference),
     index("idx_tracks_added_at_id").on(table.addedAt, table.id),
     index("idx_tracks_title_id").on(sql`${table.title} COLLATE NOCASE`, table.id),
@@ -187,6 +190,23 @@ export const settingsTable = sqliteTable("settings", {
   updatedAt: text("updated_at").notNull(),
 });
 
+export const artworkTable = sqliteTable(
+  "artwork",
+  {
+    hash: text("hash").primaryKey(),
+    mimeType: text("mime_type").$type<ArtworkMimeType>().notNull(),
+    sizeBytes: integer("size_bytes").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [
+    check(
+      "chk_artwork_mime_type",
+      sql`${table.mimeType} IN ('image/jpeg', 'image/png', 'image/webp')`,
+    ),
+    check("chk_artwork_size_bytes", sql`${table.sizeBytes} > 0`),
+  ],
+);
+
 export const humSchema = {
   libraryRootsTable,
   tracksTable,
@@ -196,6 +216,7 @@ export const humSchema = {
   smartPlaylistsTable,
   scanRunsTable,
   settingsTable,
+  artworkTable,
 };
 
 export type HumSchema = typeof humSchema;

@@ -1,4 +1,4 @@
-import { PreferenceSchema } from "@hum/domain";
+import { ArtworkHashSchema, PreferenceSchema } from "@hum/domain";
 import { z } from "zod";
 
 export const RawTrackRowSchema = z.strictObject({
@@ -6,6 +6,7 @@ export const RawTrackRowSchema = z.strictObject({
   library_root_id: z.string(),
   relative_path: z.string(),
   content_hash: z.string(),
+  artwork_hash: ArtworkHashSchema.nullable(),
   codec: z.string(),
   bitrate_kbps: z.number().nullable(),
   duration_seconds: z.number(),

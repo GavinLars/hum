@@ -17,6 +17,7 @@ function makeTrack(id: string, overrides: Partial<Track> = {}): Track {
     libraryRootId: "root-1",
     relativePath: `music/${id}.flac`,
     contentHash: `hash-${id}`,
+    artworkHash: null,
     codec: "flac",
     bitrateKbps: 920,
     durationSeconds: 180,

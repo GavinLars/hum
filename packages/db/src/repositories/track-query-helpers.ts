@@ -1,0 +1,180 @@
+import type { SQLInputValue } from "node:sqlite";
+import { ArtworkHashSchema, PreferenceSchema, type SortDirection } from "@hum/domain";
+import { z } from "zod";
+import { type ListCursorPayload, type TrackListSortField, encodeListCursor } from "../cursor.js";
+import type { tracksTable } from "../schema.js";
+
+export type TrackRow = typeof tracksTable.$inferSelect;
+
+export const RawTrackRowSchema = z.strictObject({
+  id: z.string(),
+  library_root_id: z.string(),
+  relative_path: z.string(),
+  content_hash: z.string(),
+  artwork_hash: ArtworkHashSchema.nullable(),
+  codec: z.string(),
+  bitrate_kbps: z.number().nullable(),
+  duration_seconds: z.number(),
+  size_bytes: z.number(),
+  mtime_ms: z.number(),
+  title: z.string(),
+  artist: z.string().nullable(),
+  album: z.string().nullable(),
+  album_artist: z.string().nullable(),
+  track_number: z.number().nullable(),
+  year: z.number().nullable(),
+  preference: PreferenceSchema,
+  play_count: z.number(),
+  added_at: z.string(),
+  updated_at: z.string(),
+  missing: z.number(),
+});
+
+export const TRACK_SELECT_COLUMNS: string = Object.keys(RawTrackRowSchema.shape)
+  .map((column) => `t.${column}`)
+  .join(", ");
+
+export const RawSearchTrackRowSchema = z.strictObject({
+  ...RawTrackRowSchema.shape,
+  rank: z.number(),
+});
+
+export function rawRowToTrackRow(raw: z.infer<typeof RawTrackRowSchema>): TrackRow {
+  return {
+    id: raw.id,
+    libraryRootId: raw.library_root_id,
+    relativePath: raw.relative_path,
+    contentHash: raw.content_hash,
+    artworkHash: raw.artwork_hash,
+    codec: raw.codec,
+    bitrateKbps: raw.bitrate_kbps,
+    durationSeconds: raw.duration_seconds,
+    sizeBytes: raw.size_bytes,
+    mtimeMs: raw.mtime_ms,
+    title: raw.title,
+    artist: raw.artist,
+    album: raw.album,
+    albumArtist: raw.album_artist,
+    trackNumber: raw.track_number,
+    year: raw.year,
+    preference: raw.preference,
+    playCount: raw.play_count,
+    addedAt: raw.added_at,
+    updatedAt: raw.updated_at,
+    missing: raw.missing === 1,
+  };
+}
+
+export function normalizeGenres(
+  genres: readonly string[],
+): Array<{ genre: string; normalized: string }> {
+  const seen = new Set<string>();
+  const normalizedList: Array<{ genre: string; normalized: string }> = [];
+  for (const raw of genres) {
+    const trimmed = raw.trim();
+    if (trimmed.length === 0) {
+      continue;
+    }
+    const normalized = trimmed.toLowerCase();
+    if (seen.has(normalized)) {
+      continue;
+    }
+    seen.add(normalized);
+    normalizedList.push({ genre: trimmed, normalized });
+  }
+  return normalizedList;
+}
+
+export function defaultSortDirection(sortBy: TrackListSortField): SortDirection {
+  return sortBy === "title" || sortBy === "artist" ? "asc" : "desc";
+}
+
+export function buildListCursorFromRow(
+  row: TrackRow,
+  sortBy: TrackListSortField,
+  sortDirection: SortDirection,
+): string {
+  switch (sortBy) {
+    case "addedAt":
+      return encodeListCursor({
+        kind: "list",
+        sortBy,
+        sortDirection,
+        value: row.addedAt,
+        id: row.id,
+      });
+    case "title":
+      return encodeListCursor({
+        kind: "list",
+        sortBy,
+        sortDirection,
+        value: row.title,
+        id: row.id,
+      });
+    case "artist":
+      return encodeListCursor({
+        kind: "list",
+        sortBy,
+        sortDirection,
+        value: row.artist,
+        id: row.id,
+      });
+    case "playCount":
+      return encodeListCursor({
+        kind: "list",
+        sortBy,
+        sortDirection,
+        value: row.playCount,
+        id: row.id,
+      });
+  }
+}
+
+export function buildKeysetWhereClause(cursor: ListCursorPayload): {
+  clause: string;
+  params: SQLInputValue[];
+} {
+  const op = cursor.sortDirection === "asc" ? ">" : "<";
+  switch (cursor.sortBy) {
+    case "addedAt":
+      return {
+        clause: `(t.added_at ${op} ? OR (t.added_at = ? AND t.id ${op} ?))`,
+        params: [cursor.value, cursor.value, cursor.id],
+      };
+    case "title":
+      return {
+        clause: `(t.title COLLATE NOCASE ${op} ? OR (t.title COLLATE NOCASE = ? AND t.id ${op} ?))`,
+        params: [cursor.value, cursor.value, cursor.id],
+      };
+    case "artist":
+      if (cursor.value === null) {
+        return {
+          clause: `(t.artist IS NULL AND t.id ${op} ?)`,
+          params: [cursor.id],
+        };
+      }
+      return {
+        clause: `((t.artist IS NULL) OR (t.artist COLLATE NOCASE ${op} ?) OR (t.artist COLLATE NOCASE = ? AND t.id ${op} ?))`,
+        params: [cursor.value, cursor.value, cursor.id],
+      };
+    case "playCount":
+      return {
+        clause: `(t.play_count ${op} ? OR (t.play_count = ? AND t.id ${op} ?))`,
+        params: [cursor.value, cursor.value, cursor.id],
+      };
+  }
+}
+
+export function buildOrderBySql(sortBy: TrackListSortField, sortDirection: SortDirection): string {
+  const dir = sortDirection === "asc" ? "ASC" : "DESC";
+  switch (sortBy) {
+    case "addedAt":
+      return `t.added_at ${dir}, t.id ${dir}`;
+    case "title":
+      return `t.title COLLATE NOCASE ${dir}, t.id ${dir}`;
+    case "artist":
+      return `(t.artist IS NULL) ASC, t.artist COLLATE NOCASE ${dir}, t.id ${dir}`;
+    case "playCount":
+      return `t.play_count ${dir}, t.id ${dir}`;
+  }
+}

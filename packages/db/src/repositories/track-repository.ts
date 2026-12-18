@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import {
+  ArtworkHashSchema,
   type Preference,
   PreferenceSchema,
   RelativePathSchema,
@@ -14,12 +15,10 @@ import {
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
-  type ListCursorPayload,
   type TrackListSortField,
   TrackListSortFieldSchema,
   decodeListCursor,
   decodeSearchCursor,
-  encodeListCursor,
   encodeSearchCursor,
 } from "../cursor.js";
 import { HumDatabaseError } from "../errors.js";
@@ -32,6 +31,18 @@ import {
   trackTagsTable,
   tracksTable,
 } from "../schema.js";
+import {
+  RawSearchTrackRowSchema,
+  RawTrackRowSchema,
+  TRACK_SELECT_COLUMNS,
+  type TrackRow,
+  buildKeysetWhereClause,
+  buildListCursorFromRow,
+  buildOrderBySql,
+  defaultSortDirection,
+  normalizeGenres,
+  rawRowToTrackRow,
+} from "./track-query-helpers.js";
 
 export const DEFAULT_PAGE_SIZE = 50;
 export const MAX_PAGE_SIZE = 200;
@@ -49,6 +60,7 @@ const UpsertTrackInputSchema: z.ZodType<UpsertTrackInput> = z.strictObject({
   libraryRootId: NonEmptyStringSchema,
   relativePath: RelativePathSchema,
   contentHash: NonEmptyStringSchema,
+  artworkHash: ArtworkHashSchema.nullable().optional(),
   codec: NonEmptyStringSchema.max(50),
   bitrateKbps: z.number().finite().nonnegative().nullable(),
   durationSeconds: z.number().finite().nonnegative(),
@@ -68,6 +80,7 @@ export interface UpsertTrackInput {
   readonly libraryRootId: string;
   readonly relativePath: string;
   readonly contentHash: string;
+  readonly artworkHash?: string | null | undefined;
   readonly codec: string;
   readonly bitrateKbps: number | null;
   readonly durationSeconds: number;
@@ -164,9 +177,8 @@ export interface TrackRepository {
   detachTag(trackId: string, tagName: string): Track | null;
   incrementPlayCount(trackId: string): Track | null;
   setMissing(trackId: string, missing: boolean): Track | null;
+  setArtworkHash(trackId: string, artworkHash: string | null): Track | null;
 }
-
-type TrackRow = typeof tracksTable.$inferSelect;
 
 function parseOrThrow<T>(schema: z.ZodType<T>, input: unknown, context: string): T {
   const result = schema.safeParse(input);
@@ -177,175 +189,6 @@ function parseOrThrow<T>(schema: z.ZodType<T>, input: unknown, context: string):
     );
   }
   return result.data;
-}
-
-function normalizeGenres(genres: readonly string[]): Array<{ genre: string; normalized: string }> {
-  const seen = new Set<string>();
-  const normalizedList: Array<{ genre: string; normalized: string }> = [];
-  for (const raw of genres) {
-    const trimmed = raw.trim();
-    if (trimmed.length === 0) {
-      continue;
-    }
-    const normalized = trimmed.toLowerCase();
-    if (seen.has(normalized)) {
-      continue;
-    }
-    seen.add(normalized);
-    normalizedList.push({ genre: trimmed, normalized });
-  }
-  return normalizedList;
-}
-
-function defaultSortDirection(sortBy: TrackListSortField): SortDirection {
-  return sortBy === "title" || sortBy === "artist" ? "asc" : "desc";
-}
-
-function buildListCursorFromRow(
-  row: TrackRow,
-  sortBy: TrackListSortField,
-  sortDirection: SortDirection,
-): string {
-  switch (sortBy) {
-    case "addedAt":
-      return encodeListCursor({
-        kind: "list",
-        sortBy,
-        sortDirection,
-        value: row.addedAt,
-        id: row.id,
-      });
-    case "title":
-      return encodeListCursor({
-        kind: "list",
-        sortBy,
-        sortDirection,
-        value: row.title,
-        id: row.id,
-      });
-    case "artist":
-      return encodeListCursor({
-        kind: "list",
-        sortBy,
-        sortDirection,
-        value: row.artist,
-        id: row.id,
-      });
-    case "playCount":
-      return encodeListCursor({
-        kind: "list",
-        sortBy,
-        sortDirection,
-        value: row.playCount,
-        id: row.id,
-      });
-  }
-}
-
-function buildKeysetWhereClause(cursor: ListCursorPayload): {
-  clause: string;
-  params: SQLInputValue[];
-} {
-  const op = cursor.sortDirection === "asc" ? ">" : "<";
-  switch (cursor.sortBy) {
-    case "addedAt":
-      return {
-        clause: `(t.added_at ${op} ? OR (t.added_at = ? AND t.id ${op} ?))`,
-        params: [cursor.value, cursor.value, cursor.id],
-      };
-    case "title":
-      return {
-        clause: `(t.title COLLATE NOCASE ${op} ? OR (t.title COLLATE NOCASE = ? AND t.id ${op} ?))`,
-        params: [cursor.value, cursor.value, cursor.id],
-      };
-    case "artist":
-      if (cursor.value === null) {
-        return {
-          clause: `(t.artist IS NULL AND t.id ${op} ?)`,
-          params: [cursor.id],
-        };
-      }
-      return {
-        clause: `((t.artist IS NULL) OR (t.artist COLLATE NOCASE ${op} ?) OR (t.artist COLLATE NOCASE = ? AND t.id ${op} ?))`,
-        params: [cursor.value, cursor.value, cursor.id],
-      };
-    case "playCount":
-      return {
-        clause: `(t.play_count ${op} ? OR (t.play_count = ? AND t.id ${op} ?))`,
-        params: [cursor.value, cursor.value, cursor.id],
-      };
-  }
-}
-
-function buildOrderBySql(sortBy: TrackListSortField, sortDirection: SortDirection): string {
-  const dir = sortDirection === "asc" ? "ASC" : "DESC";
-  switch (sortBy) {
-    case "addedAt":
-      return `t.added_at ${dir}, t.id ${dir}`;
-    case "title":
-      return `t.title COLLATE NOCASE ${dir}, t.id ${dir}`;
-    case "artist":
-      return `(t.artist IS NULL) ASC, t.artist COLLATE NOCASE ${dir}, t.id ${dir}`;
-    case "playCount":
-      return `t.play_count ${dir}, t.id ${dir}`;
-  }
-}
-
-const RawTrackRowSchema = z.strictObject({
-  id: z.string(),
-  library_root_id: z.string(),
-  relative_path: z.string(),
-  content_hash: z.string(),
-  codec: z.string(),
-  bitrate_kbps: z.number().nullable(),
-  duration_seconds: z.number(),
-  size_bytes: z.number(),
-  mtime_ms: z.number(),
-  title: z.string(),
-  artist: z.string().nullable(),
-  album: z.string().nullable(),
-  album_artist: z.string().nullable(),
-  track_number: z.number().nullable(),
-  year: z.number().nullable(),
-  preference: PreferenceSchema,
-  play_count: z.number(),
-  added_at: z.string(),
-  updated_at: z.string(),
-  missing: z.number(),
-});
-
-const TRACK_SELECT_COLUMNS: string = Object.keys(RawTrackRowSchema.shape)
-  .map((column) => `t.${column}`)
-  .join(", ");
-
-const RawSearchTrackRowSchema = z.strictObject({
-  ...RawTrackRowSchema.shape,
-  rank: z.number(),
-});
-
-function rawRowToTrackRow(raw: z.infer<typeof RawTrackRowSchema>): TrackRow {
-  return {
-    id: raw.id,
-    libraryRootId: raw.library_root_id,
-    relativePath: raw.relative_path,
-    contentHash: raw.content_hash,
-    codec: raw.codec,
-    bitrateKbps: raw.bitrate_kbps,
-    durationSeconds: raw.duration_seconds,
-    sizeBytes: raw.size_bytes,
-    mtimeMs: raw.mtime_ms,
-    title: raw.title,
-    artist: raw.artist,
-    album: raw.album,
-    albumArtist: raw.album_artist,
-    trackNumber: raw.track_number,
-    year: raw.year,
-    preference: raw.preference,
-    playCount: raw.play_count,
-    addedAt: raw.added_at,
-    updatedAt: raw.updated_at,
-    missing: raw.missing === 1,
-  };
 }
 
 export function createTrackRepository(
@@ -405,6 +248,7 @@ export function createTrackRepository(
       libraryRootId: row.libraryRootId,
       relativePath: row.relativePath,
       contentHash: row.contentHash,
+      artworkHash: row.artworkHash,
       codec: row.codec,
       bitrateKbps: row.bitrateKbps,
       durationSeconds: row.durationSeconds,
@@ -486,19 +330,20 @@ export function createTrackRepository(
 
     if (existing) {
       // Non-destructive re-index: refresh file info without clobbering user TrackMetadata, Preference, or Tags.
-      db.update(tracksTable)
-        .set({
-          contentHash: parsed.contentHash,
-          codec: parsed.codec,
-          bitrateKbps: parsed.bitrateKbps,
-          durationSeconds: parsed.durationSeconds,
-          sizeBytes: parsed.sizeBytes,
-          mtimeMs: parsed.mtimeMs,
-          missing: parsed.missing ?? false,
-          updatedAt: parsed.updatedAt ?? nowIso,
-        })
-        .where(eq(tracksTable.id, existing.id))
-        .run();
+      const updateValues: Partial<typeof tracksTable.$inferInsert> = {
+        contentHash: parsed.contentHash,
+        codec: parsed.codec,
+        bitrateKbps: parsed.bitrateKbps,
+        durationSeconds: parsed.durationSeconds,
+        sizeBytes: parsed.sizeBytes,
+        mtimeMs: parsed.mtimeMs,
+        missing: parsed.missing ?? false,
+        updatedAt: parsed.updatedAt ?? nowIso,
+      };
+      if (parsed.artworkHash !== undefined) {
+        updateValues.artworkHash = parsed.artworkHash;
+      }
+      db.update(tracksTable).set(updateValues).where(eq(tracksTable.id, existing.id)).run();
       return existing.id;
     }
 
@@ -512,6 +357,7 @@ export function createTrackRepository(
         libraryRootId: parsed.libraryRootId,
         relativePath: parsed.relativePath,
         contentHash: parsed.contentHash,
+        artworkHash: parsed.artworkHash ?? null,
         codec: parsed.codec,
         bitrateKbps: parsed.bitrateKbps,
         durationSeconds: parsed.durationSeconds,
@@ -966,6 +812,25 @@ export function createTrackRepository(
       const result = db
         .update(tracksTable)
         .set({ missing, updatedAt: new Date().toISOString() })
+        .where(eq(tracksTable.id, validId))
+        .run();
+
+      if (result.changes === 0) {
+        return null;
+      }
+      return getById(validId);
+    },
+
+    setArtworkHash(trackId: string, artworkHash: string | null): Track | null {
+      const validId = parseOrThrow(NonEmptyStringSchema, trackId, "Invalid Track id");
+      const validHash = parseOrThrow(
+        ArtworkHashSchema.nullable(),
+        artworkHash,
+        "Invalid artworkHash",
+      );
+      const result = db
+        .update(tracksTable)
+        .set({ artworkHash: validHash, updatedAt: new Date().toISOString() })
         .where(eq(tracksTable.id, validId))
         .run();
 

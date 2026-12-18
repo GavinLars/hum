@@ -108,6 +108,37 @@ export const TrackMetadataSchema: z.ZodType<TrackMetadata> = z.strictObject({
 });
 
 /**
+ * Canonical SHA-256 content hash for deduplicated Artwork (64 lowercase hex characters).
+ */
+export const ArtworkHashSchema = z
+  .string()
+  .regex(/^[0-9a-f]{64}$/, "artworkHash must be a 64-character lowercase SHA-256 hex digest");
+export type ArtworkHash = z.infer<typeof ArtworkHashSchema>;
+
+/**
+ * Allowed safe image MIME types for extracted embedded Artwork.
+ */
+export const ArtworkMimeTypeSchema = z.enum(["image/jpeg", "image/png", "image/webp"]);
+export type ArtworkMimeType = z.infer<typeof ArtworkMimeTypeSchema>;
+
+/**
+ * Content-addressed cover image extracted read-only from embedded audio tags.
+ */
+export interface Artwork {
+  readonly hash: string;
+  readonly mimeType: ArtworkMimeType;
+  readonly sizeBytes: number;
+  readonly createdAt: string;
+}
+
+export const ArtworkSchema: z.ZodType<Artwork> = z.strictObject({
+  hash: ArtworkHashSchema,
+  mimeType: ArtworkMimeTypeSchema,
+  sizeBytes: z.int().positive(),
+  createdAt: IsoDateTimeSchema,
+});
+
+/**
  * Single indexed audio file in SQLite combining immutable file info and editable TrackMetadata.
  */
 export interface Track {
@@ -115,6 +146,7 @@ export interface Track {
   readonly libraryRootId: string;
   readonly relativePath: string;
   readonly contentHash: string;
+  readonly artworkHash: string | null;
   readonly codec: string;
   readonly bitrateKbps: number | null;
   readonly durationSeconds: number;
@@ -134,6 +166,7 @@ export const TrackSchema: z.ZodType<Track> = z.strictObject({
   libraryRootId: NonEmptyStringSchema,
   relativePath: RelativePathSchema,
   contentHash: NonEmptyStringSchema,
+  artworkHash: ArtworkHashSchema.nullable().default(null),
   codec: NonEmptyStringSchema.max(50),
   bitrateKbps: z.number().finite().nonnegative().nullable(),
   durationSeconds: z.number().finite().nonnegative(),

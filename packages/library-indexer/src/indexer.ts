@@ -1,36 +1,40 @@
 import { randomBytes } from "node:crypto";
-import { type Dirent, type FSWatcher, watch } from "node:fs";
-import { mkdir, readdir, realpath, stat, unlink, writeFile } from "node:fs/promises";
+import { type FSWatcher, watch } from "node:fs";
+import { mkdir, realpath, stat, unlink, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
-import {
-  type LibraryRootRepository,
-  MAX_PAGE_SIZE,
-  type ScanRunRepository,
-  type TrackRepository,
+import type {
+  ArtworkRepository,
+  LibraryRootRepository,
+  ScanRunRepository,
+  SettingsRepository,
+  TrackRepository,
 } from "@hum/db";
-import type { LibraryRoot, ScanRun, Track } from "@hum/domain";
+import type { Artwork, LibraryRoot, ScanRun, Track } from "@hum/domain";
+import { type ExtractedArtwork, type OpenedArtwork, createArtworkCache } from "./artwork-cache.js";
 import { computeContentHash } from "./content-hash.js";
 import { LibraryIndexerError } from "./errors.js";
 import { type AudioMetadataReader, readAudioMetadata } from "./metadata-reader.js";
 import {
-  type SupportedAudioExtension,
   assertPathContained,
-  getAudioExtension,
-  isPathContained,
   sanitizeUploadFilename,
   toRelativePosixPath,
   validateUploadSubdirectory,
 } from "./path-safety.js";
+import { loadExistingTracksForRoot, resolveRootDirectory, walkRootAudioFiles } from "./scanner.js";
 
 const DEFAULT_WATCH_DEBOUNCE_MS = 250;
 const DEFAULT_MAX_UPLOAD_BYTES = 250 * 1024 * 1024; // 250 MiB
 const MAX_COLLISION_ATTEMPTS = 8;
 const MAX_ERROR_MESSAGE_LENGTH = 2000;
+const ARTWORK_BACKFILL_SETTING_PREFIX = "artwork_backfill_v1:";
 
 export interface LibraryIndexerStore {
   readonly tracks: TrackRepository;
   readonly libraryRoots: LibraryRootRepository;
   readonly scanRuns: ScanRunRepository;
+  readonly artwork: ArtworkRepository;
+  readonly settings: SettingsRepository;
 }
 
 export interface LibraryIndexerOptions {
@@ -41,6 +45,10 @@ export interface LibraryIndexerOptions {
   readonly watchDebounceMs?: number | undefined;
   /** Maximum upload file size in bytes. Defaults to 250 MiB. */
   readonly maxUploadBytes?: number | undefined;
+  /** Directory where content-addressed deduplicated Artwork files are cached. Defaults to OS temp dir. */
+  readonly artworkCacheDir?: string | undefined;
+  /** Maximum embedded artwork size in bytes. Defaults to 10 MiB. */
+  readonly maxArtworkBytes?: number | undefined;
 }
 
 export interface ScanFileError {
@@ -80,14 +88,7 @@ export interface LibraryIndexer {
   scanRoot(libraryRootId: string, options?: ScanRootOptions): Promise<ScanRun>;
   watchRoot(libraryRootId: string, options?: WatchRootOptions): Promise<WatchHandle>;
   ingestUpload(input: IngestUploadInput): Promise<IngestUploadResult>;
-}
-
-interface DiscoveredAudioFile {
-  readonly absolutePath: string;
-  readonly relativePath: string;
-  readonly extension: SupportedAudioExtension;
-  readonly sizeBytes: number;
-  readonly mtimeMs: number;
+  openArtwork(artwork: Pick<Artwork, "hash" | "mimeType">): Promise<OpenedArtwork | null>;
 }
 
 function formatErrorMessage(err: unknown): string {
@@ -99,154 +100,15 @@ function isErrnoWithCode(err: unknown, code: string): boolean {
   return typeof err === "object" && err !== null && "code" in err && err.code === code;
 }
 
-async function resolveRootDirectory(root: LibraryRoot): Promise<string> {
-  let rootRealPath: string;
-  try {
-    rootRealPath = await realpath(root.path);
-  } catch (err) {
-    throw new LibraryIndexerError(
-      "IO_ERROR",
-      `LibraryRoot "${root.id}" path does not exist or is inaccessible: "${root.path}"`,
-      { cause: err },
-    );
-  }
-
-  let stats: Awaited<ReturnType<typeof stat>>;
-  try {
-    stats = await stat(rootRealPath);
-  } catch (err) {
-    throw new LibraryIndexerError(
-      "IO_ERROR",
-      `Failed to stat LibraryRoot "${root.id}" at "${rootRealPath}"`,
-      { cause: err },
-    );
-  }
-
-  if (!stats.isDirectory()) {
-    throw new LibraryIndexerError(
-      "VALIDATION_ERROR",
-      `LibraryRoot "${root.id}" path is not a directory: "${rootRealPath}"`,
-    );
-  }
-
-  return rootRealPath;
-}
-
-function loadExistingTracksForRoot(
-  tracksRepo: TrackRepository,
-  libraryRootId: string,
-): Map<string, Track> {
-  const byPath = new Map<string, Track>();
-  let cursor: string | undefined;
-
-  for (;;) {
-    const page = tracksRepo.list({
-      libraryRootId,
-      includeMissing: true,
-      limit: MAX_PAGE_SIZE,
-      ...(cursor !== undefined ? { cursor } : {}),
-    });
-
-    for (const track of page.items) {
-      byPath.set(track.relativePath, track);
-    }
-
-    if (page.nextCursor === null) {
-      break;
-    }
-    cursor = page.nextCursor;
-  }
-
-  return byPath;
-}
-
-async function walkRootAudioFiles(
-  rootRealPath: string,
-  onError: (relativePath: string, err: unknown) => void,
-): Promise<readonly DiscoveredAudioFile[]> {
-  const discovered: DiscoveredAudioFile[] = [];
-  const visitedDirs = new Set<string>([rootRealPath]);
-
-  async function walkDir(currentDir: string): Promise<void> {
-    let entries: Dirent[];
-    try {
-      entries = await readdir(currentDir, { withFileTypes: true, encoding: "utf8" });
-    } catch (err) {
-      const rel = path.relative(rootRealPath, currentDir).split(path.sep).join("/") || ".";
-      onError(rel, err);
-      return;
-    }
-
-    for (const entry of entries) {
-      const entryPath = path.join(currentDir, entry.name);
-      const relDisplay = path.relative(rootRealPath, entryPath).split(path.sep).join("/");
-
-      try {
-        if (entry.isSymbolicLink()) {
-          const targetRealPath = await realpath(entryPath);
-          if (!isPathContained(rootRealPath, targetRealPath, false)) {
-            // Never follow symlinks that escape the LibraryRoot boundary.
-            continue;
-          }
-          const targetStats = await stat(targetRealPath);
-          if (targetStats.isDirectory()) {
-            if (!visitedDirs.has(targetRealPath)) {
-              visitedDirs.add(targetRealPath);
-              await walkDir(entryPath);
-            }
-          } else if (targetStats.isFile()) {
-            const extension = getAudioExtension(entry.name);
-            if (extension !== null) {
-              discovered.push({
-                absolutePath: entryPath,
-                relativePath: toRelativePosixPath(rootRealPath, entryPath),
-                extension,
-                sizeBytes: Math.trunc(targetStats.size),
-                mtimeMs: targetStats.mtimeMs,
-              });
-            }
-          }
-          continue;
-        }
-
-        if (entry.isDirectory()) {
-          const dirRealPath = await realpath(entryPath);
-          if (isPathContained(rootRealPath, dirRealPath, false) && !visitedDirs.has(dirRealPath)) {
-            visitedDirs.add(dirRealPath);
-            await walkDir(entryPath);
-          }
-          continue;
-        }
-
-        if (entry.isFile()) {
-          const extension = getAudioExtension(entry.name);
-          if (extension === null) {
-            continue;
-          }
-          const fileStats = await stat(entryPath);
-          discovered.push({
-            absolutePath: entryPath,
-            relativePath: toRelativePosixPath(rootRealPath, entryPath),
-            extension,
-            sizeBytes: Math.trunc(fileStats.size),
-            mtimeMs: fileStats.mtimeMs,
-          });
-        }
-      } catch (err) {
-        onError(relDisplay, err);
-      }
-    }
-  }
-
-  await walkDir(rootRealPath);
-  return discovered;
-}
-
 export function createLibraryIndexer(options: LibraryIndexerOptions): LibraryIndexer {
   const { store } = options;
   const readMetadata = options.readMetadata ?? readAudioMetadata;
   const defaultWatchDebounceMs = options.watchDebounceMs ?? DEFAULT_WATCH_DEBOUNCE_MS;
   const maxUploadBytes = options.maxUploadBytes ?? DEFAULT_MAX_UPLOAD_BYTES;
+  const artworkCache = createArtworkCache({
+    cacheDir: options.artworkCacheDir ?? path.join(os.tmpdir(), "hum-artwork-cache"),
+    maxArtworkBytes: options.maxArtworkBytes,
+  });
 
   if (!Number.isFinite(defaultWatchDebounceMs) || defaultWatchDebounceMs < 0) {
     throw new LibraryIndexerError(
@@ -256,6 +118,24 @@ export function createLibraryIndexer(options: LibraryIndexerOptions): LibraryInd
   }
   if (!Number.isInteger(maxUploadBytes) || maxUploadBytes <= 0) {
     throw new LibraryIndexerError("VALIDATION_ERROR", "maxUploadBytes must be a positive integer");
+  }
+
+  async function persistExtractedArtwork(
+    artwork: ExtractedArtwork | null | undefined,
+  ): Promise<string | null> {
+    if (!artwork) {
+      return null;
+    }
+    const stored = await artworkCache.store(artwork);
+    if (stored === null) {
+      return null;
+    }
+    store.artwork.upsert({
+      hash: stored.hash,
+      mimeType: stored.mimeType,
+      sizeBytes: stored.sizeBytes,
+    });
+    return stored.hash;
   }
 
   function requireLibraryRoot(libraryRootId: string): LibraryRoot {
@@ -277,6 +157,7 @@ export function createLibraryIndexer(options: LibraryIndexerOptions): LibraryInd
     let updatedCount = 0;
     let missingCount = 0;
     let errorCount = 0;
+    let backfillErrorCount = 0;
     let firstErrorMessage: string | null = null;
 
     const recordFileError = (relativePath: string, err: unknown): void => {
@@ -294,6 +175,8 @@ export function createLibraryIndexer(options: LibraryIndexerOptions): LibraryInd
       const rootRealPath = await resolveRootDirectory(root);
       const existingByPath = loadExistingTracksForRoot(store.tracks, root.id);
       const discoveredFiles = await walkRootAudioFiles(rootRealPath, recordFileError);
+      const backfillKey = `${ARTWORK_BACKFILL_SETTING_PREFIX}${root.id}`;
+      const needsArtworkBackfill = store.settings.get(backfillKey) !== "1";
 
       const seenPaths = new Set<string>(discoveredFiles.map((file) => file.relativePath));
       const claimedMovedTrackIds = new Set<string>();
@@ -301,13 +184,30 @@ export function createLibraryIndexer(options: LibraryIndexerOptions): LibraryInd
       for (const file of discoveredFiles) {
         const existing = existingByPath.get(file.relativePath);
 
-        // Incremental skip: avoid hashing or reading audio tags when size and mtimeMs match.
+        // Incremental skip: avoid hashing or reading audio tags when size and mtimeMs match,
+        // except during one-time artwork backfill for existing tracks missing artwork_hash.
         if (
           existing !== undefined &&
           !existing.missing &&
           existing.sizeBytes === file.sizeBytes &&
           existing.mtimeMs === file.mtimeMs
         ) {
+          if (needsArtworkBackfill && existing.artworkHash === null) {
+            try {
+              const audioInfo = await readMetadata(file.absolutePath, {
+                relativePath: file.relativePath,
+                extension: file.extension,
+              });
+              const artworkHash = await persistExtractedArtwork(audioInfo.artwork);
+              if (artworkHash !== null) {
+                store.tracks.setArtworkHash(existing.id, artworkHash);
+                updatedCount += 1;
+              }
+            } catch (err) {
+              backfillErrorCount += 1;
+              recordFileError(file.relativePath, err);
+            }
+          }
           continue;
         }
 
@@ -317,12 +217,14 @@ export function createLibraryIndexer(options: LibraryIndexerOptions): LibraryInd
             relativePath: file.relativePath,
             extension: file.extension,
           });
+          const artworkHash = await persistExtractedArtwork(audioInfo.artwork);
 
           if (existing !== undefined) {
             store.tracks.upsertTrack({
               libraryRootId: root.id,
               relativePath: file.relativePath,
               contentHash,
+              artworkHash,
               codec: audioInfo.codec,
               bitrateKbps: audioInfo.bitrateKbps,
               durationSeconds: audioInfo.durationSeconds,
@@ -350,6 +252,7 @@ export function createLibraryIndexer(options: LibraryIndexerOptions): LibraryInd
               libraryRootId: root.id,
               relativePath: file.relativePath,
               contentHash,
+              artworkHash: artworkHash ?? movedFrom.artworkHash,
               codec: audioInfo.codec,
               bitrateKbps: audioInfo.bitrateKbps,
               durationSeconds: audioInfo.durationSeconds,
@@ -371,6 +274,7 @@ export function createLibraryIndexer(options: LibraryIndexerOptions): LibraryInd
               libraryRootId: root.id,
               relativePath: file.relativePath,
               contentHash,
+              artworkHash,
               codec: audioInfo.codec,
               bitrateKbps: audioInfo.bitrateKbps,
               durationSeconds: audioInfo.durationSeconds,
@@ -395,6 +299,10 @@ export function createLibraryIndexer(options: LibraryIndexerOptions): LibraryInd
           store.tracks.setMissing(existingTrack.id, true);
           missingCount += 1;
         }
+      }
+
+      if (needsArtworkBackfill && backfillErrorCount === 0) {
+        store.settings.set(backfillKey, "1");
       }
 
       const finished = store.scanRuns.finish(scanRun.id, {
@@ -605,11 +513,13 @@ export function createLibraryIndexer(options: LibraryIndexerOptions): LibraryInd
         relativePath,
         extension,
       });
+      const artworkHash = await persistExtractedArtwork(audioInfo.artwork);
 
       const track = store.tracks.upsertTrack({
         libraryRootId: root.id,
         relativePath,
         contentHash,
+        artworkHash,
         codec: audioInfo.codec,
         bitrateKbps: audioInfo.bitrateKbps,
         durationSeconds: audioInfo.durationSeconds,
@@ -634,5 +544,8 @@ export function createLibraryIndexer(options: LibraryIndexerOptions): LibraryInd
     scanRoot,
     watchRoot,
     ingestUpload,
+    openArtwork(artwork: Pick<Artwork, "hash" | "mimeType">): Promise<OpenedArtwork | null> {
+      return artworkCache.open(artwork);
+    },
   };
 }

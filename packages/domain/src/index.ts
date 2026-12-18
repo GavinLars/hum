@@ -14,6 +14,12 @@ export {
 } from "./byte-range.js";
 
 export {
+  type Artwork,
+  type ArtworkHash,
+  ArtworkHashSchema,
+  type ArtworkMimeType,
+  ArtworkMimeTypeSchema,
+  ArtworkSchema,
   isDisliked,
   type LibraryRoot,
   type LibraryRootKind,

@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  ArtworkHashSchema,
+  ArtworkMimeTypeSchema,
+  ArtworkSchema,
   LibraryRootSchema,
   MAX_RULE_GROUP_DEPTH,
   OfflineBundleSchema,
@@ -91,6 +94,37 @@ describe("@hum/domain glossary entity schemas", () => {
     expect(StreamProfileSchema.parse("direct")).toBe("direct");
     expect(StreamProfileSchema.parse("transcoded")).toBe("transcoded");
     expect(StreamProfileSchema.safeParse("hls").success).toBe(false);
+
+    const validHash = "a".repeat(64);
+    expect(ArtworkHashSchema.parse(validHash)).toBe(validHash);
+    expect(ArtworkHashSchema.safeParse("A".repeat(64)).success).toBe(false);
+    expect(ArtworkHashSchema.safeParse("../etc/passwd").success).toBe(false);
+    expect(ArtworkHashSchema.safeParse("a".repeat(63)).success).toBe(false);
+    expect(ArtworkMimeTypeSchema.options).toEqual(["image/jpeg", "image/png", "image/webp"]);
+    expect(
+      ArtworkSchema.safeParse({
+        hash: validHash,
+        mimeType: "image/jpeg",
+        sizeBytes: 4096,
+        createdAt: SAMPLE_TIMESTAMP,
+      }).success,
+    ).toBe(true);
+    expect(
+      ArtworkSchema.safeParse({
+        hash: validHash,
+        mimeType: "image/svg+xml",
+        sizeBytes: 4096,
+        createdAt: SAMPLE_TIMESTAMP,
+      }).success,
+    ).toBe(false);
+    expect(
+      ArtworkSchema.safeParse({
+        hash: validHash,
+        mimeType: "image/png",
+        sizeBytes: 0,
+        createdAt: SAMPLE_TIMESTAMP,
+      }).success,
+    ).toBe(false);
   });
 
   it("validates Track and rejects path traversal in relativePath", () => {
@@ -99,6 +133,7 @@ describe("@hum/domain glossary entity schemas", () => {
       libraryRootId: "root-1",
       relativePath: "Boards of Canada/Geogaddi/01 Ready Lets Go.flac",
       contentHash: "sha256:abcdef0123456789",
+      artworkHash: null,
       codec: "flac",
       bitrateKbps: 912,
       durationSeconds: 59.4,
@@ -122,6 +157,18 @@ describe("@hum/domain glossary entity schemas", () => {
     };
 
     expect(TrackSchema.safeParse(validTrack).success).toBe(true);
+    expect(TrackSchema.safeParse({ ...validTrack, artworkHash: "f".repeat(64) }).success).toBe(
+      true,
+    );
+    expect(TrackSchema.safeParse({ ...validTrack, artworkHash: "not-a-hex-hash" }).success).toBe(
+      false,
+    );
+    const { artworkHash: _omitted, ...legacyTrack } = validTrack;
+    const legacyParsed = TrackSchema.safeParse(legacyTrack);
+    expect(legacyParsed.success).toBe(true);
+    if (legacyParsed.success) {
+      expect(legacyParsed.data.artworkHash).toBeNull();
+    }
 
     const unsafePaths = [
       "../secrets/keys.txt",

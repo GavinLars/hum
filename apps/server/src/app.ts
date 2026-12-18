@@ -13,6 +13,7 @@ import {
   createPassphraseAuth,
 } from "./auth.js";
 import { handleApiError } from "./errors.js";
+import { createArtworkRoutes } from "./routes/artwork.js";
 import { createAuthRoutes } from "./routes/auth.js";
 import { createLibraryRoutes } from "./routes/library.js";
 import { createSmartPlaylistRoutes } from "./routes/smart-playlists.js";
@@ -33,6 +34,10 @@ export interface CreateServerAppOptions {
   readonly readMetadata?: AudioMetadataReader | undefined;
   /** Optional max upload size in bytes passed to default LibraryIndexer. */
   readonly maxUploadBytes?: number | undefined;
+  /** Optional directory for deduplicated embedded artwork cache passed to default LibraryIndexer. */
+  readonly artworkCacheDir?: string | undefined;
+  /** Optional max embedded artwork size in bytes passed to default LibraryIndexer. */
+  readonly maxArtworkBytes?: number | undefined;
   /** Optional transcode cache directory passed to default MediaStreamer. */
   readonly transcodeCacheDir?: string | undefined;
   /** Optional FFmpeg path passed to default MediaStreamer. */
@@ -63,9 +68,13 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
         tracks: db.tracks,
         libraryRoots: db.libraryRoots,
         scanRuns: db.scanRuns,
+        artwork: db.artwork,
+        settings: db.settings,
       },
       readMetadata: options.readMetadata,
       maxUploadBytes: options.maxUploadBytes,
+      artworkCacheDir: options.artworkCacheDir,
+      maxArtworkBytes: options.maxArtworkBytes,
     });
   const playlistEngine =
     options.playlistEngine ??
@@ -104,6 +113,7 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
       maxUploadBytes: options.maxUploadBytes,
     }),
   );
+  protectedApi.route("/", createArtworkRoutes({ db, indexer }));
   protectedApi.route("/", createTrackRoutes({ db, mediaStreamer }));
   protectedApi.route("/", createTagRoutes({ db }));
   protectedApi.route("/", createSmartPlaylistRoutes({ db, playlistEngine }));

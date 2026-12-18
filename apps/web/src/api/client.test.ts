@@ -12,6 +12,7 @@ const SAMPLE_TRACK: Track = {
   libraryRootId: "root-1",
   relativePath: "ambient/midnight.flac",
   contentHash: "abc123",
+  artworkHash: null,
   codec: "flac",
   bitrateKbps: 920,
   durationSeconds: 245,

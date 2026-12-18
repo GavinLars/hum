@@ -18,6 +18,7 @@ function makeTrack(overrides: Partial<Track> & { readonly id: string }): Track {
     libraryRootId: "root-1",
     relativePath: `${overrides.id}.mp3`,
     contentHash: `hash-${overrides.id}`,
+    artworkHash: null,
     codec: "mp3",
     bitrateKbps: 320,
     durationSeconds: 180,

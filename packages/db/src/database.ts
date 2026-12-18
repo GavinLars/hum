@@ -5,6 +5,10 @@ import { HumDatabaseError } from "./errors.js";
 import { type MigrationResult, runMigrations } from "./migrations.js";
 import { createNodeSQLiteDrizzle } from "./node-sqlite-driver.js";
 import {
+  type ArtworkRepository,
+  createArtworkRepository,
+} from "./repositories/artwork-repository.js";
+import {
   type LibraryRootRepository,
   type ScanRunRepository,
   type SettingsRepository,
@@ -50,6 +54,7 @@ export interface HumDatabase {
   readonly smartPlaylists: SmartPlaylistRepository;
   readonly scanRuns: ScanRunRepository;
   readonly settings: SettingsRepository;
+  readonly artwork: ArtworkRepository;
   /** Narrow read-only SQLite query seam for query engines such as `@hum/playlist-engine`. */
   readonly queryClient: ReadOnlySqliteQueryClient;
   migrate(): MigrationResult;
@@ -140,6 +145,7 @@ export function openHumDatabase(options: OpenDatabaseOptions): HumDatabase {
     smartPlaylists: createSmartPlaylistRepository(db),
     scanRuns: createScanRunRepository(db),
     settings: createSettingsRepository(db),
+    artwork: createArtworkRepository(db),
     queryClient,
 
     migrate(): MigrationResult {

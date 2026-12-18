@@ -109,6 +109,7 @@ function hydrateTracks(sqlite: SqliteQueryClient, rows: readonly RawTrackRow[]):
     libraryRootId: row.library_root_id,
     relativePath: row.relative_path,
     contentHash: row.content_hash,
+    artworkHash: row.artwork_hash,
     codec: row.codec,
     bitrateKbps: row.bitrate_kbps,
     durationSeconds: row.duration_seconds,

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -801,6 +802,189 @@ describe("@hum/server Hono HTTP API & Auth", () => {
       if (symlinkCreated) {
         const symlinkRes = await app.request("/assets/escape.txt");
         expect(symlinkRes.status).toBe(404);
+      }
+    });
+  });
+
+  describe("embedded artwork API (/api/artwork/:hash) & Track.artworkHash responses", () => {
+    it("serves extracted artwork with immutable cache headers, ETag/304 support, and returns artworkHash on Track responses", async () => {
+      const db = openTestDb();
+      const uploadsDir = await makeTempDir("hum-api-art-uploads-");
+      const artworkCacheDir = await makeTempDir("hum-api-art-cache-");
+      const jpegBytes = Buffer.from([
+        0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0xff, 0xd9,
+      ]);
+      const expectedHash = createHash("sha256").update(jpegBytes).digest("hex");
+
+      const { app } = createServerApp({
+        db,
+        artworkCacheDir,
+        readMetadata: async (_filePath, { relativePath, extension }) => ({
+          codec: extension.slice(1),
+          bitrateKbps: 320,
+          durationSeconds: 185,
+          metadata: {
+            title: path.basename(relativePath, extension),
+            artist: "Art Artist",
+            album: "Art Album",
+            albumArtist: "Art Artist",
+            trackNumber: 1,
+            year: 2026,
+            genres: ["ambient"],
+          },
+          artwork: relativePath.includes("with-cover")
+            ? { mimeType: "image/jpeg", data: jpegBytes }
+            : null,
+        }),
+      });
+
+      const root = db.libraryRoots.create({
+        name: "Uploads",
+        path: uploadsDir,
+        kind: "uploads",
+      });
+
+      const uploadForm = new FormData();
+      uploadForm.append(
+        "file",
+        new File([new Uint8Array([0x49, 0x44, 0x33, 0x03])], "with-cover.mp3", {
+          type: "audio/mpeg",
+        }),
+      );
+      uploadForm.append("libraryRootId", root.id);
+
+      const uploadRes = await app.request("/api/uploads", {
+        method: "POST",
+        body: uploadForm,
+      });
+      expect(uploadRes.status).toBe(201);
+      const uploaded = (await uploadRes.json()) as { track: Track };
+      expect(uploaded.track.artworkHash).toBe(expectedHash);
+
+      // Track list, single track, and SmartPlaylist preview all return artworkHash.
+      const listRes = await app.request("/api/tracks");
+      expect(listRes.status).toBe(200);
+      const listBody = (await listRes.json()) as { items: Track[] };
+      expect(listBody.items[0]?.artworkHash).toBe(expectedHash);
+
+      const getRes = await app.request(`/api/tracks/${uploaded.track.id}`);
+      expect(getRes.status).toBe(200);
+      const getBody = (await getRes.json()) as { track: Track };
+      expect(getBody.track.artworkHash).toBe(expectedHash);
+
+      const previewRes = await app.request("/api/smart-playlists/preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ruleGroup: { combinator: "and", conditions: [], groups: [] },
+          sortOrder: { field: "addedAt", direction: "desc" },
+          limit: 10,
+        }),
+      });
+      expect(previewRes.status).toBe(200);
+      const previewBody = (await previewRes.json()) as { items: Track[] };
+      expect(previewBody.items[0]?.artworkHash).toBe(expectedHash);
+
+      // GET /api/artwork/:hash serves bytes with immutable cache headers & strong ETag.
+      const artRes = await app.request(`/api/artwork/${expectedHash}`);
+      expect(artRes.status).toBe(200);
+      expect(artRes.headers.get("content-type")).toBe("image/jpeg");
+      expect(artRes.headers.get("content-length")).toBe(String(jpegBytes.byteLength));
+      expect(artRes.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+      expect(artRes.headers.get("etag")).toBe(`"${expectedHash}"`);
+      expect(artRes.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(Buffer.from(await artRes.arrayBuffer())).toEqual(jpegBytes);
+
+      // HEAD /api/artwork/:hash returns headers with empty body.
+      const headRes = await app.request(`/api/artwork/${expectedHash}`, { method: "HEAD" });
+      expect(headRes.status).toBe(200);
+      expect(headRes.headers.get("content-type")).toBe("image/jpeg");
+      expect(headRes.headers.get("etag")).toBe(`"${expectedHash}"`);
+      expect((await headRes.arrayBuffer()).byteLength).toBe(0);
+
+      // Conditional GET with matching ETag (strong & weak) returns 304 Not Modified.
+      for (const ifNoneMatch of [`"${expectedHash}"`, `W/"${expectedHash}"`, "*"]) {
+        const notModifiedRes = await app.request(`/api/artwork/${expectedHash}`, {
+          headers: { "If-None-Match": ifNoneMatch },
+        });
+        expect(notModifiedRes.status).toBe(304);
+        expect(notModifiedRes.headers.get("etag")).toBe(`"${expectedHash}"`);
+        expect(notModifiedRes.headers.get("cache-control")).toBe(
+          "public, max-age=31536000, immutable",
+        );
+        expect((await notModifiedRes.arrayBuffer()).byteLength).toBe(0);
+      }
+
+      // Valid 64-char hex hash not present in DB returns 404.
+      const unknownRes = await app.request(`/api/artwork/${"0".repeat(64)}`);
+      expect(unknownRes.status).toBe(404);
+    });
+
+    it("rejects non-hex/traversal hashes with 400, blocks symlink escapes, and enforces passphrase auth", async () => {
+      const db = openTestDb();
+      const artworkCacheDir = await makeTempDir("hum-api-art-sec-");
+      const outsideDir = await makeTempDir("hum-api-art-outside-");
+      const validHash = "d".repeat(64);
+      const secretFile = path.join(outsideDir, "secret.jpg");
+      await writeFile(secretFile, Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+
+      const { app } = createServerApp({
+        db,
+        artworkCacheDir,
+        auth: {
+          passphrase: "art-secret-passphrase",
+          sessionSecret: "art-session-secret",
+        },
+      });
+
+      // Unauthenticated request to /api/artwork/:hash is rejected with 401.
+      const unauthRes = await app.request(`/api/artwork/${validHash}`);
+      expect(unauthRes.status).toBe(401);
+
+      const loginRes = await app.request("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ passphrase: "art-secret-passphrase" }),
+      });
+      expect(loginRes.status).toBe(200);
+      const cookie = extractCookiePair(loginRes.headers.get("set-cookie"));
+
+      // Reject non-hex, wrong length, uppercase, extensions, null bytes, and encoded path traversal with 400.
+      const invalidHashes = [
+        "not-a-hash",
+        "a".repeat(63),
+        "a".repeat(65),
+        validHash.toUpperCase(),
+        `${validHash}.jpg`,
+        "..%2F..%2Fetc%2Fpasswd",
+        "..%5C..%5Cwindows%5Cwin.ini",
+        `${validHash}%00`,
+      ];
+      for (const badHash of invalidHashes) {
+        const res = await app.request(`/api/artwork/${badHash}`, {
+          headers: { Cookie: cookie },
+        });
+        expect(res.status, `expected 400 for hash "${badHash}"`).toBe(400);
+      }
+
+      // Symlink inside artworkCacheDir pointing outside must be blocked (403).
+      let symlinkCreated = false;
+      try {
+        await symlink(secretFile, path.join(artworkCacheDir, `${validHash}.jpg`));
+        symlinkCreated = true;
+      } catch {
+        // Skip symlink assertion if OS lacks symlink privilege.
+      }
+      if (symlinkCreated) {
+        db.artwork.upsert({
+          hash: validHash,
+          mimeType: "image/jpeg",
+          sizeBytes: 4,
+        });
+        const escapeRes = await app.request(`/api/artwork/${validHash}`, {
+          headers: { Cookie: cookie },
+        });
+        expect(escapeRes.status).toBe(403);
       }
     });
   });

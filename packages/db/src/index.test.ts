@@ -1,7 +1,10 @@
 import { mkdtempSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { DatabaseSync, DatabaseSyncOptions } from "node:sqlite";
 import {
+  ArtworkSchema,
   LibraryRootSchema,
   type Preference,
   ScanRunSchema,
@@ -21,6 +24,7 @@ import {
   type UpsertTrackInput,
   openHumDatabase,
 } from "./index.js";
+import { HUM_MIGRATIONS, runMigrations } from "./migrations.js";
 
 const openDbs: HumDatabase[] = [];
 const tempDirs: string[] = [];
@@ -729,6 +733,172 @@ describe("@hum/db SQLite Schema, WAL, FTS5 & Repositories", () => {
       "PRAGMA foreign_keys = OFF",
     ]) {
       expect(() => db.queryClient.prepare(nonSelect)).toThrow(HumDatabaseError);
+    }
+  });
+
+  it("persists deduplicated Artwork metadata, updates Track artworkHash, and upgrades v1 schemas idempotently", () => {
+    const db = createMemoryDb();
+    const root = db.libraryRoots.create({
+      id: "root-art",
+      name: "Art Library",
+      path: "D:\\Music\\Art",
+      kind: "watched",
+    });
+
+    const hashA = "a".repeat(64);
+    const hashB = "b".repeat(64);
+
+    const art = db.artwork.upsert({
+      hash: hashA,
+      mimeType: "image/jpeg",
+      sizeBytes: 12_345,
+      createdAt: "2026-12-18T00:00:00.000Z",
+    });
+    expect(ArtworkSchema.parse(art)).toEqual(art);
+    expect(db.artwork.getByHash(hashA)).toEqual(art);
+    expect(db.artwork.getByHash(hashB)).toBeNull();
+
+    // Upsert with same hash is idempotent and does not overwrite original metadata.
+    const duplicate = db.artwork.upsert({
+      hash: hashA,
+      mimeType: "image/png",
+      sizeBytes: 99_999,
+      createdAt: "2026-12-19T00:00:00.000Z",
+    });
+    expect(duplicate).toEqual(art);
+
+    // Invalid artwork hash fails validation cleanly.
+    expect(() => db.artwork.getByHash("../etc/passwd")).toThrow(HumDatabaseError);
+    expect(() =>
+      db.artwork.upsert({
+        hash: "not-hex",
+        mimeType: "image/jpeg",
+        sizeBytes: 100,
+      }),
+    ).toThrow(HumDatabaseError);
+
+    const track = db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "album/01.mp3",
+      contentHash: "sha256-01",
+      codec: "mp3",
+      bitrateKbps: 320,
+      durationSeconds: 180,
+      sizeBytes: 4000,
+      mtimeMs: 1000,
+      metadata: {
+        title: "Cover Track",
+        artist: "Artist",
+        album: "Album",
+        albumArtist: "Artist",
+        trackNumber: 1,
+        year: 2026,
+        genres: ["Ambient"],
+      },
+    });
+    expect(track.artworkHash).toBeNull();
+
+    const backfilled = db.tracks.setArtworkHash(track.id, hashA);
+    expect(backfilled?.artworkHash).toBe(hashA);
+    expect(db.tracks.list().items[0]?.artworkHash).toBe(hashA);
+    expect(db.tracks.search({ query: "Cover Track" }).items[0]?.artworkHash).toBe(hashA);
+
+    // Re-indexing without specifying artworkHash preserves existing artworkHash.
+    const reindexed = db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "album/01.mp3",
+      contentHash: "sha256-01-v2",
+      codec: "mp3",
+      bitrateKbps: 320,
+      durationSeconds: 181,
+      sizeBytes: 4005,
+      mtimeMs: 2000,
+      metadata: {
+        title: "Stale",
+        artist: null,
+        album: null,
+        albumArtist: null,
+        trackNumber: null,
+        year: null,
+        genres: [],
+      },
+    });
+    expect(reindexed.artworkHash).toBe(hashA);
+
+    // Explicitly clearing artworkHash updates it to null.
+    const cleared = db.tracks.setArtworkHash(track.id, null);
+    expect(cleared?.artworkHash).toBeNull();
+
+    // Simulate a v1 database upgraded to 0002_artwork_support (and idempotent re-application).
+    const nodeRequire = createRequire(import.meta.url);
+    const sqliteMod = nodeRequire("node:sqlite") as {
+      readonly DatabaseSync: new (path: string, options?: DatabaseSyncOptions) => DatabaseSync;
+    };
+    const legacyClient = new sqliteMod.DatabaseSync(":memory:", {
+      enableForeignKeyConstraints: true,
+    });
+    try {
+      const migration0001 = HUM_MIGRATIONS[0];
+      expect(migration0001?.id).toBe("0001_initial_schema");
+      legacyClient.exec(`
+        CREATE TABLE __hum_migrations (id TEXT PRIMARY KEY NOT NULL, applied_at TEXT NOT NULL);
+      `);
+      if (migration0001) {
+        legacyClient.exec(migration0001.sql);
+        legacyClient
+          .prepare("INSERT INTO __hum_migrations (id, applied_at) VALUES (?, ?)")
+          .run(migration0001.id, "2026-12-17T00:00:00.000Z");
+      }
+      legacyClient
+        .prepare(
+          "INSERT INTO library_roots (id, name, path, kind, created_at) VALUES (?, ?, ?, ?, ?)",
+        )
+        .run("r1", "Legacy", "D:\\Legacy", "watched", "2026-12-17T00:00:00.000Z");
+      legacyClient
+        .prepare(
+          `INSERT INTO tracks (
+            id, library_root_id, relative_path, content_hash, codec, bitrate_kbps,
+            duration_seconds, size_bytes, mtime_ms, title, artist, album, album_artist,
+            track_number, year, preference, play_count, added_at, updated_at, missing
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          "t1",
+          "r1",
+          "legacy.mp3",
+          "hash-legacy",
+          "mp3",
+          320,
+          120,
+          1000,
+          500,
+          "Legacy Track",
+          "Legacy Artist",
+          null,
+          null,
+          null,
+          null,
+          "neutral",
+          0,
+          "2026-12-17T00:00:00.000Z",
+          "2026-12-17T00:00:00.000Z",
+          0,
+        );
+
+      const firstUpgrade = runMigrations(legacyClient);
+      expect(firstUpgrade.appliedIds).toEqual(["0002_artwork_support"]);
+
+      const upgradedRow = legacyClient
+        .prepare("SELECT id, artwork_hash FROM tracks WHERE id = ?")
+        .get("t1");
+      expect(upgradedRow).toEqual({ id: "t1", artwork_hash: null });
+
+      // Even if __hum_migrations were missing 0002_artwork_support, apply() stays idempotent.
+      legacyClient.prepare("DELETE FROM __hum_migrations WHERE id = ?").run("0002_artwork_support");
+      const reApplied = runMigrations(legacyClient);
+      expect(reApplied.appliedIds).toEqual(["0002_artwork_support"]);
+    } finally {
+      legacyClient.close();
     }
   });
 });

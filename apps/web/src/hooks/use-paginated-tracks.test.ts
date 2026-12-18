@@ -10,6 +10,7 @@ function makeTrack(overrides: Partial<Track> & { readonly id: string }): Track {
     libraryRootId: "root-1",
     relativePath: `${overrides.id}.flac`,
     contentHash: `hash-${overrides.id}`,
+    artworkHash: null,
     codec: "flac",
     bitrateKbps: 900,
     durationSeconds: 210,

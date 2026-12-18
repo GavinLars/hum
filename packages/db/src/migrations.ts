@@ -5,7 +5,19 @@ export interface MigrationDefinition {
   readonly id: string;
   readonly description: string;
   readonly sql: string;
+  readonly apply?: ((client: DatabaseSync) => void) | undefined;
 }
+
+const ARTWORK_MIGRATION_SQL = `
+CREATE TABLE IF NOT EXISTS artwork (
+  hash TEXT PRIMARY KEY NOT NULL,
+  mime_type TEXT NOT NULL CHECK (mime_type IN ('image/jpeg', 'image/png', 'image/webp')),
+  size_bytes INTEGER NOT NULL CHECK (size_bytes > 0),
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_tracks_artwork_hash ON tracks(artwork_hash);
+`;
 
 export interface MigrationResult {
   readonly appliedIds: readonly string[];
@@ -151,6 +163,19 @@ CREATE TRIGGER IF NOT EXISTS tracks_fts_au AFTER UPDATE OF title, artist, album 
 END;
 `,
   },
+  {
+    id: "0002_artwork_support",
+    description: "Add nullable artwork_hash column to tracks and create artwork metadata table",
+    sql: ARTWORK_MIGRATION_SQL,
+    apply(client: DatabaseSync): void {
+      const columns = client.prepare('PRAGMA table_info("tracks")').all();
+      const hasArtworkHash = columns.some((row) => row.name === "artwork_hash");
+      if (!hasArtworkHash) {
+        client.exec("ALTER TABLE tracks ADD COLUMN artwork_hash TEXT;");
+      }
+      client.exec(ARTWORK_MIGRATION_SQL);
+    },
+  },
 ];
 
 export function runMigrations(client: DatabaseSync): MigrationResult {
@@ -182,7 +207,11 @@ export function runMigrations(client: DatabaseSync): MigrationResult {
 
     client.exec("BEGIN IMMEDIATE");
     try {
-      client.exec(migration.sql);
+      if (migration.apply) {
+        migration.apply(client);
+      } else {
+        client.exec(migration.sql);
+      }
       insertMigration.run(migration.id, new Date().toISOString());
       client.exec("COMMIT");
       appliedIds.push(migration.id);

@@ -37,6 +37,7 @@ export interface ServerConfig {
   readonly passphrase?: string | undefined;
   readonly sessionSecret?: string | undefined;
   readonly secureCookies: boolean;
+  readonly artworkCacheDir?: string | undefined;
   readonly transcodeCacheDir?: string | undefined;
   readonly ffmpegPath?: string | undefined;
   readonly staticAssetsDir?: string | undefined;
@@ -73,6 +74,11 @@ export function loadServerConfig(
   const passphrase = env.HUM_PASSPHRASE?.trim() || undefined;
   const sessionSecret = env.HUM_SESSION_SECRET?.trim() || undefined;
   const secureCookies = env.HUM_SECURE_COOKIES === "true";
+  const artworkCacheDir =
+    env.HUM_ARTWORK_CACHE_DIR?.trim() ||
+    (dbPath !== ":memory:"
+      ? path.resolve(path.dirname(dbPath), ".hum-cache", "artwork")
+      : undefined);
   const transcodeCacheDir = env.HUM_TRANSCODE_CACHE_DIR?.trim() || undefined;
   const ffmpegPath = env.HUM_FFMPEG_PATH?.trim() || undefined;
 
@@ -87,6 +93,7 @@ export function loadServerConfig(
     passphrase,
     sessionSecret,
     secureCookies,
+    artworkCacheDir,
     transcodeCacheDir,
     ffmpegPath,
     staticAssetsDir,
@@ -110,6 +117,8 @@ export function startServer(
     mediaStreamer: overrides.mediaStreamer,
     readMetadata: overrides.readMetadata,
     maxUploadBytes: overrides.maxUploadBytes,
+    artworkCacheDir: overrides.artworkCacheDir ?? config.artworkCacheDir,
+    maxArtworkBytes: overrides.maxArtworkBytes,
     transcodeCacheDir: overrides.transcodeCacheDir ?? config.transcodeCacheDir,
     ffmpegPath: overrides.ffmpegPath ?? config.ffmpegPath,
     staticAssetsDir: overrides.staticAssetsDir ?? config.staticAssetsDir,

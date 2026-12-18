@@ -36,6 +36,8 @@ describe("WatcherManager", () => {
           tracks: db.tracks,
           libraryRoots: db.libraryRoots,
           scanRuns: db.scanRuns,
+          artwork: db.artwork,
+          settings: db.settings,
         },
         readMetadata: async (_filePath, { relativePath, extension }) => ({
           codec: extension.slice(1),

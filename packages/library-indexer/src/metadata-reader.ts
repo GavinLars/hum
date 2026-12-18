@@ -1,6 +1,11 @@
 import path from "node:path";
 import type { TrackMetadata } from "@hum/domain";
 import { parseFile } from "music-metadata";
+import {
+  DEFAULT_MAX_ARTWORK_BYTES,
+  type ExtractedArtwork,
+  validateExtractedArtwork,
+} from "./artwork-cache.js";
 import { LibraryIndexerError } from "./errors.js";
 import type { SupportedAudioExtension } from "./path-safety.js";
 
@@ -9,6 +14,7 @@ export interface AudioFileMetadata {
   readonly bitrateKbps: number | null;
   readonly durationSeconds: number;
   readonly metadata: TrackMetadata;
+  readonly artwork?: ExtractedArtwork | null | undefined;
 }
 
 export interface AudioMetadataReadContext {
@@ -93,10 +99,19 @@ export async function readAudioMetadata(
   try {
     const parsed = await parseFile(filePath, {
       duration: true,
-      skipCovers: true,
+      skipCovers: false,
     });
 
     const { common, format } = parsed;
+    const primaryPicture = common.picture?.[0];
+    const artwork =
+      primaryPicture !== undefined
+        ? validateExtractedArtwork(
+            primaryPicture.format,
+            primaryPicture.data,
+            DEFAULT_MAX_ARTWORK_BYTES,
+          )
+        : null;
     const title = cleanOptionalText(common.title) ?? fallbackTitleFromPath(context.relativePath);
     const artist = cleanOptionalText(common.getArtist());
     const album = cleanOptionalText(common.album);
@@ -142,6 +157,7 @@ export async function readAudioMetadata(
         year,
         genres: cleanGenres(common.genres),
       },
+      artwork,
     };
   } catch (err) {
     throw new LibraryIndexerError(

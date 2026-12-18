@@ -8,6 +8,15 @@ export interface LibraryIndexerConfig {
   readonly roots: readonly LibraryRoot[];
 }
 
+export {
+  type ArtworkCache,
+  type ArtworkCacheOptions,
+  DEFAULT_MAX_ARTWORK_BYTES,
+  type ExtractedArtwork,
+  type OpenedArtwork,
+  type StoredArtwork,
+  createArtworkCache,
+} from "./artwork-cache.js";
 export { LibraryIndexerError, type LibraryIndexerErrorCode } from "./errors.js";
 export {
   createLibraryIndexer,
