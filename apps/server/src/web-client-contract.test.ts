@@ -60,6 +60,14 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
       db,
       readMetadata: createStubMetadataReader(),
       auth: { passphrase: "contract-secret-passphrase" },
+      lrclibFetch: async () =>
+        new Response(
+          JSON.stringify({
+            plainLyrics: "Midnight drift across the city",
+            syncedLyrics: "[00:05.00]Midnight drift across the city",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
     });
 
     db.libraryRoots.create({
@@ -171,6 +179,14 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
       transcodeFormat: null,
       targetBitrateKbps: null,
     });
+
+    const lyrics = await client.getTrackLyrics(uploaded.track.id);
+    expect(lyrics.status).toBe("found");
+    if (lyrics.status === "found") {
+      expect(lyrics.source).toBe("lrclib");
+      expect(lyrics.syncedLines).toHaveLength(1);
+      expect(lyrics.syncedLines[0]?.text).toBe("Midnight drift across the city");
+    }
 
     // SmartPlaylist CRUD + nested AND/OR preview + track evaluation
     const nestedRuleGroup = {

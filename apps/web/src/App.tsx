@@ -15,6 +15,7 @@ import {
 } from "./api/client";
 import { AppHeader, computeSectionHeading, isLibraryTrackSection } from "./components/AppHeader";
 import { AuthGate } from "./components/AuthGate";
+import { DesktopLyricsPanel } from "./components/DesktopLyricsPanel";
 import { LibraryFoldersView } from "./components/LibraryFoldersView";
 import { MobileNowPlaying } from "./components/MobileNowPlaying";
 import { MobileTabBar } from "./components/MobileTabBar";
@@ -46,6 +47,7 @@ export function App(): React.JSX.Element {
   const [tags, setTags] = useState<readonly Tag[]>([]);
   const [editingTrack, setEditingTrack] = useState<Track | null>(null);
   const [mobileSheetExpanded, setMobileSheetExpanded] = useState(false);
+  const [desktopLyricsOpen, setDesktopLyricsOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -334,7 +336,9 @@ export function App(): React.JSX.Element {
         offline={offline}
         player={player}
         mobileSheetExpanded={mobileSheetExpanded}
+        desktopLyricsOpen={desktopLyricsOpen}
         onMobileSheetExpandedChange={setMobileSheetExpanded}
+        onDesktopLyricsOpenChange={setDesktopLyricsOpen}
         onSelectSection={setActiveSection}
         onReconnect={auth.retry}
         onPreferenceChange={handlePreferenceChange}
@@ -515,9 +519,20 @@ export function App(): React.JSX.Element {
 
       <PlayerBar
         player={player}
+        lyricsOpen={desktopLyricsOpen}
+        onToggleLyrics={() => setDesktopLyricsOpen((prev) => !prev)}
         onPreferenceChange={handlePreferenceChange}
         onEditMetadata={setEditingTrack}
         onOpenQueue={() => setActiveSection("queue")}
+      />
+
+      <DesktopLyricsPanel
+        open={desktopLyricsOpen}
+        player={player}
+        isOnline={offline.isOnline}
+        isAuthenticated={isAuthenticated}
+        getCachedLyrics={offline.getCachedLyrics}
+        onClose={() => setDesktopLyricsOpen(false)}
       />
 
       <MobileNowPlaying
@@ -527,6 +542,9 @@ export function App(): React.JSX.Element {
         onPreferenceChange={handlePreferenceChange}
         onEditMetadata={setEditingTrack}
         onOpenQueue={() => setActiveSection("queue")}
+        isOnline={offline.isOnline}
+        isAuthenticated={isAuthenticated}
+        getCachedLyrics={offline.getCachedLyrics}
       />
 
       <MobileTabBar

@@ -2,6 +2,8 @@ import {
   type LibraryRoot,
   type LibraryRootKind,
   LibraryRootSchema,
+  type Lyrics,
+  LyricsSchema,
   type Preference,
   type RuleGroup,
   type ScanRun,
@@ -48,6 +50,10 @@ const AuthStatusResponseSchema: z.ZodType<AuthStatusResponse> = z.strictObject({
 
 const TrackEnvelopeSchema = z.strictObject({
   track: TrackSchema,
+});
+
+const LyricsEnvelopeSchema = z.strictObject({
+  lyrics: LyricsSchema,
 });
 
 const UploadTrackResponseSchema = z.strictObject({
@@ -228,6 +234,7 @@ export interface HumApiClient {
   attachTrackTag(trackId: string, tagName: string): Promise<Track>;
   detachTrackTag(trackId: string, tagName: string): Promise<Track>;
   recordTrackPlay(trackId: string): Promise<Track>;
+  getTrackLyrics(trackId: string, signal?: AbortSignal): Promise<Lyrics>;
   prewarmTrack(
     trackId: string,
     options?: StreamUrlOptions,
@@ -452,6 +459,18 @@ export function createHumApiClient(
         },
       );
       return result.track;
+    },
+
+    async getTrackLyrics(trackId: string, signal?: AbortSignal): Promise<Lyrics> {
+      const result = await requestJson(
+        `/api/tracks/${encodeURIComponent(trackId)}/lyrics`,
+        LyricsEnvelopeSchema,
+        {
+          method: "GET",
+          ...(signal ? { signal } : {}),
+        },
+      );
+      return result.lyrics;
     },
 
     prewarmTrack(

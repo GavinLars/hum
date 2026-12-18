@@ -385,4 +385,99 @@ describe("OfflineBundleManager", () => {
     await manager.deleteBundle(bundle2.id);
     expect(await manager.getCachedArtworkResponse(sharedHash)).toBeNull();
   });
+
+  it("caches Lyrics JSON during OfflineBundle download and evicts unreferenced cached lyrics on bundle delete", async () => {
+    const track1 = makeTrack("trk-lyr-1");
+    const track2 = makeTrack("trk-lyr-2");
+    const playlist1 = makePlaylist("sp-lyr-1", "Lyrics Bundle");
+    const playlist2 = makePlaylist("sp-lyr-2", "Shared Lyrics Bundle");
+
+    const apiFetch: FetchLike = async (input) => {
+      if (input.endsWith("/api/smart-playlists/sp-lyr-1/tracks")) {
+        return new Response(
+          JSON.stringify({ smartPlaylist: playlist1, items: [track1, track2], totalCount: 2 }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (input.endsWith("/api/smart-playlists/sp-lyr-2/tracks")) {
+        return new Response(
+          JSON.stringify({ smartPlaylist: playlist2, items: [track2], totalCount: 1 }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (input.endsWith("/api/tracks/trk-lyr-1/lyrics")) {
+        return new Response(
+          JSON.stringify({
+            lyrics: {
+              trackId: "trk-lyr-1",
+              status: "found",
+              source: "sidecar",
+              plainLyrics: "Line one",
+              syncedLrc: "[00:05.00]Line one",
+              syncedLines: [{ startTimeMs: 5000, endTimeMs: null, text: "Line one", words: null }],
+              hasWordTimings: false,
+              fetchedAt: "2026-12-18T00:00:00.000Z",
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (input.endsWith("/api/tracks/trk-lyr-2/lyrics")) {
+        return new Response(
+          JSON.stringify({
+            lyrics: {
+              trackId: "trk-lyr-2",
+              status: "found",
+              source: "lrclib",
+              plainLyrics: "Shared line",
+              syncedLrc: "[00:02.00]Shared line",
+              syncedLines: [
+                { startTimeMs: 2000, endTimeMs: null, text: "Shared line", words: null },
+              ],
+              hasWordTimings: false,
+              fetchedAt: "2026-12-18T00:00:00.000Z",
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("Not Found", { status: 404 });
+    };
+
+    const mediaFetch: FetchLike = async () =>
+      new Response(new Uint8Array(512), {
+        status: 200,
+        headers: { "Content-Type": "audio/mp4", "X-Hum-Stream-Profile": "transcoded" },
+      });
+
+    const store = createMemoryOfflineStore();
+    const manager = createOfflineBundleManager({
+      apiClient: createHumApiClient({ fetchImpl: apiFetch }),
+      store,
+      audioCache: createMemoryAudioCacheAdapter(),
+      artworkCache: createMemoryAudioCacheAdapter(),
+      fetchImpl: mediaFetch,
+    });
+
+    const bundle1 = await manager.downloadSmartPlaylist(playlist1);
+    const bundle2 = await manager.downloadSmartPlaylist(playlist2);
+    expect(bundle1.status).toBe("ready");
+    expect(bundle2.status).toBe("ready");
+
+    const cached1 = await manager.getCachedLyrics("trk-lyr-1");
+    expect(cached1?.status).toBe("found");
+    if (cached1?.status === "found") {
+      expect(cached1.syncedLines[0]?.text).toBe("Line one");
+    }
+    expect((await manager.getCachedLyrics("trk-lyr-2"))?.status).toBe("found");
+
+    // Deleting bundle1 evicts trk-lyr-1 lyrics but preserves trk-lyr-2 (referenced by bundle2)
+    await manager.deleteBundle(bundle1.id);
+    expect(await manager.getCachedLyrics("trk-lyr-1")).toBeNull();
+    expect((await manager.getCachedLyrics("trk-lyr-2"))?.status).toBe("found");
+
+    // Deleting bundle2 evicts trk-lyr-2 lyrics as well
+    await manager.deleteBundle(bundle2.id);
+    expect(await manager.getCachedLyrics("trk-lyr-2")).toBeNull();
+  });
 });

@@ -19,6 +19,21 @@ CREATE TABLE IF NOT EXISTS artwork (
 CREATE INDEX IF NOT EXISTS idx_tracks_artwork_hash ON tracks(artwork_hash);
 `;
 
+const TRACK_LYRICS_MIGRATION_SQL = `
+CREATE TABLE IF NOT EXISTS track_lyrics (
+  track_id TEXT PRIMARY KEY NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+  source TEXT CHECK (source IS NULL OR source IN ('embedded', 'sidecar', 'lrclib')),
+  plain_lyrics TEXT,
+  synced_lrc TEXT,
+  status TEXT NOT NULL CHECK (status IN ('found', 'not_found')),
+  fetched_at TEXT NOT NULL,
+  CHECK (
+    (status = 'not_found' AND source IS NULL AND plain_lyrics IS NULL AND synced_lrc IS NULL)
+    OR (status = 'found' AND source IS NOT NULL AND (plain_lyrics IS NOT NULL OR synced_lrc IS NOT NULL))
+  )
+);
+`;
+
 export interface MigrationResult {
   readonly appliedIds: readonly string[];
   readonly totalApplied: number;
@@ -175,6 +190,11 @@ END;
       }
       client.exec(ARTWORK_MIGRATION_SQL);
     },
+  },
+  {
+    id: "0003_track_lyrics",
+    description: "Create track_lyrics table for cached plain and synced LRC lyrics",
+    sql: TRACK_LYRICS_MIGRATION_SQL,
   },
 ];
 

@@ -58,6 +58,23 @@ export {
 } from "./entities.js";
 
 export {
+  type Lyrics,
+  LyricsSchema,
+  type LyricsSource,
+  LyricsSourceSchema,
+  type LyricsStatus,
+  LyricsStatusSchema,
+  type ParsedLrcResult,
+  type SyncedLyricLine,
+  SyncedLyricLineSchema,
+  type SyncedLyricWord,
+  SyncedLyricWordSchema,
+  computeLyricWordProgress,
+  findActiveLyricLineIndex,
+  parseLrc,
+} from "./lyrics.js";
+
+export {
   hasPathControlCharacters,
   isSafeRelativePath,
   isWindowsReservedPathSegment,

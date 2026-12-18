@@ -1,4 +1,5 @@
 import {
+  type Lyrics,
   type OfflineBundle,
   type Preference,
   type SmartPlaylist,
@@ -81,6 +82,7 @@ export interface OfflineBundleManager {
   getCachedTrackIds(): Promise<ReadonlySet<string>>;
   getCachedAudioResponse(trackId: string): Promise<Response | null>;
   getCachedArtworkResponse(artworkHash: string): Promise<Response | null>;
+  getCachedLyrics(trackId: string): Promise<Lyrics | null>;
   getStorageInfo(): Promise<StoragePersistenceInfo>;
   requestPersistentStorage(): Promise<StoragePersistenceInfo>;
   downloadSmartPlaylist(
@@ -177,6 +179,7 @@ export function createOfflineBundleManager(
         }
         await audioCache.delete(getCanonicalTrackCacheKey(trackId));
         await store.deleteCachedTrack(trackId);
+        await store.deleteCachedLyrics(trackId);
       }
     }
 
@@ -266,6 +269,10 @@ export function createOfflineBundleManager(
     async getCachedArtworkResponse(artworkHash: string): Promise<Response | null> {
       const matched = await artworkCache.match(getCanonicalArtworkCacheKey(artworkHash));
       return matched ?? null;
+    },
+
+    getCachedLyrics(trackId: string): Promise<Lyrics | null> {
+      return store.getCachedLyrics(trackId);
     },
 
     getStorageInfo(): Promise<StoragePersistenceInfo> {
@@ -411,6 +418,16 @@ export function createOfflineBundleManager(
               }
               // Non-fatal artwork fetch failure should not block audio caching.
             }
+          }
+
+          try {
+            const lyrics = await apiClient.getTrackLyrics(track.id, downloadOptions.signal);
+            await store.putCachedLyrics(lyrics);
+          } catch (lyricsErr: unknown) {
+            if (isQuotaExceededError(lyricsErr)) {
+              throw lyricsErr;
+            }
+            // Non-fatal lyrics fetch failure should not block audio caching.
           }
 
           cachedTrackIds.push(track.id);

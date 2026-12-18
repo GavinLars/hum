@@ -13,6 +13,11 @@ import {
   createPassphraseAuth,
 } from "./auth.js";
 import { handleApiError } from "./errors.js";
+import {
+  type LyricsFetchLike,
+  type LyricsResolver,
+  createLyricsResolver,
+} from "./lyrics-resolver.js";
 import { createArtworkRoutes } from "./routes/artwork.js";
 import { createAuthRoutes } from "./routes/auth.js";
 import { createLibraryRoutes } from "./routes/library.js";
@@ -30,6 +35,11 @@ export interface CreateServerAppOptions {
   readonly indexer?: LibraryIndexer | undefined;
   readonly playlistEngine?: PlaylistEngine | undefined;
   readonly mediaStreamer?: MediaStreamer | undefined;
+  readonly lyricsResolver?: LyricsResolver | undefined;
+  /** Optional fetch implementation override for LRCLIB lookups (used in tests). */
+  readonly lrclibFetch?: LyricsFetchLike | undefined;
+  /** Optional LRCLIB HTTP timeout in milliseconds. */
+  readonly lrclibTimeoutMs?: number | undefined;
   /** Optional metadata reader override passed to default LibraryIndexer. */
   readonly readMetadata?: AudioMetadataReader | undefined;
   /** Optional max upload size in bytes passed to default LibraryIndexer. */
@@ -57,6 +67,7 @@ export interface HumServerApp {
   readonly indexer: LibraryIndexer;
   readonly playlistEngine: PlaylistEngine;
   readonly mediaStreamer: MediaStreamer;
+  readonly lyricsResolver: LyricsResolver;
   readonly watcherManager: WatcherManager;
 }
 
@@ -91,6 +102,14 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
       maxCacheBytes: options.transcodeCacheMaxBytes,
       ffmpegPath: options.ffmpegPath,
     });
+  const lyricsResolver =
+    options.lyricsResolver ??
+    createLyricsResolver({
+      db,
+      serverVersion: SERVER_VERSION,
+      fetchImpl: options.lrclibFetch,
+      lrclibTimeoutMs: options.lrclibTimeoutMs,
+    });
   const autoWatch = options.autoWatch ?? false;
   const watcherManager = createWatcherManager({
     db,
@@ -117,7 +136,7 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
     }),
   );
   protectedApi.route("/", createArtworkRoutes({ db, indexer }));
-  protectedApi.route("/", createTrackRoutes({ db, mediaStreamer }));
+  protectedApi.route("/", createTrackRoutes({ db, mediaStreamer, lyricsResolver }));
   protectedApi.route("/", createTagRoutes({ db }));
   protectedApi.route("/", createSmartPlaylistRoutes({ db, playlistEngine }));
 
@@ -148,6 +167,7 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
     indexer,
     playlistEngine,
     mediaStreamer,
+    lyricsResolver,
     watcherManager,
   };
 }

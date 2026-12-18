@@ -1,6 +1,8 @@
 import type {
   ArtworkMimeType,
   LibraryRootKind,
+  LyricsSource,
+  LyricsStatus,
   Preference,
   ScanRunStatus,
   SortDirection,
@@ -207,6 +209,31 @@ export const artworkTable = sqliteTable(
   ],
 );
 
+export const trackLyricsTable = sqliteTable(
+  "track_lyrics",
+  {
+    trackId: text("track_id")
+      .primaryKey()
+      .references(() => tracksTable.id, { onDelete: "cascade" }),
+    source: text("source").$type<LyricsSource>(),
+    plainLyrics: text("plain_lyrics"),
+    syncedLrc: text("synced_lrc"),
+    status: text("status").$type<LyricsStatus>().notNull(),
+    fetchedAt: text("fetched_at").notNull(),
+  },
+  (table) => [
+    check(
+      "chk_track_lyrics_source",
+      sql`${table.source} IS NULL OR ${table.source} IN ('embedded', 'sidecar', 'lrclib')`,
+    ),
+    check("chk_track_lyrics_status", sql`${table.status} IN ('found', 'not_found')`),
+    check(
+      "chk_track_lyrics_state",
+      sql`(${table.status} = 'not_found' AND ${table.source} IS NULL AND ${table.plainLyrics} IS NULL AND ${table.syncedLrc} IS NULL) OR (${table.status} = 'found' AND ${table.source} IS NOT NULL AND (${table.plainLyrics} IS NOT NULL OR ${table.syncedLrc} IS NOT NULL))`,
+    ),
+  ],
+);
+
 export const humSchema = {
   libraryRootsTable,
   tracksTable,
@@ -217,6 +244,7 @@ export const humSchema = {
   scanRunsTable,
   settingsTable,
   artworkTable,
+  trackLyricsTable,
 };
 
 export type HumSchema = typeof humSchema;

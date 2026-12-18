@@ -1,8 +1,9 @@
-import type { Preference, Track } from "@hum/domain";
+import type { Lyrics, Preference, Track } from "@hum/domain";
 import {
   ChevronDown,
   ListMusic,
   Loader2,
+  MessageSquareQuote,
   Pause,
   Play,
   Repeat,
@@ -13,9 +14,11 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { type CSSProperties, useEffect, useState } from "react";
+import { useTrackLyrics } from "../hooks/use-track-lyrics";
 import { getCanonicalArtworkCacheKey } from "../offline/sw-constants";
 import type { AudioPlayerController } from "../player/use-audio-player";
 import { PreferenceButtons } from "./PreferenceButtons";
+import { SyncedLyricsView } from "./SyncedLyricsView";
 import { TrackArtwork } from "./TrackArtwork";
 import { formatDuration } from "./format";
 
@@ -28,6 +31,9 @@ export interface MobileNowPlayingProps {
   readonly onPreferenceChange: (track: Track, next: Preference) => void;
   readonly onEditMetadata: (track: Track) => void;
   readonly onOpenQueue: () => void;
+  readonly isOnline: boolean;
+  readonly isAuthenticated: boolean;
+  readonly getCachedLyrics?: ((trackId: string) => Promise<Lyrics | null>) | undefined;
 }
 
 export function MobileNowPlaying({
@@ -37,9 +43,21 @@ export function MobileNowPlaying({
   onPreferenceChange,
   onEditMetadata,
   onOpenQueue,
+  isOnline,
+  isAuthenticated,
+  getCachedLyrics,
 }: MobileNowPlayingProps): React.JSX.Element | null {
   const { currentTrack, isPlaying, isBuffering, currentTime, duration, queue } = player;
   const [failedBackdropHash, setFailedBackdropHash] = useState<string | null>(null);
+  const [showLyrics, setShowLyrics] = useState(false);
+
+  const lyricsState = useTrackLyrics({
+    trackId: currentTrack?.id ?? null,
+    enabled: expanded && showLyrics,
+    isOnline,
+    isAuthenticated,
+    getCachedLyrics,
+  });
 
   useEffect(() => {
     if (!expanded) {
@@ -149,7 +167,7 @@ export function MobileNowPlaying({
                 >
                   <ChevronDown size={24} />
                 </button>
-                <div className="sheet-header-label">Now Playing</div>
+                <div className="sheet-header-label">{showLyrics ? "Lyrics" : "Now Playing"}</div>
                 <button
                   type="button"
                   className="icon-btn sheet-icon-btn"
@@ -164,40 +182,76 @@ export function MobileNowPlaying({
               </div>
             </div>
 
-            <div className="sheet-artwork">
-              <TrackArtwork
-                artworkHash={artworkHash}
-                title={currentTrack.metadata.title}
-                variant="sheet"
-                isPlaying={isPlaying}
-              />
-            </div>
-
-            <div className="sheet-lower">
-              <div className="sheet-meta-row">
-                <div className="sheet-meta-text">
-                  <h2 className="sheet-title">{currentTrack.metadata.title}</h2>
-                  <p className="sheet-artist">
-                    {currentTrack.metadata.artist ?? "Unknown Artist"}
-                    {currentTrack.metadata.album ? ` · ${currentTrack.metadata.album}` : ""}
-                  </p>
+            {showLyrics ? (
+              <div className="sheet-lyrics-stage">
+                <div className="sheet-lyrics-mini-bar">
+                  <TrackArtwork
+                    artworkHash={artworkHash}
+                    title={currentTrack.metadata.title}
+                    variant="mini"
+                    isPlaying={isPlaying}
+                  />
+                  <div className="sheet-meta-text">
+                    <h2 className="sheet-lyrics-title">{currentTrack.metadata.title}</h2>
+                    <p className="sheet-lyrics-artist">
+                      {currentTrack.metadata.artist ?? "Unknown Artist"}
+                    </p>
+                  </div>
+                  <PreferenceButtons
+                    preference={currentTrack.preference}
+                    size="md"
+                    trackTitle={currentTrack.metadata.title}
+                    onChange={(next) => onPreferenceChange(currentTrack, next)}
+                  />
                 </div>
-                <PreferenceButtons
-                  preference={currentTrack.preference}
-                  size="md"
-                  trackTitle={currentTrack.metadata.title}
-                  onChange={(next) => onPreferenceChange(currentTrack, next)}
+                <SyncedLyricsView
+                  state={lyricsState}
+                  currentTime={currentTime}
+                  isPlaying={isPlaying}
+                  onSeekTo={player.seekTo}
+                  variant="mobile"
                 />
               </div>
+            ) : (
+              <div className="sheet-artwork">
+                <TrackArtwork
+                  artworkHash={artworkHash}
+                  title={currentTrack.metadata.title}
+                  variant="sheet"
+                  isPlaying={isPlaying}
+                />
+              </div>
+            )}
 
-              {currentTrack.tags.length > 0 ? (
-                <div className="sheet-tags">
-                  {currentTrack.tags.map((tagName) => (
-                    <span key={tagName} className="tag-chip sheet-tag-chip">
-                      #{tagName}
-                    </span>
-                  ))}
-                </div>
+            <div className={`sheet-lower ${showLyrics ? "sheet-lower--compact" : ""}`}>
+              {!showLyrics ? (
+                <>
+                  <div className="sheet-meta-row">
+                    <div className="sheet-meta-text">
+                      <h2 className="sheet-title">{currentTrack.metadata.title}</h2>
+                      <p className="sheet-artist">
+                        {currentTrack.metadata.artist ?? "Unknown Artist"}
+                        {currentTrack.metadata.album ? ` · ${currentTrack.metadata.album}` : ""}
+                      </p>
+                    </div>
+                    <PreferenceButtons
+                      preference={currentTrack.preference}
+                      size="md"
+                      trackTitle={currentTrack.metadata.title}
+                      onChange={(next) => onPreferenceChange(currentTrack, next)}
+                    />
+                  </div>
+
+                  {currentTrack.tags.length > 0 ? (
+                    <div className="sheet-tags">
+                      {currentTrack.tags.map((tagName) => (
+                        <span key={tagName} className="tag-chip sheet-tag-chip">
+                          #{tagName}
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
+                </>
               ) : null}
 
               <div className="sheet-seek">
@@ -275,17 +329,29 @@ export function MobileNowPlaying({
 
               <div className="sheet-footer">
                 <span className="sheet-codec-pill">{currentTrack.codec.toUpperCase()}</span>
-                <button
-                  type="button"
-                  className="btn-ghost sheet-queue-btn"
-                  onClick={() => {
-                    onExpandedChange(false);
-                    onOpenQueue();
-                  }}
-                >
-                  <ListMusic size={16} />
-                  <span>Queue ({queue.trackIds.length})</span>
-                </button>
+                <div className="sheet-footer-actions">
+                  <button
+                    type="button"
+                    className={`btn-ghost sheet-lyrics-toggle ${showLyrics ? "sheet-lyrics-toggle--active" : ""}`}
+                    aria-pressed={showLyrics}
+                    aria-label={showLyrics ? "Hide Lyrics" : "Show Lyrics"}
+                    onClick={() => setShowLyrics((prev) => !prev)}
+                  >
+                    <MessageSquareQuote size={16} />
+                    <span>Lyrics</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-ghost sheet-queue-btn"
+                    onClick={() => {
+                      onExpandedChange(false);
+                      onOpenQueue();
+                    }}
+                  >
+                    <ListMusic size={16} />
+                    <span>Queue ({queue.trackIds.length})</span>
+                  </button>
+                </div>
               </div>
             </div>
           </div>

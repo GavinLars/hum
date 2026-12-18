@@ -172,6 +172,7 @@ describe("Service Worker fetch & cache contract", () => {
 
     expect(handlers.handleFetch(new Request(`${origin}/api/auth/status`))).toBeNull();
     expect(handlers.handleFetch(new Request(`${origin}/api/tracks`))).toBeNull();
+    expect(handlers.handleFetch(new Request(`${origin}/api/tracks/trk-1/lyrics`))).toBeNull();
     expect(handlers.handleFetch(new Request(`${origin}/api/smart-playlists`))).toBeNull();
     expect(
       handlers.handleFetch(new Request(`${origin}/api/tracks/trk-1/preference`, { method: "PUT" })),

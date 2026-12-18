@@ -1,4 +1,4 @@
-import type { OfflineBundle, Preference, SmartPlaylist, Track } from "@hum/domain";
+import type { Lyrics, OfflineBundle, Preference, SmartPlaylist, Track } from "@hum/domain";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type HumApiClient, defaultApiClient } from "../api/client";
 import {
@@ -34,6 +34,7 @@ export interface OfflineBundlesController {
   syncPendingPreferences(): Promise<void>;
   requestPersistentStorage(): Promise<void>;
   resolveOfflineAudioBlobUrl(trackId: string): Promise<string | null>;
+  getCachedLyrics(trackId: string): Promise<Lyrics | null>;
   clearError(): void;
 }
 
@@ -100,7 +101,12 @@ export function useOfflineBundles(options: {
       return;
     }
     const manager = getManager();
-    const pending = await manager.listPendingPreferences();
+    let pending: readonly PendingPreferenceMutation[];
+    try {
+      pending = await manager.listPendingPreferences();
+    } catch {
+      return;
+    }
     if (pending.length === 0) {
       return;
     }
@@ -253,6 +259,17 @@ export function useOfflineBundles(options: {
     [getManager],
   );
 
+  const getCachedLyrics = useCallback(
+    async (trackId: string): Promise<Lyrics | null> => {
+      try {
+        return await getManager().getCachedLyrics(trackId);
+      } catch {
+        return null;
+      }
+    },
+    [getManager],
+  );
+
   const clearError = useCallback((): void => {
     setErrorMessage(null);
   }, []);
@@ -278,6 +295,7 @@ export function useOfflineBundles(options: {
       syncPendingPreferences,
       requestPersistentStorage,
       resolveOfflineAudioBlobUrl,
+      getCachedLyrics,
       clearError,
     }),
     [
@@ -290,6 +308,7 @@ export function useOfflineBundles(options: {
       errorMessage,
       getBundleForSmartPlaylist,
       getBundleTracks,
+      getCachedLyrics,
       isOnline,
       isSyncingPreferences,
       pendingPreferences,

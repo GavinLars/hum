@@ -2,6 +2,7 @@ import type { Preference, Track } from "@hum/domain";
 import { WifiOff } from "lucide-react";
 import type { OfflineBundlesController } from "../offline/use-offline-bundles";
 import type { AudioPlayerController } from "../player/use-audio-player";
+import { DesktopLyricsPanel } from "./DesktopLyricsPanel";
 import { MobileNowPlaying } from "./MobileNowPlaying";
 import { OfflineBundlesView } from "./OfflineBundlesView";
 import { PlayerBar } from "./PlayerBar";
@@ -13,7 +14,9 @@ export interface OfflineLocalShellProps {
   readonly offline: OfflineBundlesController;
   readonly player: AudioPlayerController;
   readonly mobileSheetExpanded: boolean;
+  readonly desktopLyricsOpen: boolean;
   readonly onMobileSheetExpandedChange: (expanded: boolean) => void;
+  readonly onDesktopLyricsOpenChange: (open: boolean) => void;
   readonly onSelectSection: (section: NavigationSection) => void;
   readonly onReconnect: () => void;
   readonly onPreferenceChange: (track: Track, nextPreference: Preference) => void;
@@ -28,7 +31,9 @@ export function OfflineLocalShell({
   offline,
   player,
   mobileSheetExpanded,
+  desktopLyricsOpen,
   onMobileSheetExpandedChange,
+  onDesktopLyricsOpenChange,
   onSelectSection,
   onReconnect,
   onPreferenceChange,
@@ -91,9 +96,20 @@ export function OfflineLocalShell({
 
       <PlayerBar
         player={player}
+        lyricsOpen={desktopLyricsOpen}
+        onToggleLyrics={() => onDesktopLyricsOpenChange(!desktopLyricsOpen)}
         onPreferenceChange={onPreferenceChange}
         onEditMetadata={() => undefined}
         onOpenQueue={() => onSelectSection("queue")}
+      />
+
+      <DesktopLyricsPanel
+        open={desktopLyricsOpen}
+        player={player}
+        isOnline={false}
+        isAuthenticated={false}
+        getCachedLyrics={offline.getCachedLyrics}
+        onClose={() => onDesktopLyricsOpenChange(false)}
       />
 
       <MobileNowPlaying
@@ -103,6 +119,9 @@ export function OfflineLocalShell({
         onPreferenceChange={onPreferenceChange}
         onEditMetadata={() => undefined}
         onOpenQueue={() => onSelectSection("queue")}
+        isOnline={false}
+        isAuthenticated={false}
+        getCachedLyrics={offline.getCachedLyrics}
       />
     </div>
   );

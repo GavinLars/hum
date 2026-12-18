@@ -16,6 +16,7 @@ export {
 export { HumDatabaseError, type HumDatabaseErrorCode } from "./errors.js";
 export type { MigrationDefinition, MigrationResult } from "./migrations.js";
 export type { ArtworkRepository, UpsertArtworkInput } from "./repositories/artwork-repository.js";
+export type { LyricsRepository, UpsertTrackLyricsInput } from "./repositories/lyrics-repository.js";
 export type {
   CreateLibraryRootInput,
   CreateScanRunInput,

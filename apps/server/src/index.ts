@@ -26,6 +26,15 @@ export {
 } from "./auth.js";
 export { ApiError, type ApiErrorBody, type ApiErrorCode } from "./errors.js";
 export {
+  DEFAULT_LRCLIB_BASE_URL,
+  DEFAULT_LRCLIB_TIMEOUT_MS,
+  MAX_SIDECAR_LRC_BYTES,
+  type LyricsFetchLike,
+  type LyricsResolver,
+  type LyricsResolverOptions,
+  createLyricsResolver,
+} from "./lyrics-resolver.js";
+export {
   type WatcherManager,
   type WatcherManagerOptions,
   createWatcherManager,
@@ -134,6 +143,9 @@ export function startServer(
     indexer: overrides.indexer,
     playlistEngine: overrides.playlistEngine,
     mediaStreamer: overrides.mediaStreamer,
+    lyricsResolver: overrides.lyricsResolver,
+    lrclibFetch: overrides.lrclibFetch,
+    lrclibTimeoutMs: overrides.lrclibTimeoutMs,
     readMetadata: overrides.readMetadata,
     maxUploadBytes: overrides.maxUploadBytes,
     artworkCacheDir: overrides.artworkCacheDir ?? config.artworkCacheDir,

@@ -1,4 +1,6 @@
 import {
+  type Lyrics,
+  LyricsSchema,
   type OfflineBundle,
   OfflineBundleSchema,
   type Preference,
@@ -11,11 +13,13 @@ import {
 import { z } from "zod";
 
 export const OFFLINE_DB_NAME = "hum-offline-v1";
-export const OFFLINE_DB_VERSION = 1;
+export const OFFLINE_DB_VERSION = 2;
 
 const BUNDLES_STORE = "bundles";
 const TRACKS_STORE = "tracks";
 const PENDING_PREFS_STORE = "pendingPreferences";
+const LYRICS_STORE = "lyrics";
+const INDEXED_DB_OPEN_TIMEOUT_MS = 2500;
 
 export interface CachedTrackRecord {
   readonly id: string;
@@ -59,6 +63,10 @@ export interface OfflineMetadataStore {
   listPendingPreferences(): Promise<readonly PendingPreferenceMutation[]>;
   putPendingPreference(mutation: PendingPreferenceMutation): Promise<void>;
   deletePendingPreference(trackId: string): Promise<void>;
+
+  getCachedLyrics(trackId: string): Promise<Lyrics | null>;
+  putCachedLyrics(lyrics: Lyrics): Promise<void>;
+  deleteCachedLyrics(trackId: string): Promise<void>;
 }
 
 function idbRequestToPromise<T>(request: IDBRequest<T>): Promise<T> {
@@ -76,8 +84,42 @@ function idbTransactionComplete(tx: IDBTransaction): Promise<void> {
   });
 }
 
-function openOfflineDatabase(indexedDb: IDBFactory): Promise<IDBDatabase> {
+function openOfflineDatabase(
+  indexedDb: IDBFactory,
+  onVersionChange?: () => void,
+): Promise<IDBDatabase> {
   return new Promise<IDBDatabase>((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        reject(new Error("Timed out opening IndexedDB offline store"));
+      }
+    }, INDEXED_DB_OPEN_TIMEOUT_MS);
+
+    const finishResolve = (db: IDBDatabase): void => {
+      if (settled) {
+        db.close();
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+      db.onversionchange = () => {
+        db.close();
+        onVersionChange?.();
+      };
+      resolve(db);
+    };
+
+    const finishReject = (err: Error): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+      reject(err);
+    };
+
     const request = indexedDb.open(OFFLINE_DB_NAME, OFFLINE_DB_VERSION);
     request.onupgradeneeded = () => {
       const db = request.result;
@@ -90,9 +132,15 @@ function openOfflineDatabase(indexedDb: IDBFactory): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains(PENDING_PREFS_STORE)) {
         db.createObjectStore(PENDING_PREFS_STORE, { keyPath: "trackId" });
       }
+      if (!db.objectStoreNames.contains(LYRICS_STORE)) {
+        db.createObjectStore(LYRICS_STORE, { keyPath: "trackId" });
+      }
     };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error("Unable to open IndexedDB"));
+    request.onblocked = () => {
+      finishReject(new Error("IndexedDB upgrade is blocked by another open tab"));
+    };
+    request.onsuccess = () => finishResolve(request.result);
+    request.onerror = () => finishReject(request.error ?? new Error("Unable to open IndexedDB"));
   });
 }
 
@@ -114,7 +162,9 @@ export function createIndexedDbOfflineStore(
 
   function getDb(): Promise<IDBDatabase> {
     if (!dbPromise) {
-      dbPromise = openOfflineDatabase(indexedDb).catch((err: unknown) => {
+      dbPromise = openOfflineDatabase(indexedDb, () => {
+        dbPromise = null;
+      }).catch((err: unknown) => {
         dbPromise = null;
         throw err;
       });
@@ -210,6 +260,29 @@ export function createIndexedDbOfflineStore(
       tx.objectStore(PENDING_PREFS_STORE).delete(trackId);
       await idbTransactionComplete(tx);
     },
+
+    async getCachedLyrics(trackId: string): Promise<Lyrics | null> {
+      const db = await getDb();
+      const tx = db.transaction(LYRICS_STORE, "readonly");
+      const raw: unknown = await idbRequestToPromise(tx.objectStore(LYRICS_STORE).get(trackId));
+      const parsed = LyricsSchema.safeParse(raw);
+      return parsed.success ? parsed.data : null;
+    },
+
+    async putCachedLyrics(lyrics: Lyrics): Promise<void> {
+      const validated = LyricsSchema.parse(lyrics);
+      const db = await getDb();
+      const tx = db.transaction(LYRICS_STORE, "readwrite");
+      tx.objectStore(LYRICS_STORE).put(validated);
+      await idbTransactionComplete(tx);
+    },
+
+    async deleteCachedLyrics(trackId: string): Promise<void> {
+      const db = await getDb();
+      const tx = db.transaction(LYRICS_STORE, "readwrite");
+      tx.objectStore(LYRICS_STORE).delete(trackId);
+      await idbTransactionComplete(tx);
+    },
   };
 }
 
@@ -220,6 +293,7 @@ export function createMemoryOfflineStore(): OfflineMetadataStore {
   const bundles = new Map<string, OfflineBundle>();
   const tracks = new Map<string, CachedTrackRecord>();
   const pendingPrefs = new Map<string, PendingPreferenceMutation>();
+  const lyricsMap = new Map<string, Lyrics>();
 
   return {
     async listBundles(): Promise<readonly OfflineBundle[]> {
@@ -267,6 +341,19 @@ export function createMemoryOfflineStore(): OfflineMetadataStore {
 
     async deletePendingPreference(trackId: string): Promise<void> {
       pendingPrefs.delete(trackId);
+    },
+
+    async getCachedLyrics(trackId: string): Promise<Lyrics | null> {
+      return lyricsMap.get(trackId) ?? null;
+    },
+
+    async putCachedLyrics(lyrics: Lyrics): Promise<void> {
+      const validated = LyricsSchema.parse(lyrics);
+      lyricsMap.set(validated.trackId, validated);
+    },
+
+    async deleteCachedLyrics(trackId: string): Promise<void> {
+      lyricsMap.delete(trackId);
     },
   };
 }

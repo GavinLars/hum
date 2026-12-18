@@ -886,17 +886,18 @@ describe("@hum/db SQLite Schema, WAL, FTS5 & Repositories", () => {
         );
 
       const firstUpgrade = runMigrations(legacyClient);
-      expect(firstUpgrade.appliedIds).toEqual(["0002_artwork_support"]);
+      expect(firstUpgrade.appliedIds).toEqual(HUM_MIGRATIONS.slice(1).map((m) => m.id));
 
       const upgradedRow = legacyClient
         .prepare("SELECT id, artwork_hash FROM tracks WHERE id = ?")
         .get("t1");
       expect(upgradedRow).toEqual({ id: "t1", artwork_hash: null });
 
-      // Even if __hum_migrations were missing 0002_artwork_support, apply() stays idempotent.
+      // Even if __hum_migrations were missing 0002/0003, re-running migrations stays idempotent.
       legacyClient.prepare("DELETE FROM __hum_migrations WHERE id = ?").run("0002_artwork_support");
+      legacyClient.prepare("DELETE FROM __hum_migrations WHERE id = ?").run("0003_track_lyrics");
       const reApplied = runMigrations(legacyClient);
-      expect(reApplied.appliedIds).toEqual(["0002_artwork_support"]);
+      expect(reApplied.appliedIds).toEqual(["0002_artwork_support", "0003_track_lyrics"]);
     } finally {
       legacyClient.close();
     }

@@ -3,6 +3,7 @@ import { TagNameSchema } from "@hum/domain";
 import type { MediaStreamer } from "@hum/media-streamer";
 import { type Context, Hono } from "hono";
 import { ApiError } from "../errors.js";
+import type { LyricsResolver } from "../lyrics-resolver.js";
 import {
   IdParamSchema,
   ListTracksQuerySchema,
@@ -20,9 +21,10 @@ import { nodeReadableToWebStream } from "../static-assets.js";
 export interface TrackRoutesDeps {
   readonly db: HumDatabase;
   readonly mediaStreamer: MediaStreamer;
+  readonly lyricsResolver: LyricsResolver;
 }
 
-export function createTrackRoutes({ db, mediaStreamer }: TrackRoutesDeps): Hono {
+export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRoutesDeps): Hono {
   const routes = new Hono();
 
   routes.get("/tracks", (c) => {
@@ -73,6 +75,17 @@ export function createTrackRoutes({ db, mediaStreamer }: TrackRoutesDeps): Hono 
       throw new ApiError(404, "NOT_FOUND", `Track "${id}" not found`);
     }
     return c.json({ track });
+  });
+
+  routes.get("/tracks/:id/lyrics", async (c) => {
+    const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Track id");
+    const track = db.tracks.getById(id);
+    if (!track) {
+      throw new ApiError(404, "NOT_FOUND", `Track "${id}" not found`);
+    }
+    const lyrics = await lyricsResolver.getLyricsForTrack(track);
+    c.header("Cache-Control", "private, max-age=0, must-revalidate");
+    return c.json({ lyrics });
   });
 
   routes.patch("/tracks/:id/metadata", async (c) => {

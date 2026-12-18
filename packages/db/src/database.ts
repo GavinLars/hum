@@ -8,6 +8,7 @@ import {
   type ArtworkRepository,
   createArtworkRepository,
 } from "./repositories/artwork-repository.js";
+import { type LyricsRepository, createLyricsRepository } from "./repositories/lyrics-repository.js";
 import {
   type LibraryRootRepository,
   type ScanRunRepository,
@@ -55,6 +56,7 @@ export interface HumDatabase {
   readonly scanRuns: ScanRunRepository;
   readonly settings: SettingsRepository;
   readonly artwork: ArtworkRepository;
+  readonly lyrics: LyricsRepository;
   /** Narrow read-only SQLite query seam for query engines such as `@hum/playlist-engine`. */
   readonly queryClient: ReadOnlySqliteQueryClient;
   migrate(): MigrationResult;
@@ -146,6 +148,7 @@ export function openHumDatabase(options: OpenDatabaseOptions): HumDatabase {
     scanRuns: createScanRunRepository(db),
     settings: createSettingsRepository(db),
     artwork: createArtworkRepository(db),
+    lyrics: createLyricsRepository(db),
     queryClient,
 
     migrate(): MigrationResult {

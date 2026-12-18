@@ -2,6 +2,7 @@ import type { Preference, Track } from "@hum/domain";
 import {
   ListMusic,
   Loader2,
+  MessageSquareQuote,
   Pause,
   Play,
   Repeat,
@@ -23,6 +24,8 @@ type SliderStyle = CSSProperties & { "--progress": string };
 
 export interface PlayerBarProps {
   readonly player: AudioPlayerController;
+  readonly lyricsOpen: boolean;
+  readonly onToggleLyrics: () => void;
   readonly onPreferenceChange: (track: Track, next: Preference) => void;
   readonly onEditMetadata: (track: Track) => void;
   readonly onOpenQueue: () => void;
@@ -30,6 +33,8 @@ export interface PlayerBarProps {
 
 export function PlayerBar({
   player,
+  lyricsOpen,
+  onToggleLyrics,
   onPreferenceChange,
   onEditMetadata,
   onOpenQueue,
@@ -163,6 +168,18 @@ export function PlayerBar({
       </div>
 
       <div className="player-bar-right">
+        <button
+          type="button"
+          className={`icon-btn ${lyricsOpen && currentTrack ? "icon-btn--accent" : ""}`}
+          onClick={onToggleLyrics}
+          disabled={!currentTrack}
+          aria-label="Toggle Lyrics"
+          aria-pressed={lyricsOpen && currentTrack !== null}
+          title={lyricsOpen ? "Hide Lyrics" : "Show Lyrics"}
+        >
+          <MessageSquareQuote size={16} />
+        </button>
+
         <button
           type="button"
           className="icon-btn"
