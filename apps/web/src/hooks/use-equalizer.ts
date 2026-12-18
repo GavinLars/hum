@@ -19,6 +19,17 @@ import { useTrackAudioAnalysis } from "./use-track-audio-analysis";
 const FALLBACK_TIMESTAMP = "2026-01-01T00:00:00.000Z";
 const SAVE_DEBOUNCE_MS = 200;
 
+function isIosWebKit(): boolean {
+  if (typeof navigator === "undefined") {
+    return false;
+  }
+  const ua = navigator.userAgent ?? "";
+  if (/\b(iPhone|iPad|iPod)\b/i.test(ua)) {
+    return true;
+  }
+  return navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1;
+}
+
 function createFallbackProfiles(): readonly ListeningProfile[] {
   return BUILT_IN_LISTENING_PROFILES.map((seed) => ({
     id: seed.id,
@@ -192,10 +203,15 @@ export function useEqualizer({
     });
   }, [activeProfileId, autoEqEnabled, enabled, loudnessNormalizationEnabled]);
 
-  // Synchronize live Web Audio API EQ engine (only attaches AudioContext when enabled === true).
+  // Synchronize live Web Audio API EQ engine.
+  // Never attach AudioContext on iOS WebKit so background/lock-screen audio never goes silent.
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine) {
+      return;
+    }
+    if (isIosWebKit()) {
+      setIsWebAudioAttached(false);
       return;
     }
     engine.applySettings(effectiveEq);

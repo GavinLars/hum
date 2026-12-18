@@ -293,7 +293,9 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
     expect(eqProfiles.map((p) => p.name)).toEqual([
       "Flat",
       "Car",
-      "Headphones",
+      "Over-Ear Headphones",
+      "AirPods / Earbuds",
+      "Phone Speaker",
       "Bluetooth Speaker",
       "Desktop",
     ]);

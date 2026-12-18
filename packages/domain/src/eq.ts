@@ -291,8 +291,20 @@ export const BUILT_IN_LISTENING_PROFILES: readonly BuiltInListeningProfileSeed[]
   },
   {
     id: "builtin-headphones",
-    name: "Headphones",
+    name: "Over-Ear Headphones",
     bands: { hz60: 2, hz230: 0.5, hz910: 0, hz3600: 1.5, hz14000: 2.5 },
+    preampDb: -1,
+  },
+  {
+    id: "builtin-airpods",
+    name: "AirPods / Earbuds",
+    bands: { hz60: 1.5, hz230: 0, hz910: 0, hz3600: 0.5, hz14000: 1.5 },
+    preampDb: -0.5,
+  },
+  {
+    id: "builtin-phone-speaker",
+    name: "Phone Speaker",
+    bands: { hz60: -3.5, hz230: 2, hz910: 1.5, hz3600: 2.5, hz14000: 1 },
     preampDb: -1,
   },
   {

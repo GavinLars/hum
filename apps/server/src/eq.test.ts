@@ -104,7 +104,9 @@ describe("@hum/server EQ API routes", () => {
     expect(listed.items.map((p) => p.name)).toEqual([
       "Flat",
       "Car",
-      "Headphones",
+      "Over-Ear Headphones",
+      "AirPods / Earbuds",
+      "Phone Speaker",
       "Bluetooth Speaker",
       "Desktop",
     ]);

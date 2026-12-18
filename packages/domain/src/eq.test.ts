@@ -38,11 +38,13 @@ describe("@hum/domain EQ schemas and pure helpers", () => {
     ]);
   });
 
-  it("seeds all five built-in ListeningProfiles with valid bounds", () => {
+  it("seeds all seven built-in ListeningProfiles with valid bounds", () => {
     expect(BUILT_IN_LISTENING_PROFILES.map((p) => p.name)).toEqual([
       "Flat",
       "Car",
-      "Headphones",
+      "Over-Ear Headphones",
+      "AirPods / Earbuds",
+      "Phone Speaker",
       "Bluetooth Speaker",
       "Desktop",
     ]);
