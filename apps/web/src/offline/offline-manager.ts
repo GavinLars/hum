@@ -9,6 +9,15 @@ import {
 } from "@hum/domain";
 import { type FetchLike, type HumApiClient, HumApiError, defaultApiClient } from "../api/client";
 import {
+  type OfflineAudioCacheAdapter,
+  type StoragePersistenceAdapter,
+  type StoragePersistenceInfo,
+  createBrowserArtworkCacheAdapter,
+  createBrowserAudioCacheAdapter,
+  createBrowserStoragePersistenceAdapter,
+  createMemoryAudioCacheAdapter,
+} from "./offline-cache";
+import {
   type CachedTrackRecord,
   type OfflineMetadataStore,
   type PendingPreferenceMutation,
@@ -20,30 +29,27 @@ import {
   selectOfflineTrackDownloadProfile,
 } from "./profile-selection";
 import {
+  OFFLINE_ARTWORK_CACHE_NAME,
   OFFLINE_AUDIO_CACHE_NAME,
   getBundleIdForSmartPlaylist,
+  getCanonicalArtworkCacheKey,
   getCanonicalTrackCacheKey,
 } from "./sw-constants";
 
-export { OFFLINE_AUDIO_CACHE_NAME, getBundleIdForSmartPlaylist, getCanonicalTrackCacheKey };
-
-export interface OfflineAudioCacheAdapter {
-  put(cacheKey: string, response: Response): Promise<void>;
-  match(cacheKey: string): Promise<Response | undefined>;
-  delete(cacheKey: string): Promise<boolean>;
-}
-
-export interface StoragePersistenceInfo {
-  readonly supported: boolean;
-  readonly persisted: boolean;
-  readonly usageBytes: number | null;
-  readonly quotaBytes: number | null;
-}
-
-export interface StoragePersistenceAdapter {
-  getInfo(): Promise<StoragePersistenceInfo>;
-  requestPersist(): Promise<StoragePersistenceInfo>;
-}
+export {
+  OFFLINE_ARTWORK_CACHE_NAME,
+  OFFLINE_AUDIO_CACHE_NAME,
+  type OfflineAudioCacheAdapter,
+  type StoragePersistenceAdapter,
+  type StoragePersistenceInfo,
+  createBrowserArtworkCacheAdapter,
+  createBrowserAudioCacheAdapter,
+  createBrowserStoragePersistenceAdapter,
+  createMemoryAudioCacheAdapter,
+  getBundleIdForSmartPlaylist,
+  getCanonicalArtworkCacheKey,
+  getCanonicalTrackCacheKey,
+};
 
 export interface OfflineBundleDownloadProgress {
   readonly bundleId: string;
@@ -74,6 +80,7 @@ export interface OfflineBundleManager {
   listCachedTracks(): Promise<readonly CachedTrackRecord[]>;
   getCachedTrackIds(): Promise<ReadonlySet<string>>;
   getCachedAudioResponse(trackId: string): Promise<Response | null>;
+  getCachedArtworkResponse(artworkHash: string): Promise<Response | null>;
   getStorageInfo(): Promise<StoragePersistenceInfo>;
   requestPersistentStorage(): Promise<StoragePersistenceInfo>;
   downloadSmartPlaylist(
@@ -90,131 +97,11 @@ export interface OfflineBundleManager {
   syncPendingPreferences(): Promise<PreferenceSyncResult>;
 }
 
-export function createBrowserAudioCacheAdapter(
-  cacheStorage?: CacheStorage,
-): OfflineAudioCacheAdapter {
-  const storage = cacheStorage ?? (typeof caches !== "undefined" ? caches : undefined);
-
-  async function openCache(): Promise<Cache> {
-    if (!storage) {
-      throw new Error("Cache Storage API is not available in this browser context");
-    }
-    return storage.open(OFFLINE_AUDIO_CACHE_NAME);
-  }
-
-  return {
-    async put(cacheKey: string, response: Response): Promise<void> {
-      const cache = await openCache();
-      await cache.put(cacheKey, response);
-    },
-
-    async match(cacheKey: string): Promise<Response | undefined> {
-      if (!storage) {
-        return undefined;
-      }
-      const cache = await storage.open(OFFLINE_AUDIO_CACHE_NAME);
-      return cache.match(cacheKey);
-    },
-
-    async delete(cacheKey: string): Promise<boolean> {
-      if (!storage) {
-        return false;
-      }
-      const cache = await storage.open(OFFLINE_AUDIO_CACHE_NAME);
-      return cache.delete(cacheKey);
-    },
-  };
-}
-
-export function createMemoryAudioCacheAdapter(): OfflineAudioCacheAdapter {
-  const entries = new Map<
-    string,
-    { readonly bytes: ArrayBuffer; readonly headers: [string, string][] }
-  >();
-
-  return {
-    async put(cacheKey: string, response: Response): Promise<void> {
-      const bytes = await response.clone().arrayBuffer();
-      const headers: [string, string][] = [];
-      response.headers.forEach((value, key) => {
-        headers.push([key, value]);
-      });
-      entries.set(cacheKey, { bytes, headers });
-    },
-
-    async match(cacheKey: string): Promise<Response | undefined> {
-      const entry = entries.get(cacheKey);
-      if (!entry) {
-        return undefined;
-      }
-      return new Response(entry.bytes.slice(0), {
-        status: 200,
-        headers: new Headers(entry.headers),
-      });
-    },
-
-    async delete(cacheKey: string): Promise<boolean> {
-      return entries.delete(cacheKey);
-    },
-  };
-}
-
-export function createBrowserStoragePersistenceAdapter(): StoragePersistenceAdapter {
-  async function readInfo(requestPersistFirst: boolean): Promise<StoragePersistenceInfo> {
-    const storageManager =
-      typeof navigator !== "undefined" && "storage" in navigator ? navigator.storage : undefined;
-
-    if (!storageManager) {
-      return {
-        supported: false,
-        persisted: false,
-        usageBytes: null,
-        quotaBytes: null,
-      };
-    }
-
-    let persisted = false;
-    try {
-      if (typeof storageManager.persisted === "function") {
-        persisted = await storageManager.persisted();
-      }
-      if (!persisted && requestPersistFirst && typeof storageManager.persist === "function") {
-        persisted = await storageManager.persist();
-      }
-    } catch {
-      persisted = false;
-    }
-
-    let usageBytes: number | null = null;
-    let quotaBytes: number | null = null;
-    try {
-      if (typeof storageManager.estimate === "function") {
-        const estimate = await storageManager.estimate();
-        usageBytes = typeof estimate.usage === "number" ? estimate.usage : null;
-        quotaBytes = typeof estimate.quota === "number" ? estimate.quota : null;
-      }
-    } catch {
-      // Ignore quota estimation failures in restricted contexts.
-    }
-
-    return {
-      supported: typeof storageManager.persist === "function",
-      persisted,
-      usageBytes,
-      quotaBytes,
-    };
-  }
-
-  return {
-    getInfo: () => readInfo(false),
-    requestPersist: () => readInfo(true),
-  };
-}
-
 export interface CreateOfflineBundleManagerOptions {
   readonly apiClient?: HumApiClient | undefined;
   readonly store?: OfflineMetadataStore | undefined;
   readonly audioCache?: OfflineAudioCacheAdapter | undefined;
+  readonly artworkCache?: OfflineAudioCacheAdapter | undefined;
   readonly storagePersistence?: StoragePersistenceAdapter | undefined;
   readonly fetchImpl?: FetchLike | undefined;
   readonly now?: (() => string) | undefined;
@@ -250,6 +137,7 @@ export function createOfflineBundleManager(
       ? createIndexedDbOfflineStore(indexedDB)
       : createMemoryOfflineStore());
   const audioCache = options.audioCache ?? createBrowserAudioCacheAdapter();
+  const artworkCache = options.artworkCache ?? createBrowserArtworkCacheAdapter();
   const storagePersistence = options.storagePersistence ?? createBrowserStoragePersistenceAdapter();
   const fetchFn: FetchLike = options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
   const now = options.now ?? (() => new Date().toISOString());
@@ -280,12 +168,65 @@ export function createOfflineBundleManager(
       }
     }
 
+    const candidateArtworkHashes = new Set<string>();
     for (const trackId of candidateTrackIds) {
       if (!referenced.has(trackId)) {
+        const record = await store.getCachedTrack(trackId);
+        if (record?.track.artworkHash) {
+          candidateArtworkHashes.add(record.track.artworkHash);
+        }
         await audioCache.delete(getCanonicalTrackCacheKey(trackId));
         await store.deleteCachedTrack(trackId);
       }
     }
+
+    if (candidateArtworkHashes.size > 0) {
+      const remainingTracks = await store.listCachedTracks();
+      const referencedArtworkHashes = new Set<string>();
+      for (const record of remainingTracks) {
+        if (record.track.artworkHash) {
+          referencedArtworkHashes.add(record.track.artworkHash);
+        }
+      }
+      for (const hash of candidateArtworkHashes) {
+        if (!referencedArtworkHashes.has(hash)) {
+          await artworkCache.delete(getCanonicalArtworkCacheKey(hash));
+        }
+      }
+    }
+  }
+
+  async function cacheArtworkIfMissing(
+    artworkHash: string,
+    signal: AbortSignal | undefined,
+  ): Promise<void> {
+    const artworkCacheKey = getCanonicalArtworkCacheKey(artworkHash);
+    const existing = await artworkCache.match(artworkCacheKey);
+    if (existing) {
+      return;
+    }
+
+    const response = await fetchFn(apiClient.getArtworkUrl(artworkHash), {
+      method: "GET",
+      credentials: "same-origin",
+      ...(signal ? { signal } : {}),
+    });
+    if (!response.ok) {
+      return;
+    }
+
+    const artworkBytes = await response.arrayBuffer();
+    const contentType = response.headers.get("Content-Type") ?? "image/jpeg";
+    const cacheResponse = new Response(artworkBytes, {
+      status: 200,
+      headers: new Headers({
+        "Content-Type": contentType,
+        "Content-Length": String(artworkBytes.byteLength),
+        "Cache-Control": "public, max-age=31536000, immutable",
+        "X-Hum-Offline-Cached": "1",
+      }),
+    });
+    await artworkCache.put(artworkCacheKey, cacheResponse);
   }
 
   return {
@@ -319,6 +260,11 @@ export function createOfflineBundleManager(
 
     async getCachedAudioResponse(trackId: string): Promise<Response | null> {
       const matched = await audioCache.match(getCanonicalTrackCacheKey(trackId));
+      return matched ?? null;
+    },
+
+    async getCachedArtworkResponse(artworkHash: string): Promise<Response | null> {
+      const matched = await artworkCache.match(getCanonicalArtworkCacheKey(artworkHash));
       return matched ?? null;
     },
 
@@ -377,6 +323,7 @@ export function createOfflineBundleManager(
 
       let hadError = false;
       let fatalError: Error | null = null;
+      const handledArtworkHashes = new Set<string>();
 
       for (let index = 0; index < tracks.length; index += 1) {
         if (downloadOptions.signal?.aborted) {
@@ -453,6 +400,18 @@ export function createOfflineBundleManager(
             streamProfile: actualProfile,
             cachedAt: now(),
           });
+
+          if (track.artworkHash && !handledArtworkHashes.has(track.artworkHash)) {
+            handledArtworkHashes.add(track.artworkHash);
+            try {
+              await cacheArtworkIfMissing(track.artworkHash, downloadOptions.signal);
+            } catch (artErr: unknown) {
+              if (isQuotaExceededError(artErr)) {
+                throw artErr;
+              }
+              // Non-fatal artwork fetch failure should not block audio caching.
+            }
+          }
 
           cachedTrackIds.push(track.id);
           downloadedBytes += audioBytes.byteLength;

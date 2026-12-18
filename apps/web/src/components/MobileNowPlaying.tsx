@@ -15,6 +15,7 @@ import {
 import type { CSSProperties } from "react";
 import type { AudioPlayerController } from "../player/use-audio-player";
 import { PreferenceButtons } from "./PreferenceButtons";
+import { TrackArtwork } from "./TrackArtwork";
 import { formatDuration } from "./format";
 
 type SliderStyle = CSSProperties & { "--progress": string };
@@ -60,14 +61,12 @@ export function MobileNowPlaying({
             onClick={() => onExpandedChange(true)}
             aria-label={`Open Now Playing for ${currentTrack.metadata.title}`}
           >
-            <div
-              className={`track-glyph ${isPlaying ? "track-glyph--playing" : ""}`}
-              aria-hidden="true"
-            >
-              <span />
-              <span />
-              <span />
-            </div>
+            <TrackArtwork
+              artworkHash={currentTrack.artworkHash}
+              title={currentTrack.metadata.title}
+              variant="mini"
+              isPlaying={isPlaying}
+            />
             <div className="mini-player-meta">
               <div className="mini-player-title">{currentTrack.metadata.title}</div>
               <div className="mini-player-artist">
@@ -124,16 +123,13 @@ export function MobileNowPlaying({
             </button>
           </div>
 
-          <div className="sheet-artwork" aria-hidden="true">
-            <div className={`sheet-orb ${isPlaying ? "sheet-orb--playing" : ""}`}>
-              <div className="sheet-orb-bars">
-                <span />
-                <span />
-                <span />
-                <span />
-                <span />
-              </div>
-            </div>
+          <div className="sheet-artwork">
+            <TrackArtwork
+              artworkHash={currentTrack.artworkHash}
+              title={currentTrack.metadata.title}
+              variant="sheet"
+              isPlaying={isPlaying}
+            />
           </div>
 
           <div className="sheet-meta-row">

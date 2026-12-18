@@ -552,7 +552,99 @@ button:disabled {
 }
 
 .col-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
   min-width: 0;
+}
+
+.track-title-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+/* Album Artwork Thumbnails & Minimal hum Fallback */
+.track-artwork {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  overflow: hidden;
+  aspect-ratio: 1 / 1;
+  background: linear-gradient(145deg, rgba(226, 179, 107, 0.14), rgba(20, 20, 26, 0.96));
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.track-artwork--row {
+  width: 40px;
+  height: 40px;
+  border-radius: 7px;
+}
+
+.track-artwork--bar {
+  width: 44px;
+  height: 44px;
+  border-radius: 9px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+
+.track-artwork--mini {
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+}
+
+.track-artwork--sheet {
+  width: min(260px, 68vw);
+  height: min(260px, 68vw);
+  border-radius: 22px;
+  border-color: rgba(226, 179, 107, 0.22);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+}
+
+.track-artwork--playing {
+  border-color: rgba(226, 179, 107, 0.42);
+}
+
+.track-artwork-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.track-artwork-fallback {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  color: var(--accent);
+}
+
+.track-artwork-vinyl {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.track-artwork-monogram {
+  position: relative;
+  z-index: 1;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--accent-strong);
+  opacity: 0.9;
+  user-select: none;
+}
+
+.track-artwork--sheet .track-artwork-monogram {
+  font-size: 28px;
+  letter-spacing: -0.03em;
 }
 
 .track-title {

@@ -16,6 +16,7 @@ import {
 import type { CSSProperties } from "react";
 import type { AudioPlayerController } from "../player/use-audio-player";
 import { PreferenceButtons } from "./PreferenceButtons";
+import { TrackArtwork } from "./TrackArtwork";
 import { formatDuration } from "./format";
 
 type SliderStyle = CSSProperties & { "--progress": string };
@@ -46,14 +47,12 @@ export function PlayerBar({
       <div className="player-bar-track">
         {currentTrack ? (
           <>
-            <div
-              className={`track-glyph ${isPlaying ? "track-glyph--playing" : ""}`}
-              aria-hidden="true"
-            >
-              <span />
-              <span />
-              <span />
-            </div>
+            <TrackArtwork
+              artworkHash={currentTrack.artworkHash}
+              title={currentTrack.metadata.title}
+              variant="bar"
+              isPlaying={isPlaying}
+            />
             <div className="player-bar-meta">
               <div className="player-bar-title" title={currentTrack.metadata.title}>
                 {currentTrack.metadata.title}

@@ -1,6 +1,7 @@
 import type { PlaybackQueue, Track } from "@hum/domain";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type HumApiClient, defaultApiClient } from "../api/client";
+import { updateMediaSessionMetadata, updateMediaSessionPosition } from "./media-session";
 import {
   type PlaybackQueueState,
   advancePlaybackQueue,
@@ -40,56 +41,6 @@ export interface AudioPlayerController {
   removeQueueIndex(index: number): void;
   clearQueue(): void;
   syncTrack(updated: Track): void;
-}
-
-function updateMediaSessionMetadata(track: Track | null): void {
-  if (typeof navigator === "undefined" || !("mediaSession" in navigator)) {
-    return;
-  }
-
-  if (!track) {
-    navigator.mediaSession.metadata = null;
-    return;
-  }
-
-  if (typeof MediaMetadata !== "undefined") {
-    navigator.mediaSession.metadata = new MediaMetadata({
-      title: track.metadata.title,
-      artist: track.metadata.artist ?? "Unknown Artist",
-      album: track.metadata.album ?? "",
-      artwork: [
-        { src: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
-        { src: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
-      ],
-    });
-  }
-}
-
-function updateMediaSessionPosition(
-  duration: number,
-  position: number,
-  playbackRate: number,
-): void {
-  if (
-    typeof navigator === "undefined" ||
-    !("mediaSession" in navigator) ||
-    typeof navigator.mediaSession.setPositionState !== "function"
-  ) {
-    return;
-  }
-  if (!Number.isFinite(duration) || duration <= 0) {
-    return;
-  }
-  const clampedPosition = Math.max(0, Math.min(position, duration));
-  try {
-    navigator.mediaSession.setPositionState({
-      duration,
-      position: clampedPosition,
-      playbackRate: playbackRate > 0 ? playbackRate : 1,
-    });
-  } catch {
-    // Some browsers reject setPositionState transiently while loading metadata.
-  }
 }
 
 const DEFAULT_VOLUME = 0.9;

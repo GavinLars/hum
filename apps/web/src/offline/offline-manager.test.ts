@@ -7,6 +7,7 @@ import {
   type StoragePersistenceAdapter,
   createMemoryAudioCacheAdapter,
   createOfflineBundleManager,
+  getCanonicalArtworkCacheKey,
   getCanonicalTrackCacheKey,
 } from "./offline-manager.js";
 import { createMemoryOfflineStore } from "./offline-store.js";
@@ -299,5 +300,89 @@ describe("OfflineBundleManager", () => {
       "trk-transient",
       "trk-network",
     ]);
+  });
+
+  it("caches deduplicated artwork URLs inside OfflineBundle downloads and cleans up orphaned artwork on bundle delete", async () => {
+    const sharedHash = "a".repeat(64);
+    const uniqueHash = "c".repeat(64);
+
+    const track1 = makeTrack("trk-art-1", { artworkHash: sharedHash });
+    const track2 = makeTrack("trk-art-2", { artworkHash: sharedHash });
+    const track3 = makeTrack("trk-art-3", { artworkHash: uniqueHash });
+    const track4 = makeTrack("trk-art-4", { artworkHash: sharedHash });
+
+    const playlist1 = makePlaylist("sp-art-1", "Album Bundle");
+    const playlist2 = makePlaylist("sp-art-2", "Shared Cover Bundle");
+
+    const apiFetch: FetchLike = async (input) => {
+      if (input.endsWith("/api/smart-playlists/sp-art-1/tracks")) {
+        return new Response(
+          JSON.stringify({
+            smartPlaylist: playlist1,
+            items: [track1, track2, track3],
+            totalCount: 3,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (input.endsWith("/api/smart-playlists/sp-art-2/tracks")) {
+        return new Response(
+          JSON.stringify({ smartPlaylist: playlist2, items: [track4], totalCount: 1 }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("Not Found", { status: 404 });
+    };
+
+    const fetchedArtworkUrls: string[] = [];
+    const mediaFetch: FetchLike = async (input) => {
+      if (input.includes("/api/artwork/")) {
+        fetchedArtworkUrls.push(input);
+        return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+          status: 200,
+          headers: { "Content-Type": "image/png" },
+        });
+      }
+      return new Response(new Uint8Array(1024), {
+        status: 200,
+        headers: { "Content-Type": "audio/mp4", "X-Hum-Stream-Profile": "transcoded" },
+      });
+    };
+
+    const store = createMemoryOfflineStore();
+    const audioCache = createMemoryAudioCacheAdapter();
+    const artworkCache = createMemoryAudioCacheAdapter();
+    const manager = createOfflineBundleManager({
+      apiClient: createHumApiClient({ fetchImpl: apiFetch }),
+      store,
+      audioCache,
+      artworkCache,
+      fetchImpl: mediaFetch,
+    });
+
+    const bundle1 = await manager.downloadSmartPlaylist(playlist1);
+    expect(bundle1.status).toBe("ready");
+
+    // track1 and track2 share sharedHash, so only 2 artwork fetches occur (sharedHash + uniqueHash)
+    expect(fetchedArtworkUrls).toEqual([
+      getCanonicalArtworkCacheKey(sharedHash),
+      getCanonicalArtworkCacheKey(uniqueHash),
+    ]);
+    expect(await manager.getCachedArtworkResponse(sharedHash)).not.toBeNull();
+    expect(await manager.getCachedArtworkResponse(uniqueHash)).not.toBeNull();
+
+    // Downloading bundle2 with track4 (sharedHash) reuses cached artwork without re-fetching
+    const bundle2 = await manager.downloadSmartPlaylist(playlist2);
+    expect(bundle2.status).toBe("ready");
+    expect(fetchedArtworkUrls).toHaveLength(2);
+
+    // Deleting bundle1 evicts uniqueHash (orphaned), but preserves sharedHash (still used by track4 in bundle2)
+    await manager.deleteBundle(bundle1.id);
+    expect(await manager.getCachedArtworkResponse(uniqueHash)).toBeNull();
+    expect(await manager.getCachedArtworkResponse(sharedHash)).not.toBeNull();
+
+    // Deleting bundle2 evicts sharedHash as well
+    await manager.deleteBundle(bundle2.id);
+    expect(await manager.getCachedArtworkResponse(sharedHash)).toBeNull();
   });
 });

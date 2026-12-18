@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { OFFLINE_AUDIO_CACHE_NAME, getCanonicalTrackCacheKey } from "./sw-constants.js";
+import {
+  OFFLINE_ARTWORK_CACHE_NAME,
+  OFFLINE_AUDIO_CACHE_NAME,
+  getCanonicalArtworkCacheKey,
+  getCanonicalTrackCacheKey,
+} from "./sw-constants.js";
 import {
   type SwCacheLike,
   type SwCacheStorageLike,
@@ -195,5 +200,54 @@ describe("Service Worker fetch & cache contract", () => {
     expect(remainingKeys).not.toContain("hum-app-shell-v0");
     expect(remainingKeys).toContain(OFFLINE_AUDIO_CACHE_NAME);
     expect(remainingKeys).toContain("hum-app-shell-v1");
+  });
+
+  it("serves cached OfflineBundle artwork from OFFLINE_ARTWORK_CACHE_NAME for GET and HEAD and preserves it on activate", async () => {
+    const cacheStorage = createMemorySwCacheStorage(origin);
+    const networkFetch = vi.fn(async () => new Response("network", { status: 200 }));
+    const handlers = createServiceWorkerHandlers({
+      caches: cacheStorage,
+      fetchImpl: networkFetch,
+      origin,
+    });
+
+    const hash = "b".repeat(64);
+    const artworkCache = await cacheStorage.open(OFFLINE_ARTWORK_CACHE_NAME);
+    const jpegBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+    await artworkCache.put(
+      getCanonicalArtworkCacheKey(hash),
+      new Response(jpegBytes, {
+        status: 200,
+        headers: {
+          "Content-Type": "image/jpeg",
+          "X-Hum-Offline-Cached": "1",
+        },
+      }),
+    );
+
+    const getRes = await handlers.handleFetch(new Request(`${origin}/api/artwork/${hash}`));
+    if (!getRes) {
+      throw new Error("Expected cached artwork GET Response");
+    }
+    expect(getRes.status).toBe(200);
+    expect(getRes.headers.get("Content-Type")).toBe("image/jpeg");
+    expect(getRes.headers.get("X-Hum-Offline-Cached")).toBe("1");
+    expect(new Uint8Array(await getRes.arrayBuffer())).toEqual(jpegBytes);
+
+    const headRes = await handlers.handleFetch(
+      new Request(`${origin}/api/artwork/${hash}`, { method: "HEAD" }),
+    );
+    if (!headRes) {
+      throw new Error("Expected cached artwork HEAD Response");
+    }
+    expect(headRes.status).toBe(200);
+    expect((await headRes.arrayBuffer()).byteLength).toBe(0);
+
+    // Invalid artwork hash path must not be intercepted as artwork
+    expect(handlers.handleFetch(new Request(`${origin}/api/artwork/not-a-sha256`))).toBeNull();
+    expect(networkFetch).not.toHaveBeenCalled();
+
+    await handlers.handleActivate();
+    expect(await cacheStorage.keys()).toContain(OFFLINE_ARTWORK_CACHE_NAME);
   });
 });

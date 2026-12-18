@@ -3,6 +3,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { ListPlus, Pause, Play, SlidersHorizontal } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { PreferenceButtons } from "./PreferenceButtons";
+import { TrackArtwork } from "./TrackArtwork";
 import { formatDuration } from "./format";
 
 export interface TrackListProps {
@@ -178,10 +179,18 @@ export function TrackList({
                 </div>
 
                 <div className="col-title">
-                  <div className="track-title">{track.metadata.title}</div>
-                  <div className="track-subline">
-                    <span>{track.metadata.artist ?? "Unknown Artist"}</span>
-                    <span className="track-codec-badge">{track.codec.toUpperCase()}</span>
+                  <TrackArtwork
+                    artworkHash={track.artworkHash}
+                    title={track.metadata.title}
+                    variant="row"
+                    isPlaying={isCurrentlyPlaying}
+                  />
+                  <div className="track-title-meta">
+                    <div className="track-title">{track.metadata.title}</div>
+                    <div className="track-subline">
+                      <span>{track.metadata.artist ?? "Unknown Artist"}</span>
+                      <span className="track-codec-badge">{track.codec.toUpperCase()}</span>
+                    </div>
                   </div>
                 </div>
 

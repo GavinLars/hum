@@ -56,6 +56,7 @@ export {
   updateGroupCombinator,
 } from "./smart-playlist/rule-tree";
 export {
+  OFFLINE_ARTWORK_CACHE_NAME,
   OFFLINE_AUDIO_CACHE_NAME,
   type OfflineBundleDownloadProgress,
   type OfflineBundleManager,
@@ -64,6 +65,7 @@ export {
   createMemoryAudioCacheAdapter,
   createOfflineBundleManager,
   getBundleIdForSmartPlaylist,
+  getCanonicalArtworkCacheKey,
   getCanonicalTrackCacheKey,
 } from "./offline/offline-manager";
 export {

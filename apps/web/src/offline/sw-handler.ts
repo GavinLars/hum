@@ -2,6 +2,8 @@ import { buildRangedAudioResponse } from "./range-response";
 import {
   APP_SHELL_CACHE_NAME,
   APP_SHELL_CACHE_PREFIX,
+  ARTWORK_PATH_PATTERN,
+  OFFLINE_ARTWORK_CACHE_NAME,
   OFFLINE_AUDIO_CACHE_NAME,
   PRECACHE_URLS,
   TRACK_STREAM_PATH_PATTERN,
@@ -51,6 +53,25 @@ export function createServiceWorkerHandlers(deps: ServiceWorkerHandlerDeps): Ser
     return deps.fetchImpl(request);
   }
 
+  async function handleArtworkRequest(request: Request, url: URL): Promise<Response> {
+    const cache = await deps.caches.open(OFFLINE_ARTWORK_CACHE_NAME);
+    const canonicalUrl = `${url.origin}${url.pathname}`;
+    const cached =
+      (await cache.match(canonicalUrl)) ?? (await cache.match(request, { ignoreSearch: true }));
+
+    if (cached) {
+      if (request.method === "HEAD") {
+        return new Response(null, {
+          status: cached.status,
+          headers: new Headers(cached.headers),
+        });
+      }
+      return cached;
+    }
+
+    return deps.fetchImpl(request);
+  }
+
   async function handleAppShellRequest(request: Request): Promise<Response> {
     const cache = await deps.caches.open(APP_SHELL_CACHE_NAME);
     try {
@@ -91,7 +112,8 @@ export function createServiceWorkerHandlers(deps: ServiceWorkerHandlerDeps): Ser
             (key) =>
               key.startsWith(APP_SHELL_CACHE_PREFIX) &&
               key !== APP_SHELL_CACHE_NAME &&
-              key !== OFFLINE_AUDIO_CACHE_NAME,
+              key !== OFFLINE_AUDIO_CACHE_NAME &&
+              key !== OFFLINE_ARTWORK_CACHE_NAME,
           )
           .map((key) => deps.caches.delete(key)),
       );
@@ -109,6 +131,10 @@ export function createServiceWorkerHandlers(deps: ServiceWorkerHandlerDeps): Ser
 
       if (TRACK_STREAM_PATH_PATTERN.test(url.pathname)) {
         return handleTrackStreamRequest(request, url);
+      }
+
+      if (ARTWORK_PATH_PATTERN.test(url.pathname)) {
+        return handleArtworkRequest(request, url);
       }
 
       // Never cache dynamic API JSON or auth endpoints in the Service Worker.

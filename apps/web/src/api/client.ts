@@ -190,6 +190,7 @@ export interface HumApiClient {
     signal?: AbortSignal,
   ): Promise<SmartPlaylistTracksResponse>;
   getTrackStreamUrl(trackId: string, options?: StreamUrlOptions): string;
+  getArtworkUrl(artworkHash: string): string;
 }
 
 async function readErrorResponse(response: Response): Promise<HumApiError> {
@@ -483,6 +484,10 @@ export function createHumApiClient(
       const qs = params.toString();
       const suffix = qs.length > 0 ? `?${qs}` : "";
       return `${baseUrl}/api/tracks/${encodeURIComponent(trackId)}/stream${suffix}`;
+    },
+
+    getArtworkUrl(artworkHash: string): string {
+      return `${baseUrl}/api/artwork/${encodeURIComponent(artworkHash)}`;
     },
   };
 }
