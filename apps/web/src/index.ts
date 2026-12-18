@@ -1,7 +1,27 @@
-import type { Preference } from "@hum/domain";
-
-/**
- * React + Vite PWA client entry point.
- * Implemented in Tickets 007 and 008.
- */
-export const DEFAULT_TRACK_PREFERENCE: Preference = "neutral";
+export { App } from "./App";
+export {
+  type AuthStatusResponse,
+  type HumApiClient,
+  HumApiError,
+  type ListTracksParams,
+  type TrackMetadataUpdate,
+  type TrackPageResponse,
+  type TrackSortField,
+  TrackSortFieldSchema,
+  buildListTracksQueryString,
+  createHumApiClient,
+} from "./api/client";
+export {
+  type PlaybackQueueState,
+  advancePlaybackQueue,
+  appendTrackToQueue,
+  createEmptyPlaybackQueueState,
+  cycleRepeatMode,
+  getCurrentTrackId,
+  jumpToQueueIndex,
+  removeTrackFromQueue,
+  retreatPlaybackQueue,
+  startPlaybackQueue,
+  togglePlaybackRepeat,
+  togglePlaybackShuffle,
+} from "./player/playback-queue";

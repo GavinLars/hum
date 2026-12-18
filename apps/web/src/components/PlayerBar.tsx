@@ -1,0 +1,200 @@
+import type { Preference, Track } from "@hum/domain";
+import {
+  ListMusic,
+  Loader2,
+  Pause,
+  Play,
+  Repeat,
+  Repeat1,
+  Shuffle,
+  SkipBack,
+  SkipForward,
+  SlidersHorizontal,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
+import type { CSSProperties } from "react";
+import type { AudioPlayerController } from "../player/use-audio-player";
+import { PreferenceButtons } from "./PreferenceButtons";
+import { formatDuration } from "./format";
+
+type SliderStyle = CSSProperties & { "--progress": string };
+
+export interface PlayerBarProps {
+  readonly player: AudioPlayerController;
+  readonly onPreferenceChange: (track: Track, next: Preference) => void;
+  readonly onEditMetadata: (track: Track) => void;
+  readonly onOpenQueue: () => void;
+}
+
+export function PlayerBar({
+  player,
+  onPreferenceChange,
+  onEditMetadata,
+  onOpenQueue,
+}: PlayerBarProps): React.JSX.Element {
+  const { currentTrack, isPlaying, isBuffering, currentTime, duration, volume, muted, queue } =
+    player;
+  const effectiveDuration = duration > 0 ? duration : (currentTrack?.durationSeconds ?? 0);
+  const progressPct =
+    effectiveDuration > 0 ? Math.min(100, (currentTime / effectiveDuration) * 100) : 0;
+  const seekStyle: SliderStyle = { "--progress": `${progressPct}%` };
+  const volumeStyle: SliderStyle = { "--progress": `${(muted ? 0 : volume) * 100}%` };
+
+  return (
+    <footer className="player-bar" aria-label="Audio player">
+      <div className="player-bar-track">
+        {currentTrack ? (
+          <>
+            <div
+              className={`track-glyph ${isPlaying ? "track-glyph--playing" : ""}`}
+              aria-hidden="true"
+            >
+              <span />
+              <span />
+              <span />
+            </div>
+            <div className="player-bar-meta">
+              <div className="player-bar-title" title={currentTrack.metadata.title}>
+                {currentTrack.metadata.title}
+              </div>
+              <div className="player-bar-artist">
+                {currentTrack.metadata.artist ?? "Unknown Artist"}
+                {currentTrack.metadata.album ? ` · ${currentTrack.metadata.album}` : ""}
+              </div>
+            </div>
+            <PreferenceButtons
+              preference={currentTrack.preference}
+              trackTitle={currentTrack.metadata.title}
+              onChange={(next) => onPreferenceChange(currentTrack, next)}
+            />
+            <button
+              type="button"
+              className="icon-btn"
+              title="Edit Track Metadata"
+              aria-label="Edit current track metadata"
+              onClick={() => onEditMetadata(currentTrack)}
+            >
+              <SlidersHorizontal size={15} />
+            </button>
+          </>
+        ) : (
+          <div className="player-bar-idle">Select any track to begin listening</div>
+        )}
+      </div>
+
+      <div className="player-bar-center">
+        <div className="transport-controls">
+          <button
+            type="button"
+            className={`icon-btn ${queue.shuffled ? "icon-btn--accent" : ""}`}
+            onClick={player.toggleShuffle}
+            aria-label="Toggle shuffle"
+            aria-pressed={queue.shuffled}
+            title={queue.shuffled ? "Shuffle on" : "Shuffle off"}
+          >
+            <Shuffle size={15} />
+          </button>
+
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={player.playPrevious}
+            disabled={!currentTrack}
+            aria-label="Previous track"
+          >
+            <SkipBack size={17} fill="currentColor" />
+          </button>
+
+          <button
+            type="button"
+            className="play-primary-btn"
+            onClick={player.togglePlayPause}
+            disabled={!currentTrack}
+            aria-label={isPlaying ? "Pause" : "Play"}
+          >
+            {isBuffering ? (
+              <Loader2 size={18} className="spin" />
+            ) : isPlaying ? (
+              <Pause size={18} fill="currentColor" />
+            ) : (
+              <Play size={18} fill="currentColor" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={player.playNext}
+            disabled={!currentTrack}
+            aria-label="Next track"
+          >
+            <SkipForward size={17} fill="currentColor" />
+          </button>
+
+          <button
+            type="button"
+            className={`icon-btn ${queue.repeatMode !== "off" ? "icon-btn--accent" : ""}`}
+            onClick={player.toggleRepeat}
+            aria-label={`Repeat mode: ${queue.repeatMode}`}
+            title={`Repeat: ${queue.repeatMode}`}
+          >
+            {queue.repeatMode === "one" ? <Repeat1 size={15} /> : <Repeat size={15} />}
+          </button>
+        </div>
+
+        <div className="seek-row">
+          <span className="time-label">{formatDuration(currentTime)}</span>
+          <input
+            type="range"
+            className="seek-slider"
+            min={0}
+            max={effectiveDuration || 1}
+            step={0.25}
+            value={Math.min(currentTime, effectiveDuration || 1)}
+            disabled={!currentTrack}
+            aria-label="Seek playback position"
+            style={seekStyle}
+            onChange={(event) => player.seekTo(Number(event.target.value))}
+          />
+          <span className="time-label">{formatDuration(effectiveDuration)}</span>
+        </div>
+
+        {player.errorMessage ? <div className="player-error">{player.errorMessage}</div> : null}
+      </div>
+
+      <div className="player-bar-right">
+        <button
+          type="button"
+          className="icon-btn"
+          onClick={onOpenQueue}
+          aria-label="Open Playback Queue"
+          title="Playback Queue"
+        >
+          <ListMusic size={16} />
+        </button>
+
+        <button
+          type="button"
+          className="icon-btn"
+          onClick={player.toggleMute}
+          aria-label={muted || volume === 0 ? "Unmute" : "Mute"}
+        >
+          {muted || volume === 0 ? <VolumeX size={16} /> : <Volume2 size={16} />}
+        </button>
+
+        <input
+          type="range"
+          className="volume-slider"
+          min={0}
+          max={1}
+          step={0.01}
+          value={muted ? 0 : volume}
+          aria-label="Volume"
+          style={volumeStyle}
+          onChange={(event) => player.setVolume(Number(event.target.value))}
+        />
+      </div>
+    </footer>
+  );
+}

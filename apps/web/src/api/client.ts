@@ -1,0 +1,355 @@
+import {
+  type LibraryRoot,
+  LibraryRootSchema,
+  type Preference,
+  type SortDirection,
+  type StreamProfile,
+  type Tag,
+  TagSchema,
+  type Track,
+  TrackSchema,
+} from "@hum/domain";
+import { z } from "zod";
+
+export const TrackSortFieldSchema = z.enum(["addedAt", "title", "artist", "playCount"]);
+export type TrackSortField = z.infer<typeof TrackSortFieldSchema>;
+
+export interface TrackPageResponse {
+  readonly items: readonly Track[];
+  readonly nextCursor: string | null;
+  readonly totalCount: number;
+}
+
+const TrackPageResponseSchema: z.ZodType<TrackPageResponse> = z.strictObject({
+  items: z.array(TrackSchema),
+  nextCursor: z.string().nullable(),
+  totalCount: z.int().nonnegative(),
+});
+
+export interface AuthStatusResponse {
+  readonly authEnabled: boolean;
+  readonly authenticated: boolean;
+}
+
+const AuthStatusResponseSchema: z.ZodType<AuthStatusResponse> = z.strictObject({
+  authEnabled: z.boolean(),
+  authenticated: z.boolean(),
+});
+
+const TrackEnvelopeSchema = z.strictObject({
+  track: TrackSchema,
+});
+
+const UploadTrackResponseSchema = z.strictObject({
+  track: TrackSchema,
+  relativePath: z.string(),
+});
+
+const TagsListResponseSchema = z.strictObject({
+  items: z.array(TagSchema),
+});
+
+const LibraryRootsResponseSchema = z.strictObject({
+  items: z.array(LibraryRootSchema),
+});
+
+const ApiErrorEnvelopeSchema = z.object({
+  error: z.object({
+    code: z.string(),
+    message: z.string(),
+  }),
+});
+
+export class HumApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.name = "HumApiError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export interface ListTracksParams {
+  readonly q?: string | undefined;
+  readonly limit?: number | undefined;
+  readonly cursor?: string | undefined;
+  readonly sortBy?: TrackSortField | undefined;
+  readonly sortDirection?: SortDirection | undefined;
+  readonly preference?: Preference | undefined;
+  readonly tag?: string | undefined;
+  readonly genre?: string | undefined;
+  readonly libraryRootId?: string | undefined;
+}
+
+export interface TrackMetadataUpdate {
+  readonly title?: string | undefined;
+  readonly artist?: string | null | undefined;
+  readonly album?: string | null | undefined;
+  readonly albumArtist?: string | null | undefined;
+  readonly trackNumber?: number | null | undefined;
+  readonly year?: number | null | undefined;
+  readonly genres?: readonly string[] | undefined;
+}
+
+export interface UploadTrackResult {
+  readonly track: Track;
+  readonly relativePath: string;
+}
+
+export interface StreamUrlOptions {
+  readonly profile?: StreamProfile | undefined;
+  readonly maxBitrateKbps?: number | undefined;
+  readonly format?: "aac" | "mp3" | undefined;
+}
+
+export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
+
+export interface HumApiClient {
+  getAuthStatus(signal?: AbortSignal): Promise<AuthStatusResponse>;
+  login(passphrase: string): Promise<AuthStatusResponse>;
+  logout(): Promise<AuthStatusResponse>;
+  listTracks(params?: ListTracksParams, signal?: AbortSignal): Promise<TrackPageResponse>;
+  setTrackPreference(trackId: string, preference: Preference): Promise<Track>;
+  updateTrackMetadata(trackId: string, patch: TrackMetadataUpdate): Promise<Track>;
+  attachTrackTag(trackId: string, tagName: string): Promise<Track>;
+  detachTrackTag(trackId: string, tagName: string): Promise<Track>;
+  recordTrackPlay(trackId: string): Promise<Track>;
+  listTags(signal?: AbortSignal): Promise<readonly Tag[]>;
+  listLibraryRoots(signal?: AbortSignal): Promise<readonly LibraryRoot[]>;
+  uploadTrackFile(file: File, libraryRootId?: string): Promise<UploadTrackResult>;
+  getTrackStreamUrl(trackId: string, options?: StreamUrlOptions): string;
+}
+
+async function readErrorResponse(response: Response): Promise<HumApiError> {
+  try {
+    const raw: unknown = await response.json();
+    const parsed = ApiErrorEnvelopeSchema.safeParse(raw);
+    if (parsed.success) {
+      return new HumApiError(response.status, parsed.data.error.code, parsed.data.error.message);
+    }
+  } catch {
+    // Ignore non-JSON error payloads and fall back to status text.
+  }
+  return new HumApiError(
+    response.status,
+    response.status === 401 ? "UNAUTHORIZED" : "HTTP_ERROR",
+    response.statusText || `Request failed with status ${response.status}`,
+  );
+}
+
+async function parseJsonResponse<T>(
+  response: Response,
+  schema: z.ZodType<T>,
+  endpoint: string,
+): Promise<T> {
+  if (!response.ok) {
+    throw await readErrorResponse(response);
+  }
+  const raw: unknown = await response.json();
+  const parsed = schema.safeParse(raw);
+  if (!parsed.success) {
+    const issueSummary = parsed.error.issues.map((issue) => issue.message).join("; ");
+    throw new HumApiError(
+      502,
+      "INVALID_RESPONSE",
+      `Unexpected response from ${endpoint}: ${issueSummary}`,
+    );
+  }
+  return parsed.data;
+}
+
+export function buildListTracksQueryString(params: ListTracksParams = {}): string {
+  const search = new URLSearchParams();
+  if (params.q !== undefined && params.q.trim().length > 0) {
+    search.set("q", params.q.trim());
+  }
+  if (params.limit !== undefined) {
+    search.set("limit", String(params.limit));
+  }
+  if (params.cursor !== undefined && params.cursor.length > 0) {
+    search.set("cursor", params.cursor);
+  }
+  if (params.sortBy !== undefined) {
+    search.set("sortBy", params.sortBy);
+  }
+  if (params.sortDirection !== undefined) {
+    search.set("sortDirection", params.sortDirection);
+  }
+  if (params.preference !== undefined) {
+    search.set("preference", params.preference);
+  }
+  if (params.tag !== undefined && params.tag.trim().length > 0) {
+    search.set("tag", params.tag.trim());
+  }
+  if (params.genre !== undefined && params.genre.trim().length > 0) {
+    search.set("genre", params.genre.trim());
+  }
+  if (params.libraryRootId !== undefined && params.libraryRootId.trim().length > 0) {
+    search.set("libraryRootId", params.libraryRootId.trim());
+  }
+  const query = search.toString();
+  return query.length > 0 ? `?${query}` : "";
+}
+
+export function createHumApiClient(
+  options: {
+    readonly baseUrl?: string | undefined;
+    readonly fetchImpl?: FetchLike | undefined;
+  } = {},
+): HumApiClient {
+  const baseUrl = (options.baseUrl ?? "").replace(/\/+$/, "");
+  const fetchFn: FetchLike = options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
+
+  async function requestJson<T>(
+    path: string,
+    schema: z.ZodType<T>,
+    init: RequestInit = {},
+  ): Promise<T> {
+    const response = await fetchFn(`${baseUrl}${path}`, {
+      credentials: "same-origin",
+      ...init,
+    });
+    return parseJsonResponse(response, schema, path);
+  }
+
+  return {
+    getAuthStatus(signal?: AbortSignal): Promise<AuthStatusResponse> {
+      return requestJson("/api/auth/status", AuthStatusResponseSchema, {
+        method: "GET",
+        ...(signal ? { signal } : {}),
+      });
+    },
+
+    login(passphrase: string): Promise<AuthStatusResponse> {
+      return requestJson("/api/auth/login", AuthStatusResponseSchema, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ passphrase }),
+      });
+    },
+
+    logout(): Promise<AuthStatusResponse> {
+      return requestJson("/api/auth/logout", AuthStatusResponseSchema, {
+        method: "POST",
+      });
+    },
+
+    listTracks(params: ListTracksParams = {}, signal?: AbortSignal): Promise<TrackPageResponse> {
+      const qs = buildListTracksQueryString(params);
+      return requestJson(`/api/tracks${qs}`, TrackPageResponseSchema, {
+        method: "GET",
+        ...(signal ? { signal } : {}),
+      });
+    },
+
+    async setTrackPreference(trackId: string, preference: Preference): Promise<Track> {
+      const result = await requestJson(
+        `/api/tracks/${encodeURIComponent(trackId)}/preference`,
+        TrackEnvelopeSchema,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ preference }),
+        },
+      );
+      return result.track;
+    },
+
+    async updateTrackMetadata(trackId: string, patch: TrackMetadataUpdate): Promise<Track> {
+      const result = await requestJson(
+        `/api/tracks/${encodeURIComponent(trackId)}/metadata`,
+        TrackEnvelopeSchema,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(patch),
+        },
+      );
+      return result.track;
+    },
+
+    async attachTrackTag(trackId: string, tagName: string): Promise<Track> {
+      const result = await requestJson(
+        `/api/tracks/${encodeURIComponent(trackId)}/tags`,
+        TrackEnvelopeSchema,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: tagName }),
+        },
+      );
+      return result.track;
+    },
+
+    async detachTrackTag(trackId: string, tagName: string): Promise<Track> {
+      const result = await requestJson(
+        `/api/tracks/${encodeURIComponent(trackId)}/tags/${encodeURIComponent(tagName)}`,
+        TrackEnvelopeSchema,
+        {
+          method: "DELETE",
+        },
+      );
+      return result.track;
+    },
+
+    async recordTrackPlay(trackId: string): Promise<Track> {
+      const result = await requestJson(
+        `/api/tracks/${encodeURIComponent(trackId)}/play`,
+        TrackEnvelopeSchema,
+        {
+          method: "POST",
+        },
+      );
+      return result.track;
+    },
+
+    async listTags(signal?: AbortSignal): Promise<readonly Tag[]> {
+      const result = await requestJson("/api/tags", TagsListResponseSchema, {
+        method: "GET",
+        ...(signal ? { signal } : {}),
+      });
+      return result.items;
+    },
+
+    async listLibraryRoots(signal?: AbortSignal): Promise<readonly LibraryRoot[]> {
+      const result = await requestJson("/api/library-roots", LibraryRootsResponseSchema, {
+        method: "GET",
+        ...(signal ? { signal } : {}),
+      });
+      return result.items;
+    },
+
+    uploadTrackFile(file: File, libraryRootId?: string): Promise<UploadTrackResult> {
+      const formData = new FormData();
+      formData.append("file", file);
+      if (libraryRootId !== undefined && libraryRootId.trim().length > 0) {
+        formData.append("libraryRootId", libraryRootId.trim());
+      }
+      return requestJson("/api/uploads", UploadTrackResponseSchema, {
+        method: "POST",
+        body: formData,
+      });
+    },
+
+    getTrackStreamUrl(trackId: string, streamOptions: StreamUrlOptions = {}): string {
+      const params = new URLSearchParams();
+      if (streamOptions.profile !== undefined) {
+        params.set("profile", streamOptions.profile);
+      }
+      if (streamOptions.maxBitrateKbps !== undefined) {
+        params.set("maxBitrateKbps", String(streamOptions.maxBitrateKbps));
+      }
+      if (streamOptions.format !== undefined) {
+        params.set("format", streamOptions.format);
+      }
+      const qs = params.toString();
+      const suffix = qs.length > 0 ? `?${qs}` : "";
+      return `${baseUrl}/api/tracks/${encodeURIComponent(trackId)}/stream${suffix}`;
+    },
+  };
+}
+
+export const defaultApiClient: HumApiClient = createHumApiClient();
