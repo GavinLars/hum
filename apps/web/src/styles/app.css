@@ -375,6 +375,10 @@ button:disabled {
   gap: 4px;
 }
 
+.sort-label {
+  display: none;
+}
+
 .sort-select {
   height: 36px;
   padding: 0 10px;
@@ -874,6 +878,10 @@ button:disabled {
   list-style: none;
   margin: 0;
   padding: 8px 16px 24px;
+}
+
+.queue-list--dragging {
+  touch-action: none;
 }
 
 .queue-row {
@@ -1581,15 +1589,42 @@ button:disabled {
   .top-bar-controls {
     width: 100%;
     min-width: 0;
+    flex-wrap: wrap;
+    gap: 8px;
   }
 
   .search-box {
-    flex: 1;
+    flex: 1 1 180px;
     width: auto;
   }
 
   .sort-group {
-    display: none;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    order: 2;
+  }
+
+  .sort-label {
+    display: inline-block;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-muted);
+    letter-spacing: 0.02em;
+    flex-shrink: 0;
+  }
+
+  .sort-select {
+    flex: 1;
+    min-width: 0;
+    height: 34px;
+  }
+
+  .sort-dir-btn {
+    height: 34px;
+    width: 34px;
+    flex-shrink: 0;
   }
 
   .btn-secondary.mobile-upload-btn {

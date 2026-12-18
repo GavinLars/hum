@@ -1,5 +1,6 @@
 import { createRequire } from "node:module";
-import type { DatabaseSync, DatabaseSyncOptions } from "node:sqlite";
+import type { DatabaseSync, DatabaseSyncOptions, SQLInputValue } from "node:sqlite";
+import { extractPrimaryArtist } from "@hum/domain";
 import { z } from "zod";
 import { HumDatabaseError } from "./errors.js";
 import { type MigrationResult, runMigrations } from "./migrations.js";
@@ -138,6 +139,17 @@ export function openHumDatabase(options: OpenDatabaseOptions): HumDatabase {
   client.exec("PRAGMA journal_mode = WAL;");
   client.exec("PRAGMA foreign_keys = ON;");
   client.exec("PRAGMA synchronous = NORMAL;");
+
+  // Register deterministic primary-artist UDF backed by the canonical @hum/domain helper.
+  client.function(
+    "hum_primary_artist",
+    { deterministic: true },
+    (artist: SQLInputValue, albumArtist: SQLInputValue): string =>
+      extractPrimaryArtist(
+        typeof artist === "string" ? artist : null,
+        typeof albumArtist === "string" ? albumArtist : null,
+      ),
+  );
 
   if (parsed.data.autoMigrate ?? true) {
     runMigrations(client);

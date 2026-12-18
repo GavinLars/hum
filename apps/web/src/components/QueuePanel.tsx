@@ -1,5 +1,6 @@
 import { GripVertical, ListStart, Pause, Play, Trash2, X } from "lucide-react";
-import { type PointerEvent, useRef, useState } from "react";
+import { type PointerEvent, useEffect, useRef, useState } from "react";
+import { computeDragAutoScrollDelta } from "../player/drag-auto-scroll";
 import type { AudioPlayerController } from "../player/use-audio-player";
 import { formatDuration } from "./format";
 
@@ -44,7 +45,50 @@ function findDropIndex(listElement: HTMLUListElement | null, clientY: number): n
 export function QueuePanel({ player }: QueuePanelProps): React.JSX.Element {
   const { queuedTracks, queue, isPlaying } = player;
   const listRef = useRef<HTMLUListElement | null>(null);
+  const pointerYRef = useRef<number | null>(null);
   const [dragState, setDragState] = useState<DragReorderState | null>(null);
+  const isDraggingActive = dragState !== null;
+
+  useEffect(() => {
+    if (!isDraggingActive) {
+      return;
+    }
+
+    let rafId: number | null = null;
+    let lastTimestamp: number | null = null;
+
+    const step = (timestamp: number): void => {
+      const listEl = listRef.current;
+      const clientY = pointerYRef.current;
+      if (listEl && clientY !== null) {
+        const deltaMs =
+          lastTimestamp === null ? 16.67 : Math.min(64, Math.max(1, timestamp - lastTimestamp));
+        const rect = listEl.getBoundingClientRect();
+        const delta = computeDragAutoScrollDelta(clientY, rect.top, rect.bottom, deltaMs);
+        if (delta !== 0) {
+          const prevScrollTop = listEl.scrollTop;
+          listEl.scrollTop = prevScrollTop + delta;
+          if (listEl.scrollTop !== prevScrollTop) {
+            const targetIndex = findDropIndex(listEl, clientY);
+            if (targetIndex !== null) {
+              setDragState((prev) =>
+                prev && prev.overIndex !== targetIndex ? { ...prev, overIndex: targetIndex } : prev,
+              );
+            }
+          }
+        }
+      }
+      lastTimestamp = timestamp;
+      rafId = window.requestAnimationFrame(step);
+    };
+
+    rafId = window.requestAnimationFrame(step);
+    return () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
+    };
+  }, [isDraggingActive]);
 
   if (queuedTracks.length === 0) {
     return (
@@ -66,6 +110,7 @@ export function QueuePanel({ player }: QueuePanelProps): React.JSX.Element {
     } catch {
       // Ignore synthetic events in tests without active pointers.
     }
+    pointerYRef.current = event.clientY;
     setDragState({ fromIndex: index, overIndex: index, pointerId: event.pointerId });
   };
 
@@ -74,6 +119,7 @@ export function QueuePanel({ player }: QueuePanelProps): React.JSX.Element {
       return;
     }
     event.stopPropagation();
+    pointerYRef.current = event.clientY;
     const targetIndex = findDropIndex(listRef.current, event.clientY);
     if (targetIndex !== null && targetIndex !== dragState.overIndex) {
       setDragState((prev) => (prev ? { ...prev, overIndex: targetIndex } : null));
@@ -85,6 +131,7 @@ export function QueuePanel({ player }: QueuePanelProps): React.JSX.Element {
       return;
     }
     event.stopPropagation();
+    pointerYRef.current = null;
     try {
       if (event.currentTarget.hasPointerCapture(event.pointerId)) {
         event.currentTarget.releasePointerCapture(event.pointerId);
@@ -99,6 +146,8 @@ export function QueuePanel({ player }: QueuePanelProps): React.JSX.Element {
     }
   };
 
+  const hasOtherTracksToClear = queuedTracks.length > 1 || queue.currentIndex < 0;
+
   return (
     <div className="queue-panel">
       <div className="queue-panel-bar">
@@ -106,13 +155,23 @@ export function QueuePanel({ player }: QueuePanelProps): React.JSX.Element {
           {queuedTracks.length} {queuedTracks.length === 1 ? "track" : "tracks"} ·{" "}
           {queue.shuffled ? "Shuffled" : "In order"} · Repeat: {queue.repeatMode}
         </span>
-        <button type="button" className="btn-ghost" onClick={player.clearQueue}>
+        <button
+          type="button"
+          className="btn-ghost"
+          disabled={!hasOtherTracksToClear}
+          title="Remove all other tracks while keeping the current track playing"
+          onClick={player.clearQueue}
+        >
           <Trash2 size={14} />
           <span>Clear Queue</span>
         </button>
       </div>
 
-      <ul ref={listRef} className="queue-list" aria-label="Playback Queue">
+      <ul
+        ref={listRef}
+        className={`queue-list ${isDraggingActive ? "queue-list--dragging" : ""}`}
+        aria-label="Playback Queue"
+      >
         {queuedTracks.map((track, index) => {
           const isCurrent = index === queue.currentIndex;
           const canMoveToNext =

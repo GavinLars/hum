@@ -19,6 +19,7 @@ import {
   type PlaybackQueueState,
   advancePlaybackQueue,
   appendTrackToQueue,
+  clearPlaybackQueue,
   createEmptyPlaybackQueueState,
   getCurrentTrackId,
   jumpToQueueIndex,
@@ -58,6 +59,7 @@ export interface AudioPlayerController {
   reorderQueue(fromIndex: number, toIndex: number): void;
   removeQueueIndex(index: number): void;
   clearQueue(): void;
+  stopAndClearQueue(): void;
   syncTrack(updated: Track): void;
   getAudioElement(): HTMLAudioElement;
 }
@@ -385,6 +387,11 @@ export function useAudioPlayer(
   }, []);
 
   const clearQueue = useCallback((): void => {
+    prewarmScheduler.cancel();
+    setQueueState((prev) => clearPlaybackQueue(prev));
+  }, [prewarmScheduler]);
+
+  const stopAndClearQueue = useCallback((): void => {
     emitPlayEvent(
       listeningTrackerRef.current?.flush({ completed: false, resetTrack: true }) ?? null,
     );
@@ -599,6 +606,7 @@ export function useAudioPlayer(
       reorderQueue,
       removeQueueIndex,
       clearQueue,
+      stopAndClearQueue,
       syncTrack,
       getAudioElement: getOrCreateAudio,
     }),
@@ -624,6 +632,7 @@ export function useAudioPlayer(
       reorderQueue,
       seekTo,
       setVolume,
+      stopAndClearQueue,
       syncTrack,
       toggleMute,
       togglePlayPause,

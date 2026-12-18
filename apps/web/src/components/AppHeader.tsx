@@ -16,32 +16,32 @@ import type { SmartPlaylistBuilderMode } from "../hooks/use-smart-playlists";
 import type { NavigationSection } from "./Sidebar";
 
 const SORT_LABELS: Readonly<Record<TrackListSortField, string>> = {
-  addedAt: "Date Added",
+  addedAt: "Recently Added",
   title: "Title",
   artist: "Artist",
-  playCount: "Play Count",
+  playCount: "Most Played",
   trackNumber: "Track Number",
 };
 
 const ALBUM_SORT_LABELS: Readonly<Record<AlbumListSortField, string>> = {
-  album: "Album",
+  album: "A–Z",
   artist: "Artist",
   year: "Year",
   recent: "Recently Added",
 };
 
 const ARTIST_SORT_LABELS: Readonly<Record<ArtistListSortField, string>> = {
-  artist: "Artist",
+  artist: "A–Z",
   trackCount: "Most Tracks",
 };
 
 const BROWSE_MODE_LABELS: Readonly<Record<LibraryBrowseMode, string>> = {
-  tracks: "Tracks",
   albums: "Albums",
   artists: "Artists",
+  tracks: "Tracks",
 };
 
-const BROWSE_MODES: readonly LibraryBrowseMode[] = ["tracks", "albums", "artists"];
+const BROWSE_MODES: readonly LibraryBrowseMode[] = ["albums", "artists", "tracks"];
 
 export function isLibraryTrackSection(section: NavigationSection): boolean {
   return (
@@ -209,6 +209,9 @@ export function AppHeader({
 
               {isAlbumsGrid ? (
                 <div className="sort-group">
+                  <span className="sort-label" aria-hidden="true">
+                    Sort
+                  </span>
                   <select
                     className="sort-select"
                     aria-label="Sort albums by"
@@ -238,6 +241,9 @@ export function AppHeader({
                 </div>
               ) : isArtistsGrid ? (
                 <div className="sort-group">
+                  <span className="sort-label" aria-hidden="true">
+                    Sort
+                  </span>
                   <select
                     className="sort-select"
                     aria-label="Sort artists by"
@@ -267,6 +273,9 @@ export function AppHeader({
                 </div>
               ) : (
                 <div className="sort-group">
+                  <span className="sort-label" aria-hidden="true">
+                    Sort
+                  </span>
                   <select
                     className="sort-select"
                     aria-label="Sort tracks by"

@@ -421,3 +421,22 @@ export function removeTrackFromQueue(
     originalTrackIds: nextOriginal,
   };
 }
+
+/**
+ * Removes all other tracks from the PlaybackQueue while keeping the currently
+ * active track (if any) at index 0 so playback continues uninterrupted.
+ */
+export function clearPlaybackQueue(state: PlaybackQueueState): PlaybackQueueState {
+  const currentId = getCurrentTrackId(state.queue);
+  if (!currentId) {
+    return createEmptyPlaybackQueueState();
+  }
+  return {
+    queue: {
+      ...state.queue,
+      trackIds: [currentId],
+      currentIndex: 0,
+    },
+    originalTrackIds: [currentId],
+  };
+}

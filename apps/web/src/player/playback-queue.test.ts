@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   advancePlaybackQueue,
   appendTrackToQueue,
+  clearPlaybackQueue,
   createEmptyPlaybackQueueState,
   cycleRepeatMode,
   getCurrentTrackId,
@@ -216,5 +217,38 @@ describe("PlaybackQueue transitions", () => {
     expect(reorderQueueTrack(beforeOnly, -1, 2)).toBe(beforeOnly);
     expect(reorderQueueTrack(beforeOnly, 0, 99)).toBe(beforeOnly);
     expect(reorderQueueTrack(beforeOnly, 0.5, 2)).toBe(beforeOnly);
+  });
+
+  it("clearPlaybackQueue removes upcoming and previous tracks while keeping the active track", () => {
+    const emptyCleared = clearPlaybackQueue(createEmptyPlaybackQueueState());
+    expect(emptyCleared.queue.trackIds).toEqual([]);
+    expect(emptyCleared.queue.currentIndex).toBe(-1);
+
+    const active = togglePlaybackRepeat(
+      startPlaybackQueue(["t1", "t2", "t3", "t4"], "t3", createEmptyPlaybackQueueState()),
+    );
+    expect(active.queue.currentIndex).toBe(2);
+    expect(active.queue.repeatMode).toBe("all");
+
+    const cleared = clearPlaybackQueue(active);
+    expect(PlaybackQueueSchema.parse(cleared.queue)).toEqual(cleared.queue);
+    expect(cleared.queue.trackIds).toEqual(["t3"]);
+    expect(cleared.queue.currentIndex).toBe(0);
+    expect(getCurrentTrackId(cleared.queue)).toBe("t3");
+    expect(cleared.queue.repeatMode).toBe("all");
+    expect(cleared.originalTrackIds).toEqual(["t3"]);
+
+    // Clearing while shuffled also resets originalTrackIds so unshuffling doesn't resurrect cleared tracks
+    const shuffled = togglePlaybackShuffle(
+      startPlaybackQueue(["t1", "t2", "t3"], "t2", createEmptyPlaybackQueueState()),
+      () => 0,
+    );
+    const clearedShuffled = clearPlaybackQueue(shuffled);
+    expect(clearedShuffled.queue.trackIds).toEqual(["t2"]);
+    expect(clearedShuffled.queue.currentIndex).toBe(0);
+    expect(clearedShuffled.queue.shuffled).toBe(true);
+    const unshuffledAfterClear = togglePlaybackShuffle(clearedShuffled);
+    expect(unshuffledAfterClear.queue.trackIds).toEqual(["t2"]);
+    expect(unshuffledAfterClear.queue.currentIndex).toBe(0);
   });
 });

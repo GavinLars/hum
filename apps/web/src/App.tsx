@@ -183,7 +183,7 @@ export function App(): React.JSX.Element {
     getAudioElement: player.getAudioElement,
   });
 
-  clearPlayerQueueRef.current = player.clearQueue;
+  clearPlayerQueueRef.current = player.stopAndClearQueue;
 
   const syncPlayerTrack = player.syncTrack;
   const syncOfflineCachedTrack = offline.syncCachedTrack;

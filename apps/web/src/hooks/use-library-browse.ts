@@ -1,10 +1,11 @@
-import type {
-  AlbumListSortField,
-  AlbumSummary,
-  ArtistListSortField,
-  ArtistSummary,
-  SortDirection,
-  Track,
+import {
+  type AlbumListSortField,
+  type AlbumSummary,
+  type ArtistListSortField,
+  type ArtistSummary,
+  type SortDirection,
+  type Track,
+  extractPrimaryArtist,
 } from "@hum/domain";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { type HumApiClient, defaultApiClient } from "../api/client";
@@ -72,7 +73,7 @@ export function useLibraryBrowse({
   enabled,
   apiClient = defaultApiClient,
 }: UseLibraryBrowseOptions): LibraryBrowseController {
-  const [mode, setModeState] = useState<LibraryBrowseMode>("tracks");
+  const [mode, setModeState] = useState<LibraryBrowseMode>("albums");
   const [albumSortBy, setAlbumSortByState] = useState<AlbumListSortField>("album");
   const [albumSortDirection, setAlbumSortDirection] = useState<SortDirection>("asc");
   const [artistSortBy, setArtistSortByState] = useState<ArtistListSortField>("artist");
@@ -151,10 +152,11 @@ export function useLibraryBrowse({
     if (trimmed.length === 0) {
       return;
     }
+    const primaryArtist = extractPrimaryArtist(trimmed) || trimmed;
     setModeState("artists");
     setSelectedAlbum(null);
     setSelectedArtist({
-      artist: trimmed,
+      artist: primaryArtist,
       artworkHash: null,
       albumCount: 0,
       trackCount: 1,

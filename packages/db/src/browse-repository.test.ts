@@ -320,4 +320,145 @@ describe("@hum/db BrowseRepository & Track artist/album filters", () => {
       }),
     ).toThrow(HumDatabaseError);
   });
+
+  it("groups featured collaborator tracks under primary artist and preserves comma-named artists", () => {
+    const db = createMemoryDb();
+    const root = db.libraryRoots.create({
+      id: "root-primary-artist",
+      name: "Music",
+      path: "/music",
+      kind: "watched",
+    });
+
+    db.tracks.insertTracksBatch([
+      {
+        id: "bk-1",
+        libraryRootId: root.id,
+        relativePath: "bk/1.flac",
+        contentHash: "h-bk-1",
+        codec: "flac",
+        bitrateKbps: 900,
+        durationSeconds: 180,
+        sizeBytes: 1000,
+        mtimeMs: 1,
+        metadata: {
+          title: "trademark usa",
+          artist: "Baby Keem",
+          album: "The Melodic Blue",
+          albumArtist: "Baby Keem",
+          trackNumber: 1,
+          year: 2021,
+          genres: ["Hip-Hop"],
+        },
+      },
+      {
+        id: "bk-2",
+        libraryRootId: root.id,
+        relativePath: "bk/2.flac",
+        contentHash: "h-bk-2",
+        codec: "flac",
+        bitrateKbps: 900,
+        durationSeconds: 200,
+        sizeBytes: 1000,
+        mtimeMs: 2,
+        metadata: {
+          title: "family ties",
+          artist: "Baby Keem, Kendrick Lamar",
+          album: "The Melodic Blue",
+          albumArtist: "Baby Keem",
+          trackNumber: 2,
+          year: 2021,
+          genres: ["Hip-Hop"],
+        },
+      },
+      {
+        id: "bk-3",
+        libraryRootId: root.id,
+        relativePath: "bk/3.flac",
+        contentHash: "h-bk-3",
+        codec: "flac",
+        bitrateKbps: 900,
+        durationSeconds: 190,
+        sizeBytes: 1000,
+        mtimeMs: 3,
+        metadata: {
+          title: "durag activity",
+          artist: "Baby Keem, Travis Scott",
+          album: "Singles",
+          albumArtist: "Various Artists",
+          trackNumber: 1,
+          year: 2021,
+          genres: ["Hip-Hop"],
+        },
+      },
+      {
+        id: "ttc-1",
+        libraryRootId: root.id,
+        relativePath: "ttc/1.flac",
+        contentHash: "h-ttc-1",
+        codec: "flac",
+        bitrateKbps: 900,
+        durationSeconds: 210,
+        sizeBytes: 1000,
+        mtimeMs: 4,
+        metadata: {
+          title: "See You Again",
+          artist: "Tyler, The Creator, Kali Uchis",
+          album: "Flower Boy",
+          albumArtist: null,
+          trackNumber: 4,
+          year: 2017,
+          genres: ["Hip-Hop"],
+        },
+      },
+      {
+        id: "zb-1",
+        libraryRootId: root.id,
+        relativePath: "zb/1.flac",
+        contentHash: "h-zb-1",
+        codec: "flac",
+        bitrateKbps: 900,
+        durationSeconds: 230,
+        sizeBytes: 1000,
+        mtimeMs: 5,
+        metadata: {
+          title: "I Remember Everything",
+          artist: "Zach Bryan (feat. Kacey Musgraves)",
+          album: "Zach Bryan",
+          albumArtist: null,
+          trackNumber: 11,
+          year: 2023,
+          genres: ["Country"],
+        },
+      },
+    ]);
+
+    const artists = db.browse.listArtists({ sortBy: "artist", sortDirection: "asc" });
+    expect(artists.totalCount).toBe(3);
+    expect(artists.items.map((a) => a.artist)).toEqual([
+      "Baby Keem",
+      "Tyler, The Creator",
+      "Zach Bryan",
+    ]);
+
+    const babyKeem = artists.items[0];
+    expect(babyKeem?.trackCount).toBe(3);
+    expect(babyKeem?.albumCount).toBe(2);
+
+    // Filtering tracks & albums by primary artist returns all featured tracks too
+    const babyKeemTracks = db.tracks.list({ artist: "Baby Keem" });
+    expect(babyKeemTracks.totalCount).toBe(3);
+    expect(babyKeemTracks.items.map((t) => t.id).sort()).toEqual(["bk-1", "bk-2", "bk-3"]);
+
+    const babyKeemAlbums = db.browse.listAlbums({ artist: "Baby Keem" });
+    expect(babyKeemAlbums.totalCount).toBe(2);
+    expect(babyKeemAlbums.items.map((a) => a.album).sort()).toEqual([
+      "Singles",
+      "The Melodic Blue",
+    ]);
+
+    const tylerTracks = db.tracks.list({ artist: "Tyler, The Creator" });
+    expect(tylerTracks.totalCount).toBe(1);
+    expect(tylerTracks.items[0]?.id).toBe("ttc-1");
+  });
 });

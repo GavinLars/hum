@@ -118,4 +118,101 @@ describe("Browse API endpoints & web client contract", () => {
       db.close();
     }
   });
+
+  it("groups featured tracks under primary artist in GET /api/artists and returns all of them via GET /api/tracks?artist=...", async () => {
+    const db = openHumDatabase({ path: ":memory:" });
+    try {
+      const root = db.libraryRoots.create({
+        id: "root-primary",
+        name: "Music",
+        path: "/music",
+        kind: "watched",
+      });
+
+      db.tracks.insertTracksBatch([
+        {
+          id: "t-bk-solo",
+          libraryRootId: root.id,
+          relativePath: "bk/solo.flac",
+          contentHash: "h1",
+          codec: "flac",
+          bitrateKbps: 900,
+          durationSeconds: 180,
+          sizeBytes: 1000,
+          mtimeMs: 1,
+          metadata: {
+            title: "orange soda",
+            artist: "Baby Keem",
+            album: "DIE FOR MY BITCH",
+            albumArtist: "Baby Keem",
+            trackNumber: 1,
+            year: 2019,
+            genres: ["Hip-Hop"],
+          },
+        },
+        {
+          id: "t-bk-feat",
+          libraryRootId: root.id,
+          relativePath: "bk/feat.flac",
+          contentHash: "h2",
+          codec: "flac",
+          bitrateKbps: 900,
+          durationSeconds: 210,
+          sizeBytes: 1000,
+          mtimeMs: 2,
+          metadata: {
+            title: "family ties",
+            artist: "Baby Keem, Kendrick Lamar",
+            album: "The Melodic Blue",
+            albumArtist: null,
+            trackNumber: 2,
+            year: 2021,
+            genres: ["Hip-Hop"],
+          },
+        },
+        {
+          id: "t-tyler",
+          libraryRootId: root.id,
+          relativePath: "tyler/earfquake.flac",
+          contentHash: "h3",
+          codec: "flac",
+          bitrateKbps: 900,
+          durationSeconds: 190,
+          sizeBytes: 1000,
+          mtimeMs: 3,
+          metadata: {
+            title: "EARFQUAKE",
+            artist: "Tyler, The Creator",
+            album: "IGOR",
+            albumArtist: null,
+            trackNumber: 2,
+            year: 2019,
+            genres: ["Hip-Hop"],
+          },
+        },
+      ]);
+
+      const server = createServerApp({ db });
+      const client = createHumApiClient({
+        baseUrl: "http://hum.local",
+        fetchImpl: async (input, init) => server.app.fetch(new Request(input, init)),
+      });
+
+      const artists = await client.listArtists({ sortBy: "artist", sortDirection: "asc" });
+      expect(artists.totalCount).toBe(2);
+      expect(artists.items.map((a) => a.artist)).toEqual(["Baby Keem", "Tyler, The Creator"]);
+      expect(artists.items[0]?.trackCount).toBe(2);
+      expect(artists.items[0]?.albumCount).toBe(2);
+
+      const keemTracks = await client.listTracks({ artist: "Baby Keem" });
+      expect(keemTracks.totalCount).toBe(2);
+      expect(keemTracks.items.map((t) => t.id).sort()).toEqual(["t-bk-feat", "t-bk-solo"]);
+
+      const tylerTracks = await client.listTracks({ artist: "Tyler, The Creator" });
+      expect(tylerTracks.totalCount).toBe(1);
+      expect(tylerTracks.items[0]?.id).toBe("t-tyler");
+    } finally {
+      db.close();
+    }
+  });
 });

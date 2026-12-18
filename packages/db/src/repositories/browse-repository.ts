@@ -9,6 +9,7 @@ import {
   ArtworkHashSchema,
   type SortDirection,
   SortDirectionSchema,
+  extractPrimaryArtist,
 } from "@hum/domain";
 import { z } from "zod";
 import { decodeBrowseCursor, encodeBrowseCursor } from "../cursor.js";
@@ -111,7 +112,7 @@ const ALBUM_SELECT_EXPRESSIONS: Readonly<
 const ARTIST_SELECT_EXPRESSIONS: Readonly<
   Record<keyof typeof RawArtistSummaryRowSchema.shape, string>
 > = {
-  artist: "t.artist AS artist",
+  artist: "MIN(hum_primary_artist(t.artist, t.album_artist)) AS artist",
   artwork_hash: "MAX(t.artwork_hash) AS artwork_hash",
   album_count:
     "COUNT(DISTINCT CASE WHEN t.album IS NOT NULL AND TRIM(t.album) != '' THEN t.album END) AS album_count",
@@ -199,8 +200,8 @@ export function createBrowseRepository(rawClient: DatabaseSync): BrowseRepositor
         whereClauses.push("t.missing = 0");
       }
       if (artistFilter !== null) {
-        whereClauses.push("t.artist = ?");
-        params.push(artistFilter);
+        whereClauses.push("hum_primary_artist(t.artist, t.album_artist) = ? COLLATE NOCASE");
+        params.push(extractPrimaryArtist(artistFilter) || artistFilter);
       }
 
       let havingSql = "";
@@ -290,21 +291,30 @@ export function createBrowseRepository(rawClient: DatabaseSync): BrowseRepositor
             })
           : 0;
 
-      const whereClauses: string[] = ["t.artist IS NOT NULL", "TRIM(t.artist) != ''"];
+      const whereClauses: string[] = ["hum_primary_artist(t.artist, t.album_artist) != ''"];
       const params: SQLInputValue[] = [];
 
       if (!includeMissing) {
         whereClauses.push("t.missing = 0");
       }
       if (normalizedQuery.length > 0) {
-        whereClauses.push("LOWER(t.artist) LIKE LOWER(?) ESCAPE '\\'");
+        whereClauses.push(
+          "LOWER(hum_primary_artist(t.artist, t.album_artist)) LIKE LOWER(?) ESCAPE '\\'",
+        );
         params.push(escapeLikePattern(normalizedQuery));
       }
 
       const whereSql = `WHERE ${whereClauses.join(" AND ")}`;
 
       const countRow = rawClient
-        .prepare(`SELECT COUNT(DISTINCT t.artist) AS total FROM tracks t ${whereSql}`)
+        .prepare(
+          `SELECT COUNT(*) AS total FROM (
+             SELECT 1
+             FROM tracks t
+             ${whereSql}
+             GROUP BY hum_primary_artist(t.artist, t.album_artist) COLLATE NOCASE
+           ) AS grouped_artists`,
+        )
         .get(...params);
       const totalCount = typeof countRow?.total === "number" ? countRow.total : 0;
 
@@ -314,7 +324,7 @@ export function createBrowseRepository(rawClient: DatabaseSync): BrowseRepositor
           `SELECT ${ARTIST_SELECT_SQL}
            FROM tracks t
            ${whereSql}
-           GROUP BY t.artist
+           GROUP BY hum_primary_artist(t.artist, t.album_artist) COLLATE NOCASE
            ORDER BY ${orderBySql}
            LIMIT ? OFFSET ?`,
         )

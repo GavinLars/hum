@@ -5,6 +5,8 @@
  * Invariant: `@hum/domain` has zero I/O or Node-only dependencies.
  */
 
+export { extractPrimaryArtist } from "./artist.js";
+
 export {
   type InvalidByteRange,
   type ParsedByteRange,

@@ -11,6 +11,7 @@ import {
   type Track,
   type TrackMetadata,
   TrackMetadataSchema,
+  extractPrimaryArtist,
 } from "@hum/domain";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -517,8 +518,8 @@ export function createTrackRepository(
         filterParams.push(parsed.libraryRootId);
       }
       if (parsed.artist !== undefined) {
-        filterClauses.push("t.artist = ?");
-        filterParams.push(parsed.artist);
+        filterClauses.push("hum_primary_artist(t.artist, t.album_artist) = ? COLLATE NOCASE");
+        filterParams.push(extractPrimaryArtist(parsed.artist) || parsed.artist);
       }
       if (parsed.album !== undefined) {
         filterClauses.push("t.album = ?");
