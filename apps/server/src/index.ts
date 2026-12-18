@@ -24,6 +24,11 @@ export {
   createPassphraseAuth,
 } from "./auth.js";
 export { ApiError, type ApiErrorBody, type ApiErrorCode } from "./errors.js";
+export {
+  type WatcherManager,
+  type WatcherManagerOptions,
+  createWatcherManager,
+} from "./watcher-manager.js";
 
 export interface ServerConfig {
   readonly host: string;
@@ -108,7 +113,13 @@ export function startServer(
     transcodeCacheDir: overrides.transcodeCacheDir ?? config.transcodeCacheDir,
     ffmpegPath: overrides.ffmpegPath ?? config.ffmpegPath,
     staticAssetsDir: overrides.staticAssetsDir ?? config.staticAssetsDir,
+    autoWatch: overrides.autoWatch ?? true,
   });
+
+  const autoWatch = overrides.autoWatch ?? true;
+  if (autoWatch) {
+    void humApp.watcherManager.startAll();
+  }
 
   const server = serve({
     fetch: humApp.app.fetch,
@@ -121,6 +132,7 @@ export function startServer(
     humApp,
     config,
     async close(): Promise<void> {
+      await humApp.watcherManager.close();
       await new Promise<void>((resolve, reject) => {
         server.close((err) => {
           if (err) {

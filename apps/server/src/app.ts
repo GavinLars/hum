@@ -36,6 +36,7 @@ import {
   parseValue,
 } from "./schemas.js";
 import { createStaticAssetsMiddleware, nodeReadableToWebStream } from "./static-assets.js";
+import { type WatcherManager, createWatcherManager } from "./watcher-manager.js";
 
 export const SERVER_VERSION = "0.1.0";
 
@@ -55,6 +56,8 @@ export interface CreateServerAppOptions {
   readonly ffmpegPath?: string | undefined;
   /** Optional directory containing built `apps/web` static PWA assets. */
   readonly staticAssetsDir?: string | undefined;
+  /** Automatically watch & scan `watched` LibraryRoots when created. Defaults to false in unit app instances, true in `startServer`. */
+  readonly autoWatch?: boolean | undefined;
 }
 
 export interface HumServerApp {
@@ -64,6 +67,7 @@ export interface HumServerApp {
   readonly indexer: LibraryIndexer;
   readonly playlistEngine: PlaylistEngine;
   readonly mediaStreamer: MediaStreamer;
+  readonly watcherManager: WatcherManager;
 }
 
 export function createServerApp(options: CreateServerAppOptions): HumServerApp {
@@ -92,6 +96,11 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
       cacheDir: options.transcodeCacheDir,
       ffmpegPath: options.ffmpegPath,
     });
+  const autoWatch = options.autoWatch ?? false;
+  const watcherManager = createWatcherManager({
+    db,
+    indexer,
+  });
 
   const app = new Hono();
 
@@ -155,6 +164,9 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
   protectedApi.post("/library-roots", async (c) => {
     const body = await parseJsonBody(c, CreateLibraryRootBodySchema);
     const libraryRoot = db.libraryRoots.create(body);
+    if (autoWatch && libraryRoot.kind === "watched") {
+      void watcherManager.watchAndScanRoot(libraryRoot);
+    }
     return c.json({ libraryRoot }, 201);
   });
 
@@ -167,8 +179,9 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
     return c.json({ libraryRoot });
   });
 
-  protectedApi.delete("/library-roots/:id", (c) => {
+  protectedApi.delete("/library-roots/:id", async (c) => {
     const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid LibraryRoot id");
+    await watcherManager.unwatchRoot(id);
     const deleted = db.libraryRoots.delete(id);
     if (!deleted) {
       throw new ApiError(404, "NOT_FOUND", `LibraryRoot "${id}" not found`);
@@ -548,5 +561,6 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
     indexer,
     playlistEngine,
     mediaStreamer,
+    watcherManager,
   };
 }
