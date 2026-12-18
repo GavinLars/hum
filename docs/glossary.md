@@ -18,6 +18,9 @@
 | **Offline Bundle** | `OfflineBundle` | A `SmartPlaylist` (or explicit set of `Track`s) cached locally on a client device (PWA Cache Storage + IndexedDB manifest) for offline playback, particularly on iPhone. |
 | **Artwork** | `Artwork` | Content-addressed cover image extracted read-only from embedded audio tags (or folder cover art), deduplicated by hash on disk so all tracks on an album share one cached image, referenced by `Track.artworkHash`. |
 | **Lyrics** | `Lyrics` | Plain or time-synced (`.lrc` / enhanced word-by-word) lyrics cached in SQLite for a `Track`, sourced read-only from embedded tags, sidecar `.lrc` files, or LRCLIB, and optionally cached inside `OfflineBundle`s. |
+| **Listening Profile** | `ListeningProfile` | A named output-device equalizer profile (e.g., `Flat`, `Car`, `Headphones`, `Bluetooth Speaker`, `Desktop`) storing 5-band EQ gains and preamp dB in SQLite. |
+| **Track EQ Override** | `TrackEqOverride` | Per-track fine-tuning EQ offsets (5-band gains + preamp dB) stored in SQLite and combined with the active `ListeningProfile` during playback. |
+| **Play Event** | `PlayEvent` | A timestamped listening record (`trackId`, `playedAt`, `listenedSeconds`, `completed`) stored in SQLite to power artist play-time totals and Recap stats. |
 | **Scan Run** | `ScanRun` | A recorded execution of the `LibraryIndexer` against one or more `LibraryRoot`s, tracking added, updated, missing, and errored files. |
 
 ## Naming Rules
