@@ -128,6 +128,12 @@ describe("@hum/domain glossary entity schemas", () => {
       "C:\\Music\\track.mp3",
       "artist/./track.mp3",
       "artist/track.mp3\0.flac",
+      "artist/bad\nname.mp3",
+      "artist/bad\x1fname.mp3",
+      "CON.wav",
+      "NUL.mix.mp3",
+      "nested/AUX .flac",
+      "nested/LPT1.dir/track.mp3",
     ];
 
     for (const unsafePath of unsafePaths) {

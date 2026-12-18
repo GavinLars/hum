@@ -38,6 +38,14 @@ export {
 } from "./entities.js";
 
 export {
+  hasPathControlCharacters,
+  isSafeRelativePath,
+  isWindowsReservedPathSegment,
+  parseSafeRelativePathSegments,
+  type SafeRelativePathOptions,
+} from "./path-validation.js";
+
+export {
   type DateOperator,
   DateOperatorSchema,
   type GenreOperator,

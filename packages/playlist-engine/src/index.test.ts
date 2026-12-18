@@ -1,12 +1,18 @@
-import { createRequire } from "node:module";
-import type { DatabaseSync, DatabaseSyncOptions } from "node:sqlite";
+import { type HumDatabase, openHumDatabase } from "@hum/db";
 import {
+  DateOperatorSchema,
+  GenreOperatorSchema,
+  NumberOperatorSchema,
   type Preference,
+  PreferenceOperatorSchema,
+  type RuleCondition,
   type RuleGroup,
   type SmartPlaylist,
   SortDirectionSchema,
   SortFieldSchema,
   type SortOrder,
+  TagOperatorSchema,
+  TextOperatorSchema,
 } from "@hum/domain";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -15,69 +21,6 @@ import {
   compileSmartPlaylistQuery,
   createPlaylistEngine,
 } from "./index.js";
-
-type NodeSqliteModule = {
-  readonly DatabaseSync: new (path: string, options?: DatabaseSyncOptions) => DatabaseSync;
-};
-
-const nodeRequire = createRequire(import.meta.url);
-const { DatabaseSync: DatabaseSyncCtor } = nodeRequire("node:sqlite") as NodeSqliteModule;
-
-const TEST_SCHEMA_SQL = `
-PRAGMA foreign_keys = ON;
-
-CREATE TABLE library_roots (
-  id TEXT PRIMARY KEY NOT NULL,
-  name TEXT NOT NULL,
-  path TEXT NOT NULL,
-  kind TEXT NOT NULL CHECK (kind IN ('watched', 'uploads')),
-  created_at TEXT NOT NULL
-);
-
-CREATE TABLE tracks (
-  id TEXT PRIMARY KEY NOT NULL,
-  library_root_id TEXT NOT NULL REFERENCES library_roots(id) ON DELETE CASCADE,
-  relative_path TEXT NOT NULL,
-  content_hash TEXT NOT NULL,
-  codec TEXT NOT NULL,
-  bitrate_kbps REAL,
-  duration_seconds REAL NOT NULL,
-  size_bytes INTEGER NOT NULL,
-  mtime_ms REAL NOT NULL,
-  title TEXT NOT NULL,
-  artist TEXT,
-  album TEXT,
-  album_artist TEXT,
-  track_number INTEGER,
-  year INTEGER,
-  preference TEXT NOT NULL DEFAULT 'neutral' CHECK (preference IN ('liked', 'neutral', 'disliked')),
-  play_count INTEGER NOT NULL DEFAULT 0,
-  added_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL,
-  missing INTEGER NOT NULL DEFAULT 0 CHECK (missing IN (0, 1))
-);
-
-CREATE TABLE track_genres (
-  track_id TEXT NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
-  genre TEXT NOT NULL,
-  genre_normalized TEXT NOT NULL,
-  position INTEGER NOT NULL DEFAULT 0,
-  PRIMARY KEY (track_id, genre_normalized)
-);
-
-CREATE TABLE tags (
-  id TEXT PRIMARY KEY NOT NULL,
-  name TEXT NOT NULL UNIQUE,
-  created_at TEXT NOT NULL
-);
-
-CREATE TABLE track_tags (
-  track_id TEXT NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
-  tag_id TEXT NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
-  created_at TEXT NOT NULL,
-  PRIMARY KEY (track_id, tag_id)
-);
-`;
 
 interface SeedTrackInput {
   readonly id: string;
@@ -96,62 +39,42 @@ interface SeedTrackInput {
 
 const ROOT_ID = "root-1";
 
-function seedDatabase(db: DatabaseSync, tracks: readonly SeedTrackInput[]): void {
-  db.exec(TEST_SCHEMA_SQL);
-  db.prepare(
-    "INSERT INTO library_roots (id, name, path, kind, created_at) VALUES (?, ?, ?, ?, ?)",
-  ).run(ROOT_ID, "Music", "/music", "watched", "2026-01-01T00:00:00.000Z");
-
-  const insertTrack = db.prepare(`
-    INSERT INTO tracks (
-      id, library_root_id, relative_path, content_hash, codec, bitrate_kbps,
-      duration_seconds, size_bytes, mtime_ms, title, artist, album, album_artist,
-      track_number, year, preference, play_count, added_at, updated_at, missing
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-  const insertGenre = db.prepare(
-    "INSERT INTO track_genres (track_id, genre, genre_normalized, position) VALUES (?, ?, ?, ?)",
-  );
-  const insertTag = db.prepare(
-    "INSERT OR IGNORE INTO tags (id, name, created_at) VALUES (?, ?, ?)",
-  );
-  const insertTrackTag = db.prepare(
-    "INSERT INTO track_tags (track_id, tag_id, created_at) VALUES (?, ?, ?)",
-  );
+function seedDatabase(db: HumDatabase, tracks: readonly SeedTrackInput[]): void {
+  db.libraryRoots.create({
+    id: ROOT_ID,
+    name: "Music",
+    path: "/music",
+    kind: "watched",
+    createdAt: "2026-01-01T00:00:00.000Z",
+  });
 
   for (const track of tracks) {
-    insertTrack.run(
-      track.id,
-      ROOT_ID,
-      `${track.id}.flac`,
-      `hash-${track.id}`,
-      "flac",
-      960,
-      track.durationSeconds,
-      10_000_000,
-      1_700_000_000_000,
-      track.title,
-      track.artist,
-      track.album,
-      track.artist,
-      1,
-      track.year,
-      track.preference,
-      track.playCount,
-      track.addedAt,
-      track.addedAt,
-      track.missing === true ? 1 : 0,
-    );
-
-    track.genres.forEach((genre, index) => {
-      insertGenre.run(track.id, genre, genre.trim().toLowerCase(), index);
+    db.tracks.upsertTrack({
+      id: track.id,
+      libraryRootId: ROOT_ID,
+      relativePath: `${track.id}.flac`,
+      contentHash: `hash-${track.id}`,
+      codec: "flac",
+      bitrateKbps: 960,
+      durationSeconds: track.durationSeconds,
+      sizeBytes: 10_000_000,
+      mtimeMs: 1_700_000_000_000,
+      metadata: {
+        title: track.title,
+        artist: track.artist,
+        album: track.album,
+        albumArtist: track.artist,
+        trackNumber: 1,
+        year: track.year,
+        genres: [...track.genres],
+      },
+      preference: track.preference,
+      tags: [...track.tags],
+      playCount: track.playCount,
+      addedAt: track.addedAt,
+      updatedAt: track.addedAt,
+      missing: track.missing === true,
     });
-
-    for (const tagName of track.tags) {
-      const tagId = `tag-${tagName}`;
-      insertTag.run(tagId, tagName, "2026-01-01T00:00:00.000Z");
-      insertTrackTag.run(track.id, tagId, "2026-01-01T00:00:00.000Z");
-    }
   }
 }
 
@@ -248,10 +171,10 @@ function makeSpec(
 }
 
 describe("@hum/playlist-engine PlaylistEngine", () => {
-  let db: DatabaseSync;
+  let db: HumDatabase;
 
   beforeEach(() => {
-    db = new DatabaseSyncCtor(":memory:");
+    db = openHumDatabase({ path: ":memory:" });
     seedDatabase(db, FIXTURE_TRACKS);
   });
 
@@ -260,7 +183,7 @@ describe("@hum/playlist-engine PlaylistEngine", () => {
   });
 
   it("excludes disliked and missing tracks by default, and includes disliked only when explicitly targeted", () => {
-    const engine = createPlaylistEngine({ sqlite: db });
+    const engine = createPlaylistEngine({ sqlite: db.queryClient });
 
     // Empty rule group matches all non-missing, non-disliked tracks.
     const defaultResult = engine.evaluate(
@@ -313,7 +236,7 @@ describe("@hum/playlist-engine PlaylistEngine", () => {
   });
 
   it("evaluates nested AND/OR RuleGroups and skips empty nested groups", () => {
-    const engine = createPlaylistEngine({ sqlite: db });
+    const engine = createPlaylistEngine({ sqlite: db.queryClient });
 
     // Spec 001 example: (genre = ambient OR tag = night) AND preference = liked
     const specExample = engine.evaluate(
@@ -370,7 +293,7 @@ describe("@hum/playlist-engine PlaylistEngine", () => {
   });
 
   it("handles multi-genre and multi-tag matching without duplicate rows and hydrates full Track metadata", () => {
-    const engine = createPlaylistEngine({ sqlite: db });
+    const engine = createPlaylistEngine({ sqlite: db.queryClient });
 
     // Track must have BOTH genres 'ambient' AND 'idm' (multi-genre intersection).
     const multiGenre = engine.evaluate(
@@ -426,7 +349,7 @@ describe("@hum/playlist-engine PlaylistEngine", () => {
   });
 
   it("supports text, numeric, and date conditions including NULL handling and timezone normalization", () => {
-    const engine = createPlaylistEngine({ sqlite: db });
+    const engine = createPlaylistEngine({ sqlite: db.queryClient });
 
     // Text operators: starts_with, ends_with, contains with escaped LIKE wildcards %, _, \
     const escapedText = engine.evaluate(
@@ -506,7 +429,7 @@ describe("@hum/playlist-engine PlaylistEngine", () => {
   });
 
   it("supports exhaustive sort matrix (all SortFields x SortDirections) and parameterized limits", () => {
-    const engine = createPlaylistEngine({ sqlite: db });
+    const engine = createPlaylistEngine({ sqlite: db.queryClient });
     const emptyGroup: RuleGroup = { combinator: "and", conditions: [], groups: [] };
 
     const expectedOrderByFieldAndDir: Record<string, readonly string[]> = {
@@ -545,7 +468,7 @@ describe("@hum/playlist-engine PlaylistEngine", () => {
   });
 
   it("prevents SQL injection via strict parameterization and accepts full SmartPlaylist entities", () => {
-    const engine = createPlaylistEngine({ sqlite: db });
+    const engine = createPlaylistEngine({ sqlite: db.queryClient });
     const injectionPayload = "' OR 1=1; DROP TABLE tracks; --";
 
     const fullPlaylist: SmartPlaylist = {
@@ -577,8 +500,66 @@ describe("@hum/playlist-engine PlaylistEngine", () => {
     expect(tracks).toEqual([]);
 
     // Confirm the tracks table is completely intact after executing the adversarial query.
-    const row = db.prepare("SELECT COUNT(*) AS count FROM tracks").get();
-    expect(row?.count).toBe(FIXTURE_TRACKS.length);
+    const countRows = db.queryClient.prepare("SELECT COUNT(*) AS count FROM tracks").all();
+    expect(countRows).toEqual([{ count: FIXTURE_TRACKS.length }]);
+
+    // Tag names reject SQL injection at the Zod schema boundary.
+    expect(() =>
+      compileSmartPlaylistQuery(
+        makeSpec({
+          combinator: "and",
+          conditions: [{ field: "tag", operator: "includes", value: injectionPayload }],
+          groups: [],
+        }),
+      ),
+    ).toThrow(PlaylistEngineError);
+  });
+
+  it("enforces placeholder-to-param parity and zero value interpolation across every AST operator", () => {
+    const engine = createPlaylistEngine({ sqlite: db.queryClient });
+    const injection = "' OR 1=1; --";
+
+    const conditions: readonly RuleCondition[] = [
+      ...PreferenceOperatorSchema.options.map(
+        (operator): RuleCondition => ({ field: "preference", operator, value: "liked" }),
+      ),
+      ...GenreOperatorSchema.options.map(
+        (operator): RuleCondition => ({ field: "genre", operator, value: injection }),
+      ),
+      ...TagOperatorSchema.options.map(
+        (operator): RuleCondition => ({ field: "tag", operator, value: "late-night" }),
+      ),
+      ...TextOperatorSchema.options.flatMap((operator): readonly RuleCondition[] => [
+        { field: "artist", operator, value: injection },
+        { field: "album", operator, value: injection },
+        { field: "title", operator, value: injection },
+      ]),
+      ...NumberOperatorSchema.options.flatMap((operator): readonly RuleCondition[] => [
+        { field: "year", operator, value: 2005 },
+        { field: "durationSeconds", operator, value: 300 },
+        { field: "playCount", operator, value: 10 },
+      ]),
+      ...DateOperatorSchema.options.map(
+        (operator): RuleCondition => ({
+          field: "addedAt",
+          operator,
+          value: "2026-03-01T08:30:00.000Z",
+        }),
+      ),
+    ];
+
+    for (const condition of conditions) {
+      const { query } = engine.evaluateWithQuery(
+        makeSpec({ combinator: "and", conditions: [condition], groups: [] }),
+      );
+      const placeholderCount = (query.sql.match(/\?/g) ?? []).length;
+      expect(
+        placeholderCount,
+        `placeholder mismatch for ${condition.field}:${condition.operator}`,
+      ).toBe(query.params.length);
+      expect(query.sql).not.toContain(injection);
+      expect(query.sql).not.toContain("late-night");
+    }
   });
 
   it("rejects invalid SmartPlaylist query specs with PlaylistEngineError(VALIDATION_ERROR)", () => {
@@ -606,7 +587,7 @@ describe("@hum/playlist-engine PlaylistEngine", () => {
   });
 
   it("hydrates large result sets (> 500 tracks) across chunked genre/tag queries", () => {
-    const bulkDb = new DatabaseSyncCtor(":memory:");
+    const bulkDb = openHumDatabase({ path: ":memory:" });
     try {
       const bulkTracks: SeedTrackInput[] = Array.from({ length: 550 }, (_, index) => ({
         id: `bulk-${String(index).padStart(4, "0")}`,
@@ -623,7 +604,7 @@ describe("@hum/playlist-engine PlaylistEngine", () => {
       }));
       seedDatabase(bulkDb, bulkTracks);
 
-      const engine = createPlaylistEngine({ sqlite: bulkDb });
+      const engine = createPlaylistEngine({ sqlite: bulkDb.queryClient });
       const results = engine.evaluate(
         makeSpec(
           {

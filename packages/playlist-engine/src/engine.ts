@@ -1,5 +1,5 @@
-import { PreferenceSchema, type Track } from "@hum/domain";
-import { z } from "zod";
+import type { Track } from "@hum/domain";
+import type { z } from "zod";
 import {
   type CompileSmartPlaylistOptions,
   type CompiledPlaylistQuery,
@@ -7,6 +7,12 @@ import {
   compileSmartPlaylistQuery,
 } from "./compiler.js";
 import { PlaylistEngineError } from "./errors.js";
+import {
+  RawTrackGenreRowSchema,
+  type RawTrackRow,
+  RawTrackRowSchema,
+  RawTrackTagRowSchema,
+} from "./track-row.js";
 
 const HYDRATION_CHUNK_SIZE = 500;
 
@@ -38,41 +44,6 @@ export interface PlaylistEngine {
     options?: CompileSmartPlaylistOptions,
   ): PlaylistEvaluationResult;
 }
-
-const RawTrackRowSchema = z.object({
-  id: z.string(),
-  library_root_id: z.string(),
-  relative_path: z.string(),
-  content_hash: z.string(),
-  codec: z.string(),
-  bitrate_kbps: z.number().nullable(),
-  duration_seconds: z.number(),
-  size_bytes: z.number(),
-  mtime_ms: z.number(),
-  title: z.string(),
-  artist: z.string().nullable(),
-  album: z.string().nullable(),
-  album_artist: z.string().nullable(),
-  track_number: z.number().nullable(),
-  year: z.number().nullable(),
-  preference: PreferenceSchema,
-  play_count: z.number(),
-  added_at: z.string(),
-  updated_at: z.string(),
-  missing: z.number(),
-});
-
-const RawTrackGenreRowSchema = z.object({
-  track_id: z.string(),
-  genre: z.string(),
-});
-
-const RawTrackTagRowSchema = z.object({
-  track_id: z.string(),
-  tag_name: z.string(),
-});
-
-type RawTrackRow = z.infer<typeof RawTrackRowSchema>;
 
 function parseRows<T>(schema: z.ZodType<T>, rawRows: readonly unknown[], label: string): T[] {
   const parsedRows: T[] = [];

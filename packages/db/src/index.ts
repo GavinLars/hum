@@ -9,6 +9,8 @@ export {
   type DatabasePragmaState,
   type HumDatabase,
   type OpenDatabaseOptions,
+  type ReadOnlySqlitePreparedStatement,
+  type ReadOnlySqliteQueryClient,
   openHumDatabase,
 } from "./database.js";
 export { HumDatabaseError, type HumDatabaseErrorCode } from "./errors.js";

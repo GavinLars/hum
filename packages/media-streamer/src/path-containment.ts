@@ -1,32 +1,7 @@
 import { lstat, readlink, realpath, stat } from "node:fs/promises";
 import path from "node:path";
-import type { LibraryRoot } from "@hum/domain";
+import { type LibraryRoot, parseSafeRelativePathSegments } from "@hum/domain";
 import { MediaStreamerError } from "./errors.js";
-
-const WINDOWS_RESERVED_BASENAMES = new Set([
-  "con",
-  "prn",
-  "aux",
-  "nul",
-  "com1",
-  "com2",
-  "com3",
-  "com4",
-  "com5",
-  "com6",
-  "com7",
-  "com8",
-  "com9",
-  "lpt1",
-  "lpt2",
-  "lpt3",
-  "lpt4",
-  "lpt5",
-  "lpt6",
-  "lpt7",
-  "lpt8",
-  "lpt9",
-]);
 
 export interface ContainedTrackFile {
   readonly rootRealPath: string;
@@ -37,12 +12,6 @@ export interface ContainedTrackFile {
 
 function isErrnoWithCode(err: unknown, code: string): boolean {
   return typeof err === "object" && err !== null && "code" in err && err.code === code;
-}
-
-function isWindowsReservedSegment(segment: string): boolean {
-  const trimmedEnd = segment.replace(/[. ]+$/, "");
-  const leading = trimmedEnd.split(".")[0]?.toLowerCase() ?? "";
-  return WINDOWS_RESERVED_BASENAMES.has(leading);
 }
 
 /**
@@ -86,50 +55,15 @@ export function assertPathContained(
  * traversal segments, control characters, and Windows reserved device names.
  */
 export function parseSafeRelativeTrackSegments(relativePath: string): readonly string[] {
-  if (
-    relativePath.length === 0 ||
-    relativePath.includes("\0") ||
-    relativePath.startsWith("/") ||
-    relativePath.startsWith("\\") ||
-    /^[a-zA-Z]:/.test(relativePath)
-  ) {
+  const segments = parseSafeRelativePathSegments(relativePath, {
+    rejectColon: process.platform === "win32",
+  });
+  if (segments === null) {
     throw new MediaStreamerError(
       "PATH_TRAVERSAL",
       `Invalid or unsafe Track relativePath: "${relativePath}"`,
     );
   }
-
-  const segments = relativePath.split(/[/\\]/);
-  for (const segment of segments) {
-    if (segment.length === 0 || segment === "." || segment === "..") {
-      throw new MediaStreamerError(
-        "PATH_TRAVERSAL",
-        `Track relativePath contains forbidden segment: "${relativePath}"`,
-      );
-    }
-    for (const ch of segment) {
-      const code = ch.charCodeAt(0);
-      if (code < 0x20 || code === 0x7f) {
-        throw new MediaStreamerError(
-          "PATH_TRAVERSAL",
-          `Track relativePath contains control characters: "${relativePath}"`,
-        );
-      }
-    }
-    if (process.platform === "win32" && segment.includes(":")) {
-      throw new MediaStreamerError(
-        "PATH_TRAVERSAL",
-        `Track relativePath contains forbidden colon in segment: "${relativePath}"`,
-      );
-    }
-    if (isWindowsReservedSegment(segment)) {
-      throw new MediaStreamerError(
-        "PATH_TRAVERSAL",
-        `Track relativePath contains reserved Windows device name: "${segment}"`,
-      );
-    }
-  }
-
   return segments;
 }
 

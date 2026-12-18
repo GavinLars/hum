@@ -35,6 +35,14 @@ export interface DatabasePragmaState {
   readonly foreignKeys: boolean;
 }
 
+export interface ReadOnlySqlitePreparedStatement {
+  all(...params: readonly (string | number)[]): unknown[];
+}
+
+export interface ReadOnlySqliteQueryClient {
+  prepare(sql: string): ReadOnlySqlitePreparedStatement;
+}
+
 export interface HumDatabase {
   readonly tracks: TrackRepository;
   readonly libraryRoots: LibraryRootRepository;
@@ -42,6 +50,8 @@ export interface HumDatabase {
   readonly smartPlaylists: SmartPlaylistRepository;
   readonly scanRuns: ScanRunRepository;
   readonly settings: SettingsRepository;
+  /** Narrow read-only SQLite query seam for query engines such as `@hum/playlist-engine`. */
+  readonly queryClient: ReadOnlySqliteQueryClient;
   migrate(): MigrationResult;
   getPragmaState(): DatabasePragmaState;
   verifyFtsIntegrity(): void;
@@ -76,6 +86,26 @@ const OpenDatabaseOptionsSchema = z.strictObject({
   autoMigrate: z.boolean().optional(),
 });
 
+function createReadOnlyQueryClient(client: DatabaseSync): ReadOnlySqliteQueryClient {
+  return {
+    prepare(sql: string): ReadOnlySqlitePreparedStatement {
+      const trimmed = sql.trimStart();
+      if (!/^SELECT\b/i.test(trimmed)) {
+        throw new HumDatabaseError(
+          "VALIDATION_ERROR",
+          "Read-only queryClient only permits SELECT statements",
+        );
+      }
+      const stmt = client.prepare(sql);
+      return {
+        all(...params: readonly (string | number)[]): unknown[] {
+          return stmt.all(...params);
+        },
+      };
+    },
+  };
+}
+
 export function openHumDatabase(options: OpenDatabaseOptions): HumDatabase {
   const parsed = OpenDatabaseOptionsSchema.safeParse(options);
   if (!parsed.success) {
@@ -101,6 +131,7 @@ export function openHumDatabase(options: OpenDatabaseOptions): HumDatabase {
   }
 
   const db = createNodeSQLiteDrizzle(client, humSchema);
+  const queryClient = createReadOnlyQueryClient(client);
 
   return {
     tracks: createTrackRepository(db, client),
@@ -109,6 +140,7 @@ export function openHumDatabase(options: OpenDatabaseOptions): HumDatabase {
     smartPlaylists: createSmartPlaylistRepository(db),
     scanRuns: createScanRunRepository(db),
     settings: createSettingsRepository(db),
+    queryClient,
 
     migrate(): MigrationResult {
       return runMigrations(client);

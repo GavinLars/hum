@@ -715,4 +715,20 @@ describe("@hum/db SQLite Schema, WAL, FTS5 & Repositories", () => {
       ).toThrow(HumDatabaseError);
     }
   });
+
+  it("exposes a read-only queryClient seam that permits SELECT and rejects mutating SQL", () => {
+    const db = createMemoryDb();
+    const rows = db.queryClient.prepare("SELECT COUNT(*) AS count FROM tracks").all();
+    expect(rows).toEqual([{ count: 0 }]);
+
+    for (const nonSelect of [
+      "DELETE FROM tracks",
+      "DROP TABLE tracks",
+      "UPDATE tracks SET title = 'x'",
+      "INSERT INTO tags (id, name, created_at) VALUES ('1', 'x', '2026-01-01T00:00:00.000Z')",
+      "PRAGMA foreign_keys = OFF",
+    ]) {
+      expect(() => db.queryClient.prepare(nonSelect)).toThrow(HumDatabaseError);
+    }
+  });
 });

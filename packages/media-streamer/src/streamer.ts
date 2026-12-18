@@ -227,15 +227,13 @@ export function createMediaStreamer(options: MediaStreamerOptions): MediaStreame
       etag = buildDirectEtag(track.contentHash, containedFile.sizeBytes, containedFile.mtimeMs);
       cacheHit = false;
     } else {
-      const format = resolved.transcodeFormat ?? "aac";
-      const bitrateKbps = resolved.targetBitrateKbps ?? defaultBitrateKbps;
       const artifact = await transcodeCache.getOrTranscode({
         sourceFileRealPath: containedFile.fileRealPath,
         contentHash: track.contentHash,
         sourceSizeBytes: containedFile.sizeBytes,
         sourceMtimeMs: containedFile.mtimeMs,
-        format,
-        bitrateKbps,
+        format: resolved.transcodeFormat,
+        bitrateKbps: resolved.targetBitrateKbps,
       });
       targetFilePath = artifact.filePath;
       totalSizeBytes = artifact.sizeBytes;

@@ -1,29 +1,16 @@
 import { z } from "zod";
+import { isSafeRelativePath } from "./path-validation.js";
 
 const IsoDateTimeSchema = z.iso.datetime({ offset: true });
 const NonEmptyStringSchema = z.string().trim().min(1);
 
-/**
- * Validates that a Track relativePath is strictly relative and free of path traversal segments.
- */
-function isSafeRelativePath(value: string): boolean {
-  if (value.length === 0 || value.includes("\0")) {
-    return false;
-  }
-  if (value.startsWith("/") || value.startsWith("\\")) {
-    return false;
-  }
-  if (/^[a-zA-Z]:/.test(value)) {
-    return false;
-  }
-  const segments = value.split(/[/\\]/);
-  return segments.every((segment) => segment.length > 0 && segment !== "." && segment !== "..");
-}
-
 export const RelativePathSchema = z
   .string()
   .min(1)
-  .refine(isSafeRelativePath, "relativePath must be a normalized relative path without traversal");
+  .refine(
+    (value) => isSafeRelativePath(value),
+    "relativePath must be a normalized relative path without traversal or reserved device names",
+  );
 
 /**
  * 3-state taste signal on a Track. Defaults to 'neutral'.

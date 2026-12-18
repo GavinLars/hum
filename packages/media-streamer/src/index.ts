@@ -5,14 +5,19 @@
 export { MediaStreamerError, type MediaStreamerErrorCode } from "./errors.js";
 export {
   DEFAULT_TRANSCODE_BITRATE_KBPS,
+  type DirectStreamNegotiationReason,
+  FFMPEG_ALLOWED_INPUT_FORMATS,
   MAX_TRANSCODE_BITRATE_KBPS,
   MIN_TRANSCODE_BITRATE_KBPS,
+  type ResolvedDirectStream,
   type ResolvedStream,
+  type ResolvedTranscodedStream,
   type StreamNegotiationReason,
   type StreamProfileContext,
   type StreamableTrack,
   TRANSCODE_FORMATS,
   type TranscodeFormat,
+  type TranscodedStreamNegotiationReason,
   resolveStreamProfile,
 } from "./profile.js";
 export {

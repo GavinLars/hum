@@ -1,6 +1,16 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  symlink,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { Readable } from "node:stream";
@@ -737,6 +747,79 @@ describe("@hum/media-streamer", () => {
       // Ensure no temp or partial files were left behind in cacheDir.
       const remaining = await readdir(cacheDir);
       expect(remaining).toEqual([]);
+    });
+
+    it("blocks spoofed ffconcat and HLS playlist polyglots via FFmpeg protocol/format whitelists", async () => {
+      const realWav = createToneWavFixture({ frequencyHz: 440, durationMs: 250 });
+      await writeFile(path.join(musicDir, "victim.wav"), realWav);
+
+      const ffconcatPayload = Buffer.from("ffconcat version 1.0\nfile 'victim.wav'\n", "utf8");
+      const hlsPayload = Buffer.from(
+        "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:10\n#EXTINF:1.0,\nvictim.wav\n#EXT-X-ENDLIST\n",
+        "utf8",
+      );
+
+      await writeFile(path.join(musicDir, "spoofed-concat.ogg"), ffconcatPayload);
+      await writeFile(path.join(musicDir, "spoofed-hls.ogg"), hlsPayload);
+
+      const streamer = createMediaStreamer({
+        libraryRoots: [musicRoot],
+        cacheDir,
+      });
+
+      for (const [name, payload] of [
+        ["spoofed-concat.ogg", ffconcatPayload],
+        ["spoofed-hls.ogg", hlsPayload],
+      ] as const) {
+        const track = makeTrackDescriptor(musicRoot.id, name, payload, { codec: "Vorbis I" });
+        await expect(
+          streamer.openStream({
+            track,
+            userAgent: IOS_SAFARI_UA,
+          }),
+          `Expected FFmpeg demuxer whitelist to reject "${name}"`,
+        ).rejects.toSatisfy(
+          (err: unknown) => err instanceof MediaStreamerError && err.code === "TRANSCODE_FAILED",
+        );
+      }
+
+      expect(await readdir(cacheDir)).toEqual([]);
+    });
+
+    it("sweeps crash-orphaned stale .tmp cache files while preserving active fresh .tmp files", async () => {
+      const wavBytes = createToneWavFixture({ frequencyHz: 440, durationMs: 250 });
+      await writeFile(path.join(musicDir, "clean.wav"), wavBytes);
+      await mkdir(cacheDir, { recursive: true });
+
+      const staleTmpName = `.${"a".repeat(64)}.${"1".repeat(12)}.tmp.m4a`;
+      const freshTmpName = `.${"b".repeat(64)}.${"2".repeat(12)}.tmp.m4a`;
+      const staleTmpPath = path.join(cacheDir, staleTmpName);
+      const freshTmpPath = path.join(cacheDir, freshTmpName);
+
+      await writeFile(staleTmpPath, Buffer.alloc(1024, 0x11));
+      await writeFile(freshTmpPath, Buffer.alloc(1024, 0x22));
+      const expiredTime = new Date(Date.now() - 60_000);
+      await utimes(staleTmpPath, expiredTime, expiredTime);
+
+      const streamer = createMediaStreamer({
+        libraryRoots: [musicRoot],
+        cacheDir,
+        transcodeTimeoutMs: 10_000,
+      });
+
+      const res = await streamer.openStream({
+        track: makeTrackDescriptor(musicRoot.id, "clean.wav", wavBytes),
+        requestedProfile: "transcoded",
+        maxBitrateKbps: 128,
+      });
+      expect(res.status).toBe(200);
+      if (res.status === 200) {
+        await readStreamToBuffer(res.stream);
+      }
+
+      const remaining = await readdir(cacheDir);
+      expect(remaining).not.toContain(staleTmpName);
+      expect(remaining).toContain(freshTmpName);
     });
   });
 });

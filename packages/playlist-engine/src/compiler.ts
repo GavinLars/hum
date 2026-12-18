@@ -19,6 +19,7 @@ import {
 } from "@hum/domain";
 import { z } from "zod";
 import { PlaylistEngineError } from "./errors.js";
+import { TRACK_SELECT_COLUMNS } from "./track-row.js";
 
 export type PlaylistQueryParam = string | number | Preference;
 
@@ -47,29 +48,6 @@ const SmartPlaylistQuerySpecSchema: z.ZodType<SmartPlaylistQuerySpec> = z.strict
 const CompileSmartPlaylistOptionsSchema: z.ZodType<CompileSmartPlaylistOptions> = z.strictObject({
   includeMissing: z.boolean().optional(),
 });
-
-const TRACK_SELECT_COLUMNS = [
-  "t.id",
-  "t.library_root_id",
-  "t.relative_path",
-  "t.content_hash",
-  "t.codec",
-  "t.bitrate_kbps",
-  "t.duration_seconds",
-  "t.size_bytes",
-  "t.mtime_ms",
-  "t.title",
-  "t.artist",
-  "t.album",
-  "t.album_artist",
-  "t.track_number",
-  "t.year",
-  "t.preference",
-  "t.play_count",
-  "t.added_at",
-  "t.updated_at",
-  "t.missing",
-].join(", ");
 
 const LIKE_ESCAPE_CHAR = "\\";
 

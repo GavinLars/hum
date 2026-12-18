@@ -47,7 +47,7 @@
       }
     },
     {
-      "include": ["apps/**"],
+      "include": ["apps/**", "packages/playlist-engine/**", "packages/library-indexer/**"],
       "linter": {
         "rules": {
           "nursery": {
@@ -55,10 +55,51 @@
               "level": "error",
               "options": {
                 "paths": {
-                  "node:sqlite": "Do not import node:sqlite in apps; go through @hum/db repositories.",
-                  "better-sqlite3": "Do not import better-sqlite3 in apps; go through @hum/db repositories.",
-                  "drizzle-orm": "Do not import drizzle-orm in apps; go through @hum/db or @hum/playlist-engine.",
-                  "drizzle-orm/sqlite-core": "Do not import drizzle-orm/sqlite-core in apps; go through @hum/db or @hum/playlist-engine."
+                  "node:sqlite": "Do not import node:sqlite outside @hum/db; use openHumDatabase or its read-only queryClient seam.",
+                  "better-sqlite3": "Do not import better-sqlite3 outside @hum/db; use openHumDatabase or its read-only queryClient seam.",
+                  "drizzle-orm": "Do not import drizzle-orm outside @hum/db; go through @hum/db repositories.",
+                  "drizzle-orm/sqlite-core": "Do not import drizzle-orm/sqlite-core outside @hum/db; go through @hum/db repositories.",
+                  "node:child_process": "Do not spawn subprocesses outside @hum/media-streamer.",
+                  "child_process": "Do not spawn subprocesses outside @hum/media-streamer."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "include": ["packages/db/**"],
+      "linter": {
+        "rules": {
+          "nursery": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "node:child_process": "Do not spawn subprocesses inside @hum/db.",
+                  "child_process": "Do not spawn subprocesses inside @hum/db."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "include": ["packages/media-streamer/**"],
+      "linter": {
+        "rules": {
+          "nursery": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "node:sqlite": "Do not import node:sqlite outside @hum/db; use openHumDatabase or its read-only queryClient seam.",
+                  "better-sqlite3": "Do not import better-sqlite3 outside @hum/db; use openHumDatabase or its read-only queryClient seam.",
+                  "drizzle-orm": "Do not import drizzle-orm outside @hum/db; go through @hum/db repositories.",
+                  "drizzle-orm/sqlite-core": "Do not import drizzle-orm/sqlite-core outside @hum/db; go through @hum/db repositories.",
+                  "child_process": "Use the node:child_process specifier (and only spawn/spawnSync with shell: false)."
                 }
               }
             }

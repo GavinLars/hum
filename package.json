@@ -12,9 +12,10 @@
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
     "deps:check": "node scripts/check-unused-deps.mjs",
+    "subprocess:check": "node scripts/check-subprocess-safety.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
-    "check": "pnpm typecheck && pnpm lint && pnpm deps:check && pnpm test"
+    "check": "pnpm typecheck && pnpm lint && pnpm deps:check && pnpm subprocess:check && pnpm test"
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.4",

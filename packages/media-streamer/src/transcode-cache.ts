@@ -17,6 +17,7 @@ export const DEFAULT_TRANSCODE_TIMEOUT_MS = 120_000;
 const CACHE_SCHEMA_VERSION = "v1";
 const MAX_STDERR_BYTES = 4096;
 const COMPLETED_CACHE_FILENAME = /^[0-9a-f]{64}\.(m4a|mp3)$/;
+const TEMP_CACHE_FILENAME = /^\.[0-9a-f]{64}\.[0-9a-f]{12}\.tmp\.(m4a|mp3)$/;
 
 export interface TranscodeCacheOptions {
   readonly cacheDir: string;
@@ -262,8 +263,32 @@ export class BoundedTranscodeCache {
 
       let totalBytes = 0;
 
+      const nowMs = Date.now();
       for (const entry of entries) {
-        if (!entry.isFile() || !COMPLETED_CACHE_FILENAME.test(entry.name)) {
+        if (!entry.isFile()) {
+          continue;
+        }
+        if (TEMP_CACHE_FILENAME.test(entry.name)) {
+          const tempKeyPrefix = entry.name.slice(1, 65);
+          if (this.inFlight.has(tempKeyPrefix)) {
+            continue;
+          }
+          const tempFullPath = assertPathContained(
+            cacheRootRealPath,
+            path.join(cacheRootRealPath, entry.name),
+            false,
+          );
+          try {
+            const tempStat = await stat(tempFullPath);
+            if (tempStat.isFile() && nowMs - tempStat.mtimeMs > this.transcodeTimeoutMs) {
+              await safeUnlink(tempFullPath);
+            }
+          } catch {
+            // File may have been renamed or removed concurrently.
+          }
+          continue;
+        }
+        if (!COMPLETED_CACHE_FILENAME.test(entry.name)) {
           continue;
         }
         const fullPath = assertPathContained(

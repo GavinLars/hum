@@ -1,5 +1,5 @@
 import path from "node:path";
-import type { StreamProfile, Track } from "@hum/domain";
+import { type StreamProfile, StreamProfileSchema, type Track } from "@hum/domain";
 import { MediaStreamerError } from "./errors.js";
 
 export const MIN_TRANSCODE_BITRATE_KBPS = 32;
@@ -9,12 +9,31 @@ export const DEFAULT_TRANSCODE_BITRATE_KBPS = 192;
 export const TRANSCODE_FORMATS = ["aac", "mp3"] as const;
 export type TranscodeFormat = (typeof TRANSCODE_FORMATS)[number];
 
-export type StreamNegotiationReason =
-  | "client_supports_codec"
-  | "explicit_direct_request"
+/**
+ * Explicit libavformat audio demuxer allowlist passed to FFmpeg via `-format_whitelist`.
+ * Prevents playlist/polyglot demuxers (e.g., `concat`, `hls`) from being auto-probed on
+ * untrusted files masquerading with audio extensions.
+ */
+export const FFMPEG_ALLOWED_INPUT_FORMATS = [
+  "mp3",
+  "mov",
+  "flac",
+  "ogg",
+  "wav",
+  "asf",
+  "aac",
+] as const;
+
+export type DirectStreamNegotiationReason = "client_supports_codec" | "explicit_direct_request";
+
+export type TranscodedStreamNegotiationReason =
   | "explicit_transcode_request"
   | "unsupported_client_codec"
   | "bitrate_cap_exceeded";
+
+export type StreamNegotiationReason =
+  | DirectStreamNegotiationReason
+  | TranscodedStreamNegotiationReason;
 
 export type StreamableTrack = Pick<Track, "relativePath" | "codec" | "bitrateKbps">;
 
@@ -27,14 +46,25 @@ export interface StreamProfileContext {
   readonly defaultTranscodeBitrateKbps?: number | undefined;
 }
 
-export interface ResolvedStream {
-  readonly profile: StreamProfile;
+export interface ResolvedDirectStream {
+  readonly profile: "direct";
   readonly contentType: string;
   readonly sourceCodec: string;
-  readonly reason: StreamNegotiationReason;
-  readonly transcodeFormat: TranscodeFormat | null;
-  readonly targetBitrateKbps: number | null;
+  readonly reason: DirectStreamNegotiationReason;
+  readonly transcodeFormat: null;
+  readonly targetBitrateKbps: null;
 }
+
+export interface ResolvedTranscodedStream {
+  readonly profile: "transcoded";
+  readonly contentType: string;
+  readonly sourceCodec: string;
+  readonly reason: TranscodedStreamNegotiationReason;
+  readonly transcodeFormat: TranscodeFormat;
+  readonly targetBitrateKbps: number;
+}
+
+export type ResolvedStream = ResolvedDirectStream | ResolvedTranscodedStream;
 
 type CanonicalAudioCodec =
   | "mp3"
@@ -62,10 +92,6 @@ function isTranscodeFormat(value: string): value is TranscodeFormat {
     }
   }
   return false;
-}
-
-function isStreamProfile(value: string): value is StreamProfile {
-  return value === "direct" || value === "transcoded";
 }
 
 export function validateBitrateKbps(value: number, label: string): number {
@@ -269,12 +295,16 @@ export function resolveStreamProfile(
   const format = normalizeTrackFormat(track);
   const acceptTypes = parseAcceptMediaTypes(context?.accept);
 
-  const requestedProfile = context?.requestedProfile;
-  if (requestedProfile !== undefined && !isStreamProfile(requestedProfile)) {
-    throw new MediaStreamerError(
-      "VALIDATION_ERROR",
-      `Unsupported requestedProfile: "${String(requestedProfile)}"`,
-    );
+  let requestedProfile: StreamProfile | undefined;
+  if (context?.requestedProfile !== undefined) {
+    const parsedProfile = StreamProfileSchema.safeParse(context.requestedProfile);
+    if (!parsedProfile.success) {
+      throw new MediaStreamerError(
+        "VALIDATION_ERROR",
+        `Unsupported requestedProfile: "${String(context.requestedProfile)}"`,
+      );
+    }
+    requestedProfile = parsedProfile.data;
   }
 
   const defaultBitrate =
@@ -354,7 +384,8 @@ export function resolveStreamProfile(
 }
 
 /**
- * Builds the strict FFmpeg argv array for transcoding an audio file without shell interpolation.
+ * Builds the strict FFmpeg argv array for transcoding an audio file without shell interpolation,
+ * sandboxing libavformat to the `file` protocol and an explicit audio demuxer allowlist.
  */
 export function buildFfmpegTranscodeArgs(
   inputPath: string,
@@ -362,6 +393,18 @@ export function buildFfmpegTranscodeArgs(
   format: TranscodeFormat,
   bitrateKbps: number,
 ): readonly string[] {
+  if (!path.isAbsolute(inputPath) || inputPath.includes("\0")) {
+    throw new MediaStreamerError(
+      "VALIDATION_ERROR",
+      `FFmpeg inputPath must be an absolute path: "${inputPath}"`,
+    );
+  }
+  if (!path.isAbsolute(outputPath) || outputPath.includes("\0")) {
+    throw new MediaStreamerError(
+      "VALIDATION_ERROR",
+      `FFmpeg outputPath must be an absolute path: "${outputPath}"`,
+    );
+  }
   const safeBitrate = validateBitrateKbps(bitrateKbps, "bitrateKbps");
   const baseArgs = [
     "-hide_banner",
@@ -369,6 +412,10 @@ export function buildFfmpegTranscodeArgs(
     "error",
     "-nostdin",
     "-y",
+    "-protocol_whitelist",
+    "file",
+    "-format_whitelist",
+    FFMPEG_ALLOWED_INPUT_FORMATS.join(","),
     "-i",
     inputPath,
     "-vn",

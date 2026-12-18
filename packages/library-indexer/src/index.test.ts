@@ -500,6 +500,21 @@ describe("@hum/library-indexer", () => {
       );
     }
 
+    const reservedSubdirs = ["CON", "CON.dir", "NUL.mix.sub", "AUX .dir", "nested/LPT1.bak"];
+    for (const reservedSubdir of reservedSubdirs) {
+      await expect(
+        indexer.ingestUpload({
+          libraryRootId: uploadsRoot.id,
+          originalFilename: "safe.wav",
+          targetSubdirectory: reservedSubdir,
+          data: wavBytes,
+        }),
+        `Expected VALIDATION_ERROR for reserved subdirectory "${reservedSubdir}"`,
+      ).rejects.toSatisfy(
+        (err: unknown) => err instanceof LibraryIndexerError && err.code === "VALIDATION_ERROR",
+      );
+    }
+
     // Reject unsupported formats and empty payloads.
     await expect(
       indexer.ingestUpload({

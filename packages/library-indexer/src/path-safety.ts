@@ -1,4 +1,5 @@
 import path from "node:path";
+import { hasPathControlCharacters, isWindowsReservedPathSegment } from "@hum/domain";
 import { LibraryIndexerError } from "./errors.js";
 
 export const SUPPORTED_AUDIO_EXTENSIONS = [
@@ -11,31 +12,6 @@ export const SUPPORTED_AUDIO_EXTENSIONS = [
 ] as const;
 
 export type SupportedAudioExtension = (typeof SUPPORTED_AUDIO_EXTENSIONS)[number];
-
-const WINDOWS_RESERVED_BASENAMES = new Set([
-  "con",
-  "prn",
-  "aux",
-  "nul",
-  "com1",
-  "com2",
-  "com3",
-  "com4",
-  "com5",
-  "com6",
-  "com7",
-  "com8",
-  "com9",
-  "lpt1",
-  "lpt2",
-  "lpt3",
-  "lpt4",
-  "lpt5",
-  "lpt6",
-  "lpt7",
-  "lpt8",
-  "lpt9",
-]);
 
 const MAX_STEM_LENGTH = 180;
 
@@ -166,8 +142,7 @@ export function sanitizeUploadFilename(originalFilename: string): {
     stem = "upload";
   }
 
-  const leadingSegment = stem.split(".")[0]?.toLowerCase() ?? "";
-  if (WINDOWS_RESERVED_BASENAMES.has(leadingSegment)) {
+  if (isWindowsReservedPathSegment(stem)) {
     stem = `_${stem}`;
   }
 
@@ -222,16 +197,13 @@ export function validateUploadSubdirectory(subdirectory: string | undefined): re
         `Upload subdirectory contains forbidden characters: "${subdirectory}"`,
       );
     }
-    for (const ch of segment) {
-      const code = ch.charCodeAt(0);
-      if (code < 0x20 || code === 0x7f) {
-        throw new LibraryIndexerError(
-          "VALIDATION_ERROR",
-          `Upload subdirectory contains control characters: "${subdirectory}"`,
-        );
-      }
+    if (hasPathControlCharacters(segment)) {
+      throw new LibraryIndexerError(
+        "VALIDATION_ERROR",
+        `Upload subdirectory contains control characters: "${subdirectory}"`,
+      );
     }
-    if (WINDOWS_RESERVED_BASENAMES.has(segment.toLowerCase())) {
+    if (isWindowsReservedPathSegment(segment)) {
       throw new LibraryIndexerError(
         "VALIDATION_ERROR",
         `Upload subdirectory contains reserved name: "${segment}"`,
