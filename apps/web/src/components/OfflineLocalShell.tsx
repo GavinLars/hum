@@ -3,11 +3,8 @@ import { WifiOff } from "lucide-react";
 import type { EqualizerController } from "../hooks/use-equalizer";
 import type { OfflineBundlesController } from "../offline/use-offline-bundles";
 import type { AudioPlayerController } from "../player/use-audio-player";
-import { DesktopLyricsPanel } from "./DesktopLyricsPanel";
-import { EqualizerDrawer } from "./EqualizerDrawer";
-import { MobileNowPlaying } from "./MobileNowPlaying";
 import { OfflineBundlesView } from "./OfflineBundlesView";
-import { PlayerBar } from "./PlayerBar";
+import { PlaybackChrome } from "./PlaybackChrome";
 import { QueuePanel } from "./QueuePanel";
 import type { NavigationSection } from "./Sidebar";
 
@@ -102,50 +99,24 @@ export function OfflineLocalShell({
         )}
       </main>
 
-      <PlayerBar
+      <PlaybackChrome
         player={player}
-        lyricsOpen={desktopLyricsOpen}
-        onToggleLyrics={() => onDesktopLyricsOpenChange(!desktopLyricsOpen)}
-        eqOpen={eqOpen}
-        eqEnabled={eq.enabled}
-        eqProfileName={eq.activeProfile.name}
-        onToggleEq={() => onEqOpenChange(!eqOpen)}
-        onPreferenceChange={onPreferenceChange}
-        onEditMetadata={() => undefined}
-        onOpenQueue={() => onSelectSection("queue")}
-      />
-
-      <DesktopLyricsPanel
-        open={desktopLyricsOpen}
-        player={player}
-        isOnline={false}
-        isAuthenticated={false}
-        getCachedLyrics={offline.getCachedLyrics}
-        onClose={() => onDesktopLyricsOpenChange(false)}
-      />
-
-      <MobileNowPlaying
-        player={player}
-        expanded={mobileSheetExpanded}
-        onExpandedChange={onMobileSheetExpandedChange}
-        onPreferenceChange={onPreferenceChange}
-        onEditMetadata={() => undefined}
-        onOpenQueue={() => onSelectSection("queue")}
-        eqEnabled={eq.enabled}
-        eqProfileName={eq.activeProfile.name}
-        onOpenEq={() => onEqOpenChange(true)}
-        isOnline={false}
-        isAuthenticated={false}
-        getCachedLyrics={offline.getCachedLyrics}
-      />
-
-      <EqualizerDrawer
-        open={eqOpen}
         eq={eq}
-        currentTrack={player.currentTrack}
-        isAuthenticated={false}
         isOnline={false}
-        onClose={() => onEqOpenChange(false)}
+        isAuthenticated={false}
+        mobileSheetExpanded={mobileSheetExpanded}
+        desktopLyricsOpen={desktopLyricsOpen}
+        eqOpen={eqOpen}
+        getCachedLyrics={offline.getCachedLyrics}
+        onMobileSheetExpandedChange={onMobileSheetExpandedChange}
+        onToggleDesktopLyrics={() => onDesktopLyricsOpenChange(!desktopLyricsOpen)}
+        onCloseDesktopLyrics={() => onDesktopLyricsOpenChange(false)}
+        onToggleEq={() => onEqOpenChange(!eqOpen)}
+        onOpenEq={() => onEqOpenChange(true)}
+        onCloseEq={() => onEqOpenChange(false)}
+        onPreferenceChange={onPreferenceChange}
+        onEditMetadata={() => undefined}
+        onOpenQueue={() => onSelectSection("queue")}
       />
     </div>
   );

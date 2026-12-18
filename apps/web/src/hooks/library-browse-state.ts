@@ -1,6 +1,6 @@
 import type { AlbumSummary, ArtistSummary, Track } from "@hum/domain";
 
-export type LibraryBrowseMode = "songs" | "albums" | "artists";
+export type LibraryBrowseMode = "tracks" | "albums" | "artists";
 
 export interface SelectedAlbumTarget {
   readonly album: string;

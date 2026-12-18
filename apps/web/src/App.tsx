@@ -15,20 +15,11 @@ import {
 } from "./api/client";
 import { AppHeader, computeSectionHeading, isLibraryTrackSection } from "./components/AppHeader";
 import { AuthGate } from "./components/AuthGate";
-import { DesktopLyricsPanel } from "./components/DesktopLyricsPanel";
-import { EqualizerDrawer } from "./components/EqualizerDrawer";
-import { LibraryBrowseView } from "./components/LibraryBrowseView";
-import { LibraryFoldersView } from "./components/LibraryFoldersView";
-import { MobileNowPlaying } from "./components/MobileNowPlaying";
+import { MainSectionView } from "./components/MainSectionView";
 import { MobileTabBar } from "./components/MobileTabBar";
-import { OfflineBundlesView } from "./components/OfflineBundlesView";
 import { OfflineLocalShell } from "./components/OfflineLocalShell";
-import { PlayerBar } from "./components/PlayerBar";
-import { QueuePanel } from "./components/QueuePanel";
-import { RecapView } from "./components/RecapView";
+import { PlaybackChrome } from "./components/PlaybackChrome";
 import { type NavigationSection, Sidebar } from "./components/Sidebar";
-import { SmartPlaylistsView } from "./components/SmartPlaylistsView";
-import { TrackList } from "./components/TrackList";
 import { TrackMetadataDrawer } from "./components/TrackMetadataDrawer";
 import { UploadDropzone } from "./components/UploadDropzone";
 import { useAuthBootstrap } from "./hooks/use-auth-bootstrap";
@@ -393,7 +384,7 @@ export function App(): React.JSX.Element {
   }
 
   const showLibraryTrackList = isLibraryTrackSection(activeSection);
-  const showBrowseView = showLibraryBrowseSwitcher && libraryBrowse.mode !== "songs";
+  const showBrowseView = showLibraryBrowseSwitcher && libraryBrowse.mode !== "tracks";
   const isBrowseDetailOpen =
     showBrowseView &&
     (libraryBrowse.selectedAlbum !== null || libraryBrowse.selectedArtist !== null);
@@ -531,138 +522,46 @@ export function App(): React.JSX.Element {
           }}
         />
 
-        {showBrowseView ? (
-          <LibraryBrowseView
-            browse={libraryBrowse}
-            activeTrackId={player.currentTrack?.id ?? null}
-            isPlaying={player.isPlaying}
-            onPlayTrack={(track, contextTracks) => player.playTrackFromList(track, contextTracks)}
-            onShuffleTracks={handleShuffleTracks}
-            onTogglePlayPause={player.togglePlayPause}
-            onPreferenceChange={handlePreferenceChange}
-            onEditMetadata={setEditingTrack}
-            onEnqueueTrack={player.enqueueTrack}
-          />
-        ) : showLibraryTrackList ? (
-          <TrackList
-            tracks={paginatedTracks.tracks}
-            totalCount={paginatedTracks.totalCount}
-            hasMore={paginatedTracks.hasMore}
-            isInitialLoading={paginatedTracks.isInitialLoading}
-            isLoadingMore={paginatedTracks.isLoadingMore}
-            activeTrackId={player.currentTrack?.id ?? null}
-            isPlaying={player.isPlaying}
-            onPlayTrack={(track) => player.playTrackFromList(track, paginatedTracks.tracks)}
-            onTogglePlayPause={player.togglePlayPause}
-            onPreferenceChange={handlePreferenceChange}
-            onSelectTag={handleSelectTagFromTrack}
-            onEditMetadata={setEditingTrack}
-            onEnqueueTrack={player.enqueueTrack}
-            onLoadMore={paginatedTracks.loadMore}
-          />
-        ) : activeSection === "smart-playlists" ? (
-          <SmartPlaylistsView
-            smartPlaylists={smartPlaylists.smartPlaylists}
-            selectedPlaylist={smartPlaylists.selectedPlaylist}
-            tracks={smartPlaylists.tracksState.tracks}
-            isLoadingTracks={smartPlaylists.tracksState.isLoading}
-            isUsingOfflineCache={smartPlaylists.tracksState.isUsingOfflineCache}
-            tracksError={smartPlaylists.tracksState.errorMessage}
-            builderMode={smartPlaylists.builderMode}
-            tags={tags}
-            isOnline={offline.isOnline}
-            activeTrackId={player.currentTrack?.id ?? null}
-            isPlaying={player.isPlaying}
-            activeDownload={offline.activeDownload}
-            getBundleForSmartPlaylist={offline.getBundleForSmartPlaylist}
-            onSelectPlaylist={smartPlaylists.selectPlaylist}
-            onOpenCreate={smartPlaylists.openCreate}
-            onOpenEdit={smartPlaylists.openEdit}
-            onCloseBuilder={smartPlaylists.closeBuilder}
-            onSavePlaylist={handleSaveSmartPlaylist}
-            onDeletePlaylist={handleDeleteSmartPlaylist}
-            onDownloadOffline={handleDownloadSmartPlaylistOffline}
-            onDeleteOfflineBundle={offline.deleteBundle}
-            onPlayTrack={(track, contextTracks) => player.playTrackFromList(track, contextTracks)}
-            onTogglePlayPause={player.togglePlayPause}
-            onPreferenceChange={handlePreferenceChange}
-            onSelectTag={handleSelectTagFromTrack}
-            onEditMetadata={setEditingTrack}
-            onEnqueueTrack={player.enqueueTrack}
-          />
-        ) : activeSection === "recap" ? (
-          <RecapView
-            controller={recap}
-            isOnline={offline.isOnline}
-            activeTrackId={player.currentTrack?.id ?? null}
-            isPlaying={player.isPlaying}
-            onPlayTrack={(track, contextTracks) => player.playTrackFromList(track, contextTracks)}
-            onTogglePlayPause={player.togglePlayPause}
-          />
-        ) : activeSection === "library-roots" ? (
-          <LibraryFoldersView controller={libraryRoots} isOnline={offline.isOnline} />
-        ) : activeSection === "offline" ? (
-          <OfflineBundlesView
-            offline={offline}
-            smartPlaylists={smartPlaylists.smartPlaylists}
-            activeTrackId={player.currentTrack?.id ?? null}
-            isPlaying={player.isPlaying}
-            onPlayTrack={(track, contextTracks) => player.playTrackFromList(track, contextTracks)}
-            onTogglePlayPause={player.togglePlayPause}
-            onPreferenceChange={handlePreferenceChange}
-            onSelectTag={handleSelectTagFromTrack}
-            onEditMetadata={setEditingTrack}
-            onEnqueueTrack={player.enqueueTrack}
-          />
-        ) : (
-          <QueuePanel player={player} />
-        )}
+        <MainSectionView
+          activeSection={activeSection}
+          showBrowseView={showBrowseView}
+          showLibraryTrackList={showLibraryTrackList}
+          tags={tags}
+          paginatedTracks={paginatedTracks}
+          libraryBrowse={libraryBrowse}
+          smartPlaylists={smartPlaylists}
+          recap={recap}
+          libraryRoots={libraryRoots}
+          offline={offline}
+          player={player}
+          onShuffleTracks={handleShuffleTracks}
+          onPreferenceChange={handlePreferenceChange}
+          onSelectTagFromTrack={handleSelectTagFromTrack}
+          onEditMetadata={setEditingTrack}
+          onSaveSmartPlaylist={handleSaveSmartPlaylist}
+          onDeleteSmartPlaylist={handleDeleteSmartPlaylist}
+          onDownloadSmartPlaylistOffline={handleDownloadSmartPlaylistOffline}
+        />
       </main>
 
-      <PlayerBar
+      <PlaybackChrome
         player={player}
-        lyricsOpen={desktopLyricsOpen}
-        onToggleLyrics={() => setDesktopLyricsOpen((prev) => !prev)}
-        eqOpen={eqOpen}
-        eqEnabled={eq.enabled}
-        eqProfileName={eq.activeProfile.name}
-        onToggleEq={() => setEqOpen((prev) => !prev)}
-        onPreferenceChange={handlePreferenceChange}
-        onEditMetadata={setEditingTrack}
-        onOpenQueue={() => setActiveSection("queue")}
-      />
-
-      <DesktopLyricsPanel
-        open={desktopLyricsOpen}
-        player={player}
-        isOnline={offline.isOnline}
-        isAuthenticated={isAuthenticated}
-        getCachedLyrics={offline.getCachedLyrics}
-        onClose={() => setDesktopLyricsOpen(false)}
-      />
-
-      <MobileNowPlaying
-        player={player}
-        expanded={mobileSheetExpanded}
-        onExpandedChange={setMobileSheetExpanded}
-        onPreferenceChange={handlePreferenceChange}
-        onEditMetadata={setEditingTrack}
-        onOpenQueue={() => setActiveSection("queue")}
-        eqEnabled={eq.enabled}
-        eqProfileName={eq.activeProfile.name}
-        onOpenEq={() => setEqOpen(true)}
-        isOnline={offline.isOnline}
-        isAuthenticated={isAuthenticated}
-        getCachedLyrics={offline.getCachedLyrics}
-      />
-
-      <EqualizerDrawer
-        open={eqOpen}
         eq={eq}
-        currentTrack={player.currentTrack}
-        isAuthenticated={isAuthenticated}
         isOnline={offline.isOnline}
-        onClose={() => setEqOpen(false)}
+        isAuthenticated={isAuthenticated}
+        mobileSheetExpanded={mobileSheetExpanded}
+        desktopLyricsOpen={desktopLyricsOpen}
+        eqOpen={eqOpen}
+        getCachedLyrics={offline.getCachedLyrics}
+        onMobileSheetExpandedChange={setMobileSheetExpanded}
+        onToggleDesktopLyrics={() => setDesktopLyricsOpen((prev) => !prev)}
+        onCloseDesktopLyrics={() => setDesktopLyricsOpen(false)}
+        onToggleEq={() => setEqOpen((prev) => !prev)}
+        onOpenEq={() => setEqOpen(true)}
+        onCloseEq={() => setEqOpen(false)}
+        onPreferenceChange={handlePreferenceChange}
+        onEditMetadata={setEditingTrack}
+        onOpenQueue={() => setActiveSection("queue")}
       />
 
       <MobileTabBar

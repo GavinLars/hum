@@ -36,12 +36,12 @@ const ARTIST_SORT_LABELS: Readonly<Record<ArtistListSortField, string>> = {
 };
 
 const BROWSE_MODE_LABELS: Readonly<Record<LibraryBrowseMode, string>> = {
-  songs: "Songs",
+  tracks: "Tracks",
   albums: "Albums",
   artists: "Artists",
 };
 
-const BROWSE_MODES: readonly LibraryBrowseMode[] = ["songs", "albums", "artists"];
+const BROWSE_MODES: readonly LibraryBrowseMode[] = ["tracks", "albums", "artists"];
 
 export function isLibraryTrackSection(section: NavigationSection): boolean {
   return (

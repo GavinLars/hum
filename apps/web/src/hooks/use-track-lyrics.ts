@@ -1,5 +1,5 @@
 import type { Lyrics } from "@hum/domain";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { type HumApiClient, defaultApiClient } from "../api/client";
 
 export type TrackLyricsState =
@@ -24,6 +24,7 @@ export interface UseTrackLyricsOptions {
 }
 
 const OFFLINE_LYRICS_LOOKUP_TIMEOUT_MS = 400;
+const IDLE_LYRICS_STATE: TrackLyricsState = { status: "idle" };
 
 async function readCachedLyricsBounded(
   getCachedLyrics: (trackId: string) => Promise<Lyrics | null>,
@@ -54,7 +55,7 @@ export function useTrackLyrics(options: UseTrackLyricsOptions): TrackLyricsState
     apiClient = defaultApiClient,
   } = options;
 
-  const [state, setState] = useState<TrackLyricsState>({ status: "idle" });
+  const [state, setState] = useState<TrackLyricsState>(IDLE_LYRICS_STATE);
   const memoryCacheRef = useRef<Map<string, { lyrics: Lyrics; fromOfflineCache: boolean }>>(
     new Map(),
   );
@@ -147,12 +148,17 @@ export function useTrackLyrics(options: UseTrackLyricsOptions): TrackLyricsState
     };
   }, [apiClient, enabled, getCachedLyrics, isAuthenticated, isOnline, trackId]);
 
+  const loadingFallback = useMemo<TrackLyricsState>(
+    () => (trackId ? { status: "loading", trackId } : IDLE_LYRICS_STATE),
+    [trackId],
+  );
+
   if (!enabled || !trackId) {
-    return { status: "idle" };
+    return IDLE_LYRICS_STATE;
   }
 
   if (state.status !== "idle" && state.trackId !== trackId) {
-    return { status: "loading", trackId };
+    return loadingFallback;
   }
 
   return state;

@@ -27,6 +27,11 @@ import {
   createMemoryOfflineStore,
 } from "./offline-store";
 import {
+  flushPendingQueue,
+  isQuotaExceededError,
+  updateCachedTrackSnapshot,
+} from "./offline-sync-helpers";
+import {
   type OfflineDownloadQuality,
   selectOfflineTrackDownloadProfile,
 } from "./profile-selection";
@@ -130,26 +135,6 @@ export interface CreateOfflineBundleManagerOptions {
   readonly storagePersistence?: StoragePersistenceAdapter | undefined;
   readonly fetchImpl?: FetchLike | undefined;
   readonly now?: (() => string) | undefined;
-}
-
-function isQuotaExceededError(err: unknown): boolean {
-  if (err instanceof DOMException) {
-    return err.name === "QuotaExceededError" || err.name === "NS_ERROR_DOM_QUOTA_REACHED";
-  }
-  return err instanceof Error && err.name === "QuotaExceededError";
-}
-
-function isPermanentClientSyncError(err: unknown): boolean {
-  if (!(err instanceof HumApiError)) {
-    return false;
-  }
-  return (
-    err.status >= 400 &&
-    err.status < 500 &&
-    err.status !== 401 &&
-    err.status !== 408 &&
-    err.status !== 429
-  );
 }
 
 export function createOfflineBundleManager(
@@ -574,14 +559,7 @@ export function createOfflineBundleManager(
     },
 
     async syncCachedTrack(updated: Track): Promise<void> {
-      const cached = await store.getCachedTrack(updated.id);
-      if (!cached) {
-        return;
-      }
-      await store.putCachedTrack({
-        ...cached,
-        track: updated,
-      });
+      await updateCachedTrackSnapshot(store, updated);
     },
 
     listPendingPreferences(): Promise<readonly PendingPreferenceMutation[]> {
@@ -589,40 +567,18 @@ export function createOfflineBundleManager(
     },
 
     async syncPendingPreferences(): Promise<PreferenceSyncResult> {
-      const pending = await store.listPendingPreferences();
-      const syncedTracks: Track[] = [];
-      const failedTrackIds: string[] = [];
-      const droppedTrackIds: string[] = [];
-
-      for (const item of pending) {
-        try {
-          const saved = await apiClient.setTrackPreference(item.trackId, item.preference);
-          await store.deletePendingPreference(item.trackId);
-          syncedTracks.push(saved);
-
-          const cached = await store.getCachedTrack(item.trackId);
-          if (cached) {
-            await store.putCachedTrack({
-              ...cached,
-              track: saved,
-            });
-          }
-        } catch (err: unknown) {
-          if (isPermanentClientSyncError(err)) {
-            await store.deletePendingPreference(item.trackId);
-            droppedTrackIds.push(item.trackId);
-          } else {
-            failedTrackIds.push(item.trackId);
-          }
-        }
-      }
-
-      const remaining = await store.listPendingPreferences();
+      const result = await flushPendingQueue({
+        store,
+        listPending: () => store.listPendingPreferences(),
+        getKey: (item) => item.trackId,
+        send: (item) => apiClient.setTrackPreference(item.trackId, item.preference),
+        remove: (trackId) => store.deletePendingPreference(trackId),
+      });
       return {
-        syncedTracks,
-        remainingCount: remaining.length,
-        failedTrackIds,
-        droppedTrackIds,
+        syncedTracks: result.syncedTracks,
+        remainingCount: result.remainingCount,
+        failedTrackIds: result.failedKeys,
+        droppedTrackIds: result.droppedKeys,
       };
     },
 
@@ -646,44 +602,25 @@ export function createOfflineBundleManager(
     },
 
     async syncPendingPlayEvents(): Promise<PlayEventSyncResult> {
-      const pending = await store.listPendingPlayEvents();
-      const syncedTracks: Track[] = [];
-      const failedEventIds: string[] = [];
-      const droppedEventIds: string[] = [];
-
-      for (const item of pending) {
-        try {
+      const result = await flushPendingQueue({
+        store,
+        listPending: () => store.listPendingPlayEvents(),
+        getKey: (item) => item.id,
+        send: async (item) => {
           const saved = await apiClient.recordTrackPlayEvent(item.trackId, {
             listenedSeconds: item.listenedSeconds,
             completed: item.completed,
             playedAt: item.playedAt,
           });
-          await store.deletePendingPlayEvent(item.id);
-          syncedTracks.push(saved.track);
-
-          const cached = await store.getCachedTrack(item.trackId);
-          if (cached) {
-            await store.putCachedTrack({
-              ...cached,
-              track: saved.track,
-            });
-          }
-        } catch (err: unknown) {
-          if (isPermanentClientSyncError(err)) {
-            await store.deletePendingPlayEvent(item.id);
-            droppedEventIds.push(item.id);
-          } else {
-            failedEventIds.push(item.id);
-          }
-        }
-      }
-
-      const remaining = await store.listPendingPlayEvents();
+          return saved.track;
+        },
+        remove: (eventId) => store.deletePendingPlayEvent(eventId),
+      });
       return {
-        syncedTracks,
-        remainingCount: remaining.length,
-        failedEventIds,
-        droppedEventIds,
+        syncedTracks: result.syncedTracks,
+        remainingCount: result.remainingCount,
+        failedEventIds: result.failedKeys,
+        droppedEventIds: result.droppedKeys,
       };
     },
   };

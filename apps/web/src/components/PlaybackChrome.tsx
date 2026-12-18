@@ -1,0 +1,102 @@
+import type { Lyrics, Preference, Track } from "@hum/domain";
+import type { EqualizerController } from "../hooks/use-equalizer";
+import type { AudioPlayerController } from "../player/use-audio-player";
+import { DesktopLyricsPanel } from "./DesktopLyricsPanel";
+import { EqualizerDrawer } from "./EqualizerDrawer";
+import { MobileNowPlaying } from "./MobileNowPlaying";
+import { PlayerBar } from "./PlayerBar";
+
+export interface PlaybackChromeProps {
+  readonly player: AudioPlayerController;
+  readonly eq: EqualizerController;
+  readonly isOnline: boolean;
+  readonly isAuthenticated: boolean;
+  readonly mobileSheetExpanded: boolean;
+  readonly desktopLyricsOpen: boolean;
+  readonly eqOpen: boolean;
+  readonly getCachedLyrics: (trackId: string) => Promise<Lyrics | null>;
+  readonly onMobileSheetExpandedChange: (expanded: boolean) => void;
+  readonly onToggleDesktopLyrics: () => void;
+  readonly onCloseDesktopLyrics: () => void;
+  readonly onToggleEq: () => void;
+  readonly onOpenEq: () => void;
+  readonly onCloseEq: () => void;
+  readonly onPreferenceChange: (track: Track, nextPreference: Preference) => void;
+  readonly onEditMetadata: (track: Track) => void;
+  readonly onOpenQueue: () => void;
+}
+
+/**
+ * Shared persistent playback chrome (desktop PlayerBar, DesktopLyricsPanel,
+ * MobileNowPlaying sheet, and EqualizerDrawer) rendered identically by both
+ * the online App shell and the cold-start OfflineLocalShell.
+ */
+export function PlaybackChrome({
+  player,
+  eq,
+  isOnline,
+  isAuthenticated,
+  mobileSheetExpanded,
+  desktopLyricsOpen,
+  eqOpen,
+  getCachedLyrics,
+  onMobileSheetExpandedChange,
+  onToggleDesktopLyrics,
+  onCloseDesktopLyrics,
+  onToggleEq,
+  onOpenEq,
+  onCloseEq,
+  onPreferenceChange,
+  onEditMetadata,
+  onOpenQueue,
+}: PlaybackChromeProps): React.JSX.Element {
+  return (
+    <>
+      <PlayerBar
+        player={player}
+        lyricsOpen={desktopLyricsOpen}
+        onToggleLyrics={onToggleDesktopLyrics}
+        eqOpen={eqOpen}
+        eqEnabled={eq.enabled}
+        eqProfileName={eq.activeProfile.name}
+        onToggleEq={onToggleEq}
+        onPreferenceChange={onPreferenceChange}
+        onEditMetadata={onEditMetadata}
+        onOpenQueue={onOpenQueue}
+      />
+
+      <DesktopLyricsPanel
+        open={desktopLyricsOpen}
+        player={player}
+        isOnline={isOnline}
+        isAuthenticated={isAuthenticated}
+        getCachedLyrics={getCachedLyrics}
+        onClose={onCloseDesktopLyrics}
+      />
+
+      <MobileNowPlaying
+        player={player}
+        expanded={mobileSheetExpanded}
+        onExpandedChange={onMobileSheetExpandedChange}
+        onPreferenceChange={onPreferenceChange}
+        onEditMetadata={onEditMetadata}
+        onOpenQueue={onOpenQueue}
+        eqEnabled={eq.enabled}
+        eqProfileName={eq.activeProfile.name}
+        onOpenEq={onOpenEq}
+        isOnline={isOnline}
+        isAuthenticated={isAuthenticated}
+        getCachedLyrics={getCachedLyrics}
+      />
+
+      <EqualizerDrawer
+        open={eqOpen}
+        eq={eq}
+        currentTrack={player.currentTrack}
+        isAuthenticated={isAuthenticated}
+        isOnline={isOnline}
+        onClose={onCloseEq}
+      />
+    </>
+  );
+}

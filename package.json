@@ -15,11 +15,12 @@
     "arch:check": "node scripts/check-architecture.mjs",
     "subprocess:check": "node scripts/check-subprocess-safety.mjs",
     "public:check": "node scripts/check-no-public-js.mjs",
+    "bundle:check": "node scripts/check-web-bundle.mjs",
     "boot:check": "node scripts/check-server-boot.mjs",
     "build:web": "pnpm --filter @hum/web build",
     "test": "vitest run",
     "test:watch": "vitest",
-    "check": "pnpm typecheck && pnpm lint && pnpm deps:check && pnpm arch:check && pnpm subprocess:check && pnpm public:check && pnpm build:web && pnpm boot:check && pnpm test"
+    "check": "pnpm typecheck && pnpm lint && pnpm deps:check && pnpm arch:check && pnpm subprocess:check && pnpm public:check && pnpm build:web && pnpm bundle:check && pnpm boot:check && pnpm test"
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.4",

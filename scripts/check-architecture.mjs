@@ -9,9 +9,23 @@ const DEFAULT_MAX_FILE_LINES = 700;
  * Shrink-only ceiling for legacy files that existed above DEFAULT_MAX_FILE_LINES
  * when this guardrail was introduced. Never add new entries; lower or remove as files split.
  */
-const LEGACY_LINE_LIMITS = new Map([["packages/db/src/repositories/track-repository.ts", 980]]);
+const LEGACY_LINE_LIMITS = new Map([["packages/db/src/repositories/track-repository.ts", 870]]);
 
 const RAW_SQL_STRICT_PREFIXES = ["packages/db/src/", "packages/playlist-engine/src/"];
+
+/**
+ * Forbidden domain synonyms from docs/glossary.md ("Do NOT use").
+ * Checked against declared identifier tokens and string-literal union members in non-test source files.
+ */
+const FORBIDDEN_SINGLE_TOKENS = new Set(["song", "songs", "favorite", "favorites"]);
+const FORBIDDEN_PAIR_TOKENS = [
+  ["audio", "item"],
+  ["audio", "items"],
+  ["music", "file"],
+  ["music", "files"],
+  ["thumb", "up"],
+  ["thumbs", "up"],
+];
 
 async function collectSourceFiles(dirPath) {
   const files = [];
@@ -161,6 +175,74 @@ function checkStrictSqlProjection(relPosixPath, sourceFile, errors) {
   visit(sourceFile);
 }
 
+function splitIdentifierTokens(rawName) {
+  return rawName
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+    .split(/[^A-Za-z0-9]+/)
+    .filter((token) => token.length > 0)
+    .map((token) => token.toLowerCase());
+}
+
+function findForbiddenGlossaryTerm(rawName) {
+  const tokens = splitIdentifierTokens(rawName);
+  for (const token of tokens) {
+    if (FORBIDDEN_SINGLE_TOKENS.has(token)) {
+      return token;
+    }
+  }
+  for (let i = 0; i < tokens.length - 1; i += 1) {
+    const curr = tokens[i];
+    const next = tokens[i + 1];
+    for (const [first, second] of FORBIDDEN_PAIR_TOKENS) {
+      if (curr === first && next === second) {
+        return `${first}${second}`;
+      }
+    }
+  }
+  return null;
+}
+
+function checkGlossaryTerms(relPosixPath, sourceFile, errors) {
+  function reportIfForbidden(rawName, node) {
+    const matched = findForbiddenGlossaryTerm(rawName);
+    if (!matched) {
+      return;
+    }
+    const line = getLine(sourceFile, node);
+    errors.push(
+      `${relPosixPath}:${line}: forbidden glossary synonym "${rawName}" (matched "${matched}"); use canonical terms from docs/glossary.md (e.g. Track, Preference)`,
+    );
+  }
+
+  function visit(node) {
+    if (
+      (ts.isVariableDeclaration(node) ||
+        ts.isFunctionDeclaration(node) ||
+        ts.isClassDeclaration(node) ||
+        ts.isInterfaceDeclaration(node) ||
+        ts.isTypeAliasDeclaration(node) ||
+        ts.isEnumDeclaration(node) ||
+        ts.isEnumMember(node) ||
+        ts.isParameter(node) ||
+        ts.isPropertySignature(node) ||
+        ts.isPropertyDeclaration(node) ||
+        ts.isPropertyAssignment(node) ||
+        ts.isMethodDeclaration(node) ||
+        ts.isMethodSignature(node)) &&
+      node.name &&
+      (ts.isIdentifier(node.name) || ts.isStringLiteral(node.name))
+    ) {
+      reportIfForbidden(node.name.text, node.name);
+    } else if (ts.isLiteralTypeNode(node) && ts.isStringLiteral(node.literal)) {
+      reportIfForbidden(node.literal.text, node.literal);
+    }
+    ts.forEachChild(node, visit);
+  }
+
+  visit(sourceFile);
+}
+
 async function main() {
   const errors = [];
   let checkedCount = 0;
@@ -189,6 +271,7 @@ async function main() {
 
         if (!isTestFile(relPosixPath)) {
           checkStrictSqlProjection(relPosixPath, sourceFile, errors);
+          checkGlossaryTerms(relPosixPath, sourceFile, errors);
 
           const lineCount = content.split(/\r?\n/).length;
           const maxLines = LEGACY_LINE_LIMITS.get(relPosixPath) ?? DEFAULT_MAX_FILE_LINES;
@@ -212,7 +295,7 @@ async function main() {
   }
 
   console.log(
-    `arch:check passed (${checkedCount} files: no deep imports, no raw SELECT *, within file-size ceilings).`,
+    `arch:check passed (${checkedCount} files: no deep imports, no raw SELECT *, canonical glossary terms, within file-size ceilings).`,
   );
 }
 

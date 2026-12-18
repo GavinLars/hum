@@ -17,5 +17,21 @@ export default defineConfig({
     outDir: "dist",
     emptyOutDir: true,
     sourcemap: true,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: "vendor-react",
+              test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/,
+            },
+            {
+              name: "vendor-zod",
+              test: /[\\/]node_modules[\\/]zod[\\/]/,
+            },
+          ],
+        },
+      },
+    },
   },
 });

@@ -72,7 +72,7 @@ export function useLibraryBrowse({
   enabled,
   apiClient = defaultApiClient,
 }: UseLibraryBrowseOptions): LibraryBrowseController {
-  const [mode, setModeState] = useState<LibraryBrowseMode>("songs");
+  const [mode, setModeState] = useState<LibraryBrowseMode>("tracks");
   const [albumSortBy, setAlbumSortByState] = useState<AlbumListSortField>("album");
   const [albumSortDirection, setAlbumSortDirection] = useState<SortDirection>("asc");
   const [artistSortBy, setArtistSortByState] = useState<ArtistListSortField>("artist");

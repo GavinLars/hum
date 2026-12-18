@@ -13,8 +13,8 @@ These standards are enforced by adversarial `code-review` and ratcheted into det
 
 ## 2. Ubiquitous Language
 
-- Always use exact terms from [docs/glossary.md](docs/glossary.md) (`Track`, `LibraryRoot`, `Preference`, `Tag`, `SmartPlaylist`, `RuleGroup`, `PlaybackQueue`, `StreamProfile`, `OfflineBundle`).
-- Never mix synonyms (e.g., do not call a `Track` a `Song` in the DB, `AudioFile` in the API, and `Item` in React).
+- Always use exact terms from [docs/glossary.md](docs/glossary.md) (`Track`, `LibraryRoot`, `Preference`, `Tag`, `SmartPlaylist`, `RuleGroup`, `PlaybackQueue`, `StreamProfile`, `OfflineBundle`, `Artwork`, `Lyrics`, `ListeningProfile`, `TrackEqOverride`, `PlayEvent`, `ScanRun`).
+- Never mix synonyms (e.g., do not call a `Track` a `Song` in the DB, `AudioFile` in the API, and `Item` in React). Forbidden synonym declarations and union literals (`Song`, `Songs`, `AudioItem`, `MusicFile`, `Favorite`, `ThumbUp`) in non-test source files are blocked deterministically by `pnpm arch:check` inside `pnpm check`.
 
 ## 3. Deep Modules & Locality
 
@@ -43,7 +43,7 @@ These standards are enforced by adversarial `code-review` and ratcheted into det
 - **Exhaustive enum/sort/rule matrix tests**: Drive cursor pagination, sort, and `SmartPlaylist` rule-builder tests from canonical domain schema enums (`.options`) × all directions/operators so adding a new field automatically extends test coverage.
 - **Clean-commit isolation**: Never commit a ticket that depends on uncommitted changes in another workspace package. Commit upstream packages first (or isolate parallel tickets in git worktrees) so every commit passes `pnpm check` on a clean checkout.
 - **No unused workspace dependencies**: Every runtime dependency declared in `packages/*/package.json` and `apps/*/package.json` must be imported by its `src/` code (enforced by `pnpm deps:check` inside `pnpm check`).
-- **Server-backed HTTP client contract tests & web build gate**: Typed HTTP clients (`@hum/web/api-client`) must be verified in Vitest against the real Hono `createServerApp` (with in-memory SQLite), not only mock JSON fixtures. `pnpm check` also runs `pnpm build:web` (`vite build`) so production bundle regressions fail deterministically.
+- **Server-backed HTTP client contract tests & web build/bundle gate**: Typed HTTP clients (`@hum/web/api-client`) must be verified in Vitest against the real Hono `createServerApp` (with in-memory SQLite), not only mock JSON fixtures. `pnpm check` runs `pnpm build:web` (`vite build`) followed by `pnpm bundle:check`, which enforces the 500 kB per-chunk JS budget and verifies `dist/sw.js` exists. Split stable vendor chunks and lazy-load secondary online-only views (Recap, Library Folders, Smart Playlists, Library Browser) behind an error-resilient `Suspense` boundary, while keeping cold-start offline playback views (`OfflineLocalShell`, `OfflineBundlesView`, `QueuePanel`, `PlaybackChrome`) in the eager boot graph so offline iOS launches never depend on uncached lazy chunks.
 
 ## 6. Performance Guardrails (5k–30k+ Track Library)
 
