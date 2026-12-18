@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { BUILT_IN_LISTENING_PROFILES } from "@hum/domain";
 import { HumDatabaseError } from "./errors.js";
 
 export interface MigrationDefinition {
@@ -38,6 +39,36 @@ const BROWSE_INDEXES_MIGRATION_SQL = `
 CREATE INDEX IF NOT EXISTS idx_tracks_album_nocase ON tracks(album COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS idx_tracks_album_artist_nocase ON tracks(album_artist COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS idx_tracks_missing_album_artist ON tracks(missing, album COLLATE NOCASE, artist COLLATE NOCASE);
+`;
+
+const EQUALIZER_MIGRATION_SQL = `
+CREATE TABLE IF NOT EXISTS listening_profiles (
+  id TEXT PRIMARY KEY NOT NULL,
+  name TEXT NOT NULL,
+  is_built_in INTEGER NOT NULL DEFAULT 0 CHECK (is_built_in IN (0, 1)),
+  hz_60 REAL NOT NULL DEFAULT 0 CHECK (hz_60 >= -12 AND hz_60 <= 12),
+  hz_230 REAL NOT NULL DEFAULT 0 CHECK (hz_230 >= -12 AND hz_230 <= 12),
+  hz_910 REAL NOT NULL DEFAULT 0 CHECK (hz_910 >= -12 AND hz_910 <= 12),
+  hz_3600 REAL NOT NULL DEFAULT 0 CHECK (hz_3600 >= -12 AND hz_3600 <= 12),
+  hz_14000 REAL NOT NULL DEFAULT 0 CHECK (hz_14000 >= -12 AND hz_14000 <= 12),
+  preamp_db REAL NOT NULL DEFAULT 0 CHECK (preamp_db >= -12 AND preamp_db <= 12),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_listening_profiles_name
+  ON listening_profiles(name COLLATE NOCASE);
+
+CREATE TABLE IF NOT EXISTS track_eq_overrides (
+  track_id TEXT PRIMARY KEY NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+  hz_60 REAL NOT NULL DEFAULT 0 CHECK (hz_60 >= -12 AND hz_60 <= 12),
+  hz_230 REAL NOT NULL DEFAULT 0 CHECK (hz_230 >= -12 AND hz_230 <= 12),
+  hz_910 REAL NOT NULL DEFAULT 0 CHECK (hz_910 >= -12 AND hz_910 <= 12),
+  hz_3600 REAL NOT NULL DEFAULT 0 CHECK (hz_3600 >= -12 AND hz_3600 <= 12),
+  hz_14000 REAL NOT NULL DEFAULT 0 CHECK (hz_14000 >= -12 AND hz_14000 <= 12),
+  preamp_db REAL NOT NULL DEFAULT 0 CHECK (preamp_db >= -12 AND preamp_db <= 12),
+  updated_at TEXT NOT NULL
+);
 `;
 
 export interface MigrationResult {
@@ -206,6 +237,35 @@ END;
     id: "0004_browse_indexes",
     description: "Add album and artist browse indexes on tracks for fast aggregation queries",
     sql: BROWSE_INDEXES_MIGRATION_SQL,
+  },
+  {
+    id: "0005_equalizer",
+    description:
+      "Create listening_profiles and track_eq_overrides tables and seed built-in profiles",
+    sql: EQUALIZER_MIGRATION_SQL,
+    apply(client: DatabaseSync): void {
+      client.exec(EQUALIZER_MIGRATION_SQL);
+      const now = new Date().toISOString();
+      const insertProfile = client.prepare(`
+        INSERT OR IGNORE INTO listening_profiles (
+          id, name, is_built_in, hz_60, hz_230, hz_910, hz_3600, hz_14000, preamp_db, created_at, updated_at
+        ) VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (const seed of BUILT_IN_LISTENING_PROFILES) {
+        insertProfile.run(
+          seed.id,
+          seed.name,
+          seed.bands.hz60,
+          seed.bands.hz230,
+          seed.bands.hz910,
+          seed.bands.hz3600,
+          seed.bands.hz14000,
+          seed.preampDb,
+          now,
+          now,
+        );
+      }
+    },
   },
 ];
 

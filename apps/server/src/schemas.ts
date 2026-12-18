@@ -2,7 +2,10 @@ import { MAX_PAGE_SIZE } from "@hum/db";
 import {
   AlbumListSortFieldSchema,
   ArtistListSortFieldSchema,
+  EqBandsSchema,
+  EqGainDbSchema,
   LibraryRootKindSchema,
+  ListeningProfileNameSchema,
   MAX_SMART_PLAYLIST_LIMIT,
   PreferenceSchema,
   RuleGroupSchema,
@@ -152,6 +155,27 @@ export const StreamTrackQuerySchema = z.strictObject({
     "maxBitrateKbps",
   ).optional(),
   format: TranscodeFormatSchema.optional(),
+});
+
+export const CreateListeningProfileBodySchema = z.strictObject({
+  name: ListeningProfileNameSchema,
+  bands: EqBandsSchema,
+  preampDb: EqGainDbSchema,
+});
+
+export const UpdateListeningProfileBodySchema = z
+  .strictObject({
+    name: ListeningProfileNameSchema.optional(),
+    bands: EqBandsSchema.optional(),
+    preampDb: EqGainDbSchema.optional(),
+  })
+  .refine((value) => Object.keys(value).length > 0, {
+    message: "At least one ListeningProfile field must be provided",
+  });
+
+export const UpsertTrackEqOverrideBodySchema = z.strictObject({
+  bands: EqBandsSchema,
+  preampDb: EqGainDbSchema,
 });
 
 export const IdParamSchema = NonEmptyStringSchema.max(200);

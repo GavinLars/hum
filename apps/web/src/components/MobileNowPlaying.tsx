@@ -1,5 +1,6 @@
 import type { Lyrics, Preference, Track } from "@hum/domain";
 import {
+  AudioLines,
   ChevronDown,
   ListMusic,
   Loader2,
@@ -31,6 +32,9 @@ export interface MobileNowPlayingProps {
   readonly onPreferenceChange: (track: Track, next: Preference) => void;
   readonly onEditMetadata: (track: Track) => void;
   readonly onOpenQueue: () => void;
+  readonly eqEnabled: boolean;
+  readonly eqProfileName: string;
+  readonly onOpenEq: () => void;
   readonly isOnline: boolean;
   readonly isAuthenticated: boolean;
   readonly getCachedLyrics?: ((trackId: string) => Promise<Lyrics | null>) | undefined;
@@ -43,6 +47,9 @@ export function MobileNowPlaying({
   onPreferenceChange,
   onEditMetadata,
   onOpenQueue,
+  eqEnabled,
+  eqProfileName,
+  onOpenEq,
   isOnline,
   isAuthenticated,
   getCachedLyrics,
@@ -330,6 +337,15 @@ export function MobileNowPlaying({
               <div className="sheet-footer">
                 <span className="sheet-codec-pill">{currentTrack.codec.toUpperCase()}</span>
                 <div className="sheet-footer-actions">
+                  <button
+                    type="button"
+                    className={`btn-ghost sheet-eq-btn ${eqEnabled ? "sheet-lyrics-toggle--active" : ""}`}
+                    aria-label={`Open EQ & Output Mode (${eqEnabled ? eqProfileName : "Bypassed"})`}
+                    onClick={onOpenEq}
+                  >
+                    <AudioLines size={16} />
+                    <span>{eqEnabled ? eqProfileName : "EQ"}</span>
+                  </button>
                   <button
                     type="button"
                     className={`btn-ghost sheet-lyrics-toggle ${showLyrics ? "sheet-lyrics-toggle--active" : ""}`}

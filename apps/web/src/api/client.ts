@@ -33,7 +33,13 @@ import {
   buildListAlbumsQueryString,
   buildListArtistsQueryString,
 } from "./browse-types.js";
+import { type EqApiClientMethods, createEqApiMethods } from "./eq-types.js";
 
+export type {
+  CreateListeningProfileInput,
+  UpdateListeningProfileInput,
+  UpsertTrackEqOverrideInput,
+} from "./eq-types.js";
 export {
   type AlbumPageResponse,
   type ArtistPageResponse,
@@ -249,7 +255,7 @@ const PrewarmTrackResponseSchema: z.ZodType<PrewarmTrackResponse> = z.discrimina
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
-export interface HumApiClient {
+export interface HumApiClient extends EqApiClientMethods {
   getAuthStatus(signal?: AbortSignal): Promise<AuthStatusResponse>;
   login(passphrase: string): Promise<AuthStatusResponse>;
   logout(): Promise<AuthStatusResponse>;
@@ -403,7 +409,18 @@ export function createHumApiClient(
     return parseJsonResponse(response, schema, path);
   }
 
+  async function requestVoid(path: string, init: RequestInit): Promise<void> {
+    const response = await fetchFn(`${baseUrl}${path}`, {
+      credentials: "same-origin",
+      ...init,
+    });
+    if (!response.ok) {
+      throw await readErrorResponse(response);
+    }
+  }
+
   return {
+    ...createEqApiMethods(requestJson, requestVoid),
     getAuthStatus(signal?: AbortSignal): Promise<AuthStatusResponse> {
       return requestJson("/api/auth/status", AuthStatusResponseSchema, {
         method: "GET",
@@ -563,14 +580,10 @@ export function createHumApiClient(
       return result.libraryRoot;
     },
 
-    async deleteLibraryRoot(id: string): Promise<void> {
-      const response = await fetchFn(`${baseUrl}/api/library-roots/${encodeURIComponent(id)}`, {
-        credentials: "same-origin",
+    deleteLibraryRoot(id: string): Promise<void> {
+      return requestVoid(`/api/library-roots/${encodeURIComponent(id)}`, {
         method: "DELETE",
       });
-      if (!response.ok) {
-        throw await readErrorResponse(response);
-      }
     },
 
     async listScanRuns(limit?: number, signal?: AbortSignal): Promise<readonly ScanRun[]> {
@@ -637,14 +650,10 @@ export function createHumApiClient(
       return result.smartPlaylist;
     },
 
-    async deleteSmartPlaylist(id: string): Promise<void> {
-      const response = await fetchFn(`${baseUrl}/api/smart-playlists/${encodeURIComponent(id)}`, {
-        credentials: "same-origin",
+    deleteSmartPlaylist(id: string): Promise<void> {
+      return requestVoid(`/api/smart-playlists/${encodeURIComponent(id)}`, {
         method: "DELETE",
       });
-      if (!response.ok) {
-        throw await readErrorResponse(response);
-      }
     },
 
     previewSmartPlaylist(

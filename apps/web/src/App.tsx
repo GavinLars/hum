@@ -16,6 +16,7 @@ import {
 import { AppHeader, computeSectionHeading, isLibraryTrackSection } from "./components/AppHeader";
 import { AuthGate } from "./components/AuthGate";
 import { DesktopLyricsPanel } from "./components/DesktopLyricsPanel";
+import { EqualizerDrawer } from "./components/EqualizerDrawer";
 import { LibraryBrowseView } from "./components/LibraryBrowseView";
 import { LibraryFoldersView } from "./components/LibraryFoldersView";
 import { MobileNowPlaying } from "./components/MobileNowPlaying";
@@ -31,7 +32,9 @@ import { TrackMetadataDrawer } from "./components/TrackMetadataDrawer";
 import { UploadDropzone } from "./components/UploadDropzone";
 import { useAuthBootstrap } from "./hooks/use-auth-bootstrap";
 import { useDebouncedValue } from "./hooks/use-debounced-value";
+import { useEqualizer } from "./hooks/use-equalizer";
 import { useFileUploads } from "./hooks/use-file-uploads";
+import { useGlobalShortcuts } from "./hooks/use-global-shortcuts";
 import { useLibraryBrowse } from "./hooks/use-library-browse";
 import { useLibraryRoots } from "./hooks/use-library-roots";
 import { usePaginatedTracks } from "./hooks/use-paginated-tracks";
@@ -50,6 +53,7 @@ export function App(): React.JSX.Element {
   const [editingTrack, setEditingTrack] = useState<Track | null>(null);
   const [mobileSheetExpanded, setMobileSheetExpanded] = useState(false);
   const [desktopLyricsOpen, setDesktopLyricsOpen] = useState(false);
+  const [eqOpen, setEqOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -157,6 +161,13 @@ export function App(): React.JSX.Element {
   const player = useAudioPlayer(defaultApiClient, {
     onTrackPlayed: handleTrackPlayed,
     resolveOfflineAudioUrl: offline.resolveOfflineAudioBlobUrl,
+  });
+
+  const eq = useEqualizer({
+    isAuthenticated,
+    isOnline: offline.isOnline,
+    currentTrackId: player.currentTrack?.id ?? null,
+    getAudioElement: player.getAudioElement,
   });
 
   clearPlayerQueueRef.current = player.clearQueue;
@@ -304,39 +315,13 @@ export function App(): React.JSX.Element {
     [playTrackFromList],
   );
 
-  const hasCurrentTrack = player.currentTrack !== null;
-  const togglePlayerPlayPause = player.togglePlayPause;
-
-  // Global keyboard shortcuts: Space to play/pause, "/" to focus search.
-  useEffect(() => {
-    if (!isAuthenticated && authState.status !== "offline-local") {
-      return;
-    }
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      const target = event.target;
-      const isEditable =
-        target instanceof HTMLInputElement ||
-        target instanceof HTMLTextAreaElement ||
-        target instanceof HTMLSelectElement ||
-        (target instanceof HTMLElement && target.isContentEditable);
-
-      if (isEditable) {
-        return;
-      }
-
-      if (event.key === " " && hasCurrentTrack) {
-        event.preventDefault();
-        togglePlayerPlayPause();
-      } else if (event.key === "/" && isAuthenticated) {
-        event.preventDefault();
-        searchInputRef.current?.focus();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [authState.status, hasCurrentTrack, isAuthenticated, togglePlayerPlayPause]);
+  useGlobalShortcuts({
+    enabled: isAuthenticated || authState.status === "offline-local",
+    isAuthenticated,
+    hasCurrentTrack: player.currentTrack !== null,
+    searchInputRef,
+    onTogglePlayPause: player.togglePlayPause,
+  });
 
   if (authState.status === "loading") {
     return (
@@ -378,10 +363,13 @@ export function App(): React.JSX.Element {
         activeSection={activeSection}
         offline={offline}
         player={player}
+        eq={eq}
         mobileSheetExpanded={mobileSheetExpanded}
         desktopLyricsOpen={desktopLyricsOpen}
+        eqOpen={eqOpen}
         onMobileSheetExpandedChange={setMobileSheetExpanded}
         onDesktopLyricsOpenChange={setDesktopLyricsOpen}
+        onEqOpenChange={setEqOpen}
         onSelectSection={setActiveSection}
         onReconnect={auth.retry}
         onPreferenceChange={handlePreferenceChange}
@@ -615,6 +603,10 @@ export function App(): React.JSX.Element {
         player={player}
         lyricsOpen={desktopLyricsOpen}
         onToggleLyrics={() => setDesktopLyricsOpen((prev) => !prev)}
+        eqOpen={eqOpen}
+        eqEnabled={eq.enabled}
+        eqProfileName={eq.activeProfile.name}
+        onToggleEq={() => setEqOpen((prev) => !prev)}
         onPreferenceChange={handlePreferenceChange}
         onEditMetadata={setEditingTrack}
         onOpenQueue={() => setActiveSection("queue")}
@@ -636,9 +628,21 @@ export function App(): React.JSX.Element {
         onPreferenceChange={handlePreferenceChange}
         onEditMetadata={setEditingTrack}
         onOpenQueue={() => setActiveSection("queue")}
+        eqEnabled={eq.enabled}
+        eqProfileName={eq.activeProfile.name}
+        onOpenEq={() => setEqOpen(true)}
         isOnline={offline.isOnline}
         isAuthenticated={isAuthenticated}
         getCachedLyrics={offline.getCachedLyrics}
+      />
+
+      <EqualizerDrawer
+        open={eqOpen}
+        eq={eq}
+        currentTrack={player.currentTrack}
+        isAuthenticated={isAuthenticated}
+        isOnline={offline.isOnline}
+        onClose={() => setEqOpen(false)}
       />
 
       <MobileTabBar

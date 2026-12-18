@@ -23,6 +23,12 @@ export type {
   ListAlbumsInput,
   ListArtistsInput,
 } from "./repositories/browse-repository.js";
+export type {
+  CreateListeningProfileInput,
+  EqRepository,
+  UpdateListeningProfilePatch,
+  UpsertTrackEqOverrideInput,
+} from "./repositories/eq-repository.js";
 export type { LyricsRepository, UpsertTrackLyricsInput } from "./repositories/lyrics-repository.js";
 export type {
   CreateLibraryRootInput,

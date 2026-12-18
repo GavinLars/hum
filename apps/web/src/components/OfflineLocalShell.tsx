@@ -1,8 +1,10 @@
 import type { Preference, Track } from "@hum/domain";
 import { WifiOff } from "lucide-react";
+import type { EqualizerController } from "../hooks/use-equalizer";
 import type { OfflineBundlesController } from "../offline/use-offline-bundles";
 import type { AudioPlayerController } from "../player/use-audio-player";
 import { DesktopLyricsPanel } from "./DesktopLyricsPanel";
+import { EqualizerDrawer } from "./EqualizerDrawer";
 import { MobileNowPlaying } from "./MobileNowPlaying";
 import { OfflineBundlesView } from "./OfflineBundlesView";
 import { PlayerBar } from "./PlayerBar";
@@ -13,10 +15,13 @@ export interface OfflineLocalShellProps {
   readonly activeSection: NavigationSection;
   readonly offline: OfflineBundlesController;
   readonly player: AudioPlayerController;
+  readonly eq: EqualizerController;
   readonly mobileSheetExpanded: boolean;
   readonly desktopLyricsOpen: boolean;
+  readonly eqOpen: boolean;
   readonly onMobileSheetExpandedChange: (expanded: boolean) => void;
   readonly onDesktopLyricsOpenChange: (open: boolean) => void;
+  readonly onEqOpenChange: (open: boolean) => void;
   readonly onSelectSection: (section: NavigationSection) => void;
   readonly onReconnect: () => void;
   readonly onPreferenceChange: (track: Track, nextPreference: Preference) => void;
@@ -30,10 +35,13 @@ export function OfflineLocalShell({
   activeSection,
   offline,
   player,
+  eq,
   mobileSheetExpanded,
   desktopLyricsOpen,
+  eqOpen,
   onMobileSheetExpandedChange,
   onDesktopLyricsOpenChange,
+  onEqOpenChange,
   onSelectSection,
   onReconnect,
   onPreferenceChange,
@@ -98,6 +106,10 @@ export function OfflineLocalShell({
         player={player}
         lyricsOpen={desktopLyricsOpen}
         onToggleLyrics={() => onDesktopLyricsOpenChange(!desktopLyricsOpen)}
+        eqOpen={eqOpen}
+        eqEnabled={eq.enabled}
+        eqProfileName={eq.activeProfile.name}
+        onToggleEq={() => onEqOpenChange(!eqOpen)}
         onPreferenceChange={onPreferenceChange}
         onEditMetadata={() => undefined}
         onOpenQueue={() => onSelectSection("queue")}
@@ -119,9 +131,21 @@ export function OfflineLocalShell({
         onPreferenceChange={onPreferenceChange}
         onEditMetadata={() => undefined}
         onOpenQueue={() => onSelectSection("queue")}
+        eqEnabled={eq.enabled}
+        eqProfileName={eq.activeProfile.name}
+        onOpenEq={() => onEqOpenChange(true)}
         isOnline={false}
         isAuthenticated={false}
         getCachedLyrics={offline.getCachedLyrics}
+      />
+
+      <EqualizerDrawer
+        open={eqOpen}
+        eq={eq}
+        currentTrack={player.currentTrack}
+        isAuthenticated={false}
+        isOnline={false}
+        onClose={() => onEqOpenChange(false)}
       />
     </div>
   );

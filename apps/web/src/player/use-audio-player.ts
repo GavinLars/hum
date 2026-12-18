@@ -46,6 +46,7 @@ export interface AudioPlayerController {
   removeQueueIndex(index: number): void;
   clearQueue(): void;
   syncTrack(updated: Track): void;
+  getAudioElement(): HTMLAudioElement;
 }
 
 const DEFAULT_VOLUME = 0.9;
@@ -610,6 +611,7 @@ export function useAudioPlayer(
       removeQueueIndex,
       clearQueue,
       syncTrack,
+      getAudioElement: getOrCreateAudio,
     }),
     [
       clearQueue,
@@ -618,6 +620,7 @@ export function useAudioPlayer(
       duration,
       enqueueTrack,
       errorMessage,
+      getOrCreateAudio,
       isBuffering,
       isPlaying,
       jumpToIndex,

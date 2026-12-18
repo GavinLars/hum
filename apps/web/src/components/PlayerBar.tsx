@@ -1,5 +1,6 @@
 import type { Preference, Track } from "@hum/domain";
 import {
+  AudioLines,
   ListMusic,
   Loader2,
   MessageSquareQuote,
@@ -26,6 +27,10 @@ export interface PlayerBarProps {
   readonly player: AudioPlayerController;
   readonly lyricsOpen: boolean;
   readonly onToggleLyrics: () => void;
+  readonly eqOpen: boolean;
+  readonly eqEnabled: boolean;
+  readonly eqProfileName: string;
+  readonly onToggleEq: () => void;
   readonly onPreferenceChange: (track: Track, next: Preference) => void;
   readonly onEditMetadata: (track: Track) => void;
   readonly onOpenQueue: () => void;
@@ -35,6 +40,10 @@ export function PlayerBar({
   player,
   lyricsOpen,
   onToggleLyrics,
+  eqOpen,
+  eqEnabled,
+  eqProfileName,
+  onToggleEq,
   onPreferenceChange,
   onEditMetadata,
   onOpenQueue,
@@ -168,6 +177,18 @@ export function PlayerBar({
       </div>
 
       <div className="player-bar-right">
+        <button
+          type="button"
+          className={`eq-bar-btn ${eqOpen || eqEnabled ? "eq-bar-btn--active" : ""}`}
+          onClick={onToggleEq}
+          aria-label={`Open EQ & Output Mode (${eqEnabled ? eqProfileName : "Bypassed"})`}
+          aria-pressed={eqOpen}
+          title={eqEnabled ? `EQ Active: ${eqProfileName}` : "EQ & Output Mode (Bypassed)"}
+        >
+          <AudioLines size={15} />
+          <span className="eq-bar-btn-label">{eqEnabled ? eqProfileName : "EQ"}</span>
+        </button>
+
         <button
           type="button"
           className={`icon-btn ${lyricsOpen && currentTrack ? "icon-btn--accent" : ""}`}

@@ -240,6 +240,42 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
     await client.deleteSmartPlaylist(createdPlaylist.id);
     expect(await client.listSmartPlaylists()).toEqual([]);
 
+    // Equalizer ListeningProfiles + TrackEqOverride round-trip
+    const eqProfiles = await client.listListeningProfiles();
+    expect(eqProfiles.map((p) => p.name)).toEqual([
+      "Flat",
+      "Car",
+      "Headphones",
+      "Bluetooth Speaker",
+      "Desktop",
+    ]);
+
+    const customProfile = await client.createListeningProfile({
+      name: "Contract Studio",
+      bands: { hz60: 2, hz230: -1, hz910: 0, hz3600: 1.5, hz14000: 1 },
+      preampDb: -0.5,
+    });
+    expect(customProfile.isBuiltIn).toBe(false);
+
+    const updatedProfile = await client.updateListeningProfile(customProfile.id, {
+      bands: { hz60: 3, hz230: -1, hz910: 0.5, hz3600: 2, hz14000: 1.5 },
+      preampDb: -1,
+    });
+    expect(updatedProfile.bands.hz60).toBe(3);
+
+    await client.deleteListeningProfile(customProfile.id);
+
+    expect(await client.getTrackEqOverride(uploaded.track.id)).toBeNull();
+    const savedOverride = await client.saveTrackEqOverride(uploaded.track.id, {
+      bands: { hz60: 2.5, hz230: 0, hz910: -1, hz3600: 1, hz14000: 2 },
+      preampDb: -1,
+    });
+    expect(savedOverride.trackId).toBe(uploaded.track.id);
+    expect(await client.getTrackEqOverride(uploaded.track.id)).toEqual(savedOverride);
+
+    await client.resetTrackEqOverride(uploaded.track.id);
+    expect(await client.getTrackEqOverride(uploaded.track.id)).toBeNull();
+
     // Logout
     const loggedOut = await client.logout();
     expect(loggedOut).toEqual({ authEnabled: true, authenticated: false });

@@ -66,6 +66,37 @@ export {
 } from "./entities.js";
 
 export {
+  type BuiltInListeningProfileSeed,
+  BUILT_IN_LISTENING_PROFILES,
+  DEFAULT_LISTENING_PROFILE_ID,
+  EQ_BAND_DEFINITIONS,
+  EQ_MAX_DB,
+  EQ_MIN_DB,
+  type EqBandDefinition,
+  type EqBandKey,
+  EqBandKeySchema,
+  type EqBands,
+  EqBandsSchema,
+  type EqFilterType,
+  EqFilterTypeSchema,
+  EqGainDbSchema,
+  type EqSettings,
+  EqSettingsSchema,
+  FLAT_EQ_BANDS,
+  FLAT_EQ_SETTINGS,
+  type ListeningProfile,
+  ListeningProfileNameSchema,
+  ListeningProfileSchema,
+  type TrackEqOverride,
+  TrackEqOverrideSchema,
+  clampEqDb,
+  computeEffectiveEq,
+  dbToLinearGain,
+  getBuiltInListeningProfileSeed,
+  isFlatEq,
+} from "./eq.js";
+
+export {
   type Lyrics,
   LyricsSchema,
   type LyricsSource,

@@ -241,6 +241,69 @@ export const trackLyricsTable = sqliteTable(
   ],
 );
 
+export const listeningProfilesTable = sqliteTable(
+  "listening_profiles",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    isBuiltIn: integer("is_built_in", { mode: "boolean" }).notNull().default(false),
+    hz60: real("hz_60").notNull().default(0),
+    hz230: real("hz_230").notNull().default(0),
+    hz910: real("hz_910").notNull().default(0),
+    hz3600: real("hz_3600").notNull().default(0),
+    hz14000: real("hz_14000").notNull().default(0),
+    preampDb: real("preamp_db").notNull().default(0),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("idx_listening_profiles_name").on(sql`${table.name} COLLATE NOCASE`),
+    check("chk_listening_profiles_is_built_in", sql`${table.isBuiltIn} IN (0, 1)`),
+    check("chk_listening_profiles_hz_60", sql`${table.hz60} >= -12 AND ${table.hz60} <= 12`),
+    check("chk_listening_profiles_hz_230", sql`${table.hz230} >= -12 AND ${table.hz230} <= 12`),
+    check("chk_listening_profiles_hz_910", sql`${table.hz910} >= -12 AND ${table.hz910} <= 12`),
+    check("chk_listening_profiles_hz_3600", sql`${table.hz3600} >= -12 AND ${table.hz3600} <= 12`),
+    check(
+      "chk_listening_profiles_hz_14000",
+      sql`${table.hz14000} >= -12 AND ${table.hz14000} <= 12`,
+    ),
+    check(
+      "chk_listening_profiles_preamp_db",
+      sql`${table.preampDb} >= -12 AND ${table.preampDb} <= 12`,
+    ),
+  ],
+);
+
+export const trackEqOverridesTable = sqliteTable(
+  "track_eq_overrides",
+  {
+    trackId: text("track_id")
+      .primaryKey()
+      .references(() => tracksTable.id, { onDelete: "cascade" }),
+    hz60: real("hz_60").notNull().default(0),
+    hz230: real("hz_230").notNull().default(0),
+    hz910: real("hz_910").notNull().default(0),
+    hz3600: real("hz_3600").notNull().default(0),
+    hz14000: real("hz_14000").notNull().default(0),
+    preampDb: real("preamp_db").notNull().default(0),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    check("chk_track_eq_overrides_hz_60", sql`${table.hz60} >= -12 AND ${table.hz60} <= 12`),
+    check("chk_track_eq_overrides_hz_230", sql`${table.hz230} >= -12 AND ${table.hz230} <= 12`),
+    check("chk_track_eq_overrides_hz_910", sql`${table.hz910} >= -12 AND ${table.hz910} <= 12`),
+    check("chk_track_eq_overrides_hz_3600", sql`${table.hz3600} >= -12 AND ${table.hz3600} <= 12`),
+    check(
+      "chk_track_eq_overrides_hz_14000",
+      sql`${table.hz14000} >= -12 AND ${table.hz14000} <= 12`,
+    ),
+    check(
+      "chk_track_eq_overrides_preamp_db",
+      sql`${table.preampDb} >= -12 AND ${table.preampDb} <= 12`,
+    ),
+  ],
+);
+
 export const humSchema = {
   libraryRootsTable,
   tracksTable,
@@ -252,6 +315,8 @@ export const humSchema = {
   settingsTable,
   artworkTable,
   trackLyricsTable,
+  listeningProfilesTable,
+  trackEqOverridesTable,
 };
 
 export type HumSchema = typeof humSchema;
