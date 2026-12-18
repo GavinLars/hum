@@ -50,6 +50,7 @@ const SORT_LABELS: Readonly<Record<TrackListSortField, string>> = {
 type AuthBootstrapState =
   | { readonly status: "loading" }
   | { readonly status: "error"; readonly message: string }
+  | { readonly status: "offline-local"; readonly message: string }
   | {
       readonly status: "ready";
       readonly authEnabled: boolean;
@@ -289,15 +290,18 @@ export function App(): React.JSX.Element {
 
   const paginatedTracks = usePaginatedTracks(trackQueryFilter, isAuthenticated && offline.isOnline);
 
+  const replacePaginatedTrack = paginatedTracks.replaceTrack;
+  const prependPaginatedTrack = paginatedTracks.prependTrack;
+
   const handleTrackPlayed = useCallback(
     (updated: Track): void => {
-      paginatedTracks.replaceTrack(updated);
+      replacePaginatedTrack(updated);
       setSmartPlaylistTracksState((prev) => ({
         ...prev,
         tracks: prev.tracks.map((item) => (item.id === updated.id ? updated : item)),
       }));
     },
-    [paginatedTracks],
+    [replacePaginatedTrack],
   );
 
   const player = useAudioPlayer(defaultApiClient, {
@@ -305,18 +309,24 @@ export function App(): React.JSX.Element {
     resolveOfflineAudioUrl: offline.resolveOfflineAudioBlobUrl,
   });
 
+  const syncPlayerTrack = player.syncTrack;
+  const syncOfflineCachedTrack = offline.syncCachedTrack;
+  const queueOfflinePreference = offline.queuePreference;
+  const downloadOfflineSmartPlaylist = offline.downloadSmartPlaylist;
+  const isOnline = offline.isOnline;
+
   const syncTrackEverywhere = useCallback(
     (updated: Track): void => {
-      paginatedTracks.replaceTrack(updated);
-      player.syncTrack(updated);
+      replacePaginatedTrack(updated);
+      syncPlayerTrack(updated);
       setEditingTrack((prev) => (prev?.id === updated.id ? updated : prev));
       setSmartPlaylistTracksState((prev) => ({
         ...prev,
         tracks: prev.tracks.map((item) => (item.id === updated.id ? updated : item)),
       }));
-      void offline.syncCachedTrack(updated);
+      void syncOfflineCachedTrack(updated);
     },
-    [offline, paginatedTracks, player],
+    [replacePaginatedTrack, syncOfflineCachedTrack, syncPlayerTrack],
   );
 
   syncTrackRef.current = syncTrackEverywhere;
@@ -327,8 +337,8 @@ export function App(): React.JSX.Element {
       const optimistic: Track = { ...track, preference: nextPreference };
       syncTrackEverywhere(optimistic);
 
-      if (!offline.isOnline) {
-        void offline.queuePreference(track.id, nextPreference);
+      if (!isAuthenticated || !isOnline) {
+        void queueOfflinePreference(track.id, nextPreference);
         return;
       }
 
@@ -339,14 +349,14 @@ export function App(): React.JSX.Element {
         })
         .catch((err: unknown) => {
           if (!(err instanceof HumApiError)) {
-            void offline.queuePreference(track.id, nextPreference);
+            void queueOfflinePreference(track.id, nextPreference);
             return;
           }
           syncTrackEverywhere(track);
           setActionError(err.message);
         });
     },
-    [offline, syncTrackEverywhere],
+    [isAuthenticated, isOnline, queueOfflinePreference, syncTrackEverywhere],
   );
 
   const handleSaveMetadata = useCallback(
@@ -413,9 +423,9 @@ export function App(): React.JSX.Element {
 
   const handleDownloadSmartPlaylistOffline = useCallback(
     async (playlist: SmartPlaylist, quality: OfflineDownloadQuality): Promise<void> => {
-      await offline.downloadSmartPlaylist(playlist, quality);
+      await downloadOfflineSmartPlaylist(playlist, quality);
     },
-    [offline],
+    [downloadOfflineSmartPlaylist],
   );
 
   const handleUploadFiles = useCallback(
@@ -439,7 +449,7 @@ export function App(): React.JSX.Element {
         }
         try {
           const result = await defaultApiClient.uploadTrackFile(file);
-          paginatedTracks.prependTrack(result.track);
+          prependPaginatedTrack(result.track);
           setUploads((prev) =>
             prev.map((item) => (item.id === statusItem.id ? { ...item, status: "done" } : item)),
           );
@@ -455,7 +465,7 @@ export function App(): React.JSX.Element {
         }
       }
     },
-    [paginatedTracks],
+    [prependPaginatedTrack],
   );
 
   const handleFileInputChange = (event: ChangeEvent<HTMLInputElement>): void => {
@@ -502,9 +512,12 @@ export function App(): React.JSX.Element {
     }
   };
 
+  const hasCurrentTrack = player.currentTrack !== null;
+  const togglePlayerPlayPause = player.togglePlayPause;
+
   // Global keyboard shortcuts: Space to play/pause, "/" to focus search
   useEffect(() => {
-    if (!isAuthenticated) {
+    if (!isAuthenticated && authState.status !== "offline-local") {
       return;
     }
     const handleKeyDown = (event: KeyboardEvent): void => {
@@ -519,10 +532,10 @@ export function App(): React.JSX.Element {
         return;
       }
 
-      if (event.key === " " && player.currentTrack) {
+      if (event.key === " " && hasCurrentTrack) {
         event.preventDefault();
-        player.togglePlayPause();
-      } else if (event.key === "/") {
+        togglePlayerPlayPause();
+      } else if (event.key === "/" && isAuthenticated) {
         event.preventDefault();
         searchInputRef.current?.focus();
       }
@@ -531,7 +544,7 @@ export function App(): React.JSX.Element {
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [isAuthenticated, player]);
+  }, [authState.status, hasCurrentTrack, isAuthenticated, togglePlayerPlayPause]);
 
   const handleLogin = async (passphrase: string): Promise<void> => {
     const status = await defaultApiClient.login(passphrase);
@@ -566,13 +579,107 @@ export function App(): React.JSX.Element {
       <div className="boot-screen" role="alert">
         <p className="empty-title">Unable to connect to hum</p>
         <p className="empty-subtitle">{authState.message}</p>
-        <button
-          type="button"
-          className="btn-primary"
-          onClick={() => setAuthRetryNonce((prev) => prev + 1)}
-        >
-          Retry
-        </button>
+        <div className="sp-detail-actions">
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={() => setAuthRetryNonce((prev) => prev + 1)}
+          >
+            Retry
+          </button>
+          {offline.bundles.length > 0 ? (
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => {
+                setActiveSection("offline");
+                setAuthState({ status: "offline-local", message: authState.message });
+              }}
+            >
+              Open Offline Bundles ({offline.bundles.length})
+            </button>
+          ) : null}
+        </div>
+      </div>
+    );
+  }
+
+  if (authState.status === "offline-local") {
+    return (
+      <div
+        className={`app-shell ${player.isPlaying ? "app-shell--playing" : ""} ${player.currentTrack ? "app-shell--has-track" : ""}`}
+      >
+        <div className="ambient-backdrop" aria-hidden="true" />
+        <main className="main-content">
+          <header className="top-bar">
+            <div className="top-bar-heading">
+              <h1>{activeSection === "queue" ? "Playback Queue" : "Offline Bundles"}</h1>
+            </div>
+            <div className="top-bar-controls">
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setActiveSection(activeSection === "queue" ? "offline" : "queue")}
+              >
+                {activeSection === "queue"
+                  ? "Back to Offline Bundles"
+                  : `Queue (${player.queue.trackIds.length})`}
+              </button>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => setAuthRetryNonce((prev) => prev + 1)}
+              >
+                Reconnect
+              </button>
+            </div>
+          </header>
+
+          <output className="offline-status-banner">
+            <WifiOff size={14} />
+            <span>
+              Local Offline Mode — playing downloaded Offline Bundles without server authentication.
+              {offline.pendingPreferences.length > 0
+                ? ` ${offline.pendingPreferences.length} preference ${
+                    offline.pendingPreferences.length === 1 ? "change" : "changes"
+                  } queued for sync.`
+                : ""}
+            </span>
+          </output>
+
+          {activeSection === "queue" ? (
+            <QueuePanel player={player} />
+          ) : (
+            <OfflineBundlesView
+              offline={offline}
+              smartPlaylists={[]}
+              activeTrackId={player.currentTrack?.id ?? null}
+              isPlaying={player.isPlaying}
+              onPlayTrack={(track, contextTracks) => player.playTrackFromList(track, contextTracks)}
+              onTogglePlayPause={player.togglePlayPause}
+              onPreferenceChange={handlePreferenceChange}
+              onSelectTag={() => undefined}
+              onEditMetadata={() => undefined}
+              onEnqueueTrack={player.enqueueTrack}
+            />
+          )}
+        </main>
+
+        <PlayerBar
+          player={player}
+          onPreferenceChange={handlePreferenceChange}
+          onEditMetadata={() => undefined}
+          onOpenQueue={() => setActiveSection("queue")}
+        />
+
+        <MobileNowPlaying
+          player={player}
+          expanded={mobileSheetExpanded}
+          onExpandedChange={setMobileSheetExpanded}
+          onPreferenceChange={handlePreferenceChange}
+          onEditMetadata={() => undefined}
+          onOpenQueue={() => setActiveSection("queue")}
+        />
       </div>
     );
   }

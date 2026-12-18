@@ -1,4 +1,12 @@
-import type { OfflineBundle, Preference, SmartPlaylist, Tag, Track } from "@hum/domain";
+import {
+  type OfflineBundle,
+  type OfflineDownloadQuality,
+  OfflineDownloadQualitySchema,
+  type Preference,
+  type SmartPlaylist,
+  type Tag,
+  type Track,
+} from "@hum/domain";
 import {
   CheckCircle2,
   CloudDownload,
@@ -12,8 +20,10 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import type { CreateSmartPlaylistInput } from "../api/client";
-import type { OfflineBundleDownloadProgress } from "../offline/offline-manager";
-import type { OfflineDownloadQuality } from "../offline/profile-selection";
+import {
+  type OfflineBundleDownloadProgress,
+  getBundleIdForSmartPlaylist,
+} from "../offline/offline-manager";
 import { SMART_PLAYLIST_SORT_LABELS, summarizeRuleGroup } from "../smart-playlist/rule-tree";
 import { SmartPlaylistBuilder } from "./SmartPlaylistBuilder";
 import { TrackList } from "./TrackList";
@@ -140,7 +150,8 @@ export function SmartPlaylistsView({
             {smartPlaylists.map((playlist) => {
               const bundle = getBundleForSmartPlaylist(playlist.id);
               const isDownloadingThis =
-                activeDownload !== null && activeDownload.bundleId === `bundle:sp:${playlist.id}`;
+                activeDownload !== null &&
+                activeDownload.bundleId === getBundleIdForSmartPlaylist(playlist.id);
               return (
                 <article key={playlist.id} className="sp-card">
                   <button
@@ -209,7 +220,8 @@ export function SmartPlaylistsView({
 
   const bundle = getBundleForSmartPlaylist(selectedPlaylist.id);
   const isDownloadingThis =
-    activeDownload !== null && activeDownload.bundleId === `bundle:sp:${selectedPlaylist.id}`;
+    activeDownload !== null &&
+    activeDownload.bundleId === getBundleIdForSmartPlaylist(selectedPlaylist.id);
   const progressPercent =
     isDownloadingThis && activeDownload.totalTracks > 0
       ? Math.round((activeDownload.completedTracks / activeDownload.totalTracks) * 100)
@@ -277,8 +289,9 @@ export function SmartPlaylistsView({
             value={downloadQuality}
             disabled={activeDownload !== null}
             onChange={(event) => {
-              if (event.target.value === "direct" || event.target.value === "mobile-compact") {
-                setDownloadQuality(event.target.value);
+              const parsed = OfflineDownloadQualitySchema.safeParse(event.target.value);
+              if (parsed.success) {
+                setDownloadQuality(parsed.data);
               }
             }}
           >

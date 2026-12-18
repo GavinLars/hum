@@ -6,6 +6,14 @@
  */
 
 export {
+  type InvalidByteRange,
+  type ParsedByteRange,
+  type UnsatisfiableByteRange,
+  type ValidByteRange,
+  parseByteRangeHeader,
+} from "./byte-range.js";
+
+export {
   isDisliked,
   type LibraryRoot,
   type LibraryRootKind,
@@ -15,6 +23,8 @@ export {
   type OfflineBundleStatus,
   OfflineBundleSchema,
   OfflineBundleStatusSchema,
+  type OfflineDownloadQuality,
+  OfflineDownloadQualitySchema,
   type PlaybackQueue,
   PlaybackQueueSchema,
   type Preference,
@@ -65,6 +75,8 @@ export {
   type RuleCombinator,
   RuleCombinatorSchema,
   type RuleCondition,
+  type RuleConditionField,
+  RuleConditionFieldSchema,
   RuleConditionSchema,
   type RuleGroup,
   RuleGroupSchema,

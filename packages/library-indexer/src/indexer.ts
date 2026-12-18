@@ -625,7 +625,7 @@ export function createLibraryIndexer(options: LibraryIndexerOptions): LibraryInd
         relativePath,
       };
     } catch (err) {
-      await unlink(destinationPath).catch(() => {});
+      await unlink(destinationPath).catch(() => undefined);
       throw err;
     }
   }

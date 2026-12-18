@@ -7,7 +7,7 @@ import {
   type Track,
   type TranscodeFormat,
 } from "@hum/domain";
-import { type FetchLike, type HumApiClient, defaultApiClient } from "../api/client";
+import { type FetchLike, type HumApiClient, HumApiError, defaultApiClient } from "../api/client";
 import {
   type CachedTrackRecord,
   type OfflineMetadataStore,
@@ -19,8 +19,13 @@ import {
   type OfflineDownloadQuality,
   selectOfflineTrackDownloadProfile,
 } from "./profile-selection";
+import {
+  OFFLINE_AUDIO_CACHE_NAME,
+  getBundleIdForSmartPlaylist,
+  getCanonicalTrackCacheKey,
+} from "./sw-constants";
 
-export const OFFLINE_AUDIO_CACHE_NAME = "hum-offline-audio-v1";
+export { OFFLINE_AUDIO_CACHE_NAME, getBundleIdForSmartPlaylist, getCanonicalTrackCacheKey };
 
 export interface OfflineAudioCacheAdapter {
   put(cacheKey: string, response: Response): Promise<void>;
@@ -60,6 +65,7 @@ export interface PreferenceSyncResult {
   readonly syncedTracks: readonly Track[];
   readonly remainingCount: number;
   readonly failedTrackIds: readonly string[];
+  readonly droppedTrackIds: readonly string[];
 }
 
 export interface OfflineBundleManager {
@@ -82,10 +88,6 @@ export interface OfflineBundleManager {
   syncCachedTrack(updated: Track): Promise<void>;
   listPendingPreferences(): Promise<readonly PendingPreferenceMutation[]>;
   syncPendingPreferences(): Promise<PreferenceSyncResult>;
-}
-
-export function getCanonicalTrackCacheKey(trackId: string): string {
-  return `/api/tracks/${encodeURIComponent(trackId)}/stream`;
 }
 
 export function createBrowserAudioCacheAdapter(
@@ -218,8 +220,24 @@ export interface CreateOfflineBundleManagerOptions {
   readonly now?: (() => string) | undefined;
 }
 
-function getBundleIdForSmartPlaylist(smartPlaylistId: string): string {
-  return `bundle:sp:${smartPlaylistId}`;
+function isQuotaExceededError(err: unknown): boolean {
+  if (err instanceof DOMException) {
+    return err.name === "QuotaExceededError" || err.name === "NS_ERROR_DOM_QUOTA_REACHED";
+  }
+  return err instanceof Error && err.name === "QuotaExceededError";
+}
+
+function isPermanentClientSyncError(err: unknown): boolean {
+  if (!(err instanceof HumApiError)) {
+    return false;
+  }
+  return (
+    err.status >= 400 &&
+    err.status < 500 &&
+    err.status !== 401 &&
+    err.status !== 408 &&
+    err.status !== 429
+  );
 }
 
 export function createOfflineBundleManager(
@@ -331,7 +349,7 @@ export function createOfflineBundleManager(
       const trackIds = tracks.map((track) => track.id);
       const previousBundle = await store.getBundle(bundleId);
 
-      let resolvedBundleProfile: StreamProfile = quality === "direct" ? "direct" : "direct";
+      let resolvedBundleProfile: StreamProfile = "direct";
       const cachedTrackIds: string[] = [];
       let downloadedBytes = 0;
 
@@ -358,6 +376,7 @@ export function createOfflineBundleManager(
       });
 
       let hadError = false;
+      let fatalError: Error | null = null;
 
       for (let index = 0; index < tracks.length; index += 1) {
         if (downloadOptions.signal?.aborted) {
@@ -388,6 +407,15 @@ export function createOfflineBundleManager(
             credentials: "same-origin",
             ...(downloadOptions.signal ? { signal: downloadOptions.signal } : {}),
           });
+          if (response.status === 401) {
+            hadError = true;
+            fatalError = new HumApiError(
+              401,
+              "UNAUTHORIZED",
+              "Session expired while downloading Offline Bundle. Sign in again to resume.",
+            );
+            break;
+          }
           if (!response.ok) {
             hadError = true;
             continue;
@@ -440,8 +468,14 @@ export function createOfflineBundleManager(
             cachedTrackIds: [...cachedTrackIds],
             updatedAt: now(),
           });
-        } catch {
+        } catch (err: unknown) {
           hadError = true;
+          if (isQuotaExceededError(err)) {
+            fatalError = new Error(
+              "Device storage quota exceeded while caching Offline Bundle. Evict an existing bundle or free device space.",
+            );
+            break;
+          }
         }
       }
 
@@ -473,6 +507,10 @@ export function createOfflineBundleManager(
         downloadedBytes: finalTotalBytes,
         currentTrackTitle: null,
       });
+
+      if (fatalError) {
+        throw fatalError;
+      }
 
       return finalBundle;
     },
@@ -532,6 +570,7 @@ export function createOfflineBundleManager(
       const pending = await store.listPendingPreferences();
       const syncedTracks: Track[] = [];
       const failedTrackIds: string[] = [];
+      const droppedTrackIds: string[] = [];
 
       for (const item of pending) {
         try {
@@ -546,8 +585,13 @@ export function createOfflineBundleManager(
               track: saved,
             });
           }
-        } catch {
-          failedTrackIds.push(item.trackId);
+        } catch (err: unknown) {
+          if (isPermanentClientSyncError(err)) {
+            await store.deletePendingPreference(item.trackId);
+            droppedTrackIds.push(item.trackId);
+          } else {
+            failedTrackIds.push(item.trackId);
+          }
         }
       }
 
@@ -556,6 +600,7 @@ export function createOfflineBundleManager(
         syncedTracks,
         remainingCount: remaining.length,
         failedTrackIds,
+        droppedTrackIds,
       };
     },
   };

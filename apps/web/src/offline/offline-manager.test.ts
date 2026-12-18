@@ -224,7 +224,79 @@ describe("OfflineBundleManager", () => {
     const syncResult = await manager.syncPendingPreferences();
     expect(syncResult.remainingCount).toBe(0);
     expect(syncResult.failedTrackIds).toEqual([]);
+    expect(syncResult.droppedTrackIds).toEqual([]);
     expect(syncResult.syncedTracks[0]?.preference).toBe("liked");
     expect(serverPreferences).toEqual(["liked"]);
+  });
+
+  it("surfaces QuotaExceededError during download and classifies permanent 4xx vs transient 5xx/network sync errors", async () => {
+    const track = makeTrack("trk-quota");
+    const playlist = makePlaylist("sp-quota", "Quota Test");
+
+    const apiFetch: FetchLike = async (input) => {
+      if (input.endsWith("/api/smart-playlists/sp-quota/tracks")) {
+        return new Response(
+          JSON.stringify({ smartPlaylist: playlist, items: [track], totalCount: 1 }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (input.endsWith("/api/tracks/trk-deleted/preference")) {
+        return new Response(
+          JSON.stringify({ error: { code: "NOT_FOUND", message: "Track deleted" } }),
+          { status: 404, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (input.endsWith("/api/tracks/trk-transient/preference")) {
+        return new Response(
+          JSON.stringify({ error: { code: "UNAVAILABLE", message: "Try later" } }),
+          { status: 503, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      throw new TypeError("Network offline");
+    };
+
+    const quotaCache = {
+      async put(): Promise<void> {
+        throw new DOMException("Storage quota exceeded", "QuotaExceededError");
+      },
+      async match(): Promise<Response | undefined> {
+        return undefined;
+      },
+      async delete(): Promise<boolean> {
+        return false;
+      },
+    };
+
+    const store = createMemoryOfflineStore();
+    const manager = createOfflineBundleManager({
+      apiClient: createHumApiClient({ fetchImpl: apiFetch }),
+      store,
+      audioCache: quotaCache,
+      fetchImpl: async () =>
+        new Response(new Uint8Array(512), {
+          status: 200,
+          headers: { "Content-Type": "audio/mp4", "X-Hum-Stream-Profile": "transcoded" },
+        }),
+    });
+
+    await expect(manager.downloadSmartPlaylist(playlist)).rejects.toThrow(
+      /storage quota exceeded/i,
+    );
+    const savedBundles = await manager.listBundles();
+    expect(savedBundles[0]?.status).toBe("error");
+
+    // Permanent 404 is dropped from IndexedDB; transient 503 and network failure stay queued.
+    await manager.queuePreference("trk-deleted", "liked");
+    await manager.queuePreference("trk-transient", "disliked");
+    await manager.queuePreference("trk-network", "liked");
+
+    const syncResult = await manager.syncPendingPreferences();
+    expect(syncResult.droppedTrackIds).toEqual(["trk-deleted"]);
+    expect(syncResult.failedTrackIds).toEqual(["trk-transient", "trk-network"]);
+    expect(syncResult.remainingCount).toBe(2);
+    expect((await manager.listPendingPreferences()).map((p) => p.trackId)).toEqual([
+      "trk-transient",
+      "trk-network",
+    ]);
   });
 });

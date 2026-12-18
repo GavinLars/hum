@@ -118,6 +118,30 @@ export const RuleConditionSchema = z.discriminatedUnion("field", [
 
 export type RuleCondition = z.infer<typeof RuleConditionSchema>;
 
+export const RuleConditionFieldSchema = z.enum([
+  "preference",
+  "genre",
+  "tag",
+  "artist",
+  "album",
+  "title",
+  "playCount",
+  "addedAt",
+  "year",
+  "durationSeconds",
+]) satisfies z.ZodType<RuleCondition["field"]>;
+export type RuleConditionField = z.infer<typeof RuleConditionFieldSchema>;
+
+// Compile-time bidirectional exhaustiveness check: RuleCondition["field"] === RuleConditionField
+type AssertTrue<T extends true> = T;
+export type _AssertRuleConditionFieldExact = AssertTrue<
+  [RuleCondition["field"]] extends [RuleConditionField]
+    ? [RuleConditionField] extends [RuleCondition["field"]]
+      ? true
+      : never
+    : never
+>;
+
 export interface RuleGroup {
   readonly combinator: RuleCombinator;
   readonly conditions: readonly RuleCondition[];

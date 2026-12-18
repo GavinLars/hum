@@ -206,4 +206,55 @@ describe("SmartPlaylist rule-tree helpers", () => {
     root = removeNestedGroupFromGroup(root, root.id, nestedId);
     expect(root.groups).toHaveLength(0);
   });
+
+  it("exhaustively compiles and round-trips every canonical RuleConditionField", () => {
+    const sampleValues: Readonly<
+      Record<(typeof RuleConditionFieldSchema.options)[number], string>
+    > = {
+      preference: "liked",
+      genre: "ambient",
+      tag: "late-night",
+      artist: "Boards of Canada",
+      album: "Geogaddi",
+      title: "Music Is Math",
+      playCount: "7",
+      addedAt: "2026-06-15",
+      year: "2002",
+      durationSeconds: "245.5",
+    };
+
+    for (const field of RuleConditionFieldSchema.options) {
+      const operators = getOperatorsForField(field);
+      expect(operators.length).toBeGreaterThan(0);
+
+      for (const operator of operators) {
+        const draftCondition = updateConditionValue(
+          updateConditionOperator(createDefaultDraftCondition(field), operator),
+          sampleValues[field],
+        );
+        const compiled = compileDraftRuleGroup({
+          id: "grp-matrix",
+          combinator: "and",
+          conditions: [draftCondition],
+          groups: [],
+        });
+        expect(compiled.ok, `expected ${field} ${operator} to compile`).toBe(true);
+        if (!compiled.ok) {
+          continue;
+        }
+        const roundTripped = compileDraftRuleGroup(
+          draftFromSmartPlaylist({
+            id: "sp-matrix",
+            name: "Matrix",
+            ruleGroup: compiled.ruleGroup,
+            sortOrder: { field: "addedAt", direction: "desc" },
+            limit: null,
+            createdAt: "2026-06-15T00:00:00.000Z",
+            updatedAt: "2026-06-15T00:00:00.000Z",
+          }).ruleGroup,
+        );
+        expect(roundTripped).toEqual(compiled);
+      }
+    }
+  });
 });

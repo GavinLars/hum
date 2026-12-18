@@ -3,11 +3,36 @@ import { buildRangedAudioResponse, parseSingleByteRange } from "./range-response
 
 describe("OfflineBundle Range response helpers", () => {
   it("parses standard, open-ended, clamped, suffix, and invalid byte ranges", () => {
-    expect(parseSingleByteRange("bytes=0-1", 100)).toEqual({ status: "ok", start: 0, end: 1 });
-    expect(parseSingleByteRange("bytes=50-", 100)).toEqual({ status: "ok", start: 50, end: 99 });
-    expect(parseSingleByteRange("bytes=80-999", 100)).toEqual({ status: "ok", start: 80, end: 99 });
-    expect(parseSingleByteRange("bytes=-10", 100)).toEqual({ status: "ok", start: 90, end: 99 });
-    expect(parseSingleByteRange("bytes=-500", 100)).toEqual({ status: "ok", start: 0, end: 99 });
+    expect(parseSingleByteRange("bytes=0-1", 100)).toEqual({
+      status: "ok",
+      start: 0,
+      end: 1,
+      contentLength: 2,
+    });
+    expect(parseSingleByteRange("bytes=50-", 100)).toEqual({
+      status: "ok",
+      start: 50,
+      end: 99,
+      contentLength: 50,
+    });
+    expect(parseSingleByteRange("bytes=80-999", 100)).toEqual({
+      status: "ok",
+      start: 80,
+      end: 99,
+      contentLength: 20,
+    });
+    expect(parseSingleByteRange("bytes=-10", 100)).toEqual({
+      status: "ok",
+      start: 90,
+      end: 99,
+      contentLength: 10,
+    });
+    expect(parseSingleByteRange("bytes=-500", 100)).toEqual({
+      status: "ok",
+      start: 0,
+      end: 99,
+      contentLength: 100,
+    });
 
     expect(parseSingleByteRange("bytes=100-120", 100)).toEqual({ status: "unsatisfiable" });
     expect(parseSingleByteRange("bytes=50-20", 100)).toEqual({ status: "unsatisfiable" });

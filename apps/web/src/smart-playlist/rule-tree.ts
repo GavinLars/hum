@@ -15,32 +15,22 @@ import {
   PreferenceSchema,
   type RuleCombinator,
   type RuleCondition,
+  type RuleConditionField,
+  RuleConditionFieldSchema,
   type RuleGroup,
   RuleGroupSchema,
   type SmartPlaylist,
   type SortField,
   type SortOrder,
+  TagNameSchema,
   type TagOperator,
   TagOperatorSchema,
   type TextOperator,
   TextOperatorSchema,
   ruleGroupTargetsDisliked,
 } from "@hum/domain";
-import { z } from "zod";
 
-export const RuleConditionFieldSchema = z.enum([
-  "preference",
-  "genre",
-  "tag",
-  "artist",
-  "album",
-  "title",
-  "playCount",
-  "addedAt",
-  "year",
-  "durationSeconds",
-]);
-export type RuleConditionField = z.infer<typeof RuleConditionFieldSchema>;
+export { type RuleConditionField, RuleConditionFieldSchema };
 
 export const RULE_FIELD_LABELS: Readonly<Record<RuleConditionField, string>> = {
   preference: "Preference",
@@ -500,11 +490,12 @@ function compileDraftCondition(
     }
     case "tag": {
       const normalized = condition.value.trim().toLowerCase();
-      if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(normalized)) {
+      const parsed = TagNameSchema.safeParse(normalized);
+      if (!parsed.success) {
         errors.push("Tag condition must be lowercase alphanumeric (may include '-' or '_').");
         return null;
       }
-      return { field: "tag", operator: condition.operator, value: normalized };
+      return { field: "tag", operator: condition.operator, value: parsed.data };
     }
     case "artist":
     case "album":

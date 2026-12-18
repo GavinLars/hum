@@ -1,4 +1,11 @@
-import type { OfflineBundle, Preference, SmartPlaylist, Track } from "@hum/domain";
+import {
+  type OfflineBundle,
+  type OfflineDownloadQuality,
+  OfflineDownloadQualitySchema,
+  type Preference,
+  type SmartPlaylist,
+  type Track,
+} from "@hum/domain";
 import {
   CheckCircle2,
   CloudDownload,
@@ -10,7 +17,6 @@ import {
   WifiOff,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import type { OfflineDownloadQuality } from "../offline/profile-selection";
 import type { OfflineBundlesController } from "../offline/use-offline-bundles";
 import { TrackList } from "./TrackList";
 import { formatFileSize } from "./format";
@@ -46,16 +52,17 @@ export function OfflineBundlesView({
   const [quality, setQuality] = useState<OfflineDownloadQuality>("mobile-compact");
 
   const selectedBundle = offline.bundles.find((bundle) => bundle.id === selectedBundleId) ?? null;
+  const selectedBundleUpdatedAt = selectedBundle?.updatedAt ?? null;
+  const getBundleTracks = offline.getBundleTracks;
 
   useEffect(() => {
-    if (!selectedBundle) {
+    if (!selectedBundleId || !selectedBundleUpdatedAt) {
       setSelectedTracks([]);
       return;
     }
     let cancelled = false;
     setLoadingBundleTracks(true);
-    void offline
-      .getBundleTracks(selectedBundle.id)
+    void getBundleTracks(selectedBundleId)
       .then((items) => {
         if (!cancelled) {
           setSelectedTracks(items);
@@ -70,7 +77,7 @@ export function OfflineBundlesView({
     return () => {
       cancelled = true;
     };
-  }, [offline, selectedBundle]);
+  }, [getBundleTracks, selectedBundleId, selectedBundleUpdatedAt]);
 
   const handlePlayBundle = async (bundle: OfflineBundle): Promise<void> => {
     const tracks = await offline.getBundleTracks(bundle.id);
@@ -378,8 +385,9 @@ export function OfflineBundlesView({
               aria-label="Download profile for new Offline Bundles"
               value={quality}
               onChange={(event) => {
-                if (event.target.value === "direct" || event.target.value === "mobile-compact") {
-                  setQuality(event.target.value);
+                const parsed = OfflineDownloadQualitySchema.safeParse(event.target.value);
+                if (parsed.success) {
+                  setQuality(parsed.data);
                 }
               }}
             >

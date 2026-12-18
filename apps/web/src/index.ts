@@ -63,6 +63,7 @@ export {
   type StoragePersistenceInfo,
   createMemoryAudioCacheAdapter,
   createOfflineBundleManager,
+  getBundleIdForSmartPlaylist,
   getCanonicalTrackCacheKey,
 } from "./offline/offline-manager";
 export {

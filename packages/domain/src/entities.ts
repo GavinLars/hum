@@ -219,6 +219,12 @@ export const PlaybackQueueSchema: z.ZodType<PlaybackQueue> = z
 export const OfflineBundleStatusSchema = z.enum(["pending", "syncing", "ready", "error"]);
 export type OfflineBundleStatus = z.infer<typeof OfflineBundleStatusSchema>;
 
+/**
+ * Download profile preference when caching a SmartPlaylist into an OfflineBundle.
+ */
+export const OfflineDownloadQualitySchema = z.enum(["mobile-compact", "direct"]);
+export type OfflineDownloadQuality = z.infer<typeof OfflineDownloadQualitySchema>;
+
 export interface OfflineBundle {
   readonly id: string;
   readonly name: string;

@@ -1,7 +1,13 @@
-import type { StreamProfile, Track, TranscodeFormat } from "@hum/domain";
+import {
+  type OfflineDownloadQuality,
+  OfflineDownloadQualitySchema,
+  type StreamProfile,
+  type Track,
+  type TranscodeFormat,
+} from "@hum/domain";
 import type { StreamUrlOptions } from "../api/client";
 
-export type OfflineDownloadQuality = "mobile-compact" | "direct";
+export { type OfflineDownloadQuality, OfflineDownloadQualitySchema };
 
 export const MOBILE_OFFLINE_MAX_BITRATE_KBPS = 192;
 const DIRECT_COMPACT_BITRATE_CEILING_KBPS = 256;

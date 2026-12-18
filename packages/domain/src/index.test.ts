@@ -3,8 +3,10 @@ import {
   LibraryRootSchema,
   MAX_RULE_GROUP_DEPTH,
   OfflineBundleSchema,
+  OfflineDownloadQualitySchema,
   PlaybackQueueSchema,
   PreferenceSchema,
+  RuleConditionFieldSchema,
   type RuleGroup,
   RuleGroupSchema,
   ScanRunSchema,
@@ -13,6 +15,7 @@ import {
   TagSchema,
   TrackSchema,
   isDisliked,
+  parseByteRangeHeader,
   ruleGroupTargetsDisliked,
 } from "./index.js";
 
@@ -399,5 +402,50 @@ describe("ruleGroupTargetsDisliked", () => {
       groups: [],
     });
     expect(ruleGroupTargetsDisliked(deeplyNested)).toBe(true);
+  });
+});
+
+describe("@hum/domain canonical byte-range parser & enum schemas", () => {
+  it("parses valid, unsatisfiable, and invalid RFC 9110 Range headers with safe-integer bounds", () => {
+    expect(parseByteRangeHeader("bytes=0-1", 100)).toEqual({
+      status: "ok",
+      start: 0,
+      end: 1,
+      contentLength: 2,
+    });
+    expect(parseByteRangeHeader("bytes=50-", 100)).toEqual({
+      status: "ok",
+      start: 50,
+      end: 99,
+      contentLength: 50,
+    });
+    expect(parseByteRangeHeader("bytes=80-999", 100)).toEqual({
+      status: "ok",
+      start: 80,
+      end: 99,
+      contentLength: 20,
+    });
+    expect(parseByteRangeHeader("bytes=-10", 100)).toEqual({
+      status: "ok",
+      start: 90,
+      end: 99,
+      contentLength: 10,
+    });
+    expect(parseByteRangeHeader("bytes=100-120", 100)).toEqual({ status: "unsatisfiable" });
+    expect(parseByteRangeHeader("bytes=50-20", 100)).toEqual({ status: "unsatisfiable" });
+    expect(parseByteRangeHeader("bytes=-0", 100)).toEqual({ status: "unsatisfiable" });
+    expect(parseByteRangeHeader("bytes=99999999999999999999-", 100)).toEqual({
+      status: "unsatisfiable",
+    });
+    expect(parseByteRangeHeader("bytes=0-1, 2-3", 100)).toEqual({ status: "invalid" });
+    expect(parseByteRangeHeader("items=0-5", 100)).toEqual({ status: "invalid" });
+    expect(parseByteRangeHeader("bytes=-", 100)).toEqual({ status: "invalid" });
+    expect(parseByteRangeHeader("bytes=0-10", 0)).toEqual({ status: "invalid" });
+  });
+
+  it("exports canonical OfflineDownloadQualitySchema and RuleConditionFieldSchema", () => {
+    expect(OfflineDownloadQualitySchema.options).toEqual(["mobile-compact", "direct"]);
+    expect(RuleConditionFieldSchema.options).toContain("preference");
+    expect(RuleConditionFieldSchema.options).toContain("addedAt");
   });
 });

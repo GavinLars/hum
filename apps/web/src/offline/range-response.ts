@@ -1,48 +1,15 @@
-export type ParsedByteRange =
-  | { readonly status: "ok"; readonly start: number; readonly end: number }
-  | { readonly status: "unsatisfiable" }
-  | { readonly status: "invalid" };
+import { type ParsedByteRange, parseByteRangeHeader } from "@hum/domain";
+
+export type { ParsedByteRange };
 
 /**
- * Parses a single RFC 7233 `bytes=` Range header against a known total byte size.
- * Mirrors the exact Range slicing contract used by `public/sw.js` for cached OfflineBundle streams.
+ * Canonical single-range RFC 9110 `bytes=` header parser shared with `sw.ts` and `@hum/media-streamer`.
  */
 export function parseSingleByteRange(
   rangeHeader: string | null | undefined,
   totalBytes: number,
 ): ParsedByteRange {
-  if (!rangeHeader || !Number.isInteger(totalBytes) || totalBytes <= 0) {
-    return { status: "invalid" };
-  }
-  const match = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader.trim());
-  if (!match) {
-    return { status: "invalid" };
-  }
-  const rawStart = match[1] ?? "";
-  const rawEnd = match[2] ?? "";
-  if (rawStart === "" && rawEnd === "") {
-    return { status: "invalid" };
-  }
-
-  if (rawStart === "") {
-    const suffixLength = Number.parseInt(rawEnd, 10);
-    if (!Number.isFinite(suffixLength) || suffixLength <= 0) {
-      return { status: "unsatisfiable" };
-    }
-    return {
-      status: "ok",
-      start: Math.max(0, totalBytes - suffixLength),
-      end: totalBytes - 1,
-    };
-  }
-
-  const start = Number.parseInt(rawStart, 10);
-  const end =
-    rawEnd === "" ? totalBytes - 1 : Math.min(Number.parseInt(rawEnd, 10), totalBytes - 1);
-  if (!Number.isFinite(start) || !Number.isFinite(end) || start >= totalBytes || start > end) {
-    return { status: "unsatisfiable" };
-  }
-  return { status: "ok", start, end };
+  return parseByteRangeHeader(rangeHeader, totalBytes);
 }
 
 export async function buildRangedAudioResponse(

@@ -1,5 +1,5 @@
 import type { OfflineBundle, Preference, SmartPlaylist, Track } from "@hum/domain";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type HumApiClient, defaultApiClient } from "../api/client";
 import {
   type OfflineBundleDownloadProgress,
@@ -148,17 +148,20 @@ export function useOfflineBundles(options: {
     };
   }, [options.enabled, syncPendingPreferences]);
 
-  // Load IndexedDB manifest + attempt initial preference sync when authenticated & online.
+  // Load IndexedDB manifest unconditionally so cold-start offline mode can discover local bundles.
+  useEffect(() => {
+    void refreshState();
+  }, [refreshState]);
+
+  // Attempt initial preference sync only when authenticated (`options.enabled`) and online.
   useEffect(() => {
     if (!options.enabled) {
       return;
     }
-    void refreshState().then(() => {
-      if (typeof navigator === "undefined" || navigator.onLine) {
-        void syncPendingPreferences();
-      }
-    });
-  }, [options.enabled, refreshState, syncPendingPreferences]);
+    if (typeof navigator === "undefined" || navigator.onLine) {
+      void syncPendingPreferences();
+    }
+  }, [options.enabled, syncPendingPreferences]);
 
   const downloadSmartPlaylist = useCallback(
     async (
@@ -254,26 +257,50 @@ export function useOfflineBundles(options: {
     setErrorMessage(null);
   }, []);
 
-  return {
-    isOnline,
-    swRegistered,
-    bundles,
-    cachedTrackIds,
-    pendingPreferences,
-    storageInfo,
-    activeDownload,
-    isSyncingPreferences,
-    errorMessage,
-    totalCachedBytes,
-    downloadSmartPlaylist,
-    deleteBundle,
-    getBundleTracks,
-    getBundleForSmartPlaylist,
-    queuePreference,
-    syncCachedTrack,
-    syncPendingPreferences,
-    requestPersistentStorage,
-    resolveOfflineAudioBlobUrl,
-    clearError,
-  };
+  return useMemo(
+    () => ({
+      isOnline,
+      swRegistered,
+      bundles,
+      cachedTrackIds,
+      pendingPreferences,
+      storageInfo,
+      activeDownload,
+      isSyncingPreferences,
+      errorMessage,
+      totalCachedBytes,
+      downloadSmartPlaylist,
+      deleteBundle,
+      getBundleTracks,
+      getBundleForSmartPlaylist,
+      queuePreference,
+      syncCachedTrack,
+      syncPendingPreferences,
+      requestPersistentStorage,
+      resolveOfflineAudioBlobUrl,
+      clearError,
+    }),
+    [
+      activeDownload,
+      bundles,
+      cachedTrackIds,
+      clearError,
+      deleteBundle,
+      downloadSmartPlaylist,
+      errorMessage,
+      getBundleForSmartPlaylist,
+      getBundleTracks,
+      isOnline,
+      isSyncingPreferences,
+      pendingPreferences,
+      queuePreference,
+      requestPersistentStorage,
+      resolveOfflineAudioBlobUrl,
+      storageInfo,
+      swRegistered,
+      syncCachedTrack,
+      syncPendingPreferences,
+      totalCachedBytes,
+    ],
+  );
 }
