@@ -135,7 +135,7 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
       maxUploadBytes: options.maxUploadBytes,
     }),
   );
-  protectedApi.route("/", createArtworkRoutes({ db, indexer }));
+  protectedApi.route("/", createArtworkRoutes({ db, indexer, mediaStreamer }));
   protectedApi.route("/", createTrackRoutes({ db, mediaStreamer, lyricsResolver }));
   protectedApi.route("/", createTagRoutes({ db }));
   protectedApi.route("/", createSmartPlaylistRoutes({ db, playlistEngine }));

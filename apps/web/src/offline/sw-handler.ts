@@ -55,9 +55,11 @@ export function createServiceWorkerHandlers(deps: ServiceWorkerHandlerDeps): Ser
 
   async function handleArtworkRequest(request: Request, url: URL): Promise<Response> {
     const cache = await deps.caches.open(OFFLINE_ARTWORK_CACHE_NAME);
-    const canonicalUrl = `${url.origin}${url.pathname}`;
-    const cached =
-      (await cache.match(canonicalUrl)) ?? (await cache.match(request, { ignoreSearch: true }));
+    const isSquare = url.searchParams.get("square") === "1";
+    const canonicalUrl = isSquare
+      ? `${url.origin}${url.pathname}?square=1`
+      : `${url.origin}${url.pathname}`;
+    const cached = await cache.match(canonicalUrl);
 
     if (cached) {
       if (request.method === "HEAD") {

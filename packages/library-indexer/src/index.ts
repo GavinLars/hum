@@ -14,6 +14,7 @@ export {
   DEFAULT_MAX_ARTWORK_BYTES,
   type ExtractedArtwork,
   type OpenedArtwork,
+  type ResolvedArtworkFile,
   type StoredArtwork,
   createArtworkCache,
 } from "./artwork-cache.js";

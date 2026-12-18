@@ -190,6 +190,10 @@ export interface StreamUrlOptions {
   readonly format?: TranscodeFormat | undefined;
 }
 
+export interface ArtworkUrlOptions {
+  readonly square?: boolean | undefined;
+}
+
 export type PrewarmTrackResponse =
   | {
       readonly status: "not_needed";
@@ -260,7 +264,7 @@ export interface HumApiClient {
     signal?: AbortSignal,
   ): Promise<SmartPlaylistTracksResponse>;
   getTrackStreamUrl(trackId: string, options?: StreamUrlOptions): string;
-  getArtworkUrl(artworkHash: string): string;
+  getArtworkUrl(artworkHash: string, options?: ArtworkUrlOptions): string;
 }
 
 async function readErrorResponse(response: Response): Promise<HumApiError> {
@@ -629,8 +633,9 @@ export function createHumApiClient(
       return `${baseUrl}/api/tracks/${encodeURIComponent(trackId)}/stream${suffix}`;
     },
 
-    getArtworkUrl(artworkHash: string): string {
-      return `${baseUrl}/api/artwork/${encodeURIComponent(artworkHash)}`;
+    getArtworkUrl(artworkHash: string, artworkOptions?: ArtworkUrlOptions): string {
+      const suffix = artworkOptions?.square ? "?square=1" : "";
+      return `${baseUrl}/api/artwork/${encodeURIComponent(artworkHash)}${suffix}`;
     },
   };
 }

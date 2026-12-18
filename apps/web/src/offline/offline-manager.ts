@@ -34,6 +34,7 @@ import {
   OFFLINE_AUDIO_CACHE_NAME,
   getBundleIdForSmartPlaylist,
   getCanonicalArtworkCacheKey,
+  getCanonicalSquareArtworkCacheKey,
   getCanonicalTrackCacheKey,
 } from "./sw-constants";
 
@@ -49,6 +50,7 @@ export {
   createMemoryAudioCacheAdapter,
   getBundleIdForSmartPlaylist,
   getCanonicalArtworkCacheKey,
+  getCanonicalSquareArtworkCacheKey,
   getCanonicalTrackCacheKey,
 };
 
@@ -81,7 +83,10 @@ export interface OfflineBundleManager {
   listCachedTracks(): Promise<readonly CachedTrackRecord[]>;
   getCachedTrackIds(): Promise<ReadonlySet<string>>;
   getCachedAudioResponse(trackId: string): Promise<Response | null>;
-  getCachedArtworkResponse(artworkHash: string): Promise<Response | null>;
+  getCachedArtworkResponse(
+    artworkHash: string,
+    options?: { readonly square?: boolean | undefined },
+  ): Promise<Response | null>;
   getCachedLyrics(trackId: string): Promise<Lyrics | null>;
   getStorageInfo(): Promise<StoragePersistenceInfo>;
   requestPersistentStorage(): Promise<StoragePersistenceInfo>;
@@ -194,22 +199,23 @@ export function createOfflineBundleManager(
       for (const hash of candidateArtworkHashes) {
         if (!referencedArtworkHashes.has(hash)) {
           await artworkCache.delete(getCanonicalArtworkCacheKey(hash));
+          await artworkCache.delete(getCanonicalSquareArtworkCacheKey(hash));
         }
       }
     }
   }
 
-  async function cacheArtworkIfMissing(
-    artworkHash: string,
+  async function cacheArtworkVariantIfMissing(
+    artworkCacheKey: string,
+    artworkUrl: string,
     signal: AbortSignal | undefined,
   ): Promise<void> {
-    const artworkCacheKey = getCanonicalArtworkCacheKey(artworkHash);
     const existing = await artworkCache.match(artworkCacheKey);
     if (existing) {
       return;
     }
 
-    const response = await fetchFn(apiClient.getArtworkUrl(artworkHash), {
+    const response = await fetchFn(artworkUrl, {
       method: "GET",
       credentials: "same-origin",
       ...(signal ? { signal } : {}),
@@ -230,6 +236,22 @@ export function createOfflineBundleManager(
       }),
     });
     await artworkCache.put(artworkCacheKey, cacheResponse);
+  }
+
+  async function cacheArtworkIfMissing(
+    artworkHash: string,
+    signal: AbortSignal | undefined,
+  ): Promise<void> {
+    await cacheArtworkVariantIfMissing(
+      getCanonicalArtworkCacheKey(artworkHash),
+      apiClient.getArtworkUrl(artworkHash),
+      signal,
+    );
+    await cacheArtworkVariantIfMissing(
+      getCanonicalSquareArtworkCacheKey(artworkHash),
+      apiClient.getArtworkUrl(artworkHash, { square: true }),
+      signal,
+    );
   }
 
   return {
@@ -266,8 +288,14 @@ export function createOfflineBundleManager(
       return matched ?? null;
     },
 
-    async getCachedArtworkResponse(artworkHash: string): Promise<Response | null> {
-      const matched = await artworkCache.match(getCanonicalArtworkCacheKey(artworkHash));
+    async getCachedArtworkResponse(
+      artworkHash: string,
+      artworkOptions?: { readonly square?: boolean | undefined },
+    ): Promise<Response | null> {
+      const cacheKey = artworkOptions?.square
+        ? getCanonicalSquareArtworkCacheKey(artworkHash)
+        : getCanonicalArtworkCacheKey(artworkHash);
+      const matched = await artworkCache.match(cacheKey);
       return matched ?? null;
     },
 

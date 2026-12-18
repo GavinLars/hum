@@ -11,7 +11,12 @@ import type {
   TrackRepository,
 } from "@hum/db";
 import type { Artwork, LibraryRoot, ScanRun, Track } from "@hum/domain";
-import { type ExtractedArtwork, type OpenedArtwork, createArtworkCache } from "./artwork-cache.js";
+import {
+  type ExtractedArtwork,
+  type OpenedArtwork,
+  type ResolvedArtworkFile,
+  createArtworkCache,
+} from "./artwork-cache.js";
 import { computeContentHash } from "./content-hash.js";
 import { LibraryIndexerError } from "./errors.js";
 import { type AudioMetadataReader, readAudioMetadata } from "./metadata-reader.js";
@@ -89,6 +94,9 @@ export interface LibraryIndexer {
   watchRoot(libraryRootId: string, options?: WatchRootOptions): Promise<WatchHandle>;
   ingestUpload(input: IngestUploadInput): Promise<IngestUploadResult>;
   openArtwork(artwork: Pick<Artwork, "hash" | "mimeType">): Promise<OpenedArtwork | null>;
+  resolveArtworkFile(
+    artwork: Pick<Artwork, "hash" | "mimeType">,
+  ): Promise<ResolvedArtworkFile | null>;
 }
 
 function formatErrorMessage(err: unknown): string {
@@ -546,6 +554,11 @@ export function createLibraryIndexer(options: LibraryIndexerOptions): LibraryInd
     ingestUpload,
     openArtwork(artwork: Pick<Artwork, "hash" | "mimeType">): Promise<OpenedArtwork | null> {
       return artworkCache.open(artwork);
+    },
+    resolveArtworkFile(
+      artwork: Pick<Artwork, "hash" | "mimeType">,
+    ): Promise<ResolvedArtworkFile | null> {
+      return artworkCache.resolveFile(artwork);
     },
   };
 }

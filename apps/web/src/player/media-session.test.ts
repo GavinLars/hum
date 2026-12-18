@@ -1,6 +1,6 @@
 import type { Track } from "@hum/domain";
-import { describe, expect, it } from "vitest";
-import { buildMediaSessionArtwork } from "./media-session.js";
+import { describe, expect, it, vi } from "vitest";
+import { buildMediaSessionArtwork, registerMediaSessionActionHandlers } from "./media-session.js";
 
 function makeTrack(artworkHash: string | null): Track {
   return {
@@ -33,12 +33,14 @@ function makeTrack(artworkHash: string | null): Track {
 }
 
 describe("buildMediaSessionArtwork", () => {
-  it("returns an absolute /api/artwork/:hash URL when artworkHash is present", () => {
+  it("returns an absolute /api/artwork/:hash?square=1 512x512 JPEG entry when artworkHash is present", () => {
     const hash = "a".repeat(64);
     const artwork = buildMediaSessionArtwork(makeTrack(hash), "https://hum.tailnet.ts.net");
     expect(artwork).toEqual([
       {
-        src: `https://hum.tailnet.ts.net/api/artwork/${hash}`,
+        src: `https://hum.tailnet.ts.net/api/artwork/${hash}?square=1`,
+        sizes: "512x512",
+        type: "image/jpeg",
       },
     ]);
   });
@@ -57,5 +59,63 @@ describe("buildMediaSessionArtwork", () => {
         type: "image/png",
       },
     ]);
+  });
+});
+
+describe("registerMediaSessionActionHandlers", () => {
+  it("registers play, pause, nexttrack, previoustrack, and seekto without seekbackward or seekforward", () => {
+    const registered = new Map<MediaSessionAction, MediaSessionActionHandler | null>();
+    const mediaSession: Pick<MediaSession, "setActionHandler"> = {
+      setActionHandler(action, handler) {
+        registered.set(action, handler);
+      },
+    };
+
+    const play = vi.fn();
+    const pause = vi.fn();
+    const nexttrack = vi.fn();
+    const previoustrack = vi.fn();
+    const seekto = vi.fn();
+
+    const cleanup = registerMediaSessionActionHandlers(mediaSession, {
+      play,
+      pause,
+      nexttrack,
+      previoustrack,
+      seekto,
+    });
+
+    expect(Array.from(registered.keys()).sort()).toEqual([
+      "nexttrack",
+      "pause",
+      "play",
+      "previoustrack",
+      "seekto",
+    ]);
+    expect(registered.has("seekbackward")).toBe(false);
+    expect(registered.has("seekforward")).toBe(false);
+
+    registered.get("play")?.({ action: "play" });
+    registered.get("pause")?.({ action: "pause" });
+    registered.get("nexttrack")?.({ action: "nexttrack" });
+    registered.get("previoustrack")?.({ action: "previoustrack" });
+    registered.get("seekto")?.({ action: "seekto", seekTime: 42.5 });
+    registered.get("seekto")?.({ action: "seekto" });
+
+    expect(play).toHaveBeenCalledTimes(1);
+    expect(pause).toHaveBeenCalledTimes(1);
+    expect(nexttrack).toHaveBeenCalledTimes(1);
+    expect(previoustrack).toHaveBeenCalledTimes(1);
+    expect(seekto).toHaveBeenCalledTimes(1);
+    expect(seekto).toHaveBeenCalledWith(42.5);
+
+    cleanup();
+    expect(registered.get("play")).toBeNull();
+    expect(registered.get("pause")).toBeNull();
+    expect(registered.get("nexttrack")).toBeNull();
+    expect(registered.get("previoustrack")).toBeNull();
+    expect(registered.get("seekto")).toBeNull();
+    expect(registered.has("seekbackward")).toBe(false);
+    expect(registered.has("seekforward")).toBe(false);
   });
 });

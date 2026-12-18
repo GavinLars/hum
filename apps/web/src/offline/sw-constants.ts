@@ -23,6 +23,10 @@ export function getCanonicalArtworkCacheKey(artworkHash: string): string {
   return `/api/artwork/${encodeURIComponent(artworkHash)}`;
 }
 
+export function getCanonicalSquareArtworkCacheKey(artworkHash: string): string {
+  return `/api/artwork/${encodeURIComponent(artworkHash)}?square=1`;
+}
+
 export function getBundleIdForSmartPlaylist(smartPlaylistId: string): string {
   return `bundle:sp:${smartPlaylistId}`;
 }

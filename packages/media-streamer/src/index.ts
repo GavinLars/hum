@@ -43,6 +43,13 @@ export {
   createMediaStreamer,
 } from "./streamer.js";
 export {
+  DEFAULT_SQUARE_ARTWORK_TIMEOUT_MS,
+  FFMPEG_ALLOWED_IMAGE_INPUT_FORMATS,
+  type OpenSquareArtworkInput,
+  type OpenSquareArtworkResult,
+  SQUARE_ARTWORK_SIZE_PX,
+} from "./square-artwork.js";
+export {
   DEFAULT_MAX_TRANSCODE_CACHE_BYTES,
   DEFAULT_TRANSCODE_TIMEOUT_MS,
 } from "./transcode-cache.js";

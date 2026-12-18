@@ -1,6 +1,8 @@
+import type { Readable } from "node:stream";
 import type { HumDatabase } from "@hum/db";
 import { ArtworkHashSchema } from "@hum/domain";
 import type { LibraryIndexer } from "@hum/library-indexer";
+import type { MediaStreamer } from "@hum/media-streamer";
 import { type Context, Hono } from "hono";
 import { ApiError } from "../errors.js";
 import { parseValue } from "../schemas.js";
@@ -11,6 +13,7 @@ const IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable";
 export interface ArtworkRoutesDeps {
   readonly db: HumDatabase;
   readonly indexer: LibraryIndexer;
+  readonly mediaStreamer: MediaStreamer;
 }
 
 function ifNoneMatchMatches(headerValue: string | undefined, etag: string): boolean {
@@ -30,7 +33,7 @@ function ifNoneMatchMatches(headerValue: string | undefined, etag: string): bool
   return false;
 }
 
-export function createArtworkRoutes({ db, indexer }: ArtworkRoutesDeps): Hono {
+export function createArtworkRoutes({ db, indexer, mediaStreamer }: ArtworkRoutesDeps): Hono {
   const routes = new Hono();
 
   const handleArtworkRequest = async (c: Context): Promise<Response> => {
@@ -40,7 +43,8 @@ export function createArtworkRoutes({ db, indexer }: ArtworkRoutesDeps): Hono {
       throw new ApiError(404, "NOT_FOUND", `Artwork "${hash}" not found`);
     }
 
-    const etag = `"${artwork.hash}"`;
+    const square = c.req.query("square") === "1";
+    const etag = square ? `"${artwork.hash}-square"` : `"${artwork.hash}"`;
     const headers = new Headers({
       ETag: etag,
       "Cache-Control": IMMUTABLE_CACHE_CONTROL,
@@ -51,9 +55,28 @@ export function createArtworkRoutes({ db, indexer }: ArtworkRoutesDeps): Hono {
       return new Response(null, { status: 304, headers });
     }
 
-    const opened = await indexer.openArtwork(artwork);
-    if (!opened) {
-      throw new ApiError(404, "NOT_FOUND", `Artwork "${hash}" not found`);
+    let opened: {
+      readonly mimeType: string;
+      readonly sizeBytes: number;
+      readonly stream: Readable;
+    };
+
+    if (square) {
+      const resolvedFile = await indexer.resolveArtworkFile(artwork);
+      if (!resolvedFile) {
+        throw new ApiError(404, "NOT_FOUND", `Artwork "${hash}" not found`);
+      }
+      opened = await mediaStreamer.openSquareArtwork({
+        hash: resolvedFile.hash,
+        sourceFileRealPath: resolvedFile.fileRealPath,
+        cacheDirRealPath: resolvedFile.cacheDirRealPath,
+      });
+    } else {
+      const original = await indexer.openArtwork(artwork);
+      if (!original) {
+        throw new ApiError(404, "NOT_FOUND", `Artwork "${hash}" not found`);
+      }
+      opened = original;
     }
 
     headers.set("Content-Type", opened.mimeType);

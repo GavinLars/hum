@@ -14,17 +14,21 @@ import {
 import os from "node:os";
 import path from "node:path";
 import type { Readable } from "node:stream";
+import { deflateSync } from "node:zlib";
 import type { LibraryRoot } from "@hum/domain";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   DEFAULT_MAX_TRANSCODE_CACHE_BYTES,
+  FFMPEG_ALLOWED_IMAGE_INPUT_FORMATS,
   LOSSY_TRANSCODE_FLOOR_BITRATE_KBPS,
   MediaStreamerError,
+  SQUARE_ARTWORK_SIZE_PX,
   type StreamTrackDescriptor,
   createMediaStreamer,
   resolveStreamProfile,
 } from "./index.js";
 import { buildFfmpegTranscodeArgs } from "./profile.js";
+import { buildFfmpegSquareArtworkArgs } from "./square-artwork.js";
 
 const IOS_SAFARI_UA =
   "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1";
@@ -1097,6 +1101,183 @@ describe("@hum/media-streamer", () => {
             codec: "Opus",
           }),
           userAgent: IOS_SAFARI_UA,
+        }),
+      ).rejects.toSatisfy(
+        (err: unknown) => err instanceof MediaStreamerError && err.code === "PATH_TRAVERSAL",
+      );
+    });
+  });
+
+  describe("openSquareArtwork (512x512 1:1 JPEG derivative)", () => {
+    function crc32(bytes: Uint8Array): number {
+      let crc = 0xffffffff;
+      for (const byte of bytes) {
+        crc ^= byte;
+        for (let bit = 0; bit < 8; bit += 1) {
+          crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+        }
+      }
+      return (crc ^ 0xffffffff) >>> 0;
+    }
+
+    function pngChunk(type: string, data: Buffer): Buffer {
+      const lengthBuf = Buffer.alloc(4);
+      lengthBuf.writeUInt32BE(data.byteLength, 0);
+      const typeBuf = Buffer.from(type, "ascii");
+      const crcInput = Buffer.concat([typeBuf, data]);
+      const crcBuf = Buffer.alloc(4);
+      crcBuf.writeUInt32BE(crc32(crcInput), 0);
+      return Buffer.concat([lengthBuf, typeBuf, data, crcBuf]);
+    }
+
+    function createSolidPng(width: number, height: number): Buffer {
+      const ihdr = Buffer.alloc(13);
+      ihdr.writeUInt32BE(width, 0);
+      ihdr.writeUInt32BE(height, 4);
+      ihdr[8] = 8; // bit depth
+      ihdr[9] = 2; // RGB
+      const rowSize = 1 + width * 3;
+      const raw = Buffer.alloc(rowSize * height);
+      for (let y = 0; y < height; y += 1) {
+        const rowOffset = y * rowSize;
+        raw[rowOffset] = 0; // filter None
+        for (let x = 0; x < width; x += 1) {
+          const px = rowOffset + 1 + x * 3;
+          raw[px] = 40;
+          raw[px + 1] = 120;
+          raw[px + 2] = 220;
+        }
+      }
+      return Buffer.concat([
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        pngChunk("IHDR", ihdr),
+        pngChunk("IDAT", deflateSync(raw)),
+        pngChunk("IEND", Buffer.alloc(0)),
+      ]);
+    }
+
+    function parseJpegDimensions(buf: Buffer): { width: number; height: number } | null {
+      if (buf.byteLength < 4 || buf[0] !== 0xff || buf[1] !== 0xd8) {
+        return null;
+      }
+      let offset = 2;
+      while (offset + 4 <= buf.byteLength) {
+        if (buf[offset] !== 0xff) {
+          return null;
+        }
+        while (offset < buf.byteLength && buf[offset] === 0xff) {
+          offset += 1;
+        }
+        if (offset >= buf.byteLength) {
+          return null;
+        }
+        const marker = buf[offset] ?? 0;
+        offset += 1;
+        if (marker === 0xd9 || marker === 0xda) {
+          break;
+        }
+        if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+          continue;
+        }
+        if (offset + 2 > buf.byteLength) {
+          return null;
+        }
+        const segmentLength = buf.readUInt16BE(offset);
+        if (segmentLength < 2 || offset + segmentLength > buf.byteLength) {
+          return null;
+        }
+        const isSof =
+          (marker >= 0xc0 && marker <= 0xc3) ||
+          (marker >= 0xc5 && marker <= 0xc7) ||
+          (marker >= 0xc9 && marker <= 0xcb) ||
+          (marker >= 0xcd && marker <= 0xcf);
+        if (isSof && segmentLength >= 7) {
+          return {
+            height: buf.readUInt16BE(offset + 3),
+            width: buf.readUInt16BE(offset + 5),
+          };
+        }
+        offset += segmentLength;
+      }
+      return null;
+    }
+
+    it("builds sandboxed FFmpeg args with file protocol and image format allowlist", () => {
+      const inputPath = path.join(tempRootDir, "source.png");
+      const outputPath = path.join(tempRootDir, "out.square.jpg");
+      const args = buildFfmpegSquareArtworkArgs(inputPath, outputPath);
+      expect(args).toContain("-protocol_whitelist");
+      expect(args[args.indexOf("-protocol_whitelist") + 1]).toBe("file");
+      expect(args).toContain("-format_whitelist");
+      expect(args[args.indexOf("-format_whitelist") + 1]).toBe(
+        FFMPEG_ALLOWED_IMAGE_INPUT_FORMATS.join(","),
+      );
+      expect(args.indexOf("-format_whitelist")).toBeLessThan(args.indexOf("-i"));
+    });
+
+    it("center-crops a 16:9 image to a 512x512 JPEG, caches <hash>.square.jpg, and rejects ffconcat polyglots", async () => {
+      const artDir = path.join(tempRootDir, "art-cache");
+      await mkdir(artDir, { recursive: true });
+
+      const widePng = createSolidPng(640, 360);
+      const hash = createHash("sha256").update(widePng).digest("hex");
+      const sourcePath = path.join(artDir, `${hash}.png`);
+      await writeFile(sourcePath, widePng);
+
+      const streamer = createMediaStreamer({ libraryRoots: [musicRoot], cacheDir });
+
+      const first = await streamer.openSquareArtwork({
+        hash,
+        sourceFileRealPath: sourcePath,
+        cacheDirRealPath: artDir,
+      });
+      expect(first.cacheHit).toBe(false);
+      expect(first.mimeType).toBe("image/jpeg");
+      const firstBytes = await readStreamToBuffer(first.stream);
+      expect(firstBytes.byteLength).toBe(first.sizeBytes);
+      expect(parseJpegDimensions(firstBytes)).toEqual({
+        width: SQUARE_ARTWORK_SIZE_PX,
+        height: SQUARE_ARTWORK_SIZE_PX,
+      });
+
+      // Cached file exists on disk as <hash>.square.jpg
+      const cachedStat = await stat(path.join(artDir, `${hash}.square.jpg`));
+      expect(cachedStat.size).toBe(firstBytes.byteLength);
+
+      // Second call serves directly from disk cache
+      const second = await streamer.openSquareArtwork({
+        hash,
+        sourceFileRealPath: sourcePath,
+        cacheDirRealPath: artDir,
+      });
+      expect(second.cacheHit).toBe(true);
+      const secondBytes = await readStreamToBuffer(second.stream);
+      expect(secondBytes).toEqual(firstBytes);
+
+      // Adversarial ffconcat file disguised as .jpg must be rejected by -format_whitelist
+      const evilPayload = Buffer.from(`ffconcat version 1.0\nfile '${sourcePath}'\n`, "utf8");
+      const evilHash = createHash("sha256").update(evilPayload).digest("hex");
+      const evilPath = path.join(artDir, `${evilHash}.jpg`);
+      await writeFile(evilPath, evilPayload);
+
+      await expect(
+        streamer.openSquareArtwork({
+          hash: evilHash,
+          sourceFileRealPath: evilPath,
+          cacheDirRealPath: artDir,
+        }),
+      ).rejects.toSatisfy(
+        (err: unknown) => err instanceof MediaStreamerError && err.code === "TRANSCODE_FAILED",
+      );
+
+      // Path outside cacheDirRealPath must be blocked with PATH_TRAVERSAL
+      const outsidePath = path.join(outsideDir, "outside.png");
+      await writeFile(outsidePath, widePng);
+      await expect(
+        streamer.openSquareArtwork({
+          hash,
+          sourceFileRealPath: outsidePath,
+          cacheDirRealPath: artDir,
         }),
       ).rejects.toSatisfy(
         (err: unknown) => err instanceof MediaStreamerError && err.code === "PATH_TRAVERSAL",

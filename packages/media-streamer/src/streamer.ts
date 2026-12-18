@@ -19,6 +19,12 @@ import {
 } from "./profile.js";
 import { parseByteRangeHeader } from "./range.js";
 import {
+  DEFAULT_SQUARE_ARTWORK_TIMEOUT_MS,
+  type OpenSquareArtworkInput,
+  type OpenSquareArtworkResult,
+  SquareArtworkCache,
+} from "./square-artwork.js";
+import {
   BoundedTranscodeCache,
   DEFAULT_MAX_TRANSCODE_CACHE_BYTES,
   DEFAULT_TRANSCODE_TIMEOUT_MS,
@@ -162,6 +168,7 @@ export interface MediaStreamer {
   openStream(input: OpenStreamInput): Promise<OpenStreamResult>;
   prewarmTrack(input: PrewarmTrackInput): Promise<PrewarmTrackResult>;
   waitForPrewarms(): Promise<void>;
+  openSquareArtwork(input: OpenSquareArtworkInput): Promise<OpenSquareArtworkResult>;
 }
 
 function buildDirectEtag(contentHash: string, sizeBytes: number, mtimeMs: number): string {
@@ -210,6 +217,14 @@ export function createMediaStreamer(options: MediaStreamerOptions): MediaStreame
     maxCacheBytes: options.maxCacheBytes ?? DEFAULT_MAX_TRANSCODE_CACHE_BYTES,
     ffmpegPath: options.ffmpegPath ?? "ffmpeg",
     transcodeTimeoutMs: options.transcodeTimeoutMs ?? DEFAULT_TRANSCODE_TIMEOUT_MS,
+  });
+
+  const squareArtworkCache = new SquareArtworkCache({
+    ffmpegPath: options.ffmpegPath ?? "ffmpeg",
+    timeoutMs: Math.min(
+      options.transcodeTimeoutMs ?? DEFAULT_SQUARE_ARTWORK_TIMEOUT_MS,
+      DEFAULT_SQUARE_ARTWORK_TIMEOUT_MS,
+    ),
   });
 
   function resolveStreamProfile(
@@ -389,10 +404,17 @@ export function createMediaStreamer(options: MediaStreamerOptions): MediaStreame
     await transcodeCache.waitForPrewarms();
   }
 
+  async function openSquareArtwork(
+    input: OpenSquareArtworkInput,
+  ): Promise<OpenSquareArtworkResult> {
+    return squareArtworkCache.openSquareArtwork(input);
+  }
+
   return {
     resolveStreamProfile,
     openStream,
     prewarmTrack,
     waitForPrewarms,
+    openSquareArtwork,
   };
 }

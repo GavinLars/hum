@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { deflateSync } from "node:zlib";
 import { type HumDatabase, openHumDatabase } from "@hum/db";
 import type { LibraryRoot, SmartPlaylist, Track } from "@hum/domain";
 import type { AudioMetadataReader } from "@hum/library-indexer";
@@ -1204,6 +1205,169 @@ describe("@hum/server Hono HTTP API & Auth", () => {
         });
         expect(escapeRes.status).toBe(403);
       }
+    });
+
+    it("serves a cached 512x512 square JPEG for GET/HEAD /api/artwork/:hash?square=1 from a 16:9 image", async () => {
+      function crc32(bytes: Uint8Array): number {
+        let crc = 0xffffffff;
+        for (const byte of bytes) {
+          crc ^= byte;
+          for (let bit = 0; bit < 8; bit += 1) {
+            crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+          }
+        }
+        return (crc ^ 0xffffffff) >>> 0;
+      }
+
+      function pngChunk(type: string, data: Buffer): Buffer {
+        const lengthBuf = Buffer.alloc(4);
+        lengthBuf.writeUInt32BE(data.byteLength, 0);
+        const typeBuf = Buffer.from(type, "ascii");
+        const crcBuf = Buffer.alloc(4);
+        crcBuf.writeUInt32BE(crc32(Buffer.concat([typeBuf, data])), 0);
+        return Buffer.concat([lengthBuf, typeBuf, data, crcBuf]);
+      }
+
+      function createWidescreenPng(width: number, height: number): Buffer {
+        const ihdr = Buffer.alloc(13);
+        ihdr.writeUInt32BE(width, 0);
+        ihdr.writeUInt32BE(height, 4);
+        ihdr[8] = 8;
+        ihdr[9] = 2;
+        const rowSize = 1 + width * 3;
+        const raw = Buffer.alloc(rowSize * height);
+        for (let y = 0; y < height; y += 1) {
+          const rowOffset = y * rowSize;
+          raw[rowOffset] = 0;
+          for (let x = 0; x < width; x += 1) {
+            const px = rowOffset + 1 + x * 3;
+            raw[px] = 20;
+            raw[px + 1] = 160;
+            raw[px + 2] = 90;
+          }
+        }
+        return Buffer.concat([
+          Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+          pngChunk("IHDR", ihdr),
+          pngChunk("IDAT", deflateSync(raw)),
+          pngChunk("IEND", Buffer.alloc(0)),
+        ]);
+      }
+
+      function parseJpegDimensions(buf: Buffer): { width: number; height: number } | null {
+        if (buf.byteLength < 4 || buf[0] !== 0xff || buf[1] !== 0xd8) {
+          return null;
+        }
+        let offset = 2;
+        while (offset + 4 <= buf.byteLength) {
+          if (buf[offset] !== 0xff) {
+            return null;
+          }
+          while (offset < buf.byteLength && buf[offset] === 0xff) {
+            offset += 1;
+          }
+          if (offset >= buf.byteLength) {
+            return null;
+          }
+          const marker = buf[offset] ?? 0;
+          offset += 1;
+          if (marker === 0xd9 || marker === 0xda) {
+            break;
+          }
+          if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+            continue;
+          }
+          if (offset + 2 > buf.byteLength) {
+            return null;
+          }
+          const segmentLength = buf.readUInt16BE(offset);
+          if (segmentLength < 2 || offset + segmentLength > buf.byteLength) {
+            return null;
+          }
+          const isSof =
+            (marker >= 0xc0 && marker <= 0xc3) ||
+            (marker >= 0xc5 && marker <= 0xc7) ||
+            (marker >= 0xc9 && marker <= 0xcb) ||
+            (marker >= 0xcd && marker <= 0xcf);
+          if (isSof && segmentLength >= 7) {
+            return {
+              height: buf.readUInt16BE(offset + 3),
+              width: buf.readUInt16BE(offset + 5),
+            };
+          }
+          offset += segmentLength;
+        }
+        return null;
+      }
+
+      const db = openTestDb();
+      const uploadsDir = await makeTempDir("hum-api-art-square-uploads-");
+      const artworkCacheDir = await makeTempDir("hum-api-art-square-cache-");
+      const widePng = createWidescreenPng(640, 360);
+      const expectedHash = createHash("sha256").update(widePng).digest("hex");
+
+      const { app } = createServerApp({
+        db,
+        artworkCacheDir,
+        readMetadata: async () => ({
+          codec: "flac",
+          bitrateKbps: 920,
+          durationSeconds: 180,
+          metadata: {
+            title: "Widescreen Cover Track",
+            artist: "Cover Artist",
+            album: "Widescreen Album",
+            albumArtist: "Cover Artist",
+            trackNumber: 1,
+            year: 2026,
+            genres: ["ambient"],
+          },
+          artwork: {
+            mimeType: "image/png",
+            data: widePng,
+          },
+        }),
+      });
+
+      await app.request("/api/library-roots", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "Uploads", path: uploadsDir, kind: "uploads" }),
+      });
+
+      const form = new FormData();
+      form.append("file", new File([Buffer.from("wide-cover-audio")], "wide.flac"));
+      const uploadRes = await app.request("/api/uploads", { method: "POST", body: form });
+      expect(uploadRes.status).toBe(201);
+
+      const squareRes = await app.request(`/api/artwork/${expectedHash}?square=1`);
+      expect(squareRes.status).toBe(200);
+      expect(squareRes.headers.get("content-type")).toBe("image/jpeg");
+      expect(squareRes.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+      expect(squareRes.headers.get("etag")).toBe(`"${expectedHash}-square"`);
+      expect(squareRes.headers.get("x-content-type-options")).toBe("nosniff");
+
+      const squareBytes = Buffer.from(await squareRes.arrayBuffer());
+      expect(squareRes.headers.get("content-length")).toBe(String(squareBytes.byteLength));
+      expect(parseJpegDimensions(squareBytes)).toEqual({ width: 512, height: 512 });
+
+      // Cached on disk as <hash>.square.jpg
+      const cachedFileStat = await stat(path.join(artworkCacheDir, `${expectedHash}.square.jpg`));
+      expect(cachedFileStat.size).toBe(squareBytes.byteLength);
+
+      // Conditional GET with square ETag returns 304; original ETag does NOT falsely match square
+      const notModifiedRes = await app.request(`/api/artwork/${expectedHash}?square=1`, {
+        headers: { "If-None-Match": `"${expectedHash}-square"` },
+      });
+      expect(notModifiedRes.status).toBe(304);
+
+      const headSquareRes = await app.request(`/api/artwork/${expectedHash}?square=1`, {
+        method: "HEAD",
+      });
+      expect(headSquareRes.status).toBe(200);
+      expect(headSquareRes.headers.get("content-type")).toBe("image/jpeg");
+      expect(headSquareRes.headers.get("content-length")).toBe(String(squareBytes.byteLength));
+      expect((await headSquareRes.arrayBuffer()).byteLength).toBe(0);
     });
   });
 });

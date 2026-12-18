@@ -3,6 +3,7 @@ import {
   OFFLINE_ARTWORK_CACHE_NAME,
   OFFLINE_AUDIO_CACHE_NAME,
   getCanonicalArtworkCacheKey,
+  getCanonicalSquareArtworkCacheKey,
   getCanonicalTrackCacheKey,
 } from "./sw-constants.js";
 import {
@@ -215,9 +216,20 @@ describe("Service Worker fetch & cache contract", () => {
     const hash = "b".repeat(64);
     const artworkCache = await cacheStorage.open(OFFLINE_ARTWORK_CACHE_NAME);
     const jpegBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+    const squareBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x20, 0x01, 0x02]);
     await artworkCache.put(
       getCanonicalArtworkCacheKey(hash),
       new Response(jpegBytes, {
+        status: 200,
+        headers: {
+          "Content-Type": "image/jpeg",
+          "X-Hum-Offline-Cached": "1",
+        },
+      }),
+    );
+    await artworkCache.put(
+      getCanonicalSquareArtworkCacheKey(hash),
+      new Response(squareBytes, {
         status: 200,
         headers: {
           "Content-Type": "image/jpeg",
@@ -235,6 +247,16 @@ describe("Service Worker fetch & cache contract", () => {
     expect(getRes.headers.get("X-Hum-Offline-Cached")).toBe("1");
     expect(new Uint8Array(await getRes.arrayBuffer())).toEqual(jpegBytes);
 
+    const squareRes = await handlers.handleFetch(
+      new Request(`${origin}/api/artwork/${hash}?square=1`),
+    );
+    if (!squareRes) {
+      throw new Error("Expected cached square artwork GET Response");
+    }
+    expect(squareRes.status).toBe(200);
+    expect(squareRes.headers.get("Content-Type")).toBe("image/jpeg");
+    expect(new Uint8Array(await squareRes.arrayBuffer())).toEqual(squareBytes);
+
     const headRes = await handlers.handleFetch(
       new Request(`${origin}/api/artwork/${hash}`, { method: "HEAD" }),
     );
@@ -243,6 +265,15 @@ describe("Service Worker fetch & cache contract", () => {
     }
     expect(headRes.status).toBe(200);
     expect((await headRes.arrayBuffer()).byteLength).toBe(0);
+
+    const squareHeadRes = await handlers.handleFetch(
+      new Request(`${origin}/api/artwork/${hash}?square=1`, { method: "HEAD" }),
+    );
+    if (!squareHeadRes) {
+      throw new Error("Expected cached square artwork HEAD Response");
+    }
+    expect(squareHeadRes.status).toBe(200);
+    expect((await squareHeadRes.arrayBuffer()).byteLength).toBe(0);
 
     // Invalid artwork hash path must not be intercepted as artwork
     expect(handlers.handleFetch(new Request(`${origin}/api/artwork/not-a-sha256`))).toBeNull();

@@ -8,6 +8,7 @@ import {
   createMemoryAudioCacheAdapter,
   createOfflineBundleManager,
   getCanonicalArtworkCacheKey,
+  getCanonicalSquareArtworkCacheKey,
   getCanonicalTrackCacheKey,
 } from "./offline-manager.js";
 import { createMemoryOfflineStore } from "./offline-store.js";
@@ -363,27 +364,34 @@ describe("OfflineBundleManager", () => {
     const bundle1 = await manager.downloadSmartPlaylist(playlist1);
     expect(bundle1.status).toBe("ready");
 
-    // track1 and track2 share sharedHash, so only 2 artwork fetches occur (sharedHash + uniqueHash)
+    // track1 and track2 share sharedHash, so only 2 hashes are fetched (original + square each)
     expect(fetchedArtworkUrls).toEqual([
       getCanonicalArtworkCacheKey(sharedHash),
+      getCanonicalSquareArtworkCacheKey(sharedHash),
       getCanonicalArtworkCacheKey(uniqueHash),
+      getCanonicalSquareArtworkCacheKey(uniqueHash),
     ]);
     expect(await manager.getCachedArtworkResponse(sharedHash)).not.toBeNull();
+    expect(await manager.getCachedArtworkResponse(sharedHash, { square: true })).not.toBeNull();
     expect(await manager.getCachedArtworkResponse(uniqueHash)).not.toBeNull();
+    expect(await manager.getCachedArtworkResponse(uniqueHash, { square: true })).not.toBeNull();
 
     // Downloading bundle2 with track4 (sharedHash) reuses cached artwork without re-fetching
     const bundle2 = await manager.downloadSmartPlaylist(playlist2);
     expect(bundle2.status).toBe("ready");
-    expect(fetchedArtworkUrls).toHaveLength(2);
+    expect(fetchedArtworkUrls).toHaveLength(4);
 
-    // Deleting bundle1 evicts uniqueHash (orphaned), but preserves sharedHash (still used by track4 in bundle2)
+    // Deleting bundle1 evicts uniqueHash (original + square), but preserves sharedHash (still used by track4 in bundle2)
     await manager.deleteBundle(bundle1.id);
     expect(await manager.getCachedArtworkResponse(uniqueHash)).toBeNull();
+    expect(await manager.getCachedArtworkResponse(uniqueHash, { square: true })).toBeNull();
     expect(await manager.getCachedArtworkResponse(sharedHash)).not.toBeNull();
+    expect(await manager.getCachedArtworkResponse(sharedHash, { square: true })).not.toBeNull();
 
-    // Deleting bundle2 evicts sharedHash as well
+    // Deleting bundle2 evicts sharedHash (original + square) as well
     await manager.deleteBundle(bundle2.id);
     expect(await manager.getCachedArtworkResponse(sharedHash)).toBeNull();
+    expect(await manager.getCachedArtworkResponse(sharedHash, { square: true })).toBeNull();
   });
 
   it("caches Lyrics JSON during OfflineBundle download and evicts unreferenced cached lyrics on bundle delete", async () => {

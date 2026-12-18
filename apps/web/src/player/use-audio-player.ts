@@ -1,7 +1,11 @@
 import type { PlaybackQueue, Track } from "@hum/domain";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type HumApiClient, defaultApiClient } from "../api/client";
-import { updateMediaSessionMetadata, updateMediaSessionPosition } from "./media-session";
+import {
+  registerMediaSessionActionHandlers,
+  updateMediaSessionMetadata,
+  updateMediaSessionPosition,
+} from "./media-session";
 import {
   type PlaybackQueueState,
   advancePlaybackQueue,
@@ -558,58 +562,26 @@ export function useAudioPlayer(
     if (typeof navigator === "undefined" || !("mediaSession" in navigator)) {
       return;
     }
-    const mediaSession = navigator.mediaSession;
-    const register = (
-      action: MediaSessionAction,
-      handler: MediaSessionActionHandler | null,
-    ): void => {
-      try {
-        mediaSession.setActionHandler(action, handler);
-      } catch {
-        // Ignore unsupported actions in older browsers.
-      }
-    };
-
-    register("play", () => {
-      const audio = getOrCreateAudio();
-      if (loadedTrackIdRef.current) {
-        startPlayback(audio);
-      }
+    return registerMediaSessionActionHandlers(navigator.mediaSession, {
+      play: () => {
+        const audio = getOrCreateAudio();
+        if (loadedTrackIdRef.current) {
+          startPlayback(audio);
+        }
+      },
+      pause: () => {
+        audioRef.current?.pause();
+      },
+      nexttrack: () => {
+        playNext();
+      },
+      previoustrack: () => {
+        playPrevious();
+      },
+      seekto: (seekTime) => {
+        seekTo(seekTime);
+      },
     });
-    register("pause", () => {
-      audioRef.current?.pause();
-    });
-    register("nexttrack", () => {
-      playNext();
-    });
-    register("previoustrack", () => {
-      playPrevious();
-    });
-    register("seekto", (details) => {
-      if (typeof details.seekTime === "number") {
-        seekTo(details.seekTime);
-      }
-    });
-    register("seekbackward", (details) => {
-      const offset = details.seekOffset ?? 10;
-      const current = audioRef.current?.currentTime ?? 0;
-      seekTo(current - offset);
-    });
-    register("seekforward", (details) => {
-      const offset = details.seekOffset ?? 10;
-      const current = audioRef.current?.currentTime ?? 0;
-      seekTo(current + offset);
-    });
-
-    return () => {
-      register("play", null);
-      register("pause", null);
-      register("nexttrack", null);
-      register("previoustrack", null);
-      register("seekto", null);
-      register("seekbackward", null);
-      register("seekforward", null);
-    };
   }, [getOrCreateAudio, playNext, playPrevious, seekTo, startPlayback]);
 
   return useMemo(

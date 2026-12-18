@@ -35,6 +35,14 @@ export interface OpenedArtwork {
   readonly stream: Readable;
 }
 
+export interface ResolvedArtworkFile {
+  readonly hash: string;
+  readonly mimeType: ArtworkMimeType;
+  readonly sizeBytes: number;
+  readonly cacheDirRealPath: string;
+  readonly fileRealPath: string;
+}
+
 export interface ArtworkCacheOptions {
   readonly cacheDir: string;
   readonly maxArtworkBytes?: number | undefined;
@@ -45,6 +53,7 @@ export interface ArtworkCache {
   readonly maxArtworkBytes: number;
   store(artwork: ExtractedArtwork): Promise<StoredArtwork | null>;
   open(artwork: Pick<Artwork, "hash" | "mimeType">): Promise<OpenedArtwork | null>;
+  resolveFile(artwork: Pick<Artwork, "hash" | "mimeType">): Promise<ResolvedArtworkFile | null>;
 }
 
 function isErrnoWithCode(err: unknown, code: string): boolean {
@@ -251,6 +260,50 @@ export function createArtworkCache(options: ArtworkCacheOptions): ArtworkCache {
     return { realPath: resolvedRealPath, sizeBytes: fileStats.size };
   }
 
+  async function resolveContainedArtworkFile(
+    artwork: Pick<Artwork, "hash" | "mimeType">,
+  ): Promise<ResolvedArtworkFile | null> {
+    const parsedHash = ArtworkHashSchema.safeParse(artwork.hash);
+    if (!parsedHash.success) {
+      throw new LibraryIndexerError(
+        "VALIDATION_ERROR",
+        `Invalid artwork hash: ${parsedHash.error.issues.map((i) => i.message).join("; ")}`,
+      );
+    }
+    const parsedMime = ArtworkMimeTypeSchema.safeParse(artwork.mimeType);
+    if (!parsedMime.success) {
+      throw new LibraryIndexerError(
+        "VALIDATION_ERROR",
+        `Invalid artwork MIME type: ${parsedMime.error.issues.map((i) => i.message).join("; ")}`,
+      );
+    }
+
+    const cacheRootRealPath = await resolveExistingCacheRoot();
+    if (cacheRootRealPath === null) {
+      return null;
+    }
+
+    const fileName = getArtworkFileName(parsedHash.data, parsedMime.data);
+    const candidatePath = assertPathContained(
+      cacheRootRealPath,
+      path.join(cacheRootRealPath, fileName),
+      false,
+    );
+
+    const verified = await verifyContainedExistingFile(cacheRootRealPath, candidatePath);
+    if (verified === null) {
+      return null;
+    }
+
+    return {
+      hash: parsedHash.data,
+      mimeType: parsedMime.data,
+      sizeBytes: verified.sizeBytes,
+      cacheDirRealPath: cacheRootRealPath,
+      fileRealPath: verified.realPath,
+    };
+  }
+
   return {
     cacheDir,
     maxArtworkBytes,
@@ -349,44 +402,21 @@ export function createArtworkCache(options: ArtworkCacheOptions): ArtworkCache {
     },
 
     async open(artwork: Pick<Artwork, "hash" | "mimeType">): Promise<OpenedArtwork | null> {
-      const parsedHash = ArtworkHashSchema.safeParse(artwork.hash);
-      if (!parsedHash.success) {
-        throw new LibraryIndexerError(
-          "VALIDATION_ERROR",
-          `Invalid artwork hash: ${parsedHash.error.issues.map((i) => i.message).join("; ")}`,
-        );
-      }
-      const parsedMime = ArtworkMimeTypeSchema.safeParse(artwork.mimeType);
-      if (!parsedMime.success) {
-        throw new LibraryIndexerError(
-          "VALIDATION_ERROR",
-          `Invalid artwork MIME type: ${parsedMime.error.issues.map((i) => i.message).join("; ")}`,
-        );
-      }
-
-      const cacheRootRealPath = await resolveExistingCacheRoot();
-      if (cacheRootRealPath === null) {
-        return null;
-      }
-
-      const fileName = getArtworkFileName(parsedHash.data, parsedMime.data);
-      const candidatePath = assertPathContained(
-        cacheRootRealPath,
-        path.join(cacheRootRealPath, fileName),
-        false,
-      );
-
-      const verified = await verifyContainedExistingFile(cacheRootRealPath, candidatePath);
-      if (verified === null) {
+      const resolved = await resolveContainedArtworkFile(artwork);
+      if (resolved === null) {
         return null;
       }
 
       return {
-        hash: parsedHash.data,
-        mimeType: parsedMime.data,
-        sizeBytes: verified.sizeBytes,
-        stream: createReadStream(verified.realPath),
+        hash: resolved.hash,
+        mimeType: resolved.mimeType,
+        sizeBytes: resolved.sizeBytes,
+        stream: createReadStream(resolved.fileRealPath),
       };
+    },
+
+    resolveFile(artwork: Pick<Artwork, "hash" | "mimeType">): Promise<ResolvedArtworkFile | null> {
+      return resolveContainedArtworkFile(artwork);
     },
   };
 }
