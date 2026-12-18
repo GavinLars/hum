@@ -14,11 +14,12 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@hum/web": "workspace:*"
+    "@hum/web": "workspace:*",
+    "tsx": "^4.23.16"
   },
   "scripts": {
-    "dev": "node --watch --experimental-strip-types src/main.ts",
-    "start": "node --experimental-strip-types src/main.ts",
+    "dev": "tsx watch src/main.ts",
+    "start": "tsx src/main.ts",
     "typecheck": "tsc --noEmit"
   }
 }

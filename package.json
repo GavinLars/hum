@@ -14,10 +14,11 @@
     "deps:check": "node scripts/check-unused-deps.mjs",
     "subprocess:check": "node scripts/check-subprocess-safety.mjs",
     "public:check": "node scripts/check-no-public-js.mjs",
+    "boot:check": "node scripts/check-server-boot.mjs",
     "build:web": "pnpm --filter @hum/web build",
     "test": "vitest run",
     "test:watch": "vitest",
-    "check": "pnpm typecheck && pnpm lint && pnpm deps:check && pnpm subprocess:check && pnpm public:check && pnpm build:web && pnpm test"
+    "check": "pnpm typecheck && pnpm lint && pnpm deps:check && pnpm subprocess:check && pnpm public:check && pnpm build:web && pnpm boot:check && pnpm test"
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.4",
