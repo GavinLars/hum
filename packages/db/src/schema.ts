@@ -70,6 +70,13 @@ export const tracksTable = sqliteTable(
     index("idx_tracks_added_at_id").on(table.addedAt, table.id),
     index("idx_tracks_title_id").on(sql`${table.title} COLLATE NOCASE`, table.id),
     index("idx_tracks_artist_id").on(sql`${table.artist} COLLATE NOCASE`, table.id),
+    index("idx_tracks_album_nocase").on(sql`${table.album} COLLATE NOCASE`),
+    index("idx_tracks_album_artist_nocase").on(sql`${table.albumArtist} COLLATE NOCASE`),
+    index("idx_tracks_missing_album_artist").on(
+      table.missing,
+      sql`${table.album} COLLATE NOCASE`,
+      sql`${table.artist} COLLATE NOCASE`,
+    ),
     index("idx_tracks_play_count_id").on(table.playCount, table.id),
     index("idx_tracks_missing").on(table.missing),
     check("chk_tracks_preference", sql`${table.preference} IN ('liked', 'neutral', 'disliked')`),

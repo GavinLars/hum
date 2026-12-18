@@ -86,7 +86,7 @@ export function normalizeGenres(
 }
 
 export function defaultSortDirection(sortBy: TrackListSortField): SortDirection {
-  return sortBy === "title" || sortBy === "artist" ? "asc" : "desc";
+  return sortBy === "title" || sortBy === "artist" || sortBy === "trackNumber" ? "asc" : "desc";
 }
 
 export function buildListCursorFromRow(
@@ -127,6 +127,15 @@ export function buildListCursorFromRow(
         value: row.playCount,
         id: row.id,
       });
+    case "trackNumber":
+      return encodeListCursor({
+        kind: "list",
+        sortBy,
+        sortDirection,
+        value: row.trackNumber,
+        title: row.title,
+        id: row.id,
+      });
   }
 }
 
@@ -162,6 +171,17 @@ export function buildKeysetWhereClause(cursor: ListCursorPayload): {
         clause: `(t.play_count ${op} ? OR (t.play_count = ? AND t.id ${op} ?))`,
         params: [cursor.value, cursor.value, cursor.id],
       };
+    case "trackNumber":
+      if (cursor.value === null) {
+        return {
+          clause: `(t.track_number IS NULL AND (t.title COLLATE NOCASE ${op} ? OR (t.title COLLATE NOCASE = ? AND t.id ${op} ?)))`,
+          params: [cursor.title, cursor.title, cursor.id],
+        };
+      }
+      return {
+        clause: `((t.track_number IS NULL) OR (t.track_number ${op} ?) OR (t.track_number = ? AND t.title COLLATE NOCASE ${op} ?) OR (t.track_number = ? AND t.title COLLATE NOCASE = ? AND t.id ${op} ?))`,
+        params: [cursor.value, cursor.value, cursor.title, cursor.value, cursor.title, cursor.id],
+      };
   }
 }
 
@@ -176,5 +196,7 @@ export function buildOrderBySql(sortBy: TrackListSortField, sortDirection: SortD
       return `(t.artist IS NULL) ASC, t.artist COLLATE NOCASE ${dir}, t.id ${dir}`;
     case "playCount":
       return `t.play_count ${dir}, t.id ${dir}`;
+    case "trackNumber":
+      return `(t.track_number IS NULL) ASC, t.track_number ${dir}, t.title COLLATE NOCASE ${dir}, t.id ${dir}`;
   }
 }

@@ -37,8 +37,26 @@ export type TranscodeFormat = z.infer<typeof TranscodeFormatSchema>;
 /**
  * Canonical sort fields supported by paginated Track list queries.
  */
-export const TrackListSortFieldSchema = z.enum(["addedAt", "title", "artist", "playCount"]);
+export const TrackListSortFieldSchema = z.enum([
+  "addedAt",
+  "title",
+  "artist",
+  "playCount",
+  "trackNumber",
+]);
 export type TrackListSortField = z.infer<typeof TrackListSortFieldSchema>;
+
+/**
+ * Canonical sort fields supported by paginated Album summary queries.
+ */
+export const AlbumListSortFieldSchema = z.enum(["album", "artist", "year", "recent"]);
+export type AlbumListSortField = z.infer<typeof AlbumListSortFieldSchema>;
+
+/**
+ * Canonical sort fields supported by paginated Artist summary queries.
+ */
+export const ArtistListSortFieldSchema = z.enum(["artist", "trackCount"]);
+export type ArtistListSortField = z.infer<typeof ArtistListSortFieldSchema>;
 
 /**
  * Directory registered with hum: read-only watched folder or app-managed uploads directory.
@@ -179,6 +197,46 @@ export const TrackSchema: z.ZodType<Track> = z.strictObject({
   addedAt: IsoDateTimeSchema,
   updatedAt: IsoDateTimeSchema,
   missing: z.boolean(),
+});
+
+/**
+ * Aggregated Album summary computed across indexed Tracks in SQLite.
+ */
+export interface AlbumSummary {
+  readonly album: string;
+  readonly artist: string | null;
+  readonly artworkHash: string | null;
+  readonly year: number | null;
+  readonly trackCount: number;
+  readonly totalDurationSeconds: number;
+}
+
+export const AlbumSummarySchema: z.ZodType<AlbumSummary> = z.strictObject({
+  album: NonEmptyStringSchema.max(500),
+  artist: NonEmptyStringSchema.max(500).nullable(),
+  artworkHash: ArtworkHashSchema.nullable(),
+  year: z.int().min(1000).max(9999).nullable(),
+  trackCount: z.int().positive(),
+  totalDurationSeconds: z.number().finite().nonnegative(),
+});
+
+/**
+ * Aggregated Artist summary computed across indexed Tracks in SQLite.
+ */
+export interface ArtistSummary {
+  readonly artist: string;
+  readonly artworkHash: string | null;
+  readonly albumCount: number;
+  readonly trackCount: number;
+  readonly totalDurationSeconds: number;
+}
+
+export const ArtistSummarySchema: z.ZodType<ArtistSummary> = z.strictObject({
+  artist: NonEmptyStringSchema.max(500),
+  artworkHash: ArtworkHashSchema.nullable(),
+  albumCount: z.int().nonnegative(),
+  trackCount: z.int().positive(),
+  totalDurationSeconds: z.number().finite().nonnegative(),
 });
 
 /**

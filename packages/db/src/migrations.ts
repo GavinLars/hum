@@ -34,6 +34,12 @@ CREATE TABLE IF NOT EXISTS track_lyrics (
 );
 `;
 
+const BROWSE_INDEXES_MIGRATION_SQL = `
+CREATE INDEX IF NOT EXISTS idx_tracks_album_nocase ON tracks(album COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS idx_tracks_album_artist_nocase ON tracks(album_artist COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS idx_tracks_missing_album_artist ON tracks(missing, album COLLATE NOCASE, artist COLLATE NOCASE);
+`;
+
 export interface MigrationResult {
   readonly appliedIds: readonly string[];
   readonly totalApplied: number;
@@ -195,6 +201,11 @@ END;
     id: "0003_track_lyrics",
     description: "Create track_lyrics table for cached plain and synced LRC lyrics",
     sql: TRACK_LYRICS_MIGRATION_SQL,
+  },
+  {
+    id: "0004_browse_indexes",
+    description: "Add album and artist browse indexes on tracks for fast aggregation queries",
+    sql: BROWSE_INDEXES_MIGRATION_SQL,
   },
 ];
 

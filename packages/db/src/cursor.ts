@@ -38,6 +38,14 @@ const ListCursorPayloadSchema = z.discriminatedUnion("sortBy", [
     value: z.int().nonnegative(),
     id: z.string().min(1),
   }),
+  z.strictObject({
+    kind: z.literal("list"),
+    sortBy: z.literal("trackNumber"),
+    sortDirection: SortDirectionSchema,
+    value: z.int().positive().nullable(),
+    title: z.string(),
+    id: z.string().min(1),
+  }),
 ]);
 
 export type ListCursorPayload = z.infer<typeof ListCursorPayloadSchema>;
@@ -50,6 +58,17 @@ const SearchCursorPayloadSchema = z.strictObject({
 });
 
 export type SearchCursorPayload = z.infer<typeof SearchCursorPayloadSchema>;
+
+const BrowseOffsetCursorPayloadSchema = z.strictObject({
+  kind: z.enum(["albums", "artists"]),
+  sortBy: z.string().min(1),
+  sortDirection: SortDirectionSchema,
+  query: z.string(),
+  artist: z.string().nullable(),
+  offset: z.int().nonnegative(),
+});
+
+export type BrowseOffsetCursorPayload = z.infer<typeof BrowseOffsetCursorPayloadSchema>;
 
 function encodeBase64UrlJson(payload: unknown): string {
   return Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
@@ -105,4 +124,31 @@ export function decodeSearchCursor(cursor: string, expectedFtsQuery: string): Se
     );
   }
   return parsed.data;
+}
+
+export function encodeBrowseCursor(payload: BrowseOffsetCursorPayload): string {
+  return encodeBase64UrlJson(payload);
+}
+
+export function decodeBrowseCursor(
+  cursor: string,
+  expected: Omit<BrowseOffsetCursorPayload, "offset">,
+): number {
+  const parsed = BrowseOffsetCursorPayloadSchema.safeParse(decodeBase64UrlJson(cursor));
+  if (!parsed.success) {
+    throw new HumDatabaseError("INVALID_CURSOR", "Invalid browse pagination cursor");
+  }
+  if (
+    parsed.data.kind !== expected.kind ||
+    parsed.data.sortBy !== expected.sortBy ||
+    parsed.data.sortDirection !== expected.sortDirection ||
+    parsed.data.query !== expected.query ||
+    parsed.data.artist !== expected.artist
+  ) {
+    throw new HumDatabaseError(
+      "INVALID_CURSOR",
+      "Browse pagination cursor does not match the requested filter or sort order",
+    );
+  }
+  return parsed.data.offset;
 }

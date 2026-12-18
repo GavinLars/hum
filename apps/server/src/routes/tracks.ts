@@ -49,6 +49,8 @@ export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRo
       preference: query.preference,
       tag: query.tag,
       genre: query.genre,
+      artist: query.artist,
+      album: query.album,
       libraryRootId: query.libraryRootId,
       includeMissing: query.includeMissing,
     });

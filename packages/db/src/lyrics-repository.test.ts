@@ -1,6 +1,7 @@
 import { LyricsSchema } from "@hum/domain";
 import { afterEach, describe, expect, it } from "vitest";
 import { type HumDatabase, HumDatabaseError, openHumDatabase } from "./index.js";
+import { HUM_MIGRATIONS } from "./migrations.js";
 
 const openDbs: HumDatabase[] = [];
 
@@ -21,7 +22,7 @@ describe("@hum/db LyricsRepository & track_lyrics migration", () => {
     const db = createTestDb();
     const rerun = db.migrate();
     expect(rerun.appliedIds).toEqual([]);
-    expect(rerun.totalApplied).toBe(3);
+    expect(rerun.totalApplied).toBe(HUM_MIGRATIONS.length);
 
     const root = db.libraryRoots.create({
       name: "Music",

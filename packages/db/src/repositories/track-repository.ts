@@ -123,6 +123,8 @@ const ListTracksInputSchema: z.ZodType<ListTracksInput> = z.strictObject({
   preference: PreferenceSchema.optional(),
   tag: TagNameSchema.optional(),
   genre: NonEmptyStringSchema.max(100).optional(),
+  artist: NonEmptyStringSchema.max(500).optional(),
+  album: NonEmptyStringSchema.max(500).optional(),
   libraryRootId: NonEmptyStringSchema.optional(),
   includeMissing: z.boolean().optional(),
 });
@@ -135,6 +137,8 @@ export interface ListTracksInput {
   readonly preference?: Preference | undefined;
   readonly tag?: string | undefined;
   readonly genre?: string | undefined;
+  readonly artist?: string | undefined;
+  readonly album?: string | undefined;
   readonly libraryRootId?: string | undefined;
   readonly includeMissing?: boolean | undefined;
 }
@@ -492,7 +496,9 @@ export function createTrackRepository(
     list(input: ListTracksInput = {}): TrackPage {
       const parsed = parseOrThrow(ListTracksInputSchema, input, "Invalid Track list query");
       const limit = parsed.limit ?? DEFAULT_PAGE_SIZE;
-      const sortBy = parsed.sortBy ?? "addedAt";
+      const defaultSort: TrackListSortField =
+        parsed.album !== undefined || parsed.artist !== undefined ? "trackNumber" : "addedAt";
+      const sortBy = parsed.sortBy ?? defaultSort;
       const sortDirection = parsed.sortDirection ?? defaultSortDirection(sortBy);
       const includeMissing = parsed.includeMissing ?? false;
 
@@ -509,6 +515,14 @@ export function createTrackRepository(
       if (parsed.libraryRootId !== undefined) {
         filterClauses.push("t.library_root_id = ?");
         filterParams.push(parsed.libraryRootId);
+      }
+      if (parsed.artist !== undefined) {
+        filterClauses.push("t.artist = ?");
+        filterParams.push(parsed.artist);
+      }
+      if (parsed.album !== undefined) {
+        filterClauses.push("t.album = ?");
+        filterParams.push(parsed.album);
       }
       if (parsed.tag !== undefined) {
         filterClauses.push(

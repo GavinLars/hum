@@ -23,8 +23,27 @@ import {
   TranscodeFormatSchema,
 } from "@hum/domain";
 import { z } from "zod";
+import {
+  type AlbumPageResponse,
+  AlbumPageResponseSchema,
+  type ArtistPageResponse,
+  ArtistPageResponseSchema,
+  type ListAlbumsParams,
+  type ListArtistsParams,
+  buildListAlbumsQueryString,
+  buildListArtistsQueryString,
+} from "./browse-types.js";
 
-export { type TrackListSortField, TrackListSortFieldSchema };
+export {
+  type AlbumPageResponse,
+  type ArtistPageResponse,
+  type ListAlbumsParams,
+  type ListArtistsParams,
+  type TrackListSortField,
+  TrackListSortFieldSchema,
+  buildListAlbumsQueryString,
+  buildListArtistsQueryString,
+};
 
 export interface TrackPageResponse {
   readonly items: readonly Track[];
@@ -166,6 +185,8 @@ export interface ListTracksParams {
   readonly preference?: Preference | undefined;
   readonly tag?: string | undefined;
   readonly genre?: string | undefined;
+  readonly artist?: string | undefined;
+  readonly album?: string | undefined;
   readonly libraryRootId?: string | undefined;
 }
 
@@ -233,6 +254,8 @@ export interface HumApiClient {
   login(passphrase: string): Promise<AuthStatusResponse>;
   logout(): Promise<AuthStatusResponse>;
   listTracks(params?: ListTracksParams, signal?: AbortSignal): Promise<TrackPageResponse>;
+  listAlbums(params?: ListAlbumsParams, signal?: AbortSignal): Promise<AlbumPageResponse>;
+  listArtists(params?: ListArtistsParams, signal?: AbortSignal): Promise<ArtistPageResponse>;
   setTrackPreference(trackId: string, preference: Preference): Promise<Track>;
   updateTrackMetadata(trackId: string, patch: TrackMetadataUpdate): Promise<Track>;
   attachTrackTag(trackId: string, tagName: string): Promise<Track>;
@@ -331,6 +354,12 @@ export function buildListTracksQueryString(params: ListTracksParams = {}): strin
   if (params.genre !== undefined && params.genre.trim().length > 0) {
     search.set("genre", params.genre.trim());
   }
+  if (params.artist !== undefined && params.artist.trim().length > 0) {
+    search.set("artist", params.artist.trim());
+  }
+  if (params.album !== undefined && params.album.trim().length > 0) {
+    search.set("album", params.album.trim());
+  }
   if (params.libraryRootId !== undefined && params.libraryRootId.trim().length > 0) {
     search.set("libraryRootId", params.libraryRootId.trim());
   }
@@ -399,6 +428,22 @@ export function createHumApiClient(
     listTracks(params: ListTracksParams = {}, signal?: AbortSignal): Promise<TrackPageResponse> {
       const qs = buildListTracksQueryString(params);
       return requestJson(`/api/tracks${qs}`, TrackPageResponseSchema, {
+        method: "GET",
+        ...(signal ? { signal } : {}),
+      });
+    },
+
+    listAlbums(params: ListAlbumsParams = {}, signal?: AbortSignal): Promise<AlbumPageResponse> {
+      const qs = buildListAlbumsQueryString(params);
+      return requestJson(`/api/albums${qs}`, AlbumPageResponseSchema, {
+        method: "GET",
+        ...(signal ? { signal } : {}),
+      });
+    },
+
+    listArtists(params: ListArtistsParams = {}, signal?: AbortSignal): Promise<ArtistPageResponse> {
+      const qs = buildListArtistsQueryString(params);
+      return requestJson(`/api/artists${qs}`, ArtistPageResponseSchema, {
         method: "GET",
         ...(signal ? { signal } : {}),
       });

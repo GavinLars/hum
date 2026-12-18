@@ -8,6 +8,7 @@ import {
   type ArtworkRepository,
   createArtworkRepository,
 } from "./repositories/artwork-repository.js";
+import { type BrowseRepository, createBrowseRepository } from "./repositories/browse-repository.js";
 import { type LyricsRepository, createLyricsRepository } from "./repositories/lyrics-repository.js";
 import {
   type LibraryRootRepository,
@@ -50,6 +51,7 @@ export interface ReadOnlySqliteQueryClient {
 
 export interface HumDatabase {
   readonly tracks: TrackRepository;
+  readonly browse: BrowseRepository;
   readonly libraryRoots: LibraryRootRepository;
   readonly tags: TagRepository;
   readonly smartPlaylists: SmartPlaylistRepository;
@@ -142,6 +144,7 @@ export function openHumDatabase(options: OpenDatabaseOptions): HumDatabase {
 
   return {
     tracks: createTrackRepository(db, client),
+    browse: createBrowseRepository(client),
     libraryRoots: createLibraryRootRepository(db),
     tags: createTagRepository(db),
     smartPlaylists: createSmartPlaylistRepository(db),

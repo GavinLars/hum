@@ -20,6 +20,7 @@ import {
 } from "./lyrics-resolver.js";
 import { createArtworkRoutes } from "./routes/artwork.js";
 import { createAuthRoutes } from "./routes/auth.js";
+import { createBrowseRoutes } from "./routes/browse.js";
 import { createLibraryRoutes } from "./routes/library.js";
 import { createSmartPlaylistRoutes } from "./routes/smart-playlists.js";
 import { createTagRoutes } from "./routes/tags.js";
@@ -136,6 +137,7 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
     }),
   );
   protectedApi.route("/", createArtworkRoutes({ db, indexer, mediaStreamer }));
+  protectedApi.route("/", createBrowseRoutes({ db }));
   protectedApi.route("/", createTrackRoutes({ db, mediaStreamer, lyricsResolver }));
   protectedApi.route("/", createTagRoutes({ db }));
   protectedApi.route("/", createSmartPlaylistRoutes({ db, playlistEngine }));

@@ -14,6 +14,14 @@ export {
 } from "./byte-range.js";
 
 export {
+  type AlbumListSortField,
+  AlbumListSortFieldSchema,
+  type AlbumSummary,
+  AlbumSummarySchema,
+  type ArtistListSortField,
+  ArtistListSortFieldSchema,
+  type ArtistSummary,
+  ArtistSummarySchema,
   type Artwork,
   type ArtworkHash,
   ArtworkHashSchema,

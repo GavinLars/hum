@@ -1,5 +1,7 @@
 import { MAX_PAGE_SIZE } from "@hum/db";
 import {
+  AlbumListSortFieldSchema,
+  ArtistListSortFieldSchema,
   LibraryRootKindSchema,
   MAX_SMART_PLAYLIST_LIMIT,
   PreferenceSchema,
@@ -57,7 +59,28 @@ export const ListTracksQuerySchema = z.strictObject({
   preference: PreferenceSchema.optional(),
   tag: TagNameSchema.optional(),
   genre: NonEmptyStringSchema.max(100).optional(),
+  artist: NonEmptyStringSchema.max(500).optional(),
+  album: NonEmptyStringSchema.max(500).optional(),
   libraryRootId: NonEmptyStringSchema.optional(),
+  includeMissing: QueryBooleanSchema.optional(),
+});
+
+export const ListAlbumsQuerySchema = z.strictObject({
+  q: z.string().max(500).optional(),
+  artist: NonEmptyStringSchema.max(500).optional(),
+  sortBy: AlbumListSortFieldSchema.optional(),
+  sortDirection: SortDirectionSchema.optional(),
+  limit: createQueryIntSchema(1, MAX_PAGE_SIZE, "limit").optional(),
+  cursor: z.string().min(1).optional(),
+  includeMissing: QueryBooleanSchema.optional(),
+});
+
+export const ListArtistsQuerySchema = z.strictObject({
+  q: z.string().max(500).optional(),
+  sortBy: ArtistListSortFieldSchema.optional(),
+  sortDirection: SortDirectionSchema.optional(),
+  limit: createQueryIntSchema(1, MAX_PAGE_SIZE, "limit").optional(),
+  cursor: z.string().min(1).optional(),
   includeMissing: QueryBooleanSchema.optional(),
 });
 

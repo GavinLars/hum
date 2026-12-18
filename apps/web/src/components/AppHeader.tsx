@@ -1,4 +1,8 @@
 import {
+  type AlbumListSortField,
+  AlbumListSortFieldSchema,
+  type ArtistListSortField,
+  ArtistListSortFieldSchema,
   type SmartPlaylist,
   type SortDirection,
   type Tag,
@@ -7,6 +11,7 @@ import {
 } from "@hum/domain";
 import { ArrowDownUp, Hash, RefreshCw, Search, Upload, WifiOff, X } from "lucide-react";
 import type { RefObject } from "react";
+import type { LibraryBrowseMode } from "../hooks/use-library-browse";
 import type { SmartPlaylistBuilderMode } from "../hooks/use-smart-playlists";
 import type { NavigationSection } from "./Sidebar";
 
@@ -15,7 +20,28 @@ const SORT_LABELS: Readonly<Record<TrackListSortField, string>> = {
   title: "Title",
   artist: "Artist",
   playCount: "Play Count",
+  trackNumber: "Track Number",
 };
+
+const ALBUM_SORT_LABELS: Readonly<Record<AlbumListSortField, string>> = {
+  album: "Album",
+  artist: "Artist",
+  year: "Year",
+  recent: "Recently Added",
+};
+
+const ARTIST_SORT_LABELS: Readonly<Record<ArtistListSortField, string>> = {
+  artist: "Artist",
+  trackCount: "Most Tracks",
+};
+
+const BROWSE_MODE_LABELS: Readonly<Record<LibraryBrowseMode, string>> = {
+  songs: "Songs",
+  albums: "Albums",
+  artists: "Artists",
+};
+
+const BROWSE_MODES: readonly LibraryBrowseMode[] = ["songs", "albums", "artists"];
 
 export function isLibraryTrackSection(section: NavigationSection): boolean {
   return (
@@ -58,7 +84,15 @@ export interface AppHeaderProps {
   readonly activeSection: NavigationSection;
   readonly sectionHeading: string;
   readonly headerTrackCount: number | null;
+  readonly headerCountUnit?: "track" | "album" | "artist" | undefined;
   readonly showLibraryTrackList: boolean;
+  readonly showLibraryBrowseSwitcher: boolean;
+  readonly libraryBrowseMode: LibraryBrowseMode;
+  readonly isBrowseDetailOpen: boolean;
+  readonly albumSortBy: AlbumListSortField;
+  readonly albumSortDirection: SortDirection;
+  readonly artistSortBy: ArtistListSortField;
+  readonly artistSortDirection: SortDirection;
   readonly searchInputRef: RefObject<HTMLInputElement | null>;
   readonly searchInput: string;
   readonly debouncedSearch: string;
@@ -70,6 +104,11 @@ export interface AppHeaderProps {
   readonly tags: readonly Tag[];
   readonly selectedTag: string | null;
   readonly errorBannerMessage: string | null;
+  readonly onLibraryBrowseModeChange: (mode: LibraryBrowseMode) => void;
+  readonly onAlbumSortByChange: (field: AlbumListSortField) => void;
+  readonly onToggleAlbumSortDirection: () => void;
+  readonly onArtistSortByChange: (field: ArtistListSortField) => void;
+  readonly onToggleArtistSortDirection: () => void;
   readonly onSearchInputChange: (value: string) => void;
   readonly onSortByChange: (field: TrackListSortField) => void;
   readonly onToggleSortDirection: () => void;
@@ -84,7 +123,15 @@ export function AppHeader({
   activeSection,
   sectionHeading,
   headerTrackCount,
+  headerCountUnit = "track",
   showLibraryTrackList,
+  showLibraryBrowseSwitcher,
+  libraryBrowseMode,
+  isBrowseDetailOpen,
+  albumSortBy,
+  albumSortDirection,
+  artistSortBy,
+  artistSortDirection,
   searchInputRef,
   searchInput,
   debouncedSearch,
@@ -96,6 +143,11 @@ export function AppHeader({
   tags,
   selectedTag,
   errorBannerMessage,
+  onLibraryBrowseModeChange,
+  onAlbumSortByChange,
+  onToggleAlbumSortDirection,
+  onArtistSortByChange,
+  onToggleArtistSortDirection,
   onSearchInputChange,
   onSortByChange,
   onToggleSortDirection,
@@ -105,6 +157,15 @@ export function AppHeader({
   onSelectTag,
   onDismissError,
 }: AppHeaderProps): React.JSX.Element {
+  const isAlbumsGrid = showLibraryBrowseSwitcher && libraryBrowseMode === "albums";
+  const isArtistsGrid = showLibraryBrowseSwitcher && libraryBrowseMode === "artists";
+  const showSearchAndSort = showLibraryTrackList && !isBrowseDetailOpen;
+  const searchPlaceholder = isAlbumsGrid
+    ? "Search albums or artists…"
+    : isArtistsGrid
+      ? "Search artists…"
+      : "Search title, artist, album…";
+
   return (
     <>
       <header className="top-bar">
@@ -112,13 +173,14 @@ export function AppHeader({
           <h1>{sectionHeading}</h1>
           {headerTrackCount !== null ? (
             <span className="track-count-pill">
-              {headerTrackCount.toLocaleString()} {headerTrackCount === 1 ? "track" : "tracks"}
+              {headerTrackCount.toLocaleString()}{" "}
+              {headerTrackCount === 1 ? headerCountUnit : `${headerCountUnit}s`}
             </span>
           ) : null}
         </div>
 
         <div className="top-bar-controls">
-          {showLibraryTrackList ? (
+          {showSearchAndSort ? (
             <>
               <div className="search-box">
                 <Search size={15} className="search-icon" />
@@ -126,10 +188,10 @@ export function AppHeader({
                   ref={searchInputRef}
                   type="search"
                   className="search-input"
-                  placeholder="Search title, artist, album…"
+                  placeholder={searchPlaceholder}
                   value={searchInput}
                   onChange={(event) => onSearchInputChange(event.target.value)}
-                  aria-label="Search tracks"
+                  aria-label={searchPlaceholder}
                 />
                 {searchInput.length > 0 ? (
                   <button
@@ -143,36 +205,96 @@ export function AppHeader({
                 ) : null}
               </div>
 
-              <div className="sort-group">
-                <select
-                  className="sort-select"
-                  aria-label="Sort tracks by"
-                  value={sortBy}
-                  disabled={debouncedSearch.trim().length > 0}
-                  onChange={(event) => {
-                    const parsed = TrackListSortFieldSchema.safeParse(event.target.value);
-                    if (parsed.success) {
-                      onSortByChange(parsed.data);
-                    }
-                  }}
-                >
-                  {TrackListSortFieldSchema.options.map((field) => (
-                    <option key={field} value={field}>
-                      {SORT_LABELS[field]}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  className="icon-btn sort-dir-btn"
-                  disabled={debouncedSearch.trim().length > 0}
-                  title={`Sort direction: ${sortDirection}`}
-                  aria-label={`Toggle sort direction (currently ${sortDirection})`}
-                  onClick={onToggleSortDirection}
-                >
-                  <ArrowDownUp size={15} />
-                </button>
-              </div>
+              {isAlbumsGrid ? (
+                <div className="sort-group">
+                  <select
+                    className="sort-select"
+                    aria-label="Sort albums by"
+                    value={albumSortBy}
+                    onChange={(event) => {
+                      const parsed = AlbumListSortFieldSchema.safeParse(event.target.value);
+                      if (parsed.success) {
+                        onAlbumSortByChange(parsed.data);
+                      }
+                    }}
+                  >
+                    {AlbumListSortFieldSchema.options.map((field) => (
+                      <option key={field} value={field}>
+                        {ALBUM_SORT_LABELS[field]}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="icon-btn sort-dir-btn"
+                    title={`Sort direction: ${albumSortDirection}`}
+                    aria-label={`Toggle sort direction (currently ${albumSortDirection})`}
+                    onClick={onToggleAlbumSortDirection}
+                  >
+                    <ArrowDownUp size={15} />
+                  </button>
+                </div>
+              ) : isArtistsGrid ? (
+                <div className="sort-group">
+                  <select
+                    className="sort-select"
+                    aria-label="Sort artists by"
+                    value={artistSortBy}
+                    onChange={(event) => {
+                      const parsed = ArtistListSortFieldSchema.safeParse(event.target.value);
+                      if (parsed.success) {
+                        onArtistSortByChange(parsed.data);
+                      }
+                    }}
+                  >
+                    {ArtistListSortFieldSchema.options.map((field) => (
+                      <option key={field} value={field}>
+                        {ARTIST_SORT_LABELS[field]}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="icon-btn sort-dir-btn"
+                    title={`Sort direction: ${artistSortDirection}`}
+                    aria-label={`Toggle sort direction (currently ${artistSortDirection})`}
+                    onClick={onToggleArtistSortDirection}
+                  >
+                    <ArrowDownUp size={15} />
+                  </button>
+                </div>
+              ) : (
+                <div className="sort-group">
+                  <select
+                    className="sort-select"
+                    aria-label="Sort tracks by"
+                    value={sortBy}
+                    disabled={debouncedSearch.trim().length > 0}
+                    onChange={(event) => {
+                      const parsed = TrackListSortFieldSchema.safeParse(event.target.value);
+                      if (parsed.success) {
+                        onSortByChange(parsed.data);
+                      }
+                    }}
+                  >
+                    {TrackListSortFieldSchema.options.map((field) => (
+                      <option key={field} value={field}>
+                        {SORT_LABELS[field]}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="icon-btn sort-dir-btn"
+                    disabled={debouncedSearch.trim().length > 0}
+                    title={`Sort direction: ${sortDirection}`}
+                    aria-label={`Toggle sort direction (currently ${sortDirection})`}
+                    onClick={onToggleSortDirection}
+                  >
+                    <ArrowDownUp size={15} />
+                  </button>
+                </div>
+              )}
             </>
           ) : null}
 
@@ -188,6 +310,28 @@ export function AppHeader({
           </button>
         </div>
       </header>
+
+      {showLibraryBrowseSwitcher ? (
+        <div className="library-mode-bar" role="tablist" aria-label="Library view">
+          <div className="segmented-control">
+            {BROWSE_MODES.map((modeOption) => {
+              const isSelected = libraryBrowseMode === modeOption;
+              return (
+                <button
+                  key={modeOption}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  className={`segmented-tab ${isSelected ? "segmented-tab--active" : ""}`}
+                  onClick={() => onLibraryBrowseModeChange(modeOption)}
+                >
+                  {BROWSE_MODE_LABELS[modeOption]}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
 
       {!isOnline ? (
         <output className="offline-status-banner">

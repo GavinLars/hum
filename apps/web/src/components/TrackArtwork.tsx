@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { getCanonicalArtworkCacheKey } from "../offline/sw-constants";
 
-export type TrackArtworkVariant = "row" | "bar" | "mini" | "sheet";
+export type TrackArtworkVariant = "row" | "bar" | "mini" | "sheet" | "card" | "hero" | "artist";
 
 export interface TrackArtworkProps {
   readonly artworkHash: string | null;
@@ -15,6 +15,9 @@ const VARIANT_DIMENSIONS: Record<TrackArtworkVariant, number> = {
   bar: 44,
   mini: 40,
   sheet: 360,
+  card: 240,
+  hero: 220,
+  artist: 160,
 };
 
 export function TrackArtwork({
@@ -26,7 +29,7 @@ export function TrackArtwork({
   const [failedHash, setFailedHash] = useState<string | null>(null);
   const showImage = artworkHash !== null && failedHash !== artworkHash;
   const dimension = VARIANT_DIMENSIONS[variant];
-  const isSheet = variant === "sheet";
+  const isSheet = variant === "sheet" || variant === "hero";
 
   return (
     <div

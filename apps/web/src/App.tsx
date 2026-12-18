@@ -16,6 +16,7 @@ import {
 import { AppHeader, computeSectionHeading, isLibraryTrackSection } from "./components/AppHeader";
 import { AuthGate } from "./components/AuthGate";
 import { DesktopLyricsPanel } from "./components/DesktopLyricsPanel";
+import { LibraryBrowseView } from "./components/LibraryBrowseView";
 import { LibraryFoldersView } from "./components/LibraryFoldersView";
 import { MobileNowPlaying } from "./components/MobileNowPlaying";
 import { MobileTabBar } from "./components/MobileTabBar";
@@ -31,6 +32,7 @@ import { UploadDropzone } from "./components/UploadDropzone";
 import { useAuthBootstrap } from "./hooks/use-auth-bootstrap";
 import { useDebouncedValue } from "./hooks/use-debounced-value";
 import { useFileUploads } from "./hooks/use-file-uploads";
+import { useLibraryBrowse } from "./hooks/use-library-browse";
 import { useLibraryRoots } from "./hooks/use-library-roots";
 import { usePaginatedTracks } from "./hooks/use-paginated-tracks";
 import { useSmartPlaylists } from "./hooks/use-smart-playlists";
@@ -121,11 +123,20 @@ export function App(): React.JSX.Element {
   const refreshPaginatedTracks = paginatedTracks.refresh;
   const syncSmartPlaylistTrack = smartPlaylists.syncTrack;
 
+  const showLibraryBrowseSwitcher = activeSection === "library" && selectedTag === null;
+  const libraryBrowse = useLibraryBrowse({
+    searchQuery: debouncedSearch,
+    enabled: isAuthenticated && offline.isOnline && showLibraryBrowseSwitcher,
+  });
+  const syncBrowseTrack = libraryBrowse.syncTrack;
+  const refreshBrowse = libraryBrowse.refresh;
+
   const handleLibraryChanged = useCallback((): void => {
     refreshPaginatedTracks();
     refreshTags();
+    refreshBrowse();
     triggerSmartPlaylistRefreshRef.current();
-  }, [refreshPaginatedTracks, refreshTags]);
+  }, [refreshBrowse, refreshPaginatedTracks, refreshTags]);
 
   const libraryRoots = useLibraryRoots({
     isAuthenticated,
@@ -138,8 +149,9 @@ export function App(): React.JSX.Element {
     (updated: Track): void => {
       replacePaginatedTrack(updated);
       syncSmartPlaylistTrack(updated);
+      syncBrowseTrack(updated);
     },
-    [replacePaginatedTrack, syncSmartPlaylistTrack],
+    [replacePaginatedTrack, syncBrowseTrack, syncSmartPlaylistTrack],
   );
 
   const player = useAudioPlayer(defaultApiClient, {
@@ -160,10 +172,17 @@ export function App(): React.JSX.Element {
       replacePaginatedTrack(updated);
       syncPlayerTrack(updated);
       syncSmartPlaylistTrack(updated);
+      syncBrowseTrack(updated);
       setEditingTrack((prev) => (prev?.id === updated.id ? updated : prev));
       void syncOfflineCachedTrack(updated);
     },
-    [replacePaginatedTrack, syncOfflineCachedTrack, syncPlayerTrack, syncSmartPlaylistTrack],
+    [
+      replacePaginatedTrack,
+      syncBrowseTrack,
+      syncOfflineCachedTrack,
+      syncPlayerTrack,
+      syncSmartPlaylistTrack,
+    ],
   );
 
   syncTrackRef.current = syncTrackEverywhere;
@@ -261,6 +280,30 @@ export function App(): React.JSX.Element {
     setActiveSection("tags");
   }, []);
 
+  const playTrackFromList = player.playTrackFromList;
+  const handleShuffleTracks = useCallback(
+    (tracks: readonly Track[]): void => {
+      if (tracks.length === 0) {
+        return;
+      }
+      const shuffled = [...tracks];
+      for (let i = shuffled.length - 1; i > 0; i -= 1) {
+        const j = Math.floor(Math.random() * (i + 1));
+        const current = shuffled[i];
+        const swap = shuffled[j];
+        if (current && swap) {
+          shuffled[i] = swap;
+          shuffled[j] = current;
+        }
+      }
+      const first = shuffled[0];
+      if (first) {
+        playTrackFromList(first, shuffled);
+      }
+    },
+    [playTrackFromList],
+  );
+
   const hasCurrentTrack = player.currentTrack !== null;
   const togglePlayerPlayPause = player.togglePlayPause;
 
@@ -351,6 +394,10 @@ export function App(): React.JSX.Element {
   }
 
   const showLibraryTrackList = isLibraryTrackSection(activeSection);
+  const showBrowseView = showLibraryBrowseSwitcher && libraryBrowse.mode !== "songs";
+  const isBrowseDetailOpen =
+    showBrowseView &&
+    (libraryBrowse.selectedAlbum !== null || libraryBrowse.selectedArtist !== null);
   const sectionHeading = computeSectionHeading({
     activeSection,
     selectedTag,
@@ -358,17 +405,38 @@ export function App(): React.JSX.Element {
     smartPlaylistBuilderMode: smartPlaylists.builderMode,
   });
 
-  const headerTrackCount = showLibraryTrackList
-    ? paginatedTracks.totalCount
-    : activeSection === "smart-playlists" &&
-        smartPlaylists.selectedPlaylist &&
-        smartPlaylists.builderMode === "closed"
-      ? smartPlaylists.tracksState.tracks.length
+  const headerCountUnit: "track" | "album" | "artist" =
+    showBrowseView && !isBrowseDetailOpen
+      ? libraryBrowse.mode === "albums"
+        ? "album"
+        : "artist"
+      : "track";
+
+  const headerTrackCount = isBrowseDetailOpen
+    ? null
+    : showBrowseView
+      ? libraryBrowse.mode === "albums"
+        ? libraryBrowse.albumsTotalCount
+        : libraryBrowse.artistsTotalCount
+      : showLibraryTrackList
+        ? paginatedTracks.totalCount
+        : activeSection === "smart-playlists" &&
+            smartPlaylists.selectedPlaylist &&
+            smartPlaylists.builderMode === "closed"
+          ? smartPlaylists.tracksState.tracks.length
+          : null;
+
+  const browseError =
+    showBrowseView && offline.isOnline
+      ? libraryBrowse.mode === "albums"
+        ? libraryBrowse.albumsError
+        : libraryBrowse.artistsError
       : null;
 
   const errorBannerMessage =
     actionError ??
-    (showLibraryTrackList && paginatedTracks.errorMessage && offline.isOnline
+    browseError ??
+    (showLibraryTrackList && !showBrowseView && paginatedTracks.errorMessage && offline.isOnline
       ? paginatedTracks.errorMessage
       : null);
 
@@ -423,7 +491,15 @@ export function App(): React.JSX.Element {
           activeSection={activeSection}
           sectionHeading={sectionHeading}
           headerTrackCount={headerTrackCount}
+          headerCountUnit={headerCountUnit}
           showLibraryTrackList={showLibraryTrackList}
+          showLibraryBrowseSwitcher={showLibraryBrowseSwitcher}
+          libraryBrowseMode={libraryBrowse.mode}
+          isBrowseDetailOpen={isBrowseDetailOpen}
+          albumSortBy={libraryBrowse.albumSortBy}
+          albumSortDirection={libraryBrowse.albumSortDirection}
+          artistSortBy={libraryBrowse.artistSortBy}
+          artistSortDirection={libraryBrowse.artistSortDirection}
           searchInputRef={searchInputRef}
           searchInput={searchInput}
           debouncedSearch={debouncedSearch}
@@ -435,6 +511,11 @@ export function App(): React.JSX.Element {
           tags={tags}
           selectedTag={selectedTag}
           errorBannerMessage={errorBannerMessage}
+          onLibraryBrowseModeChange={libraryBrowse.setMode}
+          onAlbumSortByChange={libraryBrowse.setAlbumSortBy}
+          onToggleAlbumSortDirection={libraryBrowse.toggleAlbumSortDirection}
+          onArtistSortByChange={libraryBrowse.setArtistSortBy}
+          onToggleArtistSortDirection={libraryBrowse.toggleArtistSortDirection}
           onSearchInputChange={setSearchInput}
           onSortByChange={setSortBy}
           onToggleSortDirection={() =>
@@ -447,10 +528,23 @@ export function App(): React.JSX.Element {
           onDismissError={() => {
             setActionError(null);
             paginatedTracks.refresh();
+            libraryBrowse.refresh();
           }}
         />
 
-        {showLibraryTrackList ? (
+        {showBrowseView ? (
+          <LibraryBrowseView
+            browse={libraryBrowse}
+            activeTrackId={player.currentTrack?.id ?? null}
+            isPlaying={player.isPlaying}
+            onPlayTrack={(track, contextTracks) => player.playTrackFromList(track, contextTracks)}
+            onShuffleTracks={handleShuffleTracks}
+            onTogglePlayPause={player.togglePlayPause}
+            onPreferenceChange={handlePreferenceChange}
+            onEditMetadata={setEditingTrack}
+            onEnqueueTrack={player.enqueueTrack}
+          />
+        ) : showLibraryTrackList ? (
           <TrackList
             tracks={paginatedTracks.tracks}
             totalCount={paginatedTracks.totalCount}
