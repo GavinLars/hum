@@ -7,7 +7,9 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@hum/domain": "workspace:*"
+    "@hum/db": "workspace:*",
+    "@hum/domain": "workspace:*",
+    "music-metadata": "^13.6.1"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

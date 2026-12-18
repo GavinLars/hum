@@ -1,9 +1,34 @@
-import type { LibraryRoot } from "@hum/domain";
-
 /**
  * Deep module entry point for incremental folder scanning, watching, and upload ingestion.
- * Implemented in Ticket 003.
  */
+
+import type { LibraryRoot } from "@hum/domain";
+
 export interface LibraryIndexerConfig {
   readonly roots: readonly LibraryRoot[];
 }
+
+export { LibraryIndexerError, type LibraryIndexerErrorCode } from "./errors.js";
+export {
+  createLibraryIndexer,
+  type IngestUploadInput,
+  type IngestUploadResult,
+  type LibraryIndexer,
+  type LibraryIndexerOptions,
+  type LibraryIndexerStore,
+  type ScanFileError,
+  type ScanRootOptions,
+  type WatchHandle,
+  type WatchRootOptions,
+} from "./indexer.js";
+export {
+  type AudioFileMetadata,
+  type AudioMetadataReadContext,
+  type AudioMetadataReader,
+  readAudioMetadata,
+} from "./metadata-reader.js";
+export {
+  isSupportedAudioExtension,
+  SUPPORTED_AUDIO_EXTENSIONS,
+  type SupportedAudioExtension,
+} from "./path-safety.js";
