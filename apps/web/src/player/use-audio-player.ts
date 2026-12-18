@@ -1,6 +1,7 @@
 import type { PlaybackQueue, Track } from "@hum/domain";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type HumApiClient, defaultApiClient } from "../api/client";
+import { attachAudioElementListeners } from "./audio-events";
 import {
   type FlushedPlayEvent,
   type ListeningTracker,
@@ -9,7 +10,9 @@ import {
 } from "./listening-tracker";
 import {
   registerMediaSessionActionHandlers,
+  resumeAudioFromSuspension,
   updateMediaSessionMetadata,
+  updateMediaSessionPlaybackState,
   updateMediaSessionPosition,
 } from "./media-session";
 import {
@@ -19,7 +22,9 @@ import {
   createEmptyPlaybackQueueState,
   getCurrentTrackId,
   jumpToQueueIndex,
+  playTrackNext as playTrackNextInQueue,
   removeTrackFromQueue,
+  reorderQueueTrack,
   retreatPlaybackQueue,
   startPlaybackQueue,
   togglePlaybackRepeat,
@@ -49,6 +54,8 @@ export interface AudioPlayerController {
   toggleRepeat(): void;
   jumpToIndex(index: number): void;
   enqueueTrack(track: Track): void;
+  playTrackNext(track: Track): void;
+  reorderQueue(fromIndex: number, toIndex: number): void;
   removeQueueIndex(index: number): void;
   clearQueue(): void;
   syncTrack(updated: Track): void;
@@ -84,6 +91,7 @@ export function useAudioPlayer(
   const activeBlobUrlRef = useRef<string | null>(null);
   const offlineFallbackTriedTrackRef = useRef<string | null>(null);
   const loadNonceRef = useRef(0);
+  const lastKnownTimeRef = useRef(0);
   const onTrackPlayedRef = useRef(options.onTrackPlayed);
   onTrackPlayedRef.current = options.onTrackPlayed;
   const resolveOfflineAudioUrlRef = useRef(options.resolveOfflineAudioUrl);
@@ -226,18 +234,31 @@ export function useAudioPlayer(
     [emitPlayEvent, getOrCreateAudio, startPlayback],
   );
 
+  const resumeCurrentAudio = useCallback(
+    (audio: HTMLAudioElement): void => {
+      setErrorMessage(null);
+      const expectedNonce = loadNonceRef.current;
+      resumeAudioFromSuspension(
+        audio,
+        lastKnownTimeRef.current,
+        () => loadNonceRef.current === expectedNonce,
+        () => startPlayback(audio),
+      );
+    },
+    [startPlayback],
+  );
+
   const togglePlayPause = useCallback((): void => {
     const audio = getOrCreateAudio();
     if (!currentTrackId) {
       return;
     }
     if (audio.paused) {
-      setErrorMessage(null);
-      startPlayback(audio);
+      resumeCurrentAudio(audio);
     } else {
       audio.pause();
     }
-  }, [currentTrackId, getOrCreateAudio, startPlayback]);
+  }, [currentTrackId, getOrCreateAudio, resumeCurrentAudio]);
 
   const playNext = useCallback((): void => {
     const prev = queueStateRef.current;
@@ -278,6 +299,7 @@ export function useAudioPlayer(
         Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : duration;
       const clamped = Math.max(0, Math.min(seconds, maxDuration || 0));
       audio.currentTime = clamped;
+      lastKnownTimeRef.current = clamped;
       setCurrentTime(clamped);
       updateMediaSessionPosition(maxDuration, clamped, audio.playbackRate);
     },
@@ -341,6 +363,23 @@ export function useAudioPlayer(
     setQueueState((prev) => appendTrackToQueue(prev, track.id));
   }, []);
 
+  const playTrackNext = useCallback((track: Track): void => {
+    setErrorMessage(null);
+    setTracksById((prev) => {
+      const next = new Map(prev);
+      next.set(track.id, track);
+      return next;
+    });
+    if (queueStateRef.current.queue.trackIds.length === 0) {
+      autoPlayNextLoadRef.current = true;
+    }
+    setQueueState((prev) => playTrackNextInQueue(prev, track.id));
+  }, []);
+
+  const reorderQueue = useCallback((fromIndex: number, toIndex: number): void => {
+    setQueueState((prev) => reorderQueueTrack(prev, fromIndex, toIndex));
+  }, []);
+
   const removeQueueIndex = useCallback((index: number): void => {
     setQueueState((prev) => removeTrackFromQueue(prev, index));
   }, []);
@@ -360,157 +399,50 @@ export function useAudioPlayer(
     revokeActiveBlobUrl();
     loadedTrackIdRef.current = null;
     offlineFallbackTriedTrackRef.current = null;
+    lastKnownTimeRef.current = 0;
     setIsPlaying(false);
     setIsBuffering(false);
     setCurrentTime(0);
     setDuration(0);
     setErrorMessage(null);
+    updateMediaSessionPlaybackState("none");
     setQueueState(createEmptyPlaybackQueueState());
   }, [emitPlayEvent, prewarmScheduler, revokeActiveBlobUrl]);
 
   // Attach persistent single <audio> event listeners once.
   useEffect(() => {
     const audio = getOrCreateAudio();
-
-    const handlePlay = (): void => {
-      setIsPlaying(true);
-      setIsBuffering(false);
-      if (typeof navigator !== "undefined" && "mediaSession" in navigator) {
-        navigator.mediaSession.playbackState = "playing";
-      }
-      listeningTrackerRef.current?.onPlay();
-    };
-
-    const handlePlaying = (): void => {
-      setIsPlaying(true);
-      setIsBuffering(false);
-      listeningTrackerRef.current?.onPlaying();
-    };
-
-    const handlePause = (): void => {
-      setIsPlaying(false);
-      listeningTrackerRef.current?.onPause();
-      if (typeof navigator !== "undefined" && "mediaSession" in navigator) {
-        navigator.mediaSession.playbackState = "paused";
-      }
-    };
-
-    const handleTimeUpdate = (): void => {
-      setCurrentTime(audio.currentTime);
-      if (Number.isFinite(audio.duration) && audio.duration > 0) {
-        updateMediaSessionPosition(audio.duration, audio.currentTime, audio.playbackRate);
-      }
-    };
-
-    const handleLoadedMetadata = (): void => {
-      if (Number.isFinite(audio.duration) && audio.duration > 0) {
-        setDuration(audio.duration);
-        updateMediaSessionPosition(audio.duration, audio.currentTime, audio.playbackRate);
-      }
-      setIsBuffering(false);
-    };
-
-    const handleWaiting = (): void => {
-      setIsBuffering(true);
-      listeningTrackerRef.current?.onWaiting();
-    };
-
-    const handleCanPlay = (): void => {
-      setIsBuffering(false);
-      listeningTrackerRef.current?.onCanPlay();
-    };
-
-    const handleEnded = (): void => {
-      emitPlayEvent(listeningTrackerRef.current?.flush({ completed: true }) ?? null);
-      const current = queueStateRef.current;
-      if (current.queue.repeatMode === "one") {
-        audio.currentTime = 0;
-        startPlayback(audio);
-        return;
-      }
-
-      const next = advancePlaybackQueue(current, "ended");
-      if (next.queue.currentIndex !== current.queue.currentIndex) {
-        autoPlayNextLoadRef.current = true;
-        setQueueState(next);
-      } else {
-        setIsPlaying(false);
-      }
-    };
-
-    const handleError = (): void => {
-      const failedTrackId = loadedTrackIdRef.current;
-      const resolver = resolveOfflineAudioUrlRef.current;
-      if (failedTrackId && resolver && offlineFallbackTriedTrackRef.current !== failedTrackId) {
-        offlineFallbackTriedTrackRef.current = failedTrackId;
-        const expectedNonce = loadNonceRef.current;
-        void resolver(failedTrackId).then((blobUrl) => {
-          if (!blobUrl) {
-            setIsBuffering(false);
-            setIsPlaying(false);
-            setErrorMessage("Unable to stream this track");
-            return;
-          }
-          if (
-            loadNonceRef.current !== expectedNonce ||
-            loadedTrackIdRef.current !== failedTrackId
-          ) {
-            URL.revokeObjectURL(blobUrl);
-            return;
-          }
-          revokeActiveBlobUrl();
-          prewarmScheduler.cancel();
-          activeBlobUrlRef.current = blobUrl;
-          setErrorMessage(null);
-          audio.src = blobUrl;
-          audio.load();
-          startPlayback(audio);
-        });
-        return;
-      }
-
-      setIsBuffering(false);
-      setIsPlaying(false);
-      setErrorMessage("Unable to stream this track");
-    };
-
-    const handlePageHide = (): void => {
-      emitPlayEvent(listeningTrackerRef.current?.flush({ completed: false }) ?? null, true);
-    };
-
-    audio.addEventListener("play", handlePlay);
-    audio.addEventListener("playing", handlePlaying);
-    audio.addEventListener("pause", handlePause);
-    audio.addEventListener("timeupdate", handleTimeUpdate);
-    audio.addEventListener("loadedmetadata", handleLoadedMetadata);
-    audio.addEventListener("waiting", handleWaiting);
-    audio.addEventListener("canplay", handleCanPlay);
-    audio.addEventListener("ended", handleEnded);
-    audio.addEventListener("error", handleError);
-    if (typeof window !== "undefined") {
-      window.addEventListener("pagehide", handlePageHide);
-    }
-
-    return () => {
-      emitPlayEvent(
-        listeningTrackerRef.current?.flush({ completed: false, resetTrack: true }) ?? null,
-        true,
-      );
-      audio.removeEventListener("play", handlePlay);
-      audio.removeEventListener("playing", handlePlaying);
-      audio.removeEventListener("pause", handlePause);
-      audio.removeEventListener("timeupdate", handleTimeUpdate);
-      audio.removeEventListener("loadedmetadata", handleLoadedMetadata);
-      audio.removeEventListener("waiting", handleWaiting);
-      audio.removeEventListener("canplay", handleCanPlay);
-      audio.removeEventListener("ended", handleEnded);
-      audio.removeEventListener("error", handleError);
-      if (typeof window !== "undefined") {
-        window.removeEventListener("pagehide", handlePageHide);
-      }
-      audio.pause();
-      revokeActiveBlobUrl();
-    };
+    return attachAudioElementListeners({
+      audio,
+      getLoadedTrackId: () => loadedTrackIdRef.current,
+      getQueueState: () => queueStateRef.current,
+      getLoadNonce: () => loadNonceRef.current,
+      getListeningTracker: () => listeningTrackerRef.current,
+      getOfflineFallbackTriedTrack: () => offlineFallbackTriedTrackRef.current,
+      setOfflineFallbackTriedTrack: (trackId) => {
+        offlineFallbackTriedTrackRef.current = trackId;
+      },
+      resolveOfflineAudioUrl: () => resolveOfflineAudioUrlRef.current,
+      setActiveBlobUrl: (url) => {
+        activeBlobUrlRef.current = url;
+      },
+      setLastKnownTime: (seconds) => {
+        lastKnownTimeRef.current = seconds;
+      },
+      setAutoPlayNextLoad: (value) => {
+        autoPlayNextLoadRef.current = value;
+      },
+      setQueueState,
+      setIsPlaying,
+      setIsBuffering,
+      setCurrentTime,
+      setDuration,
+      setErrorMessage,
+      emitPlayEvent,
+      revokeActiveBlobUrl,
+      prewarmScheduler,
+      startPlayback,
+    });
   }, [emitPlayEvent, getOrCreateAudio, prewarmScheduler, revokeActiveBlobUrl, startPlayback]);
 
   // Load new track source into the single persistent <audio> element when currentTrackId changes.
@@ -531,7 +463,9 @@ export function useAudioPlayer(
       setCurrentTime(0);
       setDuration(0);
       setIsPlaying(false);
+      lastKnownTimeRef.current = 0;
       updateMediaSessionMetadata(null);
+      updateMediaSessionPlaybackState("none");
       return;
     }
 
@@ -546,6 +480,7 @@ export function useAudioPlayer(
     const currentLoadNonce = loadNonceRef.current;
     loadedTrackIdRef.current = currentTrack.id;
     offlineFallbackTriedTrackRef.current = null;
+    lastKnownTimeRef.current = 0;
     revokeActiveBlobUrl();
     setErrorMessage(null);
     setCurrentTime(0);
@@ -619,7 +554,7 @@ export function useAudioPlayer(
       play: () => {
         const audio = getOrCreateAudio();
         if (loadedTrackIdRef.current) {
-          startPlayback(audio);
+          resumeCurrentAudio(audio);
         }
       },
       pause: () => {
@@ -635,7 +570,7 @@ export function useAudioPlayer(
         seekTo(seekTime);
       },
     });
-  }, [getOrCreateAudio, playNext, playPrevious, seekTo, startPlayback]);
+  }, [getOrCreateAudio, playNext, playPrevious, resumeCurrentAudio, seekTo]);
 
   return useMemo(
     () => ({
@@ -660,6 +595,8 @@ export function useAudioPlayer(
       toggleRepeat,
       jumpToIndex,
       enqueueTrack,
+      playTrackNext,
+      reorderQueue,
       removeQueueIndex,
       clearQueue,
       syncTrack,
@@ -680,9 +617,11 @@ export function useAudioPlayer(
       playNext,
       playPrevious,
       playTrackFromList,
+      playTrackNext,
       queueState.queue,
       queuedTracks,
       removeQueueIndex,
+      reorderQueue,
       seekTo,
       setVolume,
       syncTrack,

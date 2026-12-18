@@ -1,9 +1,8 @@
-import { BarChart3, CloudDownload, Disc3, FolderOpen, ListMusic, Sparkles } from "lucide-react";
+import { BarChart3, CloudDownload, Disc3, Sparkles } from "lucide-react";
 import type { NavigationSection } from "./Sidebar";
 
 export interface MobileTabBarProps {
   readonly activeSection: NavigationSection;
-  readonly queueCount: number;
   readonly offlineBundleCount: number;
   readonly isOnline: boolean;
   readonly onSelectSection: (section: NavigationSection) => void;
@@ -12,7 +11,6 @@ export interface MobileTabBarProps {
 
 export function MobileTabBar({
   activeSection,
-  queueCount,
   offlineBundleCount,
   isOnline,
   onSelectSection,
@@ -22,7 +20,7 @@ export function MobileTabBar({
     <nav className="mobile-tab-bar" aria-label="Mobile navigation">
       <button
         type="button"
-        className={`mobile-tab ${activeSection === "library" || activeSection === "liked" || activeSection === "tags" ? "mobile-tab--active" : ""}`}
+        className={`mobile-tab ${activeSection === "library" || activeSection === "liked" || activeSection === "disliked" || activeSection === "tags" ? "mobile-tab--active" : ""}`}
         onClick={() => {
           onClearTag();
           onSelectSection("library");
@@ -34,18 +32,6 @@ export function MobileTabBar({
 
       <button
         type="button"
-        className={`mobile-tab ${activeSection === "recap" ? "mobile-tab--active" : ""}`}
-        onClick={() => {
-          onClearTag();
-          onSelectSection("recap");
-        }}
-      >
-        <BarChart3 size={20} />
-        <span>Recap</span>
-      </button>
-
-      <button
-        type="button"
         className={`mobile-tab ${activeSection === "smart-playlists" ? "mobile-tab--active" : ""}`}
         onClick={() => {
           onClearTag();
@@ -53,19 +39,7 @@ export function MobileTabBar({
         }}
       >
         <Sparkles size={20} />
-        <span>Smart</span>
-      </button>
-
-      <button
-        type="button"
-        className={`mobile-tab ${activeSection === "library-roots" ? "mobile-tab--active" : ""}`}
-        onClick={() => {
-          onClearTag();
-          onSelectSection("library-roots");
-        }}
-      >
-        <FolderOpen size={20} />
-        <span>Folders</span>
+        <span>Playlists</span>
       </button>
 
       <button
@@ -85,14 +59,14 @@ export function MobileTabBar({
 
       <button
         type="button"
-        className={`mobile-tab ${activeSection === "queue" ? "mobile-tab--active" : ""}`}
-        onClick={() => onSelectSection("queue")}
+        className={`mobile-tab ${activeSection === "recap" ? "mobile-tab--active" : ""}`}
+        onClick={() => {
+          onClearTag();
+          onSelectSection("recap");
+        }}
       >
-        <span className="mobile-tab-icon-wrap">
-          <ListMusic size={20} />
-          {queueCount > 0 ? <span className="mobile-tab-dot" /> : null}
-        </span>
-        <span>Queue</span>
+        <BarChart3 size={20} />
+        <span>Recap</span>
       </button>
     </nav>
   );

@@ -98,6 +98,28 @@ CREATE TABLE IF NOT EXISTS track_audio_analysis (
 );
 `;
 
+function seedBuiltInListeningProfiles(client: DatabaseSync, now: string): void {
+  const insertProfile = client.prepare(`
+    INSERT OR IGNORE INTO listening_profiles (
+      id, name, is_built_in, hz_60, hz_230, hz_910, hz_3600, hz_14000, preamp_db, created_at, updated_at
+    ) VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const seed of BUILT_IN_LISTENING_PROFILES) {
+    insertProfile.run(
+      seed.id,
+      seed.name,
+      seed.bands.hz60,
+      seed.bands.hz230,
+      seed.bands.hz910,
+      seed.bands.hz3600,
+      seed.bands.hz14000,
+      seed.preampDb,
+      now,
+      now,
+    );
+  }
+}
+
 export interface MigrationResult {
   readonly appliedIds: readonly string[];
   readonly totalApplied: number;
@@ -272,26 +294,7 @@ END;
     sql: EQUALIZER_MIGRATION_SQL,
     apply(client: DatabaseSync): void {
       client.exec(EQUALIZER_MIGRATION_SQL);
-      const now = new Date().toISOString();
-      const insertProfile = client.prepare(`
-        INSERT OR IGNORE INTO listening_profiles (
-          id, name, is_built_in, hz_60, hz_230, hz_910, hz_3600, hz_14000, preamp_db, created_at, updated_at
-        ) VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)
-      `);
-      for (const seed of BUILT_IN_LISTENING_PROFILES) {
-        insertProfile.run(
-          seed.id,
-          seed.name,
-          seed.bands.hz60,
-          seed.bands.hz230,
-          seed.bands.hz910,
-          seed.bands.hz3600,
-          seed.bands.hz14000,
-          seed.preampDb,
-          now,
-          now,
-        );
-      }
+      seedBuiltInListeningProfiles(client, new Date().toISOString());
     },
   },
   {
@@ -312,6 +315,34 @@ END;
     description:
       "Create track_audio_analysis table for cached EBU R128 loudness and 5-band Auto-EQ analysis",
     sql: TRACK_AUDIO_ANALYSIS_MIGRATION_SQL,
+  },
+  {
+    id: "0008_seed_mobile_eq_profiles",
+    description:
+      "Seed AirPods / Earbuds and Phone Speaker built-in profiles and rename legacy Headphones profile to Over-Ear Headphones",
+    sql: "",
+    apply(client: DatabaseSync): void {
+      const now = new Date().toISOString();
+      const headphonesSeed = BUILT_IN_LISTENING_PROFILES.find(
+        (seed) => seed.id === "builtin-headphones",
+      );
+      if (headphonesSeed) {
+        client
+          .prepare(`
+            UPDATE listening_profiles
+            SET name = ?, updated_at = ?
+            WHERE id = 'builtin-headphones'
+              AND is_built_in = 1
+              AND name = 'Headphones'
+              AND NOT EXISTS (
+                SELECT 1 FROM listening_profiles
+                WHERE name = ? COLLATE NOCASE AND id != 'builtin-headphones'
+              )
+          `)
+          .run(headphonesSeed.name, now, headphonesSeed.name);
+      }
+      seedBuiltInListeningProfiles(client, now);
+    },
   },
 ];
 

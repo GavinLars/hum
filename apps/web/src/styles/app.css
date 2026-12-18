@@ -877,13 +877,15 @@ button:disabled {
 }
 
 .queue-row {
+  position: relative;
   display: grid;
-  grid-template-columns: 32px 1fr 56px 32px;
+  grid-template-columns: 28px 28px 1fr 56px auto;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   padding: 10px 12px;
   border-radius: var(--radius-sm);
   cursor: pointer;
+  transition: background 120ms ease, opacity 120ms ease, transform 120ms ease;
 }
 
 .queue-row:hover {
@@ -892,6 +894,52 @@ button:disabled {
 
 .queue-row--active {
   background: var(--bg-active);
+}
+
+.queue-row--dragging {
+  opacity: 0.55;
+  background: rgba(226, 179, 107, 0.14);
+}
+
+.queue-row--drop-before::before,
+.queue-row--drop-after::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent-strong);
+  pointer-events: none;
+}
+
+.queue-row--drop-before::before {
+  top: 0;
+}
+
+.queue-row--drop-after::after {
+  bottom: 0;
+}
+
+.queue-drag-handle {
+  width: 28px;
+  height: 28px;
+  color: var(--text-muted);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.queue-drag-handle:active {
+  cursor: grabbing;
+  color: var(--accent-strong);
+}
+
+.queue-row-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
 }
 
 .queue-index {
@@ -1565,8 +1613,20 @@ button:disabled {
     display: none;
   }
 
-  .col-actions .icon-btn:first-child {
-    display: none;
+  .col-actions .icon-btn {
+    width: 28px;
+    height: 28px;
+  }
+
+  .queue-row {
+    grid-template-columns: 32px 24px 1fr auto;
+    gap: 8px;
+    padding: 10px 8px;
+  }
+
+  .queue-drag-handle {
+    width: 32px;
+    height: 36px;
   }
 
   /* Mobile Sticky Mini-Player */
@@ -2055,7 +2115,7 @@ button:disabled {
     bottom: 0;
     z-index: 25;
     display: grid;
-    grid-template-columns: repeat(6, 1fr);
+    grid-template-columns: repeat(4, 1fr);
     height: calc(var(--mobile-tab-height) + env(safe-area-inset-bottom, 0px));
     padding-bottom: env(safe-area-inset-bottom, 0px);
     border-top: 1px solid var(--border-subtle);

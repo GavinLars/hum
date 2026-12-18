@@ -1,6 +1,6 @@
 import type { Preference, Track } from "@hum/domain";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ListPlus, Pause, Play, SlidersHorizontal } from "lucide-react";
+import { ListPlus, ListStart, Pause, Play, SlidersHorizontal } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { PreferenceButtons } from "./PreferenceButtons";
 import { TrackArtwork } from "./TrackArtwork";
@@ -19,6 +19,7 @@ export interface TrackListProps {
   readonly onPreferenceChange: (track: Track, next: Preference) => void;
   readonly onSelectTag: (tagName: string) => void;
   readonly onEditMetadata: (track: Track) => void;
+  readonly onPlayTrackNext: (track: Track) => void;
   readonly onEnqueueTrack: (track: Track) => void;
   readonly onLoadMore: () => void;
 }
@@ -38,6 +39,7 @@ export function TrackList({
   onPreferenceChange,
   onSelectTag,
   onEditMetadata,
+  onPlayTrackNext,
   onEnqueueTrack,
   onLoadMore,
 }: TrackListProps): React.JSX.Element {
@@ -231,7 +233,19 @@ export function TrackList({
                   <button
                     type="button"
                     className="icon-btn"
-                    title="Add to Playback Queue"
+                    title="Play Next"
+                    aria-label={`Play ${track.metadata.title} next`}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onPlayTrackNext(track);
+                    }}
+                  >
+                    <ListStart size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    title="Add to Queue"
                     aria-label={`Add ${track.metadata.title} to queue`}
                     onClick={(event) => {
                       event.stopPropagation();

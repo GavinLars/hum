@@ -31,6 +31,7 @@ export interface OfflineBundlesViewProps {
   readonly onPreferenceChange: (track: Track, next: Preference) => void;
   readonly onSelectTag: (tagName: string) => void;
   readonly onEditMetadata: (track: Track) => void;
+  readonly onPlayTrackNext: (track: Track) => void;
   readonly onEnqueueTrack: (track: Track) => void;
 }
 
@@ -44,6 +45,7 @@ export function OfflineBundlesView({
   onPreferenceChange,
   onSelectTag,
   onEditMetadata,
+  onPlayTrackNext,
   onEnqueueTrack,
 }: OfflineBundlesViewProps): React.JSX.Element {
   const [selectedBundleId, setSelectedBundleId] = useState<string | null>(null);
@@ -165,6 +167,7 @@ export function OfflineBundlesView({
           }}
           onSelectTag={onSelectTag}
           onEditMetadata={onEditMetadata}
+          onPlayTrackNext={onPlayTrackNext}
           onEnqueueTrack={onEnqueueTrack}
           onLoadMore={() => undefined}
         />

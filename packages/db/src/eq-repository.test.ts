@@ -1,6 +1,9 @@
+import { createRequire } from "node:module";
+import type { DatabaseSync, DatabaseSyncOptions } from "node:sqlite";
 import { BUILT_IN_LISTENING_PROFILES } from "@hum/domain";
 import { afterEach, describe, expect, it } from "vitest";
 import { type HumDatabase, HumDatabaseError, openHumDatabase } from "./index.js";
+import { HUM_MIGRATIONS, runMigrations } from "./migrations.js";
 
 const openDbs: HumDatabase[] = [];
 
@@ -17,7 +20,7 @@ afterEach(() => {
 });
 
 describe("@hum/db EqRepository", () => {
-  it("seeds the five built-in ListeningProfiles in canonical order", () => {
+  it("seeds the seven built-in ListeningProfiles in canonical order", () => {
     const db = createTestDb();
     const profiles = db.eq.listProfiles();
 
@@ -258,5 +261,118 @@ describe("@hum/db EqRepository", () => {
       analyzedTracks: 0,
       unanalyzedTracks: 0,
     });
+  });
+
+  it("migrates a legacy 5-profile DB to seed AirPods / Earbuds and Phone Speaker and rename Headphones without touching custom profiles", () => {
+    const nodeRequire = createRequire(import.meta.url);
+    const sqliteMod = nodeRequire("node:sqlite") as {
+      readonly DatabaseSync: new (path: string, options?: DatabaseSyncOptions) => DatabaseSync;
+    };
+    const legacyClient = new sqliteMod.DatabaseSync(":memory:", {
+      enableForeignKeyConstraints: true,
+    });
+
+    try {
+      // Apply migrations 0001..0007 manually to simulate a pre-Ticket-020 database.
+      legacyClient.exec(`
+        CREATE TABLE __hum_migrations (id TEXT PRIMARY KEY NOT NULL, applied_at TEXT NOT NULL);
+      `);
+      for (const migration of HUM_MIGRATIONS) {
+        if (migration.id === "0008_seed_mobile_eq_profiles") {
+          break;
+        }
+        if (migration.apply) {
+          migration.apply(legacyClient);
+        } else {
+          legacyClient.exec(migration.sql);
+        }
+        legacyClient
+          .prepare("INSERT INTO __hum_migrations (id, applied_at) VALUES (?, ?)")
+          .run(migration.id, "2026-12-17T00:00:00.000Z");
+      }
+
+      // Reset listening_profiles to the legacy 5 profiles (old "Headphones" name + user-tuned gain)
+      // plus one custom user profile.
+      legacyClient.exec("DELETE FROM listening_profiles;");
+      const insertRow = legacyClient.prepare(`
+        INSERT INTO listening_profiles (
+          id, name, is_built_in, hz_60, hz_230, hz_910, hz_3600, hz_14000, preamp_db, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      const ts = "2026-12-17T00:00:00.000Z";
+      insertRow.run("builtin-flat", "Flat", 1, 0, 0, 0, 0, 0, 0, ts, ts);
+      insertRow.run("builtin-car", "Car", 1, 3.5, -1.5, 1, 2.5, 2, -1.5, ts, ts);
+      insertRow.run("builtin-headphones", "Headphones", 1, 4.5, 0.5, 0, 1.5, 2.5, -1, ts, ts);
+      insertRow.run(
+        "builtin-bluetooth-speaker",
+        "Bluetooth Speaker",
+        1,
+        4,
+        1.5,
+        0.5,
+        2,
+        3,
+        -2,
+        ts,
+        ts,
+      );
+      insertRow.run("builtin-desktop", "Desktop", 1, 1.5, -1, 0.5, 1.5, 1, -0.5, ts, ts);
+      insertRow.run("custom-studio", "My Studio Monitors", 0, 1, -0.5, 0, 2, 1.5, -1, ts, ts);
+
+      const migrationResult = runMigrations(legacyClient);
+      expect(migrationResult.appliedIds).toEqual(["0008_seed_mobile_eq_profiles"]);
+
+      const rows = legacyClient
+        .prepare("SELECT id, name, is_built_in, hz_60 FROM listening_profiles ORDER BY id ASC")
+        .all() as Array<{
+        readonly id: string;
+        readonly name: string;
+        readonly is_built_in: number;
+        readonly hz_60: number;
+      }>;
+
+      const byId = new Map(rows.map((r) => [r.id, r]));
+      expect(byId.size).toBe(8);
+      expect(byId.get("builtin-headphones")).toEqual({
+        id: "builtin-headphones",
+        name: "Over-Ear Headphones",
+        is_built_in: 1,
+        hz_60: 4.5,
+      });
+      expect(byId.get("builtin-airpods")).toEqual({
+        id: "builtin-airpods",
+        name: "AirPods / Earbuds",
+        is_built_in: 1,
+        hz_60: 1.5,
+      });
+      expect(byId.get("builtin-phone-speaker")).toEqual({
+        id: "builtin-phone-speaker",
+        name: "Phone Speaker",
+        is_built_in: 1,
+        hz_60: -3.5,
+      });
+      expect(byId.get("custom-studio")).toEqual({
+        id: "custom-studio",
+        name: "My Studio Monitors",
+        is_built_in: 0,
+        hz_60: 1,
+      });
+
+      // Re-running migration 0008 stays idempotent.
+      legacyClient
+        .prepare("DELETE FROM __hum_migrations WHERE id = ?")
+        .run("0008_seed_mobile_eq_profiles");
+      const reRun = runMigrations(legacyClient);
+      expect(reRun.appliedIds).toEqual(["0008_seed_mobile_eq_profiles"]);
+      expect(
+        (
+          legacyClient.prepare("SELECT COUNT(*) AS c FROM listening_profiles").get() as {
+            c: number;
+          }
+        ).c,
+      ).toBe(8);
+    } finally {
+      legacyClient.close();
+    }
   });
 });

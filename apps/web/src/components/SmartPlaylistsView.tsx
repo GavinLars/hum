@@ -62,6 +62,7 @@ export interface SmartPlaylistsViewProps {
   readonly onPreferenceChange: (track: Track, next: Preference) => void;
   readonly onSelectTag: (tagName: string) => void;
   readonly onEditMetadata: (track: Track) => void;
+  readonly onPlayTrackNext: (track: Track) => void;
   readonly onEnqueueTrack: (track: Track) => void;
 }
 
@@ -92,6 +93,7 @@ export function SmartPlaylistsView({
   onPreferenceChange,
   onSelectTag,
   onEditMetadata,
+  onPlayTrackNext,
   onEnqueueTrack,
 }: SmartPlaylistsViewProps): React.JSX.Element {
   const [downloadQuality, setDownloadQuality] = useState<OfflineDownloadQuality>("mobile-compact");
@@ -384,6 +386,7 @@ export function SmartPlaylistsView({
         onPreferenceChange={onPreferenceChange}
         onSelectTag={onSelectTag}
         onEditMetadata={onEditMetadata}
+        onPlayTrackNext={onPlayTrackNext}
         onEnqueueTrack={onEnqueueTrack}
         onLoadMore={() => undefined}
       />

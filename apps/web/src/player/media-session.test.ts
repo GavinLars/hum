@@ -1,6 +1,11 @@
 import type { Track } from "@hum/domain";
 import { describe, expect, it, vi } from "vitest";
-import { buildMediaSessionArtwork, registerMediaSessionActionHandlers } from "./media-session.js";
+import {
+  type ResumableAudioElement,
+  buildMediaSessionArtwork,
+  registerMediaSessionActionHandlers,
+  resumeAudioFromSuspension,
+} from "./media-session.js";
 
 function makeTrack(artworkHash: string | null): Track {
   return {
@@ -117,5 +122,76 @@ describe("registerMediaSessionActionHandlers", () => {
     expect(registered.get("seekto")).toBeNull();
     expect(registered.has("seekbackward")).toBe(false);
     expect(registered.has("seekforward")).toBe(false);
+  });
+});
+
+describe("resumeAudioFromSuspension", () => {
+  it("reloads and restores exact saved position when readyState < 2 after iOS background suspension", () => {
+    let loadedMetadataListener: (() => void) | null = null;
+    const load = vi.fn();
+    const startPlayback = vi.fn();
+
+    const audio: ResumableAudioElement = {
+      src: "https://hum.local/api/tracks/t1/stream",
+      readyState: 0,
+      currentTime: 0,
+      duration: 240,
+      load,
+      addEventListener: (_type, listener) => {
+        loadedMetadataListener = listener;
+      },
+    };
+
+    resumeAudioFromSuspension(audio, 87.5, () => true, startPlayback);
+
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(startPlayback).toHaveBeenCalledTimes(1);
+    expect(loadedMetadataListener).not.toBeNull();
+
+    if (loadedMetadataListener) {
+      (loadedMetadataListener as () => void)();
+    }
+    expect(audio.currentTime).toBe(87.5);
+  });
+
+  it("ignores stale loadedmetadata restore if the loaded track changed", () => {
+    let loadedMetadataListener: (() => void) | null = null;
+    let isCurrent = true;
+    const audio: ResumableAudioElement = {
+      src: "https://hum.local/api/tracks/t1/stream",
+      readyState: 1,
+      currentTime: 0,
+      duration: 240,
+      load: vi.fn(),
+      addEventListener: (_type, listener) => {
+        loadedMetadataListener = listener;
+      },
+    };
+
+    resumeAudioFromSuspension(audio, 64, () => isCurrent, vi.fn());
+    isCurrent = false;
+    if (loadedMetadataListener) {
+      (loadedMetadataListener as () => void)();
+    }
+    expect(audio.currentTime).toBe(0);
+  });
+
+  it("nudges currentTime without reloading when readyState >= 2", () => {
+    const load = vi.fn();
+    const startPlayback = vi.fn();
+    const audio: ResumableAudioElement = {
+      src: "https://hum.local/api/tracks/t1/stream",
+      readyState: 4,
+      currentTime: 42.25,
+      duration: 240,
+      load,
+      addEventListener: vi.fn(),
+    };
+
+    resumeAudioFromSuspension(audio, 42.25, () => true, startPlayback);
+
+    expect(load).not.toHaveBeenCalled();
+    expect(audio.currentTime).toBe(42.25);
+    expect(startPlayback).toHaveBeenCalledTimes(1);
   });
 });

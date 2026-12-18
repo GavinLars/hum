@@ -12,12 +12,14 @@ import {
 import {
   AudioLines,
   Car,
+  Ear,
   Headphones,
   Minus,
   Monitor,
   Plus,
   RotateCcw,
   Sliders,
+  Smartphone,
   Speaker,
   Trash2,
   X,
@@ -57,6 +59,10 @@ function renderProfileIcon(profile: ListeningProfile): React.JSX.Element {
       return <Car size={14} />;
     case "builtin-headphones":
       return <Headphones size={14} />;
+    case "builtin-airpods":
+      return <Ear size={14} />;
+    case "builtin-phone-speaker":
+      return <Smartphone size={14} />;
     case "builtin-bluetooth-speaker":
       return <Speaker size={14} />;
     case "builtin-desktop":

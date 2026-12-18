@@ -566,7 +566,6 @@ export function App(): React.JSX.Element {
 
       <MobileTabBar
         activeSection={activeSection}
-        queueCount={player.queue.trackIds.length}
         offlineBundleCount={offline.bundles.length}
         isOnline={offline.isOnline}
         onSelectSection={(section) => {

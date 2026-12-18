@@ -1,5 +1,13 @@
 import type { AlbumSummary, ArtistSummary, Preference, Track } from "@hum/domain";
-import { ArrowLeft, ListPlus, Pause, Play, Shuffle, SlidersHorizontal } from "lucide-react";
+import {
+  ArrowLeft,
+  ListPlus,
+  ListStart,
+  Pause,
+  Play,
+  Shuffle,
+  SlidersHorizontal,
+} from "lucide-react";
 import type { LibraryBrowseController } from "../hooks/use-library-browse";
 import { PreferenceButtons } from "./PreferenceButtons";
 import { TrackArtwork } from "./TrackArtwork";
@@ -14,6 +22,7 @@ export interface LibraryBrowseViewProps {
   readonly onTogglePlayPause: () => void;
   readonly onPreferenceChange: (track: Track, next: Preference) => void;
   readonly onEditMetadata: (track: Track) => void;
+  readonly onPlayTrackNext: (track: Track) => void;
   readonly onEnqueueTrack: (track: Track) => void;
 }
 
@@ -98,6 +107,7 @@ function DetailTrackList({
   onTogglePlayPause,
   onPreferenceChange,
   onEditMetadata,
+  onPlayTrackNext,
   onEnqueueTrack,
 }: {
   readonly tracks: readonly Track[];
@@ -109,6 +119,7 @@ function DetailTrackList({
   readonly onTogglePlayPause: () => void;
   readonly onPreferenceChange: (track: Track, next: Preference) => void;
   readonly onEditMetadata: (track: Track) => void;
+  readonly onPlayTrackNext: (track: Track) => void;
   readonly onEnqueueTrack: (track: Track) => void;
 }): React.JSX.Element {
   return (
@@ -200,7 +211,19 @@ function DetailTrackList({
               <button
                 type="button"
                 className="icon-btn"
-                title="Add to queue"
+                title="Play Next"
+                aria-label={`Play ${track.metadata.title} next`}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onPlayTrackNext(track);
+                }}
+              >
+                <ListStart size={15} />
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                title="Add to Queue"
                 aria-label={`Add ${track.metadata.title} to queue`}
                 onClick={(event) => {
                   event.stopPropagation();
@@ -238,6 +261,7 @@ export function LibraryBrowseView({
   onTogglePlayPause,
   onPreferenceChange,
   onEditMetadata,
+  onPlayTrackNext,
   onEnqueueTrack,
 }: LibraryBrowseViewProps): React.JSX.Element {
   // Album Detail View
@@ -349,6 +373,7 @@ export function LibraryBrowseView({
               onTogglePlayPause={onTogglePlayPause}
               onPreferenceChange={onPreferenceChange}
               onEditMetadata={onEditMetadata}
+              onPlayTrackNext={onPlayTrackNext}
               onEnqueueTrack={onEnqueueTrack}
             />
           )}
@@ -468,6 +493,7 @@ export function LibraryBrowseView({
                     onTogglePlayPause={onTogglePlayPause}
                     onPreferenceChange={onPreferenceChange}
                     onEditMetadata={onEditMetadata}
+                    onPlayTrackNext={onPlayTrackNext}
                     onEnqueueTrack={onEnqueueTrack}
                   />
                 )}

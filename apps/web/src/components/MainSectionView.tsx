@@ -87,6 +87,7 @@ export function MainSectionView({
           onTogglePlayPause={player.togglePlayPause}
           onPreferenceChange={onPreferenceChange}
           onEditMetadata={onEditMetadata}
+          onPlayTrackNext={player.playTrackNext}
           onEnqueueTrack={player.enqueueTrack}
         />
       </LazyViewBoundary>
@@ -108,6 +109,7 @@ export function MainSectionView({
         onPreferenceChange={onPreferenceChange}
         onSelectTag={onSelectTagFromTrack}
         onEditMetadata={onEditMetadata}
+        onPlayTrackNext={player.playTrackNext}
         onEnqueueTrack={player.enqueueTrack}
         onLoadMore={paginatedTracks.loadMore}
       />
@@ -144,6 +146,7 @@ export function MainSectionView({
           onPreferenceChange={onPreferenceChange}
           onSelectTag={onSelectTagFromTrack}
           onEditMetadata={onEditMetadata}
+          onPlayTrackNext={player.playTrackNext}
           onEnqueueTrack={player.enqueueTrack}
         />
       </LazyViewBoundary>
@@ -185,6 +188,7 @@ export function MainSectionView({
         onPreferenceChange={onPreferenceChange}
         onSelectTag={onSelectTagFromTrack}
         onEditMetadata={onEditMetadata}
+        onPlayTrackNext={player.playTrackNext}
         onEnqueueTrack={player.enqueueTrack}
       />
     );

@@ -8,7 +8,9 @@ import {
   getCurrentTrackId,
   getUpcomingQueueTrackIds,
   jumpToQueueIndex,
+  playTrackNext,
   removeTrackFromQueue,
+  reorderQueueTrack,
   retreatPlaybackQueue,
   startPlaybackQueue,
   togglePlaybackRepeat,
@@ -126,5 +128,93 @@ describe("PlaybackQueue transitions", () => {
       startPlaybackQueue(["t1"], "t1", createEmptyPlaybackQueueState()),
     );
     expect(getUpcomingQueueTrackIds(singleTrackRepeatAll.queue, 2)).toEqual([]);
+  });
+
+  it("supports playTrackNext on empty queues, active queues, duplicates, and shuffled queues", () => {
+    // 1. Empty queue -> starts at index 0
+    const fromEmpty = playTrackNext(createEmptyPlaybackQueueState(), "t1");
+    expect(PlaybackQueueSchema.parse(fromEmpty.queue)).toEqual(fromEmpty.queue);
+    expect(fromEmpty.queue.trackIds).toEqual(["t1"]);
+    expect(fromEmpty.queue.currentIndex).toBe(0);
+    expect(getCurrentTrackId(fromEmpty.queue)).toBe("t1");
+
+    // 2. Active queue -> inserts new track immediately after currentIndex
+    const active = startPlaybackQueue(["t1", "t2", "t3"], "t1", createEmptyPlaybackQueueState());
+    const inserted = playTrackNext(active, "t4");
+    expect(PlaybackQueueSchema.parse(inserted.queue)).toEqual(inserted.queue);
+    expect(inserted.queue.trackIds).toEqual(["t1", "t4", "t2", "t3"]);
+    expect(inserted.queue.currentIndex).toBe(0);
+    expect(getCurrentTrackId(inserted.queue)).toBe("t1");
+
+    // 3. Playing the currently active track next is a no-op
+    expect(playTrackNext(inserted, "t1")).toBe(inserted);
+
+    // 4. Duplicate later in queue -> moves to currentIndex + 1 without duplicating
+    const movedFromLater = playTrackNext(inserted, "t3");
+    expect(movedFromLater.queue.trackIds).toEqual(["t1", "t3", "t4", "t2"]);
+    expect(movedFromLater.queue.currentIndex).toBe(0);
+    expect(getCurrentTrackId(movedFromLater.queue)).toBe("t1");
+
+    // 5. Duplicate earlier in queue -> moves after current track and adjusts currentIndex
+    const midQueue = jumpToQueueIndex(movedFromLater, 2); // current = t4
+    expect(getCurrentTrackId(midQueue.queue)).toBe("t4");
+    const movedFromEarlier = playTrackNext(midQueue, "t1");
+    expect(PlaybackQueueSchema.parse(movedFromEarlier.queue)).toEqual(movedFromEarlier.queue);
+    expect(movedFromEarlier.queue.trackIds).toEqual(["t3", "t4", "t1", "t2"]);
+    expect(movedFromEarlier.queue.currentIndex).toBe(1);
+    expect(getCurrentTrackId(movedFromEarlier.queue)).toBe("t4");
+
+    // 6. Shuffled queue -> inserts next and keeps track when unshuffled
+    const shuffled = togglePlaybackShuffle(
+      startPlaybackQueue(["t1", "t2", "t3"], "t2", createEmptyPlaybackQueueState()),
+      () => 0,
+    );
+    const shuffledNext = playTrackNext(shuffled, "t9");
+    expect(shuffledNext.queue.trackIds[shuffledNext.queue.currentIndex + 1]).toBe("t9");
+    const unshuffled = togglePlaybackShuffle(shuffledNext);
+    expect(unshuffled.queue.trackIds).toContain("t9");
+    expect(getCurrentTrackId(unshuffled.queue)).toBe("t2");
+  });
+
+  it("reorders queue tracks before, after, and across currentIndex without losing the active track", () => {
+    const base = startPlaybackQueue(
+      ["t1", "t2", "t3", "t4", "t5"],
+      "t3",
+      createEmptyPlaybackQueueState(),
+    );
+    expect(base.queue.currentIndex).toBe(2);
+
+    // Move track from before currentIndex to after currentIndex -> currentIndex decrements
+    const acrossDown = reorderQueueTrack(base, 0, 4);
+    expect(PlaybackQueueSchema.parse(acrossDown.queue)).toEqual(acrossDown.queue);
+    expect(acrossDown.queue.trackIds).toEqual(["t2", "t3", "t4", "t5", "t1"]);
+    expect(acrossDown.queue.currentIndex).toBe(1);
+    expect(getCurrentTrackId(acrossDown.queue)).toBe("t3");
+
+    // Move track from after currentIndex to before currentIndex -> currentIndex increments
+    const acrossUp = reorderQueueTrack(acrossDown, 3, 0);
+    expect(PlaybackQueueSchema.parse(acrossUp.queue)).toEqual(acrossUp.queue);
+    expect(acrossUp.queue.trackIds).toEqual(["t5", "t2", "t3", "t4", "t1"]);
+    expect(acrossUp.queue.currentIndex).toBe(2);
+    expect(getCurrentTrackId(acrossUp.queue)).toBe("t3");
+
+    // Move active track itself -> currentIndex follows the active track
+    const moveActive = reorderQueueTrack(acrossUp, 2, 4);
+    expect(PlaybackQueueSchema.parse(moveActive.queue)).toEqual(moveActive.queue);
+    expect(moveActive.queue.trackIds).toEqual(["t5", "t2", "t4", "t1", "t3"]);
+    expect(moveActive.queue.currentIndex).toBe(4);
+    expect(getCurrentTrackId(moveActive.queue)).toBe("t3");
+
+    // Move tracks strictly before currentIndex -> currentIndex unchanged
+    const beforeOnly = reorderQueueTrack(moveActive, 0, 2);
+    expect(beforeOnly.queue.trackIds).toEqual(["t2", "t4", "t5", "t1", "t3"]);
+    expect(beforeOnly.queue.currentIndex).toBe(4);
+    expect(getCurrentTrackId(beforeOnly.queue)).toBe("t3");
+
+    // Invalid / no-op indices return state unchanged
+    expect(reorderQueueTrack(beforeOnly, 1, 1)).toBe(beforeOnly);
+    expect(reorderQueueTrack(beforeOnly, -1, 2)).toBe(beforeOnly);
+    expect(reorderQueueTrack(beforeOnly, 0, 99)).toBe(beforeOnly);
+    expect(reorderQueueTrack(beforeOnly, 0.5, 2)).toBe(beforeOnly);
   });
 });

@@ -274,6 +274,113 @@ export function appendTrackToQueue(state: PlaybackQueueState, trackId: string): 
   };
 }
 
+export function reorderQueueTrack(
+  state: PlaybackQueueState,
+  fromIndex: number,
+  toIndex: number,
+): PlaybackQueueState {
+  const { queue, originalTrackIds } = state;
+  const length = queue.trackIds.length;
+  if (
+    !Number.isInteger(fromIndex) ||
+    !Number.isInteger(toIndex) ||
+    fromIndex < 0 ||
+    fromIndex >= length ||
+    toIndex < 0 ||
+    toIndex >= length ||
+    fromIndex === toIndex
+  ) {
+    return state;
+  }
+
+  const nextTrackIds = [...queue.trackIds];
+  const [moved] = nextTrackIds.splice(fromIndex, 1);
+  if (moved === undefined) {
+    return state;
+  }
+  nextTrackIds.splice(toIndex, 0, moved);
+
+  let nextCurrentIndex = queue.currentIndex;
+  if (queue.currentIndex >= 0) {
+    if (fromIndex === queue.currentIndex) {
+      nextCurrentIndex = toIndex;
+    } else if (fromIndex < queue.currentIndex && toIndex >= queue.currentIndex) {
+      nextCurrentIndex = queue.currentIndex - 1;
+    } else if (fromIndex > queue.currentIndex && toIndex <= queue.currentIndex) {
+      nextCurrentIndex = queue.currentIndex + 1;
+    }
+  }
+
+  return {
+    queue: {
+      ...queue,
+      trackIds: nextTrackIds,
+      currentIndex: nextCurrentIndex,
+    },
+    originalTrackIds: queue.shuffled ? originalTrackIds : nextTrackIds,
+  };
+}
+
+export function playTrackNext(state: PlaybackQueueState, trackId: string): PlaybackQueueState {
+  const { queue, originalTrackIds } = state;
+  if (queue.trackIds.length === 0 || queue.currentIndex < 0) {
+    return {
+      queue: {
+        ...queue,
+        trackIds: [trackId],
+        currentIndex: 0,
+      },
+      originalTrackIds: [trackId],
+    };
+  }
+
+  const existingIndex = queue.trackIds.indexOf(trackId);
+  if (existingIndex === queue.currentIndex) {
+    return state;
+  }
+
+  if (existingIndex >= 0) {
+    const targetIndex =
+      existingIndex < queue.currentIndex ? queue.currentIndex : queue.currentIndex + 1;
+    return reorderQueueTrack(state, existingIndex, targetIndex);
+  }
+
+  const insertIndex = queue.currentIndex + 1;
+  const nextTrackIds = [
+    ...queue.trackIds.slice(0, insertIndex),
+    trackId,
+    ...queue.trackIds.slice(insertIndex),
+  ];
+
+  let nextOriginal: readonly string[];
+  if (queue.shuffled) {
+    const currentId = getCurrentTrackId(queue);
+    const currentOrigIndex = currentId ? originalTrackIds.indexOf(currentId) : -1;
+    const filteredOriginal = originalTrackIds.filter((id) => id !== trackId);
+    if (currentOrigIndex >= 0) {
+      const origInsertIndex = Math.min(currentOrigIndex + 1, filteredOriginal.length);
+      nextOriginal = [
+        ...filteredOriginal.slice(0, origInsertIndex),
+        trackId,
+        ...filteredOriginal.slice(origInsertIndex),
+      ];
+    } else {
+      nextOriginal = [...filteredOriginal, trackId];
+    }
+  } else {
+    nextOriginal = nextTrackIds;
+  }
+
+  return {
+    queue: {
+      ...queue,
+      trackIds: nextTrackIds,
+      currentIndex: queue.currentIndex,
+    },
+    originalTrackIds: nextOriginal,
+  };
+}
+
 export function removeTrackFromQueue(
   state: PlaybackQueueState,
   indexToRemove: number,

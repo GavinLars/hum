@@ -94,6 +94,7 @@ export function OfflineLocalShell({
             onPreferenceChange={onPreferenceChange}
             onSelectTag={() => undefined}
             onEditMetadata={() => undefined}
+            onPlayTrackNext={player.playTrackNext}
             onEnqueueTrack={player.enqueueTrack}
           />
         )}
