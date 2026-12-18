@@ -1,0 +1,206 @@
+import type { DatabaseSync } from "node:sqlite";
+import { HumDatabaseError } from "./errors.js";
+
+export interface MigrationDefinition {
+  readonly id: string;
+  readonly description: string;
+  readonly sql: string;
+}
+
+export interface MigrationResult {
+  readonly appliedIds: readonly string[];
+  readonly totalApplied: number;
+}
+
+export const HUM_MIGRATIONS: readonly MigrationDefinition[] = [
+  {
+    id: "0001_initial_schema",
+    description:
+      "Create library_roots, tracks, track_genres, tags, track_tags, smart_playlists, scan_runs, settings, and tracks_fts with sync triggers",
+    sql: `
+CREATE TABLE IF NOT EXISTS library_roots (
+  id TEXT PRIMARY KEY NOT NULL,
+  name TEXT NOT NULL,
+  path TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('watched', 'uploads')),
+  created_at TEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_library_roots_path ON library_roots(path);
+
+CREATE TABLE IF NOT EXISTS tracks (
+  id TEXT PRIMARY KEY NOT NULL,
+  library_root_id TEXT NOT NULL REFERENCES library_roots(id) ON DELETE CASCADE,
+  relative_path TEXT NOT NULL,
+  content_hash TEXT NOT NULL,
+  codec TEXT NOT NULL,
+  bitrate_kbps REAL CHECK (bitrate_kbps IS NULL OR bitrate_kbps >= 0),
+  duration_seconds REAL NOT NULL CHECK (duration_seconds >= 0),
+  size_bytes INTEGER NOT NULL CHECK (size_bytes >= 0),
+  mtime_ms REAL NOT NULL CHECK (mtime_ms >= 0),
+  title TEXT NOT NULL,
+  artist TEXT,
+  album TEXT,
+  album_artist TEXT,
+  track_number INTEGER CHECK (track_number IS NULL OR track_number > 0),
+  year INTEGER CHECK (year IS NULL OR (year >= 1000 AND year <= 9999)),
+  preference TEXT NOT NULL DEFAULT 'neutral' CHECK (preference IN ('liked', 'neutral', 'disliked')),
+  play_count INTEGER NOT NULL DEFAULT 0 CHECK (play_count >= 0),
+  added_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  missing INTEGER NOT NULL DEFAULT 0 CHECK (missing IN (0, 1))
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_tracks_root_relative_path
+  ON tracks(library_root_id, relative_path);
+CREATE INDEX IF NOT EXISTS idx_tracks_content_hash ON tracks(content_hash);
+CREATE INDEX IF NOT EXISTS idx_tracks_preference ON tracks(preference);
+CREATE INDEX IF NOT EXISTS idx_tracks_added_at_id ON tracks(added_at, id);
+CREATE INDEX IF NOT EXISTS idx_tracks_title_id ON tracks(title COLLATE NOCASE, id);
+CREATE INDEX IF NOT EXISTS idx_tracks_artist_id ON tracks(artist COLLATE NOCASE, id);
+CREATE INDEX IF NOT EXISTS idx_tracks_play_count_id ON tracks(play_count, id);
+CREATE INDEX IF NOT EXISTS idx_tracks_missing ON tracks(missing);
+
+CREATE TABLE IF NOT EXISTS track_genres (
+  track_id TEXT NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+  genre TEXT NOT NULL,
+  genre_normalized TEXT NOT NULL,
+  position INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (track_id, genre_normalized)
+);
+
+CREATE INDEX IF NOT EXISTS idx_track_genres_normalized ON track_genres(genre_normalized);
+
+CREATE TABLE IF NOT EXISTS tags (
+  id TEXT PRIMARY KEY NOT NULL,
+  name TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_tags_name ON tags(name);
+
+CREATE TABLE IF NOT EXISTS track_tags (
+  track_id TEXT NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+  tag_id TEXT NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (track_id, tag_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_track_tags_tag_id ON track_tags(tag_id);
+
+CREATE TABLE IF NOT EXISTS smart_playlists (
+  id TEXT PRIMARY KEY NOT NULL,
+  name TEXT NOT NULL,
+  rule_group_json TEXT NOT NULL,
+  sort_field TEXT NOT NULL CHECK (sort_field IN ('addedAt', 'playCount', 'title', 'artist', 'random')),
+  sort_direction TEXT NOT NULL CHECK (sort_direction IN ('asc', 'desc')),
+  track_limit INTEGER CHECK (track_limit IS NULL OR track_limit > 0),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS scan_runs (
+  id TEXT PRIMARY KEY NOT NULL,
+  library_root_ids_json TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('running', 'completed', 'failed')),
+  started_at TEXT NOT NULL,
+  finished_at TEXT,
+  added_count INTEGER NOT NULL DEFAULT 0 CHECK (added_count >= 0),
+  updated_count INTEGER NOT NULL DEFAULT 0 CHECK (updated_count >= 0),
+  missing_count INTEGER NOT NULL DEFAULT 0 CHECK (missing_count >= 0),
+  error_count INTEGER NOT NULL DEFAULT 0 CHECK (error_count >= 0),
+  error_message TEXT,
+  CHECK (
+    (status = 'running' AND finished_at IS NULL)
+    OR (status IN ('completed', 'failed') AND finished_at IS NOT NULL)
+  )
+);
+
+CREATE INDEX IF NOT EXISTS idx_scan_runs_started_at ON scan_runs(started_at);
+
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY NOT NULL,
+  value TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS tracks_fts USING fts5(
+  title,
+  artist,
+  album,
+  content='tracks',
+  content_rowid='rowid',
+  tokenize='unicode61 remove_diacritics 2'
+);
+
+CREATE TRIGGER IF NOT EXISTS tracks_fts_ai AFTER INSERT ON tracks BEGIN
+  INSERT INTO tracks_fts(rowid, title, artist, album)
+  VALUES (new.rowid, new.title, COALESCE(new.artist, ''), COALESCE(new.album, ''));
+END;
+
+CREATE TRIGGER IF NOT EXISTS tracks_fts_ad AFTER DELETE ON tracks BEGIN
+  INSERT INTO tracks_fts(tracks_fts, rowid, title, artist, album)
+  VALUES ('delete', old.rowid, old.title, COALESCE(old.artist, ''), COALESCE(old.album, ''));
+END;
+
+CREATE TRIGGER IF NOT EXISTS tracks_fts_au AFTER UPDATE OF title, artist, album ON tracks BEGIN
+  INSERT INTO tracks_fts(tracks_fts, rowid, title, artist, album)
+  VALUES ('delete', old.rowid, old.title, COALESCE(old.artist, ''), COALESCE(old.album, ''));
+  INSERT INTO tracks_fts(rowid, title, artist, album)
+  VALUES (new.rowid, new.title, COALESCE(new.artist, ''), COALESCE(new.album, ''));
+END;
+`,
+  },
+];
+
+export function runMigrations(client: DatabaseSync): MigrationResult {
+  client.exec(`
+    CREATE TABLE IF NOT EXISTS __hum_migrations (
+      id TEXT PRIMARY KEY NOT NULL,
+      applied_at TEXT NOT NULL
+    );
+  `);
+
+  const appliedRows = client.prepare("SELECT id FROM __hum_migrations ORDER BY id ASC").all();
+  const alreadyApplied = new Set<string>();
+  for (const row of appliedRows) {
+    const id = row.id;
+    if (typeof id === "string") {
+      alreadyApplied.add(id);
+    }
+  }
+
+  const appliedIds: string[] = [];
+  const insertMigration = client.prepare(
+    "INSERT INTO __hum_migrations (id, applied_at) VALUES (?, ?)",
+  );
+
+  for (const migration of HUM_MIGRATIONS) {
+    if (alreadyApplied.has(migration.id)) {
+      continue;
+    }
+
+    client.exec("BEGIN IMMEDIATE");
+    try {
+      client.exec(migration.sql);
+      insertMigration.run(migration.id, new Date().toISOString());
+      client.exec("COMMIT");
+      appliedIds.push(migration.id);
+      alreadyApplied.add(migration.id);
+    } catch (err) {
+      if (client.isTransaction) {
+        client.exec("ROLLBACK");
+      }
+      throw new HumDatabaseError(
+        "MIGRATION_ERROR",
+        `Failed to apply migration "${migration.id}": ${err instanceof Error ? err.message : String(err)}`,
+        { cause: err },
+      );
+    }
+  }
+
+  return {
+    appliedIds,
+    totalApplied: alreadyApplied.size,
+  };
+}

@@ -1,0 +1,129 @@
+import { createRequire } from "node:module";
+import type { DatabaseSync, DatabaseSyncOptions } from "node:sqlite";
+import { z } from "zod";
+import { HumDatabaseError } from "./errors.js";
+import { type MigrationResult, runMigrations } from "./migrations.js";
+import { createNodeSQLiteDrizzle } from "./node-sqlite-driver.js";
+import {
+  type LibraryRootRepository,
+  type ScanRunRepository,
+  type SettingsRepository,
+  type SmartPlaylistRepository,
+  type TagRepository,
+  createLibraryRootRepository,
+  createScanRunRepository,
+  createSettingsRepository,
+  createSmartPlaylistRepository,
+  createTagRepository,
+} from "./repositories/other-repositories.js";
+import { type TrackRepository, createTrackRepository } from "./repositories/track-repository.js";
+import { humSchema } from "./schema.js";
+
+const DEFAULT_BUSY_TIMEOUT_MS = 5000;
+
+export interface OpenDatabaseOptions {
+  /** SQLite file path or `":memory:"` for in-memory test databases. */
+  readonly path: string;
+  /** SQLite busy timeout in milliseconds. Defaults to 5000. */
+  readonly busyTimeoutMs?: number | undefined;
+  /** Automatically apply pending schema migrations on open. Defaults to true. */
+  readonly autoMigrate?: boolean | undefined;
+}
+
+export interface DatabasePragmaState {
+  readonly journalMode: string;
+  readonly foreignKeys: boolean;
+}
+
+export interface HumDatabase {
+  readonly tracks: TrackRepository;
+  readonly libraryRoots: LibraryRootRepository;
+  readonly tags: TagRepository;
+  readonly smartPlaylists: SmartPlaylistRepository;
+  readonly scanRuns: ScanRunRepository;
+  readonly settings: SettingsRepository;
+  migrate(): MigrationResult;
+  getPragmaState(): DatabasePragmaState;
+  verifyFtsIntegrity(): void;
+  close(): void;
+}
+
+function readPragmaState(client: DatabaseSync): DatabasePragmaState {
+  const journalRow = client.prepare("PRAGMA journal_mode").get();
+  const fkRow = client.prepare("PRAGMA foreign_keys").get();
+  const rawJournalMode = journalRow?.journal_mode;
+  const journalMode = typeof rawJournalMode === "string" ? rawJournalMode.toLowerCase() : "unknown";
+  const foreignKeys = fkRow?.foreign_keys === 1;
+  return { journalMode, foreignKeys };
+}
+
+type NodeSqliteModule = {
+  readonly DatabaseSync: new (path: string, options?: DatabaseSyncOptions) => DatabaseSync;
+};
+
+const nodeRequire = createRequire(import.meta.url);
+
+function loadDatabaseSyncConstructor(): NodeSqliteModule["DatabaseSync"] {
+  // Loaded via createRequire because `node:sqlite` is a scheme-only Node built-in
+  // that Vite 5 / Vitest 2's static ESM resolver otherwise strips to bare `sqlite`.
+  const sqliteMod = nodeRequire("node:sqlite") as NodeSqliteModule;
+  return sqliteMod.DatabaseSync;
+}
+
+const OpenDatabaseOptionsSchema = z.strictObject({
+  path: z.string().trim().min(1, "Database path must be non-empty"),
+  busyTimeoutMs: z.int().nonnegative().max(60_000).optional(),
+  autoMigrate: z.boolean().optional(),
+});
+
+export function openHumDatabase(options: OpenDatabaseOptions): HumDatabase {
+  const parsed = OpenDatabaseOptionsSchema.safeParse(options);
+  if (!parsed.success) {
+    throw new HumDatabaseError(
+      "VALIDATION_ERROR",
+      `Invalid openHumDatabase options: ${parsed.error.issues.map((i) => i.message).join("; ")}`,
+    );
+  }
+  const busyTimeoutMs = parsed.data.busyTimeoutMs ?? DEFAULT_BUSY_TIMEOUT_MS;
+  const DatabaseSyncCtor = loadDatabaseSyncConstructor();
+  const client = new DatabaseSyncCtor(parsed.data.path, {
+    enableForeignKeyConstraints: true,
+    timeout: busyTimeoutMs,
+  });
+
+  // Always enforce WAL mode and foreign key constraints per ADR 002 & coding-standards.md.
+  client.exec("PRAGMA journal_mode = WAL;");
+  client.exec("PRAGMA foreign_keys = ON;");
+  client.exec("PRAGMA synchronous = NORMAL;");
+
+  if (parsed.data.autoMigrate ?? true) {
+    runMigrations(client);
+  }
+
+  const db = createNodeSQLiteDrizzle(client, humSchema);
+
+  return {
+    tracks: createTrackRepository(db, client),
+    libraryRoots: createLibraryRootRepository(db),
+    tags: createTagRepository(db),
+    smartPlaylists: createSmartPlaylistRepository(db),
+    scanRuns: createScanRunRepository(db),
+    settings: createSettingsRepository(db),
+
+    migrate(): MigrationResult {
+      return runMigrations(client);
+    },
+
+    getPragmaState(): DatabasePragmaState {
+      return readPragmaState(client);
+    },
+
+    verifyFtsIntegrity(): void {
+      client.exec("INSERT INTO tracks_fts(tracks_fts) VALUES('integrity-check');");
+    },
+
+    close(): void {
+      client.close();
+    },
+  };
+}

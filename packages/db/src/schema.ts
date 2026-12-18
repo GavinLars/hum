@@ -1,0 +1,201 @@
+import type {
+  LibraryRootKind,
+  Preference,
+  ScanRunStatus,
+  SortDirection,
+  SortField,
+} from "@hum/domain";
+import { sql } from "drizzle-orm";
+import {
+  check,
+  index,
+  integer,
+  primaryKey,
+  real,
+  sqliteTable,
+  text,
+  uniqueIndex,
+} from "drizzle-orm/sqlite-core";
+
+export const libraryRootsTable = sqliteTable(
+  "library_roots",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    path: text("path").notNull(),
+    kind: text("kind").$type<LibraryRootKind>().notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("idx_library_roots_path").on(table.path),
+    check("chk_library_roots_kind", sql`${table.kind} IN ('watched', 'uploads')`),
+  ],
+);
+
+export const tracksTable = sqliteTable(
+  "tracks",
+  {
+    id: text("id").primaryKey(),
+    libraryRootId: text("library_root_id")
+      .notNull()
+      .references(() => libraryRootsTable.id, { onDelete: "cascade" }),
+    relativePath: text("relative_path").notNull(),
+    contentHash: text("content_hash").notNull(),
+    codec: text("codec").notNull(),
+    bitrateKbps: real("bitrate_kbps"),
+    durationSeconds: real("duration_seconds").notNull(),
+    sizeBytes: integer("size_bytes").notNull(),
+    mtimeMs: real("mtime_ms").notNull(),
+    title: text("title").notNull(),
+    artist: text("artist"),
+    album: text("album"),
+    albumArtist: text("album_artist"),
+    trackNumber: integer("track_number"),
+    year: integer("year"),
+    preference: text("preference").$type<Preference>().notNull().default("neutral"),
+    playCount: integer("play_count").notNull().default(0),
+    addedAt: text("added_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+    missing: integer("missing", { mode: "boolean" }).notNull().default(false),
+  },
+  (table) => [
+    uniqueIndex("idx_tracks_root_relative_path").on(table.libraryRootId, table.relativePath),
+    index("idx_tracks_content_hash").on(table.contentHash),
+    index("idx_tracks_preference").on(table.preference),
+    index("idx_tracks_added_at_id").on(table.addedAt, table.id),
+    index("idx_tracks_title_id").on(table.title, table.id),
+    index("idx_tracks_artist_id").on(table.artist, table.id),
+    index("idx_tracks_play_count_id").on(table.playCount, table.id),
+    index("idx_tracks_missing").on(table.missing),
+    check("chk_tracks_preference", sql`${table.preference} IN ('liked', 'neutral', 'disliked')`),
+    check("chk_tracks_play_count", sql`${table.playCount} >= 0`),
+    check("chk_tracks_size_bytes", sql`${table.sizeBytes} >= 0`),
+    check("chk_tracks_duration_seconds", sql`${table.durationSeconds} >= 0`),
+    check("chk_tracks_mtime_ms", sql`${table.mtimeMs} >= 0`),
+    check(
+      "chk_tracks_bitrate_kbps",
+      sql`${table.bitrateKbps} IS NULL OR ${table.bitrateKbps} >= 0`,
+    ),
+    check("chk_tracks_track_number", sql`${table.trackNumber} IS NULL OR ${table.trackNumber} > 0`),
+    check(
+      "chk_tracks_year",
+      sql`${table.year} IS NULL OR (${table.year} >= 1000 AND ${table.year} <= 9999)`,
+    ),
+    check("chk_tracks_missing", sql`${table.missing} IN (0, 1)`),
+  ],
+);
+
+export const trackGenresTable = sqliteTable(
+  "track_genres",
+  {
+    trackId: text("track_id")
+      .notNull()
+      .references(() => tracksTable.id, { onDelete: "cascade" }),
+    genre: text("genre").notNull(),
+    genreNormalized: text("genre_normalized").notNull(),
+    position: integer("position").notNull().default(0),
+  },
+  (table) => [
+    primaryKey({ columns: [table.trackId, table.genreNormalized] }),
+    index("idx_track_genres_normalized").on(table.genreNormalized),
+  ],
+);
+
+export const tagsTable = sqliteTable(
+  "tags",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [uniqueIndex("idx_tags_name").on(table.name)],
+);
+
+export const trackTagsTable = sqliteTable(
+  "track_tags",
+  {
+    trackId: text("track_id")
+      .notNull()
+      .references(() => tracksTable.id, { onDelete: "cascade" }),
+    tagId: text("tag_id")
+      .notNull()
+      .references(() => tagsTable.id, { onDelete: "cascade" }),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.trackId, table.tagId] }),
+    index("idx_track_tags_tag_id").on(table.tagId),
+  ],
+);
+
+export const smartPlaylistsTable = sqliteTable(
+  "smart_playlists",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    ruleGroupJson: text("rule_group_json").notNull(),
+    sortField: text("sort_field").$type<SortField>().notNull(),
+    sortDirection: text("sort_direction").$type<SortDirection>().notNull(),
+    trackLimit: integer("track_limit"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    check(
+      "chk_smart_playlists_sort_field",
+      sql`${table.sortField} IN ('addedAt', 'playCount', 'title', 'artist', 'random')`,
+    ),
+    check("chk_smart_playlists_sort_direction", sql`${table.sortDirection} IN ('asc', 'desc')`),
+    check(
+      "chk_smart_playlists_track_limit",
+      sql`${table.trackLimit} IS NULL OR ${table.trackLimit} > 0`,
+    ),
+  ],
+);
+
+export const scanRunsTable = sqliteTable(
+  "scan_runs",
+  {
+    id: text("id").primaryKey(),
+    libraryRootIdsJson: text("library_root_ids_json").notNull(),
+    status: text("status").$type<ScanRunStatus>().notNull(),
+    startedAt: text("started_at").notNull(),
+    finishedAt: text("finished_at"),
+    addedCount: integer("added_count").notNull().default(0),
+    updatedCount: integer("updated_count").notNull().default(0),
+    missingCount: integer("missing_count").notNull().default(0),
+    errorCount: integer("error_count").notNull().default(0),
+    errorMessage: text("error_message"),
+  },
+  (table) => [
+    index("idx_scan_runs_started_at").on(table.startedAt),
+    check("chk_scan_runs_status", sql`${table.status} IN ('running', 'completed', 'failed')`),
+    check(
+      "chk_scan_runs_finished_at",
+      sql`(${table.status} = 'running' AND ${table.finishedAt} IS NULL) OR (${table.status} IN ('completed', 'failed') AND ${table.finishedAt} IS NOT NULL)`,
+    ),
+    check(
+      "chk_scan_runs_counts",
+      sql`${table.addedCount} >= 0 AND ${table.updatedCount} >= 0 AND ${table.missingCount} >= 0 AND ${table.errorCount} >= 0`,
+    ),
+  ],
+);
+
+export const settingsTable = sqliteTable("settings", {
+  key: text("key").primaryKey(),
+  value: text("value").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const humSchema = {
+  libraryRootsTable,
+  tracksTable,
+  trackGenresTable,
+  tagsTable,
+  trackTagsTable,
+  smartPlaylistsTable,
+  scanRunsTable,
+  settingsTable,
+};
+
+export type HumSchema = typeof humSchema;
