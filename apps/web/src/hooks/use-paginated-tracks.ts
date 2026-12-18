@@ -1,5 +1,5 @@
 import type { Preference, SortDirection, Track, TrackListSortField } from "@hum/domain";
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { type HumApiClient, defaultApiClient } from "../api/client";
 
 export interface TrackQueryFilter {
@@ -306,16 +306,30 @@ export function usePaginatedTracks(
     [preference, searchQuery, tag],
   );
 
-  return {
-    tracks: state.tracks,
-    totalCount: state.totalCount,
-    hasMore: state.nextCursor !== null,
-    isInitialLoading: state.isInitialLoading,
-    isLoadingMore: state.isLoadingMore,
-    errorMessage: state.errorMessage,
-    loadMore,
-    refresh,
-    replaceTrack,
-    prependTrack,
-  };
+  return useMemo(
+    () => ({
+      tracks: state.tracks,
+      totalCount: state.totalCount,
+      hasMore: state.nextCursor !== null,
+      isInitialLoading: state.isInitialLoading,
+      isLoadingMore: state.isLoadingMore,
+      errorMessage: state.errorMessage,
+      loadMore,
+      refresh,
+      replaceTrack,
+      prependTrack,
+    }),
+    [
+      loadMore,
+      prependTrack,
+      refresh,
+      replaceTrack,
+      state.errorMessage,
+      state.isInitialLoading,
+      state.isLoadingMore,
+      state.nextCursor,
+      state.totalCount,
+      state.tracks,
+    ],
+  );
 }

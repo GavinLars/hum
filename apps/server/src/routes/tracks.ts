@@ -1,0 +1,175 @@
+import type { HumDatabase } from "@hum/db";
+import { TagNameSchema } from "@hum/domain";
+import type { MediaStreamer } from "@hum/media-streamer";
+import { type Context, Hono } from "hono";
+import { ApiError } from "../errors.js";
+import {
+  IdParamSchema,
+  ListTracksQuerySchema,
+  PatchTrackMetadataBodySchema,
+  SearchTracksQuerySchema,
+  SetPreferenceBodySchema,
+  StreamTrackQuerySchema,
+  TagBodySchema,
+  parseJsonBody,
+  parseQuery,
+  parseValue,
+} from "../schemas.js";
+import { nodeReadableToWebStream } from "../static-assets.js";
+
+export interface TrackRoutesDeps {
+  readonly db: HumDatabase;
+  readonly mediaStreamer: MediaStreamer;
+}
+
+export function createTrackRoutes({ db, mediaStreamer }: TrackRoutesDeps): Hono {
+  const routes = new Hono();
+
+  routes.get("/tracks", (c) => {
+    const query = parseQuery(c, ListTracksQuerySchema);
+    if (query.q !== undefined && query.q.trim().length > 0) {
+      const page = db.tracks.search({
+        query: query.q,
+        limit: query.limit,
+        cursor: query.cursor,
+        preference: query.preference,
+        libraryRootId: query.libraryRootId,
+        includeMissing: query.includeMissing,
+      });
+      return c.json(page);
+    }
+
+    const page = db.tracks.list({
+      limit: query.limit,
+      cursor: query.cursor,
+      sortBy: query.sortBy,
+      sortDirection: query.sortDirection,
+      preference: query.preference,
+      tag: query.tag,
+      genre: query.genre,
+      libraryRootId: query.libraryRootId,
+      includeMissing: query.includeMissing,
+    });
+    return c.json(page);
+  });
+
+  routes.get("/tracks/search", (c) => {
+    const query = parseQuery(c, SearchTracksQuerySchema);
+    const page = db.tracks.search({
+      query: query.q,
+      limit: query.limit,
+      cursor: query.cursor,
+      preference: query.preference,
+      libraryRootId: query.libraryRootId,
+      includeMissing: query.includeMissing,
+    });
+    return c.json(page);
+  });
+
+  routes.get("/tracks/:id", (c) => {
+    const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Track id");
+    const track = db.tracks.getById(id);
+    if (!track) {
+      throw new ApiError(404, "NOT_FOUND", `Track "${id}" not found`);
+    }
+    return c.json({ track });
+  });
+
+  routes.patch("/tracks/:id/metadata", async (c) => {
+    const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Track id");
+    const patch = await parseJsonBody(c, PatchTrackMetadataBodySchema);
+    const track = db.tracks.updateMetadata(id, patch);
+    if (!track) {
+      throw new ApiError(404, "NOT_FOUND", `Track "${id}" not found`);
+    }
+    return c.json({ track });
+  });
+
+  routes.put("/tracks/:id/preference", async (c) => {
+    const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Track id");
+    const body = await parseJsonBody(c, SetPreferenceBodySchema);
+    const track = db.tracks.setPreference(id, body.preference);
+    if (!track) {
+      throw new ApiError(404, "NOT_FOUND", `Track "${id}" not found`);
+    }
+    return c.json({ track });
+  });
+
+  routes.post("/tracks/:id/play", (c) => {
+    const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Track id");
+    const track = db.tracks.incrementPlayCount(id);
+    if (!track) {
+      throw new ApiError(404, "NOT_FOUND", `Track "${id}" not found`);
+    }
+    return c.json({ track });
+  });
+
+  routes.post("/tracks/:id/tags", async (c) => {
+    const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Track id");
+    const body = await parseJsonBody(c, TagBodySchema);
+    const track = db.tracks.attachTag(id, body.name);
+    if (!track) {
+      throw new ApiError(404, "NOT_FOUND", `Track "${id}" not found`);
+    }
+    return c.json({ track });
+  });
+
+  routes.delete("/tracks/:id/tags/:tagName", (c) => {
+    const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Track id");
+    const tagName = parseValue(TagNameSchema, c.req.param("tagName"), "Invalid Tag name");
+    const track = db.tracks.detachTag(id, tagName);
+    if (!track) {
+      throw new ApiError(404, "NOT_FOUND", `Track "${id}" not found`);
+    }
+    return c.json({ track });
+  });
+
+  const handleTrackStream = async (c: Context): Promise<Response> => {
+    const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Track id");
+    const query = parseQuery(c, StreamTrackQuerySchema);
+    const track = db.tracks.getById(id);
+    if (!track) {
+      throw new ApiError(404, "NOT_FOUND", `Track "${id}" not found`);
+    }
+
+    const result = await mediaStreamer.openStream({
+      track,
+      rangeHeader: c.req.header("range"),
+      userAgent: c.req.header("user-agent"),
+      accept: c.req.header("accept"),
+      requestedProfile: query.profile,
+      maxBitrateKbps: query.maxBitrateKbps,
+      preferredTranscodeFormat: query.format,
+    });
+
+    const headers = new Headers(Object.entries(result.headers));
+    headers.set("X-Hum-Stream-Profile", result.resolved.profile);
+    headers.set("Cache-Control", "private, max-age=0, must-revalidate");
+
+    if (result.status === 416) {
+      return new Response(null, { status: 416, headers });
+    }
+
+    if (c.req.method === "HEAD") {
+      result.stream.destroy();
+      return new Response(null, { status: result.status, headers });
+    }
+
+    c.req.raw.signal.addEventListener(
+      "abort",
+      () => {
+        result.stream.destroy();
+      },
+      { once: true },
+    );
+
+    return new Response(nodeReadableToWebStream(result.stream), {
+      status: result.status,
+      headers,
+    });
+  };
+
+  routes.on(["GET", "HEAD"], "/tracks/:id/stream", handleTrackStream);
+
+  return routes;
+}
