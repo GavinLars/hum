@@ -14,6 +14,7 @@ export type ApiErrorCode =
   | "CONFLICT"
   | "UNSUPPORTED_FORMAT"
   | "TRANSCODE_FAILED"
+  | "ANALYSIS_FAILED"
   | "INTERNAL_ERROR";
 
 export interface ApiErrorBody {
@@ -108,6 +109,8 @@ export function mapErrorToApiError(err: unknown): ApiError {
         return new ApiError(404, "NOT_FOUND", "Track audio file not found", { cause: err });
       case "TRANSCODE_FAILED":
         return new ApiError(500, "TRANSCODE_FAILED", "Audio transcoding failed", { cause: err });
+      case "ANALYSIS_FAILED":
+        return new ApiError(500, "ANALYSIS_FAILED", "Audio analysis failed", { cause: err });
       case "IO_ERROR":
         return new ApiError(500, "INTERNAL_ERROR", "Failed to read audio stream", { cause: err });
     }

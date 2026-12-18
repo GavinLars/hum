@@ -6,16 +6,29 @@ export const DEVICE_EQ_STORAGE_KEY = "hum:eq:device-v1";
 export interface DeviceEqPreferences {
   readonly enabled: boolean;
   readonly activeProfileId: string;
+  readonly autoEqEnabled: boolean;
+  readonly loudnessNormalizationEnabled: boolean;
 }
+
+const StoredDeviceEqPreferencesSchema = z.strictObject({
+  enabled: z.boolean(),
+  activeProfileId: z.string().trim().min(1).max(200),
+  autoEqEnabled: z.boolean().optional(),
+  loudnessNormalizationEnabled: z.boolean().optional(),
+});
 
 const DeviceEqPreferencesSchema: z.ZodType<DeviceEqPreferences> = z.strictObject({
   enabled: z.boolean(),
   activeProfileId: z.string().trim().min(1).max(200),
+  autoEqEnabled: z.boolean(),
+  loudnessNormalizationEnabled: z.boolean(),
 });
 
 export const DEFAULT_DEVICE_EQ_PREFERENCES: DeviceEqPreferences = {
   enabled: false,
   activeProfileId: DEFAULT_LISTENING_PROFILE_ID,
+  autoEqEnabled: true,
+  loudnessNormalizationEnabled: true,
 };
 
 export interface KeyValueStorageLike {
@@ -44,11 +57,18 @@ export function readDeviceEqPreferences(storage?: KeyValueStorageLike | null): D
       return DEFAULT_DEVICE_EQ_PREFERENCES;
     }
     const parsedJson: unknown = JSON.parse(raw);
-    const parsed = DeviceEqPreferencesSchema.safeParse(parsedJson);
+    const parsed = StoredDeviceEqPreferencesSchema.safeParse(parsedJson);
     if (!parsed.success) {
       return DEFAULT_DEVICE_EQ_PREFERENCES;
     }
-    return parsed.data;
+    return {
+      enabled: parsed.data.enabled,
+      activeProfileId: parsed.data.activeProfileId,
+      autoEqEnabled: parsed.data.autoEqEnabled ?? DEFAULT_DEVICE_EQ_PREFERENCES.autoEqEnabled,
+      loudnessNormalizationEnabled:
+        parsed.data.loudnessNormalizationEnabled ??
+        DEFAULT_DEVICE_EQ_PREFERENCES.loudnessNormalizationEnabled,
+    };
   } catch {
     return DEFAULT_DEVICE_EQ_PREFERENCES;
   }

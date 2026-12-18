@@ -40,6 +40,37 @@ function createStubMetadataReader(): AudioMetadataReader {
   });
 }
 
+function createRealToneWavBytes(durationMs = 1000): Uint8Array {
+  const sampleRate = 44100;
+  const numSamples = Math.floor((sampleRate * durationMs) / 1000);
+  const dataByteLength = numSamples * 2;
+  const buffer = new ArrayBuffer(44 + dataByteLength);
+  const view = new DataView(buffer);
+  const writeAscii = (offset: number, value: string): void => {
+    for (let i = 0; i < value.length; i += 1) {
+      view.setUint8(offset + i, value.charCodeAt(i));
+    }
+  };
+  writeAscii(0, "RIFF");
+  view.setUint32(4, 36 + dataByteLength, true);
+  writeAscii(8, "WAVE");
+  writeAscii(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeAscii(36, "data");
+  view.setUint32(40, dataByteLength, true);
+  for (let i = 0; i < numSamples; i += 1) {
+    const sample = Math.round(Math.sin((2 * Math.PI * 440 * i) / sampleRate) * 0.25 * 32767);
+    view.setInt16(44 + i * 2, sample, true);
+  }
+  return new Uint8Array(buffer);
+}
+
 afterEach(async () => {
   while (openDatabases.length > 0) {
     openDatabases.pop()?.close();
@@ -56,7 +87,7 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
   it("round-trips auth, uploads, track listing, metadata, tags, preferences, and play counts against the real server", async () => {
     const db = openTestDb();
     const uploadsDir = await makeTempDir("hum-contract-uploads-");
-    const { app } = createServerApp({
+    const { app, audioAnalysisRunner } = createServerApp({
       db,
       readMetadata: createStubMetadataReader(),
       auth: { passphrase: "contract-secret-passphrase" },
@@ -292,6 +323,30 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
 
     await client.resetTrackEqOverride(uploaded.track.id);
     expect(await client.getTrackEqOverride(uploaded.track.id)).toBeNull();
+
+    // TrackAudioAnalysis + Library Batch Analysis round-trip via real FFmpeg
+    const wavUpload = await client.uploadTrackFile(
+      new File([createRealToneWavBytes(1000)], "analysis-tone.wav", { type: "audio/wav" }),
+    );
+    expect(await client.getTrackAudioAnalysis(wavUpload.track.id)).toBeNull();
+
+    const analyzed = await client.analyzeTrackAudio(wavUpload.track.id);
+    expect(analyzed.trackId).toBe(wavUpload.track.id);
+    expect(Number.isFinite(analyzed.integratedLufs)).toBe(true);
+    expect(await client.getTrackAudioAnalysis(wavUpload.track.id)).toEqual(analyzed);
+
+    const statusBeforeBatch = await client.getLibraryAudioAnalysisStatus();
+    expect(statusBeforeBatch.totalTracks).toBe(2);
+    expect(statusBeforeBatch.analyzedTracks).toBe(1);
+    expect(statusBeforeBatch.unanalyzedTracks).toBe(1);
+
+    const startedBatch = await client.startLibraryAudioAnalysis();
+    expect(["running", "completed"]).toContain(startedBatch.state);
+    await audioAnalysisRunner.waitForIdle();
+
+    const statusAfterBatch = await client.getLibraryAudioAnalysisStatus();
+    expect(statusAfterBatch.state).toBe("completed");
+    expect(statusAfterBatch.totalTracks).toBe(2);
 
     // Logout
     const loggedOut = await client.logout();

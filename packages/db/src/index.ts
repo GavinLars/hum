@@ -26,7 +26,9 @@ export type {
 export type {
   CreateListeningProfileInput,
   EqRepository,
+  TrackAudioAnalysisCounts,
   UpdateListeningProfilePatch,
+  UpsertTrackAudioAnalysisInput,
   UpsertTrackEqOverrideInput,
 } from "./repositories/eq-repository.js";
 export type { LyricsRepository, UpsertTrackLyricsInput } from "./repositories/lyrics-repository.js";

@@ -4,6 +4,11 @@ import os from "node:os";
 import path from "node:path";
 import type { Readable } from "node:stream";
 import type { LibraryRoot, StreamProfile, Track } from "@hum/domain";
+import {
+  DEFAULT_AUDIO_ANALYSIS_TIMEOUT_MS,
+  type TrackAudioAnalysisMeasurement,
+  analyzeTrackAudio as analyzeAudioFile,
+} from "./audio-analyzer.js";
 import { MediaStreamerError } from "./errors.js";
 import { resolveContainedTrackFile } from "./path-containment.js";
 import {
@@ -163,12 +168,15 @@ export type PrewarmTrackResult =
   | PrewarmCachedResult
   | PrewarmWarmingResult;
 
+export type AnalyzeTrackInput = Pick<Track, "id" | "libraryRootId" | "relativePath">;
+
 export interface MediaStreamer {
   resolveStreamProfile(track: StreamableTrack, context?: StreamProfileContext): ResolvedStream;
   openStream(input: OpenStreamInput): Promise<OpenStreamResult>;
   prewarmTrack(input: PrewarmTrackInput): Promise<PrewarmTrackResult>;
   waitForPrewarms(): Promise<void>;
   openSquareArtwork(input: OpenSquareArtworkInput): Promise<OpenSquareArtworkResult>;
+  analyzeTrackAudio(track: AnalyzeTrackInput): Promise<TrackAudioAnalysisMeasurement>;
 }
 
 function buildDirectEtag(contentHash: string, sizeBytes: number, mtimeMs: number): string {
@@ -410,11 +418,34 @@ export function createMediaStreamer(options: MediaStreamerOptions): MediaStreame
     return squareArtworkCache.openSquareArtwork(input);
   }
 
+  async function analyzeTrackAudio(
+    track: AnalyzeTrackInput,
+  ): Promise<TrackAudioAnalysisMeasurement> {
+    const root = await resolveRoot(track.libraryRootId);
+    if (root === null) {
+      throw new MediaStreamerError(
+        "ROOT_NOT_FOUND",
+        `LibraryRoot "${track.libraryRootId}" is not registered with MediaStreamer`,
+      );
+    }
+
+    // Always validate canonicalized path containment before invoking read-only FFmpeg analysis.
+    const containedFile = await resolveContainedTrackFile(root, track.relativePath);
+    return analyzeAudioFile(containedFile.fileRealPath, {
+      ffmpegPath: options.ffmpegPath ?? "ffmpeg",
+      timeoutMs: Math.min(
+        options.transcodeTimeoutMs ?? DEFAULT_AUDIO_ANALYSIS_TIMEOUT_MS,
+        DEFAULT_AUDIO_ANALYSIS_TIMEOUT_MS,
+      ),
+    });
+  }
+
   return {
     resolveStreamProfile,
     openStream,
     prewarmTrack,
     waitForPrewarms,
     openSquareArtwork,
+    analyzeTrackAudio,
   };
 }

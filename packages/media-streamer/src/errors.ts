@@ -4,6 +4,7 @@ export type MediaStreamerErrorCode =
   | "ROOT_NOT_FOUND"
   | "TRACK_FILE_NOT_FOUND"
   | "TRANSCODE_FAILED"
+  | "ANALYSIS_FAILED"
   | "IO_ERROR";
 
 export class MediaStreamerError extends Error {

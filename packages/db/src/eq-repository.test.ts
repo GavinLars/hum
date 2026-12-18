@@ -141,4 +141,122 @@ describe("@hum/db EqRepository", () => {
     db.libraryRoots.delete(root.id);
     expect(db.eq.getTrackOverride(track.id)).toBeNull();
   });
+
+  it("persists, updates, counts, lists unanalyzed, and cascades TrackAudioAnalysis rows", () => {
+    const db = createTestDb();
+    const root = db.libraryRoots.create({
+      name: "Music",
+      path: "/music-analysis",
+      kind: "watched",
+    });
+
+    const trackA = db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "a.flac",
+      contentHash: "hash-a",
+      codec: "flac",
+      bitrateKbps: 900,
+      durationSeconds: 180,
+      sizeBytes: 10_000_000,
+      mtimeMs: 1_700_000_000_000,
+      metadata: {
+        title: "Track A",
+        artist: "Artist",
+        album: "Album",
+        albumArtist: "Artist",
+        trackNumber: 1,
+        year: 2024,
+        genres: ["rock"],
+      },
+    });
+
+    const trackB = db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "b.flac",
+      contentHash: "hash-b",
+      codec: "flac",
+      bitrateKbps: 900,
+      durationSeconds: 180,
+      sizeBytes: 10_000_000,
+      mtimeMs: 1_700_000_000_000,
+      metadata: {
+        title: "Track B",
+        artist: "Artist",
+        album: "Album",
+        albumArtist: "Artist",
+        trackNumber: 2,
+        year: 2024,
+        genres: ["rock"],
+      },
+    });
+
+    expect(db.eq.getTrackAudioAnalysis(trackA.id)).toBeNull();
+    expect(db.eq.getAudioAnalysisCounts()).toEqual({
+      totalTracks: 2,
+      analyzedTracks: 0,
+      unanalyzedTracks: 2,
+    });
+    expect(db.eq.listUnanalyzedTrackIds()).toEqual([trackA.id, trackB.id].sort());
+
+    const saved = db.eq.upsertTrackAudioAnalysis(trackA.id, {
+      integratedLufs: -18.2,
+      recommendedPreampDb: 4.2,
+      autoEqBands: { hz60: 1.5, hz230: 0.4, hz910: -0.2, hz3600: -0.6, hz14000: -1.1 },
+    });
+    expect(saved.trackId).toBe(trackA.id);
+    expect(saved.integratedLufs).toBe(-18.2);
+    expect(saved.recommendedPreampDb).toBe(4.2);
+    expect(db.eq.getTrackAudioAnalysis(trackA.id)).toEqual(saved);
+
+    expect(db.eq.getAudioAnalysisCounts()).toEqual({
+      totalTracks: 2,
+      analyzedTracks: 1,
+      unanalyzedTracks: 1,
+    });
+    expect(db.eq.listUnanalyzedTrackIds()).toEqual([trackB.id]);
+
+    // Idempotent update overwrites cleanly
+    const updated = db.eq.upsertTrackAudioAnalysis(trackA.id, {
+      integratedLufs: -12.5,
+      recommendedPreampDb: -1.5,
+      autoEqBands: { hz60: -0.5, hz230: 0, hz910: 0.2, hz3600: 0.5, hz14000: 0.8 },
+    });
+    expect(updated.recommendedPreampDb).toBe(-1.5);
+    expect(db.eq.getTrackAudioAnalysis(trackA.id)).toEqual(updated);
+
+    // Out-of-bounds values rejected
+    expect(() =>
+      db.eq.upsertTrackAudioAnalysis(trackB.id, {
+        integratedLufs: -14,
+        recommendedPreampDb: 8,
+        autoEqBands: { hz60: 0, hz230: 0, hz910: 0, hz3600: 0, hz14000: 0 },
+      }),
+    ).toThrow(HumDatabaseError);
+
+    expect(() =>
+      db.eq.upsertTrackAudioAnalysis(trackB.id, {
+        integratedLufs: -14,
+        recommendedPreampDb: 0,
+        autoEqBands: { hz60: 4.5, hz230: 0, hz910: 0, hz3600: 0, hz14000: 0 },
+      }),
+    ).toThrow(HumDatabaseError);
+
+    // Unknown track fails with NOT_FOUND
+    expect(() =>
+      db.eq.upsertTrackAudioAnalysis("missing-track", {
+        integratedLufs: -14,
+        recommendedPreampDb: 0,
+        autoEqBands: { hz60: 0, hz230: 0, hz910: 0, hz3600: 0, hz14000: 0 },
+      }),
+    ).toThrow(HumDatabaseError);
+
+    // Cascade delete cleans up track_audio_analysis
+    db.libraryRoots.delete(root.id);
+    expect(db.eq.getTrackAudioAnalysis(trackA.id)).toBeNull();
+    expect(db.eq.getAudioAnalysisCounts()).toEqual({
+      totalTracks: 0,
+      analyzedTracks: 0,
+      unanalyzedTracks: 0,
+    });
+  });
 });

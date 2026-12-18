@@ -7,6 +7,7 @@ import {
 import { type MediaStreamer, createMediaStreamer } from "@hum/media-streamer";
 import { type PlaylistEngine, createPlaylistEngine } from "@hum/playlist-engine";
 import { Hono } from "hono";
+import { type AudioAnalysisRunner, createAudioAnalysisRunner } from "./audio-analysis-runner.js";
 import {
   type PassphraseAuthConfig,
   type PassphraseAuthService,
@@ -70,6 +71,7 @@ export interface HumServerApp {
   readonly indexer: LibraryIndexer;
   readonly playlistEngine: PlaylistEngine;
   readonly mediaStreamer: MediaStreamer;
+  readonly audioAnalysisRunner: AudioAnalysisRunner;
   readonly lyricsResolver: LyricsResolver;
   readonly watcherManager: WatcherManager;
 }
@@ -105,6 +107,10 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
       maxCacheBytes: options.transcodeCacheMaxBytes,
       ffmpegPath: options.ffmpegPath,
     });
+  const audioAnalysisRunner = createAudioAnalysisRunner({
+    db,
+    mediaStreamer,
+  });
   const lyricsResolver =
     options.lyricsResolver ??
     createLyricsResolver({
@@ -140,7 +146,7 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
   );
   protectedApi.route("/", createArtworkRoutes({ db, indexer, mediaStreamer }));
   protectedApi.route("/", createBrowseRoutes({ db }));
-  protectedApi.route("/", createEqRoutes({ db }));
+  protectedApi.route("/", createEqRoutes({ db, audioAnalysisRunner }));
   protectedApi.route("/", createStatsRoutes({ db }));
   protectedApi.route("/", createTrackRoutes({ db, mediaStreamer, lyricsResolver }));
   protectedApi.route("/", createTagRoutes({ db }));
@@ -173,6 +179,7 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
     indexer,
     playlistEngine,
     mediaStreamer,
+    audioAnalysisRunner,
     lyricsResolver,
     watcherManager,
   };

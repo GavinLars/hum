@@ -1,20 +1,24 @@
 import type { HumDatabase } from "@hum/db";
 import { Hono } from "hono";
+import type { AudioAnalysisRunner } from "../audio-analysis-runner.js";
 import { ApiError } from "../errors.js";
 import {
+  AnalyzeTrackAudioBodySchema,
   CreateListeningProfileBodySchema,
   IdParamSchema,
   UpdateListeningProfileBodySchema,
   UpsertTrackEqOverrideBodySchema,
   parseJsonBody,
+  parseOptionalJsonBody,
   parseValue,
 } from "../schemas.js";
 
 export interface EqRoutesDeps {
   readonly db: HumDatabase;
+  readonly audioAnalysisRunner: AudioAnalysisRunner;
 }
 
-export function createEqRoutes({ db }: EqRoutesDeps): Hono {
+export function createEqRoutes({ db, audioAnalysisRunner }: EqRoutesDeps): Hono {
   const routes = new Hono();
 
   routes.get("/eq/profiles", (c) => {
@@ -75,6 +79,35 @@ export function createEqRoutes({ db }: EqRoutesDeps): Hono {
     }
     db.eq.deleteTrackOverride(id);
     return c.body(null, 204);
+  });
+
+  routes.get("/tracks/:id/audio-analysis", (c) => {
+    const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Track id");
+    const track = db.tracks.getById(id);
+    if (!track) {
+      throw new ApiError(404, "NOT_FOUND", `Track "${id}" not found`);
+    }
+    const analysis = db.eq.getTrackAudioAnalysis(id);
+    return c.json({ analysis });
+  });
+
+  routes.post("/tracks/:id/audio-analysis", async (c) => {
+    const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Track id");
+    const body = await parseOptionalJsonBody(c, AnalyzeTrackAudioBodySchema, {});
+    const analysis = await audioAnalysisRunner.analyzeTrack(id, {
+      force: body.force,
+    });
+    return c.json({ analysis });
+  });
+
+  routes.post("/eq/analyze-library", (c) => {
+    const status = audioAnalysisRunner.startLibraryBatch();
+    return c.json({ status }, status.state === "running" ? 202 : 200);
+  });
+
+  routes.get("/eq/analyze-library/status", (c) => {
+    const status = audioAnalysisRunner.getLibraryBatchStatus();
+    return c.json({ status });
   });
 
   return routes;

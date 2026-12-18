@@ -6,6 +6,16 @@ const NonEmptyStringSchema = z.string().trim().min(1);
 export const EQ_MIN_DB = -12;
 export const EQ_MAX_DB = 12;
 
+export const LOUDNESS_TARGET_LUFS = -14;
+export const AUTO_EQ_PREAMP_MIN_DB = -6;
+export const AUTO_EQ_PREAMP_MAX_DB = 6;
+export const AUTO_EQ_BAND_MIN_DB = -3.5;
+export const AUTO_EQ_BAND_MAX_DB = 3.5;
+export const AUTO_EQ_CORRECTION_SCALE = 0.45;
+export const AUTO_EQ_SILENCE_FLOOR_DB = -90;
+export const INTEGRATED_LUFS_MIN = -120;
+export const INTEGRATED_LUFS_MAX = 24;
+
 export const EqBandKeySchema = z.enum(["hz60", "hz230", "hz910", "hz3600", "hz14000"]);
 export type EqBandKey = z.infer<typeof EqBandKeySchema>;
 
@@ -151,6 +161,110 @@ export const TrackEqOverrideSchema: z.ZodType<TrackEqOverride> = z.strictObject(
   updatedAt: IsoDateTimeSchema,
 });
 
+export const IntegratedLufsSchema: z.ZodType<number> = z
+  .number()
+  .finite()
+  .min(INTEGRATED_LUFS_MIN, `Integrated LUFS must be at least ${INTEGRATED_LUFS_MIN}`)
+  .max(INTEGRATED_LUFS_MAX, `Integrated LUFS must be at most ${INTEGRATED_LUFS_MAX}`);
+
+export const AutoEqPreampDbSchema: z.ZodType<number> = z
+  .number()
+  .finite()
+  .min(AUTO_EQ_PREAMP_MIN_DB, `Recommended preamp must be at least ${AUTO_EQ_PREAMP_MIN_DB} dB`)
+  .max(AUTO_EQ_PREAMP_MAX_DB, `Recommended preamp must be at most ${AUTO_EQ_PREAMP_MAX_DB} dB`);
+
+export const AutoEqBandGainDbSchema: z.ZodType<number> = z
+  .number()
+  .finite()
+  .min(AUTO_EQ_BAND_MIN_DB, `Auto-EQ band gain must be at least ${AUTO_EQ_BAND_MIN_DB} dB`)
+  .max(AUTO_EQ_BAND_MAX_DB, `Auto-EQ band gain must be at most ${AUTO_EQ_BAND_MAX_DB} dB`);
+
+export const AutoEqBandsSchema: z.ZodType<EqBands> = z.strictObject({
+  hz60: AutoEqBandGainDbSchema,
+  hz230: AutoEqBandGainDbSchema,
+  hz910: AutoEqBandGainDbSchema,
+  hz3600: AutoEqBandGainDbSchema,
+  hz14000: AutoEqBandGainDbSchema,
+});
+
+/**
+ * Read-only FFmpeg acoustic analysis cached in SQLite for a Track,
+ * powering automatic loudness normalization and per-track Auto-EQ.
+ */
+export interface TrackAudioAnalysis {
+  readonly trackId: string;
+  readonly integratedLufs: number;
+  readonly recommendedPreampDb: number;
+  readonly autoEqBands: EqBands;
+  readonly analyzedAt: string;
+}
+
+export const TrackAudioAnalysisSchema: z.ZodType<TrackAudioAnalysis> = z.strictObject({
+  trackId: NonEmptyStringSchema.max(200),
+  integratedLufs: IntegratedLufsSchema,
+  recommendedPreampDb: AutoEqPreampDbSchema,
+  autoEqBands: AutoEqBandsSchema,
+  analyzedAt: IsoDateTimeSchema,
+});
+
+export const AudioAnalysisBatchStateSchema = z.enum(["idle", "running", "completed"]);
+export type AudioAnalysisBatchState = z.infer<typeof AudioAnalysisBatchStateSchema>;
+
+export interface AudioAnalysisBatchStatus {
+  readonly state: AudioAnalysisBatchState;
+  readonly totalTracks: number;
+  readonly analyzedTracks: number;
+  readonly unanalyzedTracks: number;
+  readonly queuedTracks: number;
+  readonly activeTracks: number;
+  readonly processedInBatch: number;
+  readonly failedInBatch: number;
+  readonly startedAt: string | null;
+  readonly finishedAt: string | null;
+}
+
+export const AudioAnalysisBatchStatusSchema: z.ZodType<AudioAnalysisBatchStatus> = z.strictObject({
+  state: AudioAnalysisBatchStateSchema,
+  totalTracks: z.int().nonnegative(),
+  analyzedTracks: z.int().nonnegative(),
+  unanalyzedTracks: z.int().nonnegative(),
+  queuedTracks: z.int().nonnegative(),
+  activeTracks: z.int().nonnegative(),
+  processedInBatch: z.int().nonnegative(),
+  failedInBatch: z.int().nonnegative(),
+  startedAt: IsoDateTimeSchema.nullable(),
+  finishedAt: IsoDateTimeSchema.nullable(),
+});
+
+/**
+ * Gentle zero-mean warm spectral reference curve (in relative dB across the 5 equal-octave bands)
+ * used to compute subtle, musical Auto-EQ corrections.
+ */
+export const AUTO_EQ_REFERENCE_CURVE_DB: EqBands = {
+  hz60: 1.5,
+  hz230: 0.5,
+  hz910: 0,
+  hz3600: -0.5,
+  hz14000: -1.5,
+};
+
+export interface AutoEqMeasurementsInput {
+  readonly integratedLufs: number;
+  readonly bandLevelsDb: EqBands;
+}
+
+export interface ComputedAutoEq {
+  readonly integratedLufs: number;
+  readonly recommendedPreampDb: number;
+  readonly autoEqBands: EqBands;
+}
+
+export interface ComputeEffectiveEqOptions {
+  readonly trackAnalysis?: TrackAudioAnalysis | null | undefined;
+  readonly autoEqEnabled?: boolean | undefined;
+  readonly loudnessNormalizationEnabled?: boolean | undefined;
+}
+
 export interface BuiltInListeningProfileSeed {
   readonly id: string;
   readonly name: string;
@@ -199,40 +313,129 @@ export function getBuiltInListeningProfileSeed(
   return BUILT_IN_LISTENING_PROFILES.find((seed) => seed.id === id);
 }
 
+function clampRange(value: number, min: number, max: number): number {
+  if (Number.isNaN(value)) {
+    return 0;
+  }
+  const clamped = Math.max(min, Math.min(max, value));
+  return Object.is(clamped, -0) ? 0 : clamped;
+}
+
+function roundToTenth(value: number): number {
+  const rounded = Math.round(value * 10) / 10;
+  return Object.is(rounded, -0) ? 0 : rounded;
+}
+
 /**
  * Clamps a gain value in dB to the safe equalizer range [-12, +12].
  * Non-finite inputs (NaN, +/-Infinity) fall back safely: NaN -> 0, +Infinity -> +12, -Infinity -> -12.
  */
 export function clampEqDb(value: number): number {
-  if (Number.isNaN(value)) {
-    return 0;
-  }
-  const clamped = Math.max(EQ_MIN_DB, Math.min(EQ_MAX_DB, value));
-  return Object.is(clamped, -0) ? 0 : clamped;
+  return clampRange(value, EQ_MIN_DB, EQ_MAX_DB);
 }
 
 /**
- * Combines the active ListeningProfile with an optional TrackEqOverride,
- * clamping every band and preamp gain safely within [-12, +12] dB.
+ * Computes conservative loudness normalization preamp (targeting -14 LUFS, clamped to [-6, +6] dB)
+ * and 5-band Auto-EQ gains (compared against the gentle warm reference curve, scaled by 0.45x,
+ * clamped to [-3.5, +3.5] dB) from raw FFmpeg acoustic measurements.
+ */
+export function computeAutoEqFromMeasurements(input: AutoEqMeasurementsInput): ComputedAutoEq {
+  const safeLufs = Number.isFinite(input.integratedLufs)
+    ? roundToTenth(clampRange(input.integratedLufs, INTEGRATED_LUFS_MIN, INTEGRATED_LUFS_MAX))
+    : LOUDNESS_TARGET_LUFS;
+
+  const recommendedPreampDb = Number.isFinite(input.integratedLufs)
+    ? roundToTenth(
+        clampRange(
+          LOUDNESS_TARGET_LUFS - input.integratedLufs,
+          AUTO_EQ_PREAMP_MIN_DB,
+          AUTO_EQ_PREAMP_MAX_DB,
+        ),
+      )
+    : 0;
+
+  const bandEntries: readonly (readonly [EqBandKey, number])[] = [
+    ["hz60", input.bandLevelsDb.hz60],
+    ["hz230", input.bandLevelsDb.hz230],
+    ["hz910", input.bandLevelsDb.hz910],
+    ["hz3600", input.bandLevelsDb.hz3600],
+    ["hz14000", input.bandLevelsDb.hz14000],
+  ];
+
+  const activeLevels = bandEntries
+    .map(([, level]) => level)
+    .filter((level) => Number.isFinite(level) && level > AUTO_EQ_SILENCE_FLOOR_DB);
+
+  if (activeLevels.length === 0) {
+    return {
+      integratedLufs: safeLufs,
+      recommendedPreampDb,
+      autoEqBands: FLAT_EQ_BANDS,
+    };
+  }
+
+  const meanLevelDb = activeLevels.reduce((sum, level) => sum + level, 0) / activeLevels.length;
+
+  const computeBandGain = (key: EqBandKey, measuredDb: number): number => {
+    if (!Number.isFinite(measuredDb) || measuredDb <= AUTO_EQ_SILENCE_FLOOR_DB) {
+      return 0;
+    }
+    const relativeDb = measuredDb - meanLevelDb;
+    const deviationDb = AUTO_EQ_REFERENCE_CURVE_DB[key] - relativeDb;
+    const scaled = deviationDb * AUTO_EQ_CORRECTION_SCALE;
+    return roundToTenth(clampRange(scaled, AUTO_EQ_BAND_MIN_DB, AUTO_EQ_BAND_MAX_DB));
+  };
+
+  return {
+    integratedLufs: safeLufs,
+    recommendedPreampDb,
+    autoEqBands: {
+      hz60: computeBandGain("hz60", input.bandLevelsDb.hz60),
+      hz230: computeBandGain("hz230", input.bandLevelsDb.hz230),
+      hz910: computeBandGain("hz910", input.bandLevelsDb.hz910),
+      hz3600: computeBandGain("hz3600", input.bandLevelsDb.hz3600),
+      hz14000: computeBandGain("hz14000", input.bandLevelsDb.hz14000),
+    },
+  };
+}
+
+/**
+ * Combines the active ListeningProfile with:
+ * - manual TrackEqOverride if present, otherwise analyzed Auto-EQ bands when autoEqEnabled is true
+ * - analyzed loudness normalization recommendedPreampDb when loudnessNormalizationEnabled is true
+ * Clamping every band and preamp gain safely within [-12, +12] dB.
  */
 export function computeEffectiveEq(
   profile: EqSettings | null | undefined,
   trackOverride: EqSettings | null | undefined,
+  options?: ComputeEffectiveEqOptions | undefined,
 ): EqSettings {
   const baseBands = profile?.bands ?? FLAT_EQ_BANDS;
-  const overrideBands = trackOverride?.bands ?? FLAT_EQ_BANDS;
   const basePreamp = profile?.preampDb ?? 0;
-  const overridePreamp = trackOverride?.preampDb ?? 0;
+
+  const analysis = options?.trackAnalysis ?? null;
+  const useAutoBands =
+    trackOverride === null || trackOverride === undefined
+      ? options?.autoEqEnabled === true && analysis !== null
+      : false;
+
+  const perTrackBands =
+    trackOverride?.bands ?? (useAutoBands && analysis ? analysis.autoEqBands : FLAT_EQ_BANDS);
+  const perTrackManualPreamp = trackOverride?.preampDb ?? 0;
+  const loudnessPreamp =
+    options?.loudnessNormalizationEnabled === true && analysis !== null
+      ? analysis.recommendedPreampDb
+      : 0;
 
   return {
     bands: {
-      hz60: clampEqDb(baseBands.hz60 + overrideBands.hz60),
-      hz230: clampEqDb(baseBands.hz230 + overrideBands.hz230),
-      hz910: clampEqDb(baseBands.hz910 + overrideBands.hz910),
-      hz3600: clampEqDb(baseBands.hz3600 + overrideBands.hz3600),
-      hz14000: clampEqDb(baseBands.hz14000 + overrideBands.hz14000),
+      hz60: clampEqDb(baseBands.hz60 + perTrackBands.hz60),
+      hz230: clampEqDb(baseBands.hz230 + perTrackBands.hz230),
+      hz910: clampEqDb(baseBands.hz910 + perTrackBands.hz910),
+      hz3600: clampEqDb(baseBands.hz3600 + perTrackBands.hz3600),
+      hz14000: clampEqDb(baseBands.hz14000 + perTrackBands.hz14000),
     },
-    preampDb: clampEqDb(basePreamp + overridePreamp),
+    preampDb: clampEqDb(basePreamp + perTrackManualPreamp + loudnessPreamp),
   };
 }
 

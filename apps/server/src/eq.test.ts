@@ -1,10 +1,59 @@
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { type HumDatabase, openHumDatabase } from "@hum/db";
-import { ListeningProfileSchema, TrackEqOverrideSchema } from "@hum/domain";
-import { afterEach, describe, expect, it } from "vitest";
+import {
+  AudioAnalysisBatchStatusSchema,
+  ListeningProfileSchema,
+  TrackAudioAnalysisSchema,
+  TrackEqOverrideSchema,
+} from "@hum/domain";
+import { createMediaStreamer } from "@hum/media-streamer";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { createServerApp } from "./index.js";
 
 const openDbs: HumDatabase[] = [];
+const tempDirs: string[] = [];
+
+async function makeTempDir(prefix: string): Promise<string> {
+  const dir = await mkdtemp(path.join(os.tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+function createToneWav(frequencyHz: number, amplitude: number, durationMs = 1000): Buffer {
+  const sampleRate = 44100;
+  const numSamples = Math.floor((sampleRate * durationMs) / 1000);
+  const dataByteLength = numSamples * 2;
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0, "ascii");
+  header.writeUInt32LE(36 + dataByteLength, 4);
+  header.write("WAVE", 8, "ascii");
+  header.write("fmt ", 12, "ascii");
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(sampleRate * 2, 28);
+  header.writeUInt16LE(2, 32);
+  header.writeUInt16LE(16, 34);
+  header.write("data", 36, "ascii");
+  header.writeUInt32LE(dataByteLength, 40);
+
+  const pcm = Buffer.alloc(dataByteLength);
+  for (let i = 0; i < numSamples; i += 1) {
+    const sample = Math.max(
+      -32767,
+      Math.min(
+        32767,
+        Math.round(Math.sin((2 * Math.PI * frequencyHz * i) / sampleRate) * amplitude * 32767),
+      ),
+    );
+    pcm.writeInt16LE(sample, i * 2);
+  }
+  return Buffer.concat([header, pcm]);
+}
 
 function openTestDb(): HumDatabase {
   const db = openHumDatabase({ path: ":memory:" });
@@ -24,9 +73,23 @@ const TrackEqEnvelopeSchema = z.strictObject({
   override: TrackEqOverrideSchema.nullable(),
 });
 
-afterEach(() => {
+const TrackAudioAnalysisEnvelopeSchema = z.strictObject({
+  analysis: TrackAudioAnalysisSchema.nullable(),
+});
+
+const AudioAnalysisBatchStatusEnvelopeSchema = z.strictObject({
+  status: AudioAnalysisBatchStatusSchema,
+});
+
+afterEach(async () => {
   while (openDbs.length > 0) {
     openDbs.pop()?.close();
+  }
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) {
+      await rm(dir, { recursive: true, force: true });
+    }
   }
 });
 
@@ -231,5 +294,212 @@ describe("@hum/server EQ API routes", () => {
     expect((await app.request("/api/tracks/missing-track/eq", { method: "DELETE" })).status).toBe(
       404,
     );
+  });
+
+  it("analyzes a track read-only via FFmpeg, caches the result in SQLite, and serves idempotent GET/POST responses", async () => {
+    const db = openTestDb();
+    const musicDir = await makeTempDir("hum-eq-analysis-");
+    await mkdir(musicDir, { recursive: true });
+    const wavBytes = createToneWav(440, 0.25, 1000);
+    await writeFile(path.join(musicDir, "signal.wav"), wavBytes);
+
+    const root = db.libraryRoots.create({
+      name: "Music",
+      path: musicDir,
+      kind: "watched",
+    });
+    const track = db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "signal.wav",
+      contentHash: "hash-signal",
+      codec: "wav",
+      bitrateKbps: 705,
+      durationSeconds: 1,
+      sizeBytes: wavBytes.byteLength,
+      mtimeMs: 1_700_000_000_000,
+      metadata: {
+        title: "Signal",
+        artist: "Test Tone",
+        album: "Calibration",
+        albumArtist: "Test Tone",
+        trackNumber: 1,
+        year: 2026,
+        genres: ["electronic"],
+      },
+    });
+
+    const realStreamer = createMediaStreamer({
+      libraryRoots: (id) => db.libraryRoots.getById(id),
+    });
+    const analyzeSpy = vi.spyOn(realStreamer, "analyzeTrackAudio");
+    const { app } = createServerApp({ db, mediaStreamer: realStreamer });
+
+    // Unknown track returns 404 on GET and POST
+    expect((await app.request("/api/tracks/no-such-track/audio-analysis")).status).toBe(404);
+    expect(
+      (await app.request("/api/tracks/no-such-track/audio-analysis", { method: "POST" })).status,
+    ).toBe(404);
+
+    // Initial GET returns null before analysis
+    const initialGet = await app.request(
+      `/api/tracks/${encodeURIComponent(track.id)}/audio-analysis`,
+    );
+    expect(initialGet.status).toBe(200);
+    expect(TrackAudioAnalysisEnvelopeSchema.parse(await initialGet.json())).toEqual({
+      analysis: null,
+    });
+
+    // First POST runs FFmpeg once and caches in SQLite
+    const firstPost = await app.request(
+      `/api/tracks/${encodeURIComponent(track.id)}/audio-analysis`,
+      { method: "POST" },
+    );
+    expect(firstPost.status).toBe(200);
+    const firstAnalysis = TrackAudioAnalysisEnvelopeSchema.parse(await firstPost.json()).analysis;
+    expect(firstAnalysis).not.toBeNull();
+    expect(firstAnalysis?.trackId).toBe(track.id);
+    expect(Number.isFinite(firstAnalysis?.integratedLufs)).toBe(true);
+    expect(analyzeSpy).toHaveBeenCalledTimes(1);
+
+    // Second POST is idempotent and returns cached SQLite row without spawning FFmpeg again
+    const secondPost = await app.request(
+      `/api/tracks/${encodeURIComponent(track.id)}/audio-analysis`,
+      { method: "POST" },
+    );
+    expect(secondPost.status).toBe(200);
+    const secondAnalysis = TrackAudioAnalysisEnvelopeSchema.parse(await secondPost.json()).analysis;
+    expect(secondAnalysis).toEqual(firstAnalysis);
+    expect(analyzeSpy).toHaveBeenCalledTimes(1);
+
+    // Subsequent GET returns cached analysis
+    const cachedGet = await app.request(
+      `/api/tracks/${encodeURIComponent(track.id)}/audio-analysis`,
+    );
+    expect(cachedGet.status).toBe(200);
+    expect(TrackAudioAnalysisEnvelopeSchema.parse(await cachedGet.json()).analysis).toEqual(
+      firstAnalysis,
+    );
+
+    // Explicit force: true recomputes via FFmpeg
+    const forcedPost = await app.request(
+      `/api/tracks/${encodeURIComponent(track.id)}/audio-analysis`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ force: true }),
+      },
+    );
+    expect(forcedPost.status).toBe(200);
+    expect(analyzeSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("runs bounded concurrency-2 library batch analysis and reports progress status cleanly", async () => {
+    const db = openTestDb();
+    const musicDir = await makeTempDir("hum-eq-batch-");
+    await mkdir(musicDir, { recursive: true });
+    const root = db.libraryRoots.create({
+      name: "Batch Music",
+      path: musicDir,
+      kind: "watched",
+    });
+
+    const trackIds: string[] = [];
+    for (let i = 1; i <= 4; i += 1) {
+      const track = db.tracks.upsertTrack({
+        libraryRootId: root.id,
+        relativePath: `track-${i}.wav`,
+        contentHash: `hash-batch-${i}`,
+        codec: "wav",
+        bitrateKbps: 705,
+        durationSeconds: 1,
+        sizeBytes: 1000,
+        mtimeMs: 1_700_000_000_000,
+        metadata: {
+          title: `Batch Track ${i}`,
+          artist: "Batch Artist",
+          album: "Batch Album",
+          albumArtist: "Batch Artist",
+          trackNumber: i,
+          year: 2026,
+          genres: ["ambient"],
+        },
+      });
+      trackIds.push(track.id);
+    }
+
+    let inFlight = 0;
+    let peakConcurrency = 0;
+    const baseStreamer = createMediaStreamer({
+      libraryRoots: (id) => db.libraryRoots.getById(id),
+    });
+    const mockedStreamer = {
+      ...baseStreamer,
+      async analyzeTrackAudio(track: { readonly id: string; readonly relativePath: string }) {
+        inFlight += 1;
+        peakConcurrency = Math.max(peakConcurrency, inFlight);
+        try {
+          await new Promise((resolve) => setTimeout(resolve, 15));
+          if (track.relativePath === "track-4.wav") {
+            throw new Error("Simulated corrupt audio file");
+          }
+          return {
+            integratedLufs: -16.5,
+            recommendedPreampDb: 2.5,
+            autoEqBands: { hz60: 1, hz230: 0.2, hz910: 0, hz3600: -0.3, hz14000: -0.9 },
+            bandLevelsDb: { hz60: -22, hz230: -20, hz910: -20, hz3600: -19, hz14000: -18 },
+          };
+        } finally {
+          inFlight -= 1;
+        }
+      },
+    };
+
+    const { app, audioAnalysisRunner } = createServerApp({
+      db,
+      mediaStreamer: mockedStreamer,
+    });
+
+    // Initial idle status shows all 4 tracks unanalyzed
+    const idleRes = await app.request("/api/eq/analyze-library/status");
+    expect(idleRes.status).toBe(200);
+    const idleStatus = AudioAnalysisBatchStatusEnvelopeSchema.parse(await idleRes.json()).status;
+    expect(idleStatus.state).toBe("idle");
+    expect(idleStatus.totalTracks).toBe(4);
+    expect(idleStatus.analyzedTracks).toBe(0);
+    expect(idleStatus.unanalyzedTracks).toBe(4);
+
+    // Trigger batch analysis (202 running) and confirm second immediate POST is idempotent
+    const startRes = await app.request("/api/eq/analyze-library", { method: "POST" });
+    expect(startRes.status).toBe(202);
+    const runningStatus = AudioAnalysisBatchStatusEnvelopeSchema.parse(
+      await startRes.json(),
+    ).status;
+    expect(runningStatus.state).toBe("running");
+
+    const duplicateStartRes = await app.request("/api/eq/analyze-library", { method: "POST" });
+    expect(duplicateStartRes.status).toBe(202);
+
+    await audioAnalysisRunner.waitForIdle();
+
+    expect(peakConcurrency).toBeLessThanOrEqual(2);
+    expect(peakConcurrency).toBe(2);
+
+    const doneRes = await app.request("/api/eq/analyze-library/status");
+    expect(doneRes.status).toBe(200);
+    const doneStatus = AudioAnalysisBatchStatusEnvelopeSchema.parse(await doneRes.json()).status;
+    expect(doneStatus.state).toBe("completed");
+    expect(doneStatus.totalTracks).toBe(4);
+    expect(doneStatus.analyzedTracks).toBe(3);
+    expect(doneStatus.unanalyzedTracks).toBe(1);
+    expect(doneStatus.processedInBatch).toBe(3);
+    expect(doneStatus.failedInBatch).toBe(1);
+    expect(doneStatus.activeTracks).toBe(0);
+    expect(doneStatus.queuedTracks).toBe(0);
+    expect(doneStatus.finishedAt).not.toBeNull();
+
+    // First 3 tracks are cached in SQLite
+    for (const id of trackIds.slice(0, 3)) {
+      expect(db.eq.getTrackAudioAnalysis(id)).not.toBeNull();
+    }
   });
 });

@@ -305,6 +305,40 @@ export const trackEqOverridesTable = sqliteTable(
   ],
 );
 
+export const trackAudioAnalysisTable = sqliteTable(
+  "track_audio_analysis",
+  {
+    trackId: text("track_id")
+      .primaryKey()
+      .references(() => tracksTable.id, { onDelete: "cascade" }),
+    integratedLufs: real("integrated_lufs").notNull(),
+    recommendedPreampDb: real("recommended_preamp_db").notNull(),
+    hz60: real("hz60").notNull(),
+    hz230: real("hz230").notNull(),
+    hz910: real("hz910").notNull(),
+    hz3600: real("hz3600").notNull(),
+    hz14000: real("hz14000").notNull(),
+    analyzedAt: text("analyzed_at").notNull(),
+  },
+  (table) => [
+    check(
+      "chk_track_audio_analysis_recommended_preamp_db",
+      sql`${table.recommendedPreampDb} >= -6 AND ${table.recommendedPreampDb} <= 6`,
+    ),
+    check("chk_track_audio_analysis_hz60", sql`${table.hz60} >= -3.5 AND ${table.hz60} <= 3.5`),
+    check("chk_track_audio_analysis_hz230", sql`${table.hz230} >= -3.5 AND ${table.hz230} <= 3.5`),
+    check("chk_track_audio_analysis_hz910", sql`${table.hz910} >= -3.5 AND ${table.hz910} <= 3.5`),
+    check(
+      "chk_track_audio_analysis_hz3600",
+      sql`${table.hz3600} >= -3.5 AND ${table.hz3600} <= 3.5`,
+    ),
+    check(
+      "chk_track_audio_analysis_hz14000",
+      sql`${table.hz14000} >= -3.5 AND ${table.hz14000} <= 3.5`,
+    ),
+  ],
+);
+
 export const playEventsTable = sqliteTable(
   "play_events",
   {
@@ -337,6 +371,7 @@ export const humSchema = {
   trackLyricsTable,
   listeningProfilesTable,
   trackEqOverridesTable,
+  trackAudioAnalysisTable,
   playEventsTable,
 };
 

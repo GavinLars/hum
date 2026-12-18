@@ -1,7 +1,11 @@
 import {
+  type AudioAnalysisBatchStatus,
+  AudioAnalysisBatchStatusSchema,
   type EqBands,
   type ListeningProfile,
   ListeningProfileSchema,
+  type TrackAudioAnalysis,
+  TrackAudioAnalysisSchema,
   type TrackEqOverride,
   TrackEqOverrideSchema,
 } from "@hum/domain";
@@ -36,6 +40,18 @@ export const TrackEqOverrideEnvelopeSchema = z.strictObject({
   override: TrackEqOverrideSchema.nullable(),
 });
 
+export const TrackAudioAnalysisEnvelopeSchema = z.strictObject({
+  analysis: TrackAudioAnalysisSchema.nullable(),
+});
+
+export const AudioAnalysisBatchStatusEnvelopeSchema = z.strictObject({
+  status: AudioAnalysisBatchStatusSchema,
+});
+
+export interface AnalyzeTrackAudioRequestOptions {
+  readonly force?: boolean | undefined;
+}
+
 export interface EqApiClientMethods {
   listListeningProfiles(signal?: AbortSignal): Promise<readonly ListeningProfile[]>;
   createListeningProfile(input: CreateListeningProfileInput): Promise<ListeningProfile>;
@@ -44,6 +60,14 @@ export interface EqApiClientMethods {
   getTrackEqOverride(trackId: string, signal?: AbortSignal): Promise<TrackEqOverride | null>;
   saveTrackEqOverride(trackId: string, input: UpsertTrackEqOverrideInput): Promise<TrackEqOverride>;
   resetTrackEqOverride(trackId: string): Promise<void>;
+  getTrackAudioAnalysis(trackId: string, signal?: AbortSignal): Promise<TrackAudioAnalysis | null>;
+  analyzeTrackAudio(
+    trackId: string,
+    options?: AnalyzeTrackAudioRequestOptions,
+    signal?: AbortSignal,
+  ): Promise<TrackAudioAnalysis>;
+  startLibraryAudioAnalysis(): Promise<AudioAnalysisBatchStatus>;
+  getLibraryAudioAnalysisStatus(signal?: AbortSignal): Promise<AudioAnalysisBatchStatus>;
 }
 
 type RequestJsonFn = <T>(path: string, schema: z.ZodType<T>, init?: RequestInit) => Promise<T>;
@@ -131,6 +155,70 @@ export function createEqApiMethods(
       return requestVoid(`/api/tracks/${encodeURIComponent(trackId)}/eq`, {
         method: "DELETE",
       });
+    },
+
+    async getTrackAudioAnalysis(
+      trackId: string,
+      signal?: AbortSignal,
+    ): Promise<TrackAudioAnalysis | null> {
+      const result = await requestJson(
+        `/api/tracks/${encodeURIComponent(trackId)}/audio-analysis`,
+        TrackAudioAnalysisEnvelopeSchema,
+        {
+          method: "GET",
+          ...(signal ? { signal } : {}),
+        },
+      );
+      return result.analysis;
+    },
+
+    async analyzeTrackAudio(
+      trackId: string,
+      options?: AnalyzeTrackAudioRequestOptions,
+      signal?: AbortSignal,
+    ): Promise<TrackAudioAnalysis> {
+      const hasBody = options?.force !== undefined;
+      const result = await requestJson(
+        `/api/tracks/${encodeURIComponent(trackId)}/audio-analysis`,
+        TrackAudioAnalysisEnvelopeSchema,
+        {
+          method: "POST",
+          ...(hasBody
+            ? {
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ force: options.force }),
+              }
+            : {}),
+          ...(signal ? { signal } : {}),
+        },
+      );
+      if (!result.analysis) {
+        throw new Error("Server returned null analysis after POST /api/tracks/:id/audio-analysis");
+      }
+      return result.analysis;
+    },
+
+    async startLibraryAudioAnalysis(): Promise<AudioAnalysisBatchStatus> {
+      const result = await requestJson(
+        "/api/eq/analyze-library",
+        AudioAnalysisBatchStatusEnvelopeSchema,
+        {
+          method: "POST",
+        },
+      );
+      return result.status;
+    },
+
+    async getLibraryAudioAnalysisStatus(signal?: AbortSignal): Promise<AudioAnalysisBatchStatus> {
+      const result = await requestJson(
+        "/api/eq/analyze-library/status",
+        AudioAnalysisBatchStatusEnvelopeSchema,
+        {
+          method: "GET",
+          ...(signal ? { signal } : {}),
+        },
+      );
+      return result.status;
     },
   };
 }

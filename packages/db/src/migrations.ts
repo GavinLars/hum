@@ -84,6 +84,20 @@ CREATE INDEX IF NOT EXISTS idx_play_events_played_at ON play_events(played_at);
 CREATE INDEX IF NOT EXISTS idx_play_events_track_id ON play_events(track_id);
 `;
 
+const TRACK_AUDIO_ANALYSIS_MIGRATION_SQL = `
+CREATE TABLE IF NOT EXISTS track_audio_analysis (
+  track_id TEXT PRIMARY KEY NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+  integrated_lufs REAL NOT NULL,
+  recommended_preamp_db REAL NOT NULL CHECK (recommended_preamp_db >= -6 AND recommended_preamp_db <= 6),
+  hz60 REAL NOT NULL CHECK (hz60 >= -3.5 AND hz60 <= 3.5),
+  hz230 REAL NOT NULL CHECK (hz230 >= -3.5 AND hz230 <= 3.5),
+  hz910 REAL NOT NULL CHECK (hz910 >= -3.5 AND hz910 <= 3.5),
+  hz3600 REAL NOT NULL CHECK (hz3600 >= -3.5 AND hz3600 <= 3.5),
+  hz14000 REAL NOT NULL CHECK (hz14000 >= -3.5 AND hz14000 <= 3.5),
+  analyzed_at TEXT NOT NULL
+);
+`;
+
 export interface MigrationResult {
   readonly appliedIds: readonly string[];
   readonly totalApplied: number;
@@ -292,6 +306,12 @@ END;
       }
       client.exec(PLAY_EVENTS_MIGRATION_SQL);
     },
+  },
+  {
+    id: "0007_track_audio_analysis",
+    description:
+      "Create track_audio_analysis table for cached EBU R128 loudness and 5-band Auto-EQ analysis",
+    sql: TRACK_AUDIO_ANALYSIS_MIGRATION_SQL,
   },
 ];
 

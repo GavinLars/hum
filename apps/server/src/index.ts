@@ -19,6 +19,13 @@ export {
   createServerApp,
 } from "./app.js";
 export {
+  type AnalyzeTrackOptions,
+  type AudioAnalysisRunner,
+  type AudioAnalysisRunnerOptions,
+  DEFAULT_AUDIO_ANALYSIS_BATCH_CONCURRENCY,
+  createAudioAnalysisRunner,
+} from "./audio-analysis-runner.js";
+export {
   type PassphraseAuthConfig,
   type PassphraseAuthService,
   SESSION_COOKIE_NAME,
@@ -174,6 +181,7 @@ export function startServer(
     config,
     async close(): Promise<void> {
       await humApp.watcherManager.close();
+      await humApp.audioAnalysisRunner.waitForIdle();
       await new Promise<void>((resolve, reject) => {
         server.close((err) => {
           if (err) {

@@ -1,9 +1,11 @@
 import {
+  type AudioAnalysisBatchStatus,
   BUILT_IN_LISTENING_PROFILES,
   DEFAULT_LISTENING_PROFILE_ID,
   type EqSettings,
   FLAT_EQ_SETTINGS,
   type ListeningProfile,
+  type TrackAudioAnalysis,
   type TrackEqOverride,
   computeEffectiveEq,
   getBuiltInListeningProfileSeed,
@@ -12,6 +14,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type HumApiClient, defaultApiClient } from "../api/client";
 import { readDeviceEqPreferences, writeDeviceEqPreferences } from "../player/eq-storage";
 import { type WebAudioEqEngine, createWebAudioEqEngine } from "../player/web-audio-eq";
+import { useTrackAudioAnalysis } from "./use-track-audio-analysis";
 
 const FALLBACK_TIMESTAMP = "2026-01-01T00:00:00.000Z";
 const SAVE_DEBOUNCE_MS = 200;
@@ -38,16 +41,24 @@ export interface UseEqualizerOptions {
 
 export interface EqualizerController {
   readonly enabled: boolean;
+  readonly autoEqEnabled: boolean;
+  readonly loudnessNormalizationEnabled: boolean;
   readonly isWebAudioAttached: boolean;
   readonly profiles: readonly ListeningProfile[];
   readonly activeProfile: ListeningProfile;
   readonly currentTrackOverride: TrackEqOverride | null;
+  readonly currentTrackAnalysis: TrackAudioAnalysis | null;
+  readonly isAnalyzingCurrentTrack: boolean;
+  readonly libraryAnalysisStatus: AudioAnalysisBatchStatus | null;
+  readonly isStartingLibraryAnalysis: boolean;
   readonly effectiveEq: EqSettings;
   readonly isLoadingProfiles: boolean;
   readonly isLoadingTrackOverride: boolean;
   readonly isSaving: boolean;
   readonly errorMessage: string | null;
   setEnabled(enabled: boolean): void;
+  setAutoEqEnabled(enabled: boolean): void;
+  setLoudnessNormalizationEnabled(enabled: boolean): void;
   selectProfile(profileId: string): void;
   updateActiveProfileEq(settings: EqSettings): void;
   resetActiveProfileToDefault(): Promise<void>;
@@ -55,6 +66,8 @@ export interface EqualizerController {
   deleteCustomProfile(profileId: string): Promise<void>;
   updateCurrentTrackOverride(settings: EqSettings): void;
   resetCurrentTrackOverride(): Promise<void>;
+  refreshLibraryAnalysisStatus(): Promise<void>;
+  startLibraryAnalysis(): Promise<void>;
   flushPendingSaves(): void;
   clearError(): void;
 }
@@ -81,6 +94,12 @@ export function useEqualizer({
   const initialDevicePrefs = useMemo(() => readDeviceEqPreferences(), []);
 
   const [enabled, setEnabledState] = useState<boolean>(initialDevicePrefs.enabled);
+  const [autoEqEnabled, setAutoEqEnabledState] = useState<boolean>(
+    initialDevicePrefs.autoEqEnabled,
+  );
+  const [loudnessNormalizationEnabled, setLoudnessNormalizationEnabledState] = useState<boolean>(
+    initialDevicePrefs.loudnessNormalizationEnabled,
+  );
   const [activeProfileId, setActiveProfileId] = useState<string>(
     initialDevicePrefs.activeProfileId,
   );
@@ -135,15 +154,43 @@ export function useEqualizer({
   const activeProfileRef = useRef(activeProfile);
   activeProfileRef.current = activeProfile;
 
+  const handleAnalysisError = useCallback((message: string): void => {
+    setErrorMessage(message);
+  }, []);
+
+  const analysis = useTrackAudioAnalysis({
+    apiClient,
+    canSync: canPersist,
+    currentTrackId,
+    shouldAutoAnalyze: autoEqEnabled || loudnessNormalizationEnabled,
+    onError: handleAnalysisError,
+  });
+
   const effectiveEq = useMemo<EqSettings>(
-    () => computeEffectiveEq(activeProfile, currentTrackOverride),
-    [activeProfile, currentTrackOverride],
+    () =>
+      computeEffectiveEq(activeProfile, currentTrackOverride, {
+        trackAnalysis: analysis.currentTrackAnalysis,
+        autoEqEnabled,
+        loudnessNormalizationEnabled,
+      }),
+    [
+      activeProfile,
+      analysis.currentTrackAnalysis,
+      autoEqEnabled,
+      currentTrackOverride,
+      loudnessNormalizationEnabled,
+    ],
   );
 
-  // Persist per-device EQ toggle & active ListeningProfile in localStorage.
+  // Persist per-device EQ toggles & active ListeningProfile in localStorage.
   useEffect(() => {
-    writeDeviceEqPreferences({ enabled, activeProfileId });
-  }, [activeProfileId, enabled]);
+    writeDeviceEqPreferences({
+      enabled,
+      activeProfileId,
+      autoEqEnabled,
+      loudnessNormalizationEnabled,
+    });
+  }, [activeProfileId, autoEqEnabled, enabled, loudnessNormalizationEnabled]);
 
   // Synchronize live Web Audio API EQ engine (only attaches AudioContext when enabled === true).
   useEffect(() => {
@@ -335,6 +382,16 @@ export function useEqualizer({
   const setEnabled = useCallback((nextEnabled: boolean): void => {
     setErrorMessage(null);
     setEnabledState(nextEnabled);
+  }, []);
+
+  const setAutoEqEnabled = useCallback((nextEnabled: boolean): void => {
+    setErrorMessage(null);
+    setAutoEqEnabledState(nextEnabled);
+  }, []);
+
+  const setLoudnessNormalizationEnabled = useCallback((nextEnabled: boolean): void => {
+    setErrorMessage(null);
+    setLoudnessNormalizationEnabledState(nextEnabled);
   }, []);
 
   const selectProfile = useCallback(
@@ -549,16 +606,24 @@ export function useEqualizer({
   return useMemo(
     () => ({
       enabled,
+      autoEqEnabled,
+      loudnessNormalizationEnabled,
       isWebAudioAttached,
       profiles,
       activeProfile,
       currentTrackOverride,
+      currentTrackAnalysis: analysis.currentTrackAnalysis,
+      isAnalyzingCurrentTrack: analysis.isAnalyzingCurrentTrack,
+      libraryAnalysisStatus: analysis.libraryAnalysisStatus,
+      isStartingLibraryAnalysis: analysis.isStartingLibraryAnalysis,
       effectiveEq,
       isLoadingProfiles,
       isLoadingTrackOverride,
       isSaving: pendingSaveCount > 0,
       errorMessage,
       setEnabled,
+      setAutoEqEnabled,
+      setLoudnessNormalizationEnabled,
       selectProfile,
       updateActiveProfileEq,
       resetActiveProfileToDefault,
@@ -566,11 +631,20 @@ export function useEqualizer({
       deleteCustomProfile,
       updateCurrentTrackOverride,
       resetCurrentTrackOverride,
+      refreshLibraryAnalysisStatus: analysis.refreshLibraryAnalysisStatus,
+      startLibraryAnalysis: analysis.startLibraryAnalysis,
       flushPendingSaves,
       clearError,
     }),
     [
       activeProfile,
+      analysis.currentTrackAnalysis,
+      analysis.isAnalyzingCurrentTrack,
+      analysis.isStartingLibraryAnalysis,
+      analysis.libraryAnalysisStatus,
+      analysis.refreshLibraryAnalysisStatus,
+      analysis.startLibraryAnalysis,
+      autoEqEnabled,
       clearError,
       createCustomProfile,
       currentTrackOverride,
@@ -582,12 +656,15 @@ export function useEqualizer({
       isLoadingProfiles,
       isLoadingTrackOverride,
       isWebAudioAttached,
+      loudnessNormalizationEnabled,
       pendingSaveCount,
       profiles,
       resetActiveProfileToDefault,
       resetCurrentTrackOverride,
       selectProfile,
+      setAutoEqEnabled,
       setEnabled,
+      setLoudnessNormalizationEnabled,
       updateActiveProfileEq,
       updateCurrentTrackOverride,
     ],

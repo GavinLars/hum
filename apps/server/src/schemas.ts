@@ -180,6 +180,10 @@ export const UpsertTrackEqOverrideBodySchema = z.strictObject({
   preampDb: EqGainDbSchema,
 });
 
+export const AnalyzeTrackAudioBodySchema = z.strictObject({
+  force: z.boolean().optional(),
+});
+
 export const RecordPlayEventBodySchema = RecordPlayEventInputSchema;
 
 export const GetRecapQuerySchema = z.strictObject({

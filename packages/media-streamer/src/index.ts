@@ -2,6 +2,13 @@
  * Deep module entry point for path-safe HTTP Range streaming and FFmpeg transcoding.
  */
 
+export {
+  type AnalyzeTrackAudioOptions,
+  DEFAULT_AUDIO_ANALYSIS_TIMEOUT_MS,
+  type TrackAudioAnalysisMeasurement,
+  analyzeTrackAudio,
+  buildFfmpegAudioAnalysisArgs,
+} from "./audio-analyzer.js";
 export { MediaStreamerError, type MediaStreamerErrorCode } from "./errors.js";
 export {
   DEFAULT_TRANSCODE_BITRATE_KBPS,
@@ -22,6 +29,7 @@ export {
   resolveStreamProfile,
 } from "./profile.js";
 export {
+  type AnalyzeTrackInput,
   type FullStreamHeaders,
   type LibraryRootLookup,
   type MediaStreamer,

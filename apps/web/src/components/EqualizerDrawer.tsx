@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { type CSSProperties, type FormEvent, useEffect, useState } from "react";
 import type { EqualizerController } from "../hooks/use-equalizer";
+import { EqualizerAutoSection } from "./EqualizerAutoSection";
 
 type EditTarget = "profile" | "track";
 type SliderStyle = CSSProperties & { "--progress": string };
@@ -110,6 +111,16 @@ export function EqualizerDrawer({
   const [isCreating, setIsCreating] = useState(false);
 
   const flushPendingSaves = eq.flushPendingSaves;
+  const refreshLibraryAnalysisStatus = eq.refreshLibraryAnalysisStatus;
+  const canSyncToServer = isAuthenticated && isOnline;
+
+  // Refresh library audio analysis status when opening the drawer online.
+  useEffect(() => {
+    if (!open || !canSyncToServer) {
+      return;
+    }
+    void refreshLibraryAnalysisStatus();
+  }, [canSyncToServer, open, refreshLibraryAnalysisStatus]);
 
   // Fall back to Output Profile mode if no track is loaded.
   useEffect(() => {
@@ -138,13 +149,26 @@ export function EqualizerDrawer({
     return null;
   }
 
-  const canSyncToServer = isAuthenticated && isOnline;
+  const hasManualTrackOverride = eq.currentTrackOverride !== null;
+  const isAutoEqApplied =
+    currentTrack !== null &&
+    !hasManualTrackOverride &&
+    eq.autoEqEnabled &&
+    eq.currentTrackAnalysis !== null;
+  const isLoudnessApplied =
+    currentTrack !== null && eq.loudnessNormalizationEnabled && eq.currentTrackAnalysis !== null;
+
   const activeTrackOverrideSettings: EqSettings = eq.currentTrackOverride
     ? {
         bands: eq.currentTrackOverride.bands,
         preampDb: eq.currentTrackOverride.preampDb,
       }
-    : FLAT_EQ_SETTINGS;
+    : isAutoEqApplied && eq.currentTrackAnalysis
+      ? {
+          bands: eq.currentTrackAnalysis.autoEqBands,
+          preampDb: 0,
+        }
+      : FLAT_EQ_SETTINGS;
 
   const activeProfileSettings: EqSettings = {
     bands: eq.activeProfile.bands,
@@ -156,6 +180,16 @@ export function EqualizerDrawer({
 
   const hasTrackOverride =
     eq.currentTrackOverride !== null && !isFlatEq(activeTrackOverrideSettings);
+
+  const activeLayerParts: string[] = [eq.activeProfile.name];
+  if (hasManualTrackOverride) {
+    activeLayerParts.push("Track Fine-Tune");
+  } else if (isAutoEqApplied) {
+    activeLayerParts.push("Auto-EQ");
+  }
+  if (isLoudnessApplied) {
+    activeLayerParts.push("Loudness");
+  }
 
   const handleClose = (): void => {
     eq.flushPendingSaves();
@@ -234,7 +268,7 @@ export function EqualizerDrawer({
             </div>
             <p className="drawer-subtitle">
               {eq.enabled
-                ? `Active · ${eq.activeProfile.name}${hasTrackOverride ? " + Track Fine-Tune" : ""}`
+                ? `Active · ${activeLayerParts.join(" + ")}`
                 : "Bypassed · Pure native audio (iOS safe)"}
             </p>
           </div>
@@ -293,6 +327,13 @@ export function EqualizerDrawer({
               </button>
             </div>
           ) : null}
+
+          <EqualizerAutoSection
+            eq={eq}
+            currentTrack={currentTrack}
+            canSyncToServer={canSyncToServer}
+            hasManualTrackOverride={hasManualTrackOverride}
+          />
 
           <section className="drawer-section" aria-label="Output Mode">
             <div className="eq-section-head">
@@ -389,8 +430,10 @@ export function EqualizerDrawer({
                 onClick={() => setEditTarget("track")}
               >
                 <span>Track Fine-Tune</span>
-                {hasTrackOverride ? (
-                  <span className="eq-override-dot" title="Active per-track EQ override" />
+                {hasManualTrackOverride ? (
+                  <span className="eq-override-dot" title="Manual per-track EQ override active" />
+                ) : isAutoEqApplied ? (
+                  <span className="eq-auto-tab-badge">Auto</span>
                 ) : null}
               </button>
             </div>
@@ -398,8 +441,22 @@ export function EqualizerDrawer({
             <div className="eq-target-caption">
               {editTarget === "track" && currentTrack ? (
                 <span>
-                  Layered on top of <strong>{eq.activeProfile.name}</strong> for{" "}
-                  <strong>{currentTrack.metadata.title}</strong> (clamped to ±12 dB).
+                  {hasManualTrackOverride ? (
+                    <>
+                      Manual override layered on <strong>{eq.activeProfile.name}</strong> for{" "}
+                      <strong>{currentTrack.metadata.title}</strong> (clamped to ±12 dB).
+                    </>
+                  ) : isAutoEqApplied ? (
+                    <>
+                      Showing computed <strong>Auto-EQ</strong> curve for{" "}
+                      <strong>{currentTrack.metadata.title}</strong> — move any slider to customize.
+                    </>
+                  ) : (
+                    <>
+                      Layered on top of <strong>{eq.activeProfile.name}</strong> for{" "}
+                      <strong>{currentTrack.metadata.title}</strong> (clamped to ±12 dB).
+                    </>
+                  )}
                 </span>
               ) : (
                 <span>
@@ -445,7 +502,7 @@ export function EqualizerDrawer({
                 const sliderStyle: SliderStyle = {
                   "--progress": getSliderProgress(editedValue),
                 };
-                const showCombined = editTarget === "track" || hasTrackOverride;
+                const showCombined = editTarget === "track" || hasTrackOverride || isAutoEqApplied;
 
                 return (
                   <label key={def.key} className="eq-band-row">
@@ -461,7 +518,7 @@ export function EqualizerDrawer({
                       className="seek-slider eq-band-slider"
                       min={EQ_MIN_DB}
                       max={EQ_MAX_DB}
-                      step={0.5}
+                      step={editTarget === "track" ? 0.1 : 0.5}
                       value={editedValue}
                       style={sliderStyle}
                       aria-label={`${editTarget === "track" ? "Track" : eq.activeProfile.name} ${def.label} gain in dB`}
@@ -475,7 +532,7 @@ export function EqualizerDrawer({
                 <div className="eq-band-meta">
                   <span className="eq-band-label">Preamp</span>
                   <span className="eq-band-value">{formatDb(editedSettings.preampDb)}</span>
-                  {editTarget === "track" || hasTrackOverride ? (
+                  {editTarget === "track" || hasTrackOverride || isLoudnessApplied ? (
                     <span className="eq-band-effective">
                       Total {formatDb(eq.effectiveEq.preampDb)}
                     </span>
@@ -512,7 +569,9 @@ export function EqualizerDrawer({
               <RotateCcw size={14} />
               <span>
                 {editTarget === "track"
-                  ? "Reset Track Fine-Tune"
+                  ? eq.autoEqEnabled && hasManualTrackOverride
+                    ? "Back to Auto"
+                    : "Reset Track Fine-Tune"
                   : eq.activeProfile.isBuiltIn
                     ? `Reset ${eq.activeProfile.name}`
                     : "Flatten Profile"}
