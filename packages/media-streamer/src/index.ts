@@ -1,10 +1,37 @@
-import type { StreamProfile } from "@hum/domain";
-
 /**
  * Deep module entry point for path-safe HTTP Range streaming and FFmpeg transcoding.
- * Implemented in Ticket 005.
  */
-export interface ResolvedStream {
-  readonly profile: StreamProfile;
-  readonly contentType: string;
-}
+
+export { MediaStreamerError, type MediaStreamerErrorCode } from "./errors.js";
+export {
+  DEFAULT_TRANSCODE_BITRATE_KBPS,
+  MAX_TRANSCODE_BITRATE_KBPS,
+  MIN_TRANSCODE_BITRATE_KBPS,
+  type ResolvedStream,
+  type StreamNegotiationReason,
+  type StreamProfileContext,
+  type StreamableTrack,
+  TRANSCODE_FORMATS,
+  type TranscodeFormat,
+  resolveStreamProfile,
+} from "./profile.js";
+export {
+  type FullStreamHeaders,
+  type LibraryRootLookup,
+  type MediaStreamer,
+  type MediaStreamerOptions,
+  type OpenStreamFullResult,
+  type OpenStreamInput,
+  type OpenStreamPartialResult,
+  type OpenStreamRangeNotSatisfiableResult,
+  type OpenStreamResult,
+  type PartialStreamHeaders,
+  type StreamByteRange,
+  type StreamTrackDescriptor,
+  type UnsatisfiableRangeHeaders,
+  createMediaStreamer,
+} from "./streamer.js";
+export {
+  DEFAULT_MAX_TRANSCODE_CACHE_BYTES,
+  DEFAULT_TRANSCODE_TIMEOUT_MS,
+} from "./transcode-cache.js";

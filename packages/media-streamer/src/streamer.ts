@@ -1,0 +1,316 @@
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import type { Readable } from "node:stream";
+import type { LibraryRoot, StreamProfile, Track } from "@hum/domain";
+import { MediaStreamerError } from "./errors.js";
+import { resolveContainedTrackFile } from "./path-containment.js";
+import {
+  DEFAULT_TRANSCODE_BITRATE_KBPS,
+  type ResolvedStream,
+  type StreamProfileContext,
+  type StreamableTrack,
+  type TranscodeFormat,
+  resolveStreamProfile as resolveProfile,
+  validateBitrateKbps,
+} from "./profile.js";
+import { parseByteRangeHeader } from "./range.js";
+import {
+  BoundedTranscodeCache,
+  DEFAULT_MAX_TRANSCODE_CACHE_BYTES,
+  DEFAULT_TRANSCODE_TIMEOUT_MS,
+} from "./transcode-cache.js";
+
+export type LibraryRootLookup =
+  | readonly LibraryRoot[]
+  | ((libraryRootId: string) => LibraryRoot | null | Promise<LibraryRoot | null>);
+
+export interface MediaStreamerOptions {
+  /**
+   * Registered LibraryRoots, either as a static list or a dynamic lookup function
+   * (e.g., `(id) => db.libraryRoots.getById(id)`).
+   */
+  readonly libraryRoots: LibraryRootLookup;
+  /** Local directory for bounded FFmpeg transcode cache. Defaults to OS temp dir. */
+  readonly cacheDir?: string | undefined;
+  /** Maximum retained bytes in the local transcode cache. Defaults to 512 MiB. */
+  readonly maxCacheBytes?: number | undefined;
+  /** FFmpeg executable name or path. Defaults to `"ffmpeg"`. */
+  readonly ffmpegPath?: string | undefined;
+  /** Maximum milliseconds allowed for a single FFmpeg transcode. Defaults to 120,000ms. */
+  readonly transcodeTimeoutMs?: number | undefined;
+  /** Default target bitrate (kbps) for transcodes without an explicit cap. Defaults to 192. */
+  readonly defaultTranscodeBitrateKbps?: number | undefined;
+}
+
+export type StreamTrackDescriptor = Pick<
+  Track,
+  | "id"
+  | "libraryRootId"
+  | "relativePath"
+  | "contentHash"
+  | "codec"
+  | "bitrateKbps"
+  | "sizeBytes"
+  | "mtimeMs"
+>;
+
+export interface OpenStreamInput {
+  readonly track: StreamTrackDescriptor;
+  readonly rangeHeader?: string | null | undefined;
+  readonly userAgent?: string | undefined;
+  readonly accept?: string | undefined;
+  readonly requestedProfile?: StreamProfile | undefined;
+  readonly maxBitrateKbps?: number | undefined;
+  readonly preferredTranscodeFormat?: TranscodeFormat | undefined;
+}
+
+export interface StreamByteRange {
+  readonly start: number;
+  readonly end: number;
+  readonly totalSize: number;
+}
+
+export interface FullStreamHeaders {
+  readonly "Content-Type": string;
+  readonly "Accept-Ranges": "bytes";
+  readonly "Content-Length": string;
+  readonly ETag: string;
+}
+
+export interface PartialStreamHeaders {
+  readonly "Content-Type": string;
+  readonly "Accept-Ranges": "bytes";
+  readonly "Content-Length": string;
+  readonly "Content-Range": string;
+  readonly ETag: string;
+}
+
+export interface UnsatisfiableRangeHeaders {
+  readonly "Accept-Ranges": "bytes";
+  readonly "Content-Length": "0";
+  readonly "Content-Range": string;
+  readonly ETag: string;
+}
+
+export interface OpenStreamFullResult {
+  readonly status: 200;
+  readonly resolved: ResolvedStream;
+  readonly headers: FullStreamHeaders;
+  readonly totalSizeBytes: number;
+  readonly contentLength: number;
+  readonly byteRange: null;
+  readonly cacheHit: boolean;
+  readonly stream: Readable;
+}
+
+export interface OpenStreamPartialResult {
+  readonly status: 206;
+  readonly resolved: ResolvedStream;
+  readonly headers: PartialStreamHeaders;
+  readonly totalSizeBytes: number;
+  readonly contentLength: number;
+  readonly byteRange: StreamByteRange;
+  readonly cacheHit: boolean;
+  readonly stream: Readable;
+}
+
+export interface OpenStreamRangeNotSatisfiableResult {
+  readonly status: 416;
+  readonly resolved: ResolvedStream;
+  readonly headers: UnsatisfiableRangeHeaders;
+  readonly totalSizeBytes: number;
+  readonly contentLength: 0;
+  readonly byteRange: null;
+  readonly cacheHit: boolean;
+  readonly stream: null;
+}
+
+export type OpenStreamResult =
+  | OpenStreamFullResult
+  | OpenStreamPartialResult
+  | OpenStreamRangeNotSatisfiableResult;
+
+export interface MediaStreamer {
+  resolveStreamProfile(track: StreamableTrack, context?: StreamProfileContext): ResolvedStream;
+  openStream(input: OpenStreamInput): Promise<OpenStreamResult>;
+}
+
+function buildDirectEtag(contentHash: string, sizeBytes: number, mtimeMs: number): string {
+  const digest = createHash("sha256")
+    .update(`${contentHash}:${sizeBytes}:${Math.trunc(mtimeMs)}`)
+    .digest("hex")
+    .slice(0, 24);
+  return `"direct-${digest}"`;
+}
+
+function buildTranscodedEtag(cacheKey: string): string {
+  return `"transcoded-${cacheKey.slice(0, 24)}"`;
+}
+
+function createRootResolver(
+  lookup: LibraryRootLookup,
+): (libraryRootId: string) => Promise<LibraryRoot | null> {
+  if (typeof lookup === "function") {
+    return async (libraryRootId: string): Promise<LibraryRoot | null> => {
+      return await lookup(libraryRootId);
+    };
+  }
+  const byId = new Map<string, LibraryRoot>();
+  for (const root of lookup) {
+    byId.set(root.id, root);
+  }
+  return async (libraryRootId: string): Promise<LibraryRoot | null> => {
+    return byId.get(libraryRootId) ?? null;
+  };
+}
+
+/**
+ * Creates a MediaStreamer deep module enforcing canonicalized LibraryRoot path containment,
+ * HTTP Range byte-slicing (`200`/`206`/`416`), client StreamProfile negotiation, and
+ * shell-free FFmpeg transcoding through a bounded local cache.
+ */
+export function createMediaStreamer(options: MediaStreamerOptions): MediaStreamer {
+  const resolveRoot = createRootResolver(options.libraryRoots);
+  const defaultBitrateKbps =
+    options.defaultTranscodeBitrateKbps !== undefined
+      ? validateBitrateKbps(options.defaultTranscodeBitrateKbps, "defaultTranscodeBitrateKbps")
+      : DEFAULT_TRANSCODE_BITRATE_KBPS;
+
+  const transcodeCache = new BoundedTranscodeCache({
+    cacheDir: options.cacheDir ?? path.join(os.tmpdir(), "hum-transcode-cache"),
+    maxCacheBytes: options.maxCacheBytes ?? DEFAULT_MAX_TRANSCODE_CACHE_BYTES,
+    ffmpegPath: options.ffmpegPath ?? "ffmpeg",
+    transcodeTimeoutMs: options.transcodeTimeoutMs ?? DEFAULT_TRANSCODE_TIMEOUT_MS,
+  });
+
+  function resolveStreamProfile(
+    track: StreamableTrack,
+    context?: StreamProfileContext,
+  ): ResolvedStream {
+    return resolveProfile(track, {
+      ...context,
+      defaultTranscodeBitrateKbps: context?.defaultTranscodeBitrateKbps ?? defaultBitrateKbps,
+    });
+  }
+
+  async function openStream(input: OpenStreamInput): Promise<OpenStreamResult> {
+    const { track } = input;
+    const root = await resolveRoot(track.libraryRootId);
+    if (root === null) {
+      throw new MediaStreamerError(
+        "ROOT_NOT_FOUND",
+        `LibraryRoot "${track.libraryRootId}" is not registered with MediaStreamer`,
+      );
+    }
+
+    // Always validate canonicalized path containment before profile execution or file reads.
+    const containedFile = await resolveContainedTrackFile(root, track.relativePath);
+
+    const resolved = resolveStreamProfile(track, {
+      userAgent: input.userAgent,
+      accept: input.accept,
+      requestedProfile: input.requestedProfile,
+      maxBitrateKbps: input.maxBitrateKbps,
+      preferredTranscodeFormat: input.preferredTranscodeFormat,
+    });
+
+    let targetFilePath: string;
+    let totalSizeBytes: number;
+    let etag: string;
+    let cacheHit: boolean;
+
+    if (resolved.profile === "direct") {
+      targetFilePath = containedFile.fileRealPath;
+      totalSizeBytes = containedFile.sizeBytes;
+      etag = buildDirectEtag(track.contentHash, containedFile.sizeBytes, containedFile.mtimeMs);
+      cacheHit = false;
+    } else {
+      const format = resolved.transcodeFormat ?? "aac";
+      const bitrateKbps = resolved.targetBitrateKbps ?? defaultBitrateKbps;
+      const artifact = await transcodeCache.getOrTranscode({
+        sourceFileRealPath: containedFile.fileRealPath,
+        contentHash: track.contentHash,
+        sourceSizeBytes: containedFile.sizeBytes,
+        sourceMtimeMs: containedFile.mtimeMs,
+        format,
+        bitrateKbps,
+      });
+      targetFilePath = artifact.filePath;
+      totalSizeBytes = artifact.sizeBytes;
+      etag = buildTranscodedEtag(artifact.cacheKey);
+      cacheHit = artifact.cacheHit;
+    }
+
+    const rawRangeHeader = input.rangeHeader?.trim();
+    if (rawRangeHeader && rawRangeHeader.length > 0) {
+      const parsed = parseByteRangeHeader(rawRangeHeader, totalSizeBytes);
+      if (parsed.kind === "unsatisfiable") {
+        return {
+          status: 416,
+          resolved,
+          headers: {
+            "Accept-Ranges": "bytes",
+            "Content-Length": "0",
+            "Content-Range": `bytes */${totalSizeBytes}`,
+            ETag: etag,
+          },
+          totalSizeBytes,
+          contentLength: 0,
+          byteRange: null,
+          cacheHit,
+          stream: null,
+        };
+      }
+
+      const stream = createReadStream(targetFilePath, {
+        start: parsed.start,
+        end: parsed.end,
+      });
+
+      return {
+        status: 206,
+        resolved,
+        headers: {
+          "Content-Type": resolved.contentType,
+          "Accept-Ranges": "bytes",
+          "Content-Length": String(parsed.contentLength),
+          "Content-Range": `bytes ${parsed.start}-${parsed.end}/${totalSizeBytes}`,
+          ETag: etag,
+        },
+        totalSizeBytes,
+        contentLength: parsed.contentLength,
+        byteRange: {
+          start: parsed.start,
+          end: parsed.end,
+          totalSize: totalSizeBytes,
+        },
+        cacheHit,
+        stream,
+      };
+    }
+
+    const stream = createReadStream(targetFilePath);
+    return {
+      status: 200,
+      resolved,
+      headers: {
+        "Content-Type": resolved.contentType,
+        "Accept-Ranges": "bytes",
+        "Content-Length": String(totalSizeBytes),
+        ETag: etag,
+      },
+      totalSizeBytes,
+      contentLength: totalSizeBytes,
+      byteRange: null,
+      cacheHit,
+      stream,
+    };
+  }
+
+  return {
+    resolveStreamProfile,
+    openStream,
+  };
+}
