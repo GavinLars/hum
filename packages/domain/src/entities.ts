@@ -1,0 +1,250 @@
+import { z } from "zod";
+
+const IsoDateTimeSchema = z.iso.datetime({ offset: true });
+const NonEmptyStringSchema = z.string().trim().min(1);
+
+/**
+ * Validates that a Track relativePath is strictly relative and free of path traversal segments.
+ */
+function isSafeRelativePath(value: string): boolean {
+  if (value.length === 0 || value.includes("\0")) {
+    return false;
+  }
+  if (value.startsWith("/") || value.startsWith("\\")) {
+    return false;
+  }
+  if (/^[a-zA-Z]:/.test(value)) {
+    return false;
+  }
+  const segments = value.split(/[/\\]/);
+  return segments.every((segment) => segment.length > 0 && segment !== "." && segment !== "..");
+}
+
+export const RelativePathSchema = z
+  .string()
+  .min(1)
+  .refine(isSafeRelativePath, "relativePath must be a normalized relative path without traversal");
+
+/**
+ * 3-state taste signal on a Track. Defaults to 'neutral'.
+ */
+export const PreferenceSchema = z.enum(["liked", "neutral", "disliked"]);
+export type Preference = z.infer<typeof PreferenceSchema>;
+
+export function isDisliked(preference: Preference): boolean {
+  return preference === "disliked";
+}
+
+/**
+ * How a Track is delivered over HTTP: raw byte-range ('direct') or FFmpeg ('transcoded').
+ */
+export const StreamProfileSchema = z.enum(["direct", "transcoded"]);
+export type StreamProfile = z.infer<typeof StreamProfileSchema>;
+
+/**
+ * Directory registered with hum: read-only watched folder or app-managed uploads directory.
+ */
+export const LibraryRootKindSchema = z.enum(["watched", "uploads"]);
+export type LibraryRootKind = z.infer<typeof LibraryRootKindSchema>;
+
+export interface LibraryRoot {
+  readonly id: string;
+  readonly name: string;
+  readonly path: string;
+  readonly kind: LibraryRootKind;
+  readonly createdAt: string;
+}
+
+export const LibraryRootSchema: z.ZodType<LibraryRoot> = z.strictObject({
+  id: NonEmptyStringSchema,
+  name: NonEmptyStringSchema.max(200),
+  path: NonEmptyStringSchema,
+  kind: LibraryRootKindSchema,
+  createdAt: IsoDateTimeSchema,
+});
+
+/**
+ * User-defined lowercase label attached to Tracks (e.g., 'gym', 'late-night', 'instrumental').
+ */
+export const TagNameSchema = z
+  .string()
+  .regex(
+    /^[a-z0-9][a-z0-9_-]{0,63}$/,
+    "Tag name must be lowercase alphanumeric and may contain '-' or '_'",
+  );
+
+export interface Tag {
+  readonly id: string;
+  readonly name: string;
+  readonly createdAt: string;
+}
+
+export const TagSchema: z.ZodType<Tag> = z.strictObject({
+  id: NonEmptyStringSchema,
+  name: TagNameSchema,
+  createdAt: IsoDateTimeSchema,
+});
+
+/**
+ * Editable, non-destructive descriptive fields stored exclusively in SQLite.
+ */
+export interface TrackMetadata {
+  readonly title: string;
+  readonly artist: string | null;
+  readonly album: string | null;
+  readonly albumArtist: string | null;
+  readonly trackNumber: number | null;
+  readonly year: number | null;
+  readonly genres: readonly string[];
+}
+
+export const TrackMetadataSchema: z.ZodType<TrackMetadata> = z.strictObject({
+  title: NonEmptyStringSchema.max(500),
+  artist: NonEmptyStringSchema.max(500).nullable(),
+  album: NonEmptyStringSchema.max(500).nullable(),
+  albumArtist: NonEmptyStringSchema.max(500).nullable(),
+  trackNumber: z.int().positive().max(9999).nullable(),
+  year: z.int().min(1000).max(9999).nullable(),
+  genres: z.array(NonEmptyStringSchema.max(100)).max(50),
+});
+
+/**
+ * Single indexed audio file in SQLite combining immutable file info and editable TrackMetadata.
+ */
+export interface Track {
+  readonly id: string;
+  readonly libraryRootId: string;
+  readonly relativePath: string;
+  readonly contentHash: string;
+  readonly codec: string;
+  readonly bitrateKbps: number | null;
+  readonly durationSeconds: number;
+  readonly sizeBytes: number;
+  readonly mtimeMs: number;
+  readonly metadata: TrackMetadata;
+  readonly preference: Preference;
+  readonly tags: readonly string[];
+  readonly playCount: number;
+  readonly addedAt: string;
+  readonly updatedAt: string;
+  readonly missing: boolean;
+}
+
+export const TrackSchema: z.ZodType<Track> = z.strictObject({
+  id: NonEmptyStringSchema,
+  libraryRootId: NonEmptyStringSchema,
+  relativePath: RelativePathSchema,
+  contentHash: NonEmptyStringSchema,
+  codec: NonEmptyStringSchema.max(50),
+  bitrateKbps: z.number().finite().nonnegative().nullable(),
+  durationSeconds: z.number().finite().nonnegative(),
+  sizeBytes: z.int().nonnegative(),
+  mtimeMs: z.number().finite().nonnegative(),
+  metadata: TrackMetadataSchema,
+  preference: PreferenceSchema,
+  tags: z.array(TagNameSchema).max(100),
+  playCount: z.int().nonnegative(),
+  addedAt: IsoDateTimeSchema,
+  updatedAt: IsoDateTimeSchema,
+  missing: z.boolean(),
+});
+
+/**
+ * Recorded execution of the LibraryIndexer against one or more LibraryRoots.
+ */
+export const ScanRunStatusSchema = z.enum(["running", "completed", "failed"]);
+export type ScanRunStatus = z.infer<typeof ScanRunStatusSchema>;
+
+export interface ScanRun {
+  readonly id: string;
+  readonly libraryRootIds: readonly string[];
+  readonly status: ScanRunStatus;
+  readonly startedAt: string;
+  readonly finishedAt: string | null;
+  readonly addedCount: number;
+  readonly updatedCount: number;
+  readonly missingCount: number;
+  readonly errorCount: number;
+  readonly errorMessage: string | null;
+}
+
+export const ScanRunSchema: z.ZodType<ScanRun> = z
+  .strictObject({
+    id: NonEmptyStringSchema,
+    libraryRootIds: z.array(NonEmptyStringSchema).min(1),
+    status: ScanRunStatusSchema,
+    startedAt: IsoDateTimeSchema,
+    finishedAt: IsoDateTimeSchema.nullable(),
+    addedCount: z.int().nonnegative(),
+    updatedCount: z.int().nonnegative(),
+    missingCount: z.int().nonnegative(),
+    errorCount: z.int().nonnegative(),
+    errorMessage: z.string().max(2000).nullable(),
+  })
+  .refine(
+    (run) => (run.status === "running" ? run.finishedAt === null : run.finishedAt !== null),
+    "finishedAt must be null while running and non-null when completed or failed",
+  );
+
+/**
+ * Client-side ordered list of Track IDs queued for playback.
+ */
+export const RepeatModeSchema = z.enum(["off", "all", "one"]);
+export type RepeatMode = z.infer<typeof RepeatModeSchema>;
+
+export interface PlaybackQueue {
+  readonly trackIds: readonly string[];
+  readonly currentIndex: number;
+  readonly shuffled: boolean;
+  readonly repeatMode: RepeatMode;
+}
+
+export const PlaybackQueueSchema: z.ZodType<PlaybackQueue> = z
+  .strictObject({
+    trackIds: z.array(NonEmptyStringSchema),
+    currentIndex: z.int().min(-1),
+    shuffled: z.boolean(),
+    repeatMode: RepeatModeSchema,
+  })
+  .refine(
+    (queue) =>
+      queue.trackIds.length === 0
+        ? queue.currentIndex === -1
+        : queue.currentIndex >= 0 && queue.currentIndex < queue.trackIds.length,
+    "currentIndex must be -1 for an empty queue or within [0, trackIds.length - 1]",
+  );
+
+/**
+ * A SmartPlaylist or explicit set of Tracks cached locally on a client device for offline playback.
+ */
+export const OfflineBundleStatusSchema = z.enum(["pending", "syncing", "ready", "error"]);
+export type OfflineBundleStatus = z.infer<typeof OfflineBundleStatusSchema>;
+
+export interface OfflineBundle {
+  readonly id: string;
+  readonly name: string;
+  readonly smartPlaylistId: string | null;
+  readonly trackIds: readonly string[];
+  readonly streamProfile: StreamProfile;
+  readonly status: OfflineBundleStatus;
+  readonly totalBytes: number;
+  readonly cachedTrackIds: readonly string[];
+  readonly updatedAt: string;
+}
+
+export const OfflineBundleSchema: z.ZodType<OfflineBundle> = z
+  .strictObject({
+    id: NonEmptyStringSchema,
+    name: NonEmptyStringSchema.max(200),
+    smartPlaylistId: NonEmptyStringSchema.nullable(),
+    trackIds: z.array(NonEmptyStringSchema),
+    streamProfile: StreamProfileSchema,
+    status: OfflineBundleStatusSchema,
+    totalBytes: z.int().nonnegative(),
+    cachedTrackIds: z.array(NonEmptyStringSchema),
+    updatedAt: IsoDateTimeSchema,
+  })
+  .refine((bundle) => {
+    const trackSet = new Set(bundle.trackIds);
+    return bundle.cachedTrackIds.every((id) => trackSet.has(id));
+  }, "cachedTrackIds must be a subset of trackIds");

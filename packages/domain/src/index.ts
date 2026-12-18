@@ -1,22 +1,72 @@
 /**
- * Canonical Ubiquitous Language types for `hum`.
+ * Canonical Ubiquitous Language types, Zod schemas, and pure domain helpers for `hum`.
  * See docs/glossary.md before adding or renaming any domain term.
- * Full schemas and SmartPlaylist AST validation are implemented in Ticket 001.
+ *
+ * Invariant: `@hum/domain` has zero I/O or Node-only dependencies.
  */
 
-export type Preference = "liked" | "neutral" | "disliked";
+export {
+  isDisliked,
+  type LibraryRoot,
+  type LibraryRootKind,
+  LibraryRootKindSchema,
+  LibraryRootSchema,
+  type OfflineBundle,
+  type OfflineBundleStatus,
+  OfflineBundleSchema,
+  OfflineBundleStatusSchema,
+  type PlaybackQueue,
+  PlaybackQueueSchema,
+  type Preference,
+  PreferenceSchema,
+  RelativePathSchema,
+  type RepeatMode,
+  RepeatModeSchema,
+  type ScanRun,
+  type ScanRunStatus,
+  ScanRunSchema,
+  ScanRunStatusSchema,
+  type StreamProfile,
+  StreamProfileSchema,
+  type Tag,
+  TagNameSchema,
+  TagSchema,
+  type Track,
+  type TrackMetadata,
+  TrackMetadataSchema,
+  TrackSchema,
+} from "./entities.js";
 
-export type StreamProfile = "direct" | "transcoded";
-
-export type LibraryRootKind = "watched" | "uploads";
-
-export interface LibraryRoot {
-  readonly id: string;
-  readonly name: string;
-  readonly path: string;
-  readonly kind: LibraryRootKind;
-}
-
-export function isDisliked(preference: Preference): boolean {
-  return preference === "disliked";
-}
+export {
+  type DateOperator,
+  DateOperatorSchema,
+  type GenreOperator,
+  GenreOperatorSchema,
+  MAX_CONDITIONS_PER_GROUP,
+  MAX_GROUPS_PER_GROUP,
+  MAX_RULE_GROUP_DEPTH,
+  MAX_SMART_PLAYLIST_LIMIT,
+  type NumberOperator,
+  NumberOperatorSchema,
+  type PreferenceOperator,
+  PreferenceOperatorSchema,
+  type RuleCombinator,
+  RuleCombinatorSchema,
+  type RuleCondition,
+  RuleConditionSchema,
+  type RuleGroup,
+  RuleGroupSchema,
+  ruleGroupTargetsDisliked,
+  type SmartPlaylist,
+  SmartPlaylistSchema,
+  type SortDirection,
+  SortDirectionSchema,
+  type SortField,
+  SortFieldSchema,
+  type SortOrder,
+  SortOrderSchema,
+  type TagOperator,
+  TagOperatorSchema,
+  type TextOperator,
+  TextOperatorSchema,
+} from "./smart-playlist.js";
