@@ -1,0 +1,272 @@
+import {
+  type OfflineBundle,
+  OfflineBundleSchema,
+  type Preference,
+  PreferenceSchema,
+  type StreamProfile,
+  StreamProfileSchema,
+  type Track,
+  TrackSchema,
+} from "@hum/domain";
+import { z } from "zod";
+
+export const OFFLINE_DB_NAME = "hum-offline-v1";
+export const OFFLINE_DB_VERSION = 1;
+
+const BUNDLES_STORE = "bundles";
+const TRACKS_STORE = "tracks";
+const PENDING_PREFS_STORE = "pendingPreferences";
+
+export interface CachedTrackRecord {
+  readonly id: string;
+  readonly track: Track;
+  readonly cachedBytes: number;
+  readonly streamProfile: StreamProfile;
+  readonly cachedAt: string;
+}
+
+const CachedTrackRecordSchema: z.ZodType<CachedTrackRecord> = z.strictObject({
+  id: z.string().min(1),
+  track: TrackSchema,
+  cachedBytes: z.int().nonnegative(),
+  streamProfile: StreamProfileSchema,
+  cachedAt: z.iso.datetime({ offset: true }),
+});
+
+export interface PendingPreferenceMutation {
+  readonly trackId: string;
+  readonly preference: Preference;
+  readonly queuedAt: string;
+}
+
+const PendingPreferenceMutationSchema: z.ZodType<PendingPreferenceMutation> = z.strictObject({
+  trackId: z.string().min(1),
+  preference: PreferenceSchema,
+  queuedAt: z.iso.datetime({ offset: true }),
+});
+
+export interface OfflineMetadataStore {
+  listBundles(): Promise<readonly OfflineBundle[]>;
+  getBundle(id: string): Promise<OfflineBundle | null>;
+  putBundle(bundle: OfflineBundle): Promise<void>;
+  deleteBundle(id: string): Promise<void>;
+
+  listCachedTracks(): Promise<readonly CachedTrackRecord[]>;
+  getCachedTrack(trackId: string): Promise<CachedTrackRecord | null>;
+  putCachedTrack(record: CachedTrackRecord): Promise<void>;
+  deleteCachedTrack(trackId: string): Promise<void>;
+
+  listPendingPreferences(): Promise<readonly PendingPreferenceMutation[]>;
+  putPendingPreference(mutation: PendingPreferenceMutation): Promise<void>;
+  deletePendingPreference(trackId: string): Promise<void>;
+}
+
+function idbRequestToPromise<T>(request: IDBRequest<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error ?? new Error("IndexedDB request failed"));
+  });
+}
+
+function idbTransactionComplete(tx: IDBTransaction): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error("IndexedDB transaction failed"));
+    tx.onabort = () => reject(tx.error ?? new Error("IndexedDB transaction aborted"));
+  });
+}
+
+function openOfflineDatabase(indexedDb: IDBFactory): Promise<IDBDatabase> {
+  return new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDb.open(OFFLINE_DB_NAME, OFFLINE_DB_VERSION);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(BUNDLES_STORE)) {
+        db.createObjectStore(BUNDLES_STORE, { keyPath: "id" });
+      }
+      if (!db.objectStoreNames.contains(TRACKS_STORE)) {
+        db.createObjectStore(TRACKS_STORE, { keyPath: "id" });
+      }
+      if (!db.objectStoreNames.contains(PENDING_PREFS_STORE)) {
+        db.createObjectStore(PENDING_PREFS_STORE, { keyPath: "trackId" });
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error ?? new Error("Unable to open IndexedDB"));
+  });
+}
+
+function parseValidRecords<T>(rawList: readonly unknown[], schema: z.ZodType<T>): T[] {
+  const valid: T[] = [];
+  for (const raw of rawList) {
+    const parsed = schema.safeParse(raw);
+    if (parsed.success) {
+      valid.push(parsed.data);
+    }
+  }
+  return valid;
+}
+
+export function createIndexedDbOfflineStore(
+  indexedDb: IDBFactory = globalThis.indexedDB,
+): OfflineMetadataStore {
+  let dbPromise: Promise<IDBDatabase> | null = null;
+
+  function getDb(): Promise<IDBDatabase> {
+    if (!dbPromise) {
+      dbPromise = openOfflineDatabase(indexedDb).catch((err: unknown) => {
+        dbPromise = null;
+        throw err;
+      });
+    }
+    return dbPromise;
+  }
+
+  return {
+    async listBundles(): Promise<readonly OfflineBundle[]> {
+      const db = await getDb();
+      const tx = db.transaction(BUNDLES_STORE, "readonly");
+      const raw: unknown[] = await idbRequestToPromise(tx.objectStore(BUNDLES_STORE).getAll());
+      return parseValidRecords(raw, OfflineBundleSchema).sort((a, b) =>
+        b.updatedAt.localeCompare(a.updatedAt),
+      );
+    },
+
+    async getBundle(id: string): Promise<OfflineBundle | null> {
+      const db = await getDb();
+      const tx = db.transaction(BUNDLES_STORE, "readonly");
+      const raw: unknown = await idbRequestToPromise(tx.objectStore(BUNDLES_STORE).get(id));
+      const parsed = OfflineBundleSchema.safeParse(raw);
+      return parsed.success ? parsed.data : null;
+    },
+
+    async putBundle(bundle: OfflineBundle): Promise<void> {
+      const validated = OfflineBundleSchema.parse(bundle);
+      const db = await getDb();
+      const tx = db.transaction(BUNDLES_STORE, "readwrite");
+      tx.objectStore(BUNDLES_STORE).put(validated);
+      await idbTransactionComplete(tx);
+    },
+
+    async deleteBundle(id: string): Promise<void> {
+      const db = await getDb();
+      const tx = db.transaction(BUNDLES_STORE, "readwrite");
+      tx.objectStore(BUNDLES_STORE).delete(id);
+      await idbTransactionComplete(tx);
+    },
+
+    async listCachedTracks(): Promise<readonly CachedTrackRecord[]> {
+      const db = await getDb();
+      const tx = db.transaction(TRACKS_STORE, "readonly");
+      const raw: unknown[] = await idbRequestToPromise(tx.objectStore(TRACKS_STORE).getAll());
+      return parseValidRecords(raw, CachedTrackRecordSchema);
+    },
+
+    async getCachedTrack(trackId: string): Promise<CachedTrackRecord | null> {
+      const db = await getDb();
+      const tx = db.transaction(TRACKS_STORE, "readonly");
+      const raw: unknown = await idbRequestToPromise(tx.objectStore(TRACKS_STORE).get(trackId));
+      const parsed = CachedTrackRecordSchema.safeParse(raw);
+      return parsed.success ? parsed.data : null;
+    },
+
+    async putCachedTrack(record: CachedTrackRecord): Promise<void> {
+      const validated = CachedTrackRecordSchema.parse(record);
+      const db = await getDb();
+      const tx = db.transaction(TRACKS_STORE, "readwrite");
+      tx.objectStore(TRACKS_STORE).put(validated);
+      await idbTransactionComplete(tx);
+    },
+
+    async deleteCachedTrack(trackId: string): Promise<void> {
+      const db = await getDb();
+      const tx = db.transaction(TRACKS_STORE, "readwrite");
+      tx.objectStore(TRACKS_STORE).delete(trackId);
+      await idbTransactionComplete(tx);
+    },
+
+    async listPendingPreferences(): Promise<readonly PendingPreferenceMutation[]> {
+      const db = await getDb();
+      const tx = db.transaction(PENDING_PREFS_STORE, "readonly");
+      const raw: unknown[] = await idbRequestToPromise(
+        tx.objectStore(PENDING_PREFS_STORE).getAll(),
+      );
+      return parseValidRecords(raw, PendingPreferenceMutationSchema).sort((a, b) =>
+        a.queuedAt.localeCompare(b.queuedAt),
+      );
+    },
+
+    async putPendingPreference(mutation: PendingPreferenceMutation): Promise<void> {
+      const validated = PendingPreferenceMutationSchema.parse(mutation);
+      const db = await getDb();
+      const tx = db.transaction(PENDING_PREFS_STORE, "readwrite");
+      tx.objectStore(PENDING_PREFS_STORE).put(validated);
+      await idbTransactionComplete(tx);
+    },
+
+    async deletePendingPreference(trackId: string): Promise<void> {
+      const db = await getDb();
+      const tx = db.transaction(PENDING_PREFS_STORE, "readwrite");
+      tx.objectStore(PENDING_PREFS_STORE).delete(trackId);
+      await idbTransactionComplete(tx);
+    },
+  };
+}
+
+/**
+ * In-memory OfflineMetadataStore adapter used in Vitest and environments without IndexedDB.
+ */
+export function createMemoryOfflineStore(): OfflineMetadataStore {
+  const bundles = new Map<string, OfflineBundle>();
+  const tracks = new Map<string, CachedTrackRecord>();
+  const pendingPrefs = new Map<string, PendingPreferenceMutation>();
+
+  return {
+    async listBundles(): Promise<readonly OfflineBundle[]> {
+      return Array.from(bundles.values()).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    },
+
+    async getBundle(id: string): Promise<OfflineBundle | null> {
+      return bundles.get(id) ?? null;
+    },
+
+    async putBundle(bundle: OfflineBundle): Promise<void> {
+      const validated = OfflineBundleSchema.parse(bundle);
+      bundles.set(validated.id, validated);
+    },
+
+    async deleteBundle(id: string): Promise<void> {
+      bundles.delete(id);
+    },
+
+    async listCachedTracks(): Promise<readonly CachedTrackRecord[]> {
+      return Array.from(tracks.values());
+    },
+
+    async getCachedTrack(trackId: string): Promise<CachedTrackRecord | null> {
+      return tracks.get(trackId) ?? null;
+    },
+
+    async putCachedTrack(record: CachedTrackRecord): Promise<void> {
+      const validated = CachedTrackRecordSchema.parse(record);
+      tracks.set(validated.id, validated);
+    },
+
+    async deleteCachedTrack(trackId: string): Promise<void> {
+      tracks.delete(trackId);
+    },
+
+    async listPendingPreferences(): Promise<readonly PendingPreferenceMutation[]> {
+      return Array.from(pendingPrefs.values()).sort((a, b) => a.queuedAt.localeCompare(b.queuedAt));
+    },
+
+    async putPendingPreference(mutation: PendingPreferenceMutation): Promise<void> {
+      const validated = PendingPreferenceMutationSchema.parse(mutation);
+      pendingPrefs.set(validated.trackId, validated);
+    },
+
+    async deletePendingPreference(trackId: string): Promise<void> {
+      pendingPrefs.delete(trackId);
+    },
+  };
+}

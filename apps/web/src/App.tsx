@@ -1,12 +1,13 @@
 import {
   type Preference,
+  type SmartPlaylist,
   type SortDirection,
   type Tag,
   type Track,
   type TrackListSortField,
   TrackListSortFieldSchema,
 } from "@hum/domain";
-import { ArrowDownUp, Hash, Search, Upload, X } from "lucide-react";
+import { ArrowDownUp, Hash, RefreshCw, Search, Upload, WifiOff, X } from "lucide-react";
 import {
   type ChangeEvent,
   type DragEvent,
@@ -16,18 +17,27 @@ import {
   useRef,
   useState,
 } from "react";
-import { type TrackMetadataUpdate, defaultApiClient } from "./api/client";
+import {
+  type CreateSmartPlaylistInput,
+  HumApiError,
+  type TrackMetadataUpdate,
+  defaultApiClient,
+} from "./api/client";
 import { AuthGate } from "./components/AuthGate";
 import { MobileNowPlaying } from "./components/MobileNowPlaying";
 import { MobileTabBar } from "./components/MobileTabBar";
+import { OfflineBundlesView } from "./components/OfflineBundlesView";
 import { PlayerBar } from "./components/PlayerBar";
 import { QueuePanel } from "./components/QueuePanel";
 import { type NavigationSection, Sidebar } from "./components/Sidebar";
+import { SmartPlaylistsView } from "./components/SmartPlaylistsView";
 import { TrackList } from "./components/TrackList";
 import { TrackMetadataDrawer } from "./components/TrackMetadataDrawer";
 import { UploadDropzone, type UploadItemStatus } from "./components/UploadDropzone";
 import { useDebouncedValue } from "./hooks/use-debounced-value";
 import { usePaginatedTracks } from "./hooks/use-paginated-tracks";
+import type { OfflineDownloadQuality } from "./offline/profile-selection";
+import { useOfflineBundles } from "./offline/use-offline-bundles";
 import { useAudioPlayer } from "./player/use-audio-player";
 
 const SORT_LABELS: Readonly<Record<TrackListSortField, string>> = {
@@ -46,6 +56,20 @@ type AuthBootstrapState =
       readonly authenticated: boolean;
     };
 
+interface SmartPlaylistTracksViewState {
+  readonly tracks: readonly Track[];
+  readonly isLoading: boolean;
+  readonly isUsingOfflineCache: boolean;
+  readonly errorMessage: string | null;
+}
+
+const EMPTY_SMART_PLAYLIST_TRACKS: SmartPlaylistTracksViewState = {
+  tracks: [],
+  isLoading: false,
+  isUsingOfflineCache: false,
+  errorMessage: null,
+};
+
 export function App(): React.JSX.Element {
   const [authState, setAuthState] = useState<AuthBootstrapState>({ status: "loading" });
   const [authRetryNonce, setAuthRetryNonce] = useState(0);
@@ -55,6 +79,14 @@ export function App(): React.JSX.Element {
   const [sortBy, setSortBy] = useState<TrackListSortField>("addedAt");
   const [sortDirection, setSortDirection] = useState<SortDirection>("desc");
   const [tags, setTags] = useState<readonly Tag[]>([]);
+  const [smartPlaylists, setSmartPlaylists] = useState<readonly SmartPlaylist[]>([]);
+  const [selectedSmartPlaylistId, setSelectedSmartPlaylistId] = useState<string | null>(null);
+  const [smartPlaylistBuilderMode, setSmartPlaylistBuilderMode] = useState<
+    "closed" | "create" | "edit"
+  >("closed");
+  const [smartPlaylistTracksState, setSmartPlaylistTracksState] =
+    useState<SmartPlaylistTracksViewState>(EMPTY_SMART_PLAYLIST_TRACKS);
+  const [smartPlaylistRefreshNonce, setSmartPlaylistRefreshNonce] = useState(0);
   const [editingTrack, setEditingTrack] = useState<Track | null>(null);
   const [mobileSheetExpanded, setMobileSheetExpanded] = useState(false);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
@@ -64,6 +96,7 @@ export function App(): React.JSX.Element {
   const dragCounterRef = useRef(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const syncTrackRef = useRef<(updated: Track) => void>(() => undefined);
 
   const debouncedSearch = useDebouncedValue(searchInput, 220);
 
@@ -99,8 +132,21 @@ export function App(): React.JSX.Element {
     };
   }, [authRetryNonce]);
 
+  const handlePreferencesSynced = useCallback((syncedTracks: readonly Track[]): void => {
+    for (const track of syncedTracks) {
+      syncTrackRef.current(track);
+    }
+    setSmartPlaylistRefreshNonce((prev) => prev + 1);
+  }, []);
+
+  const offline = useOfflineBundles({
+    apiClient: defaultApiClient,
+    enabled: isAuthenticated,
+    onPreferencesSynced: handlePreferencesSynced,
+  });
+
   const refreshTags = useCallback((): void => {
-    if (!isAuthenticated) {
+    if (!isAuthenticated || !offline.isOnline) {
       return;
     }
     void defaultApiClient
@@ -109,11 +155,123 @@ export function App(): React.JSX.Element {
       .catch(() => {
         // Non-fatal; tag list can reload on next mutation.
       });
-  }, [isAuthenticated]);
+  }, [isAuthenticated, offline.isOnline]);
+
+  const refreshSmartPlaylists = useCallback((): void => {
+    if (!isAuthenticated || !offline.isOnline) {
+      return;
+    }
+    void defaultApiClient
+      .listSmartPlaylists()
+      .then((items) => setSmartPlaylists(items))
+      .catch(() => {
+        // Non-fatal when offline; previously loaded list stays visible.
+      });
+  }, [isAuthenticated, offline.isOnline]);
 
   useEffect(() => {
     refreshTags();
   }, [refreshTags]);
+
+  useEffect(() => {
+    refreshSmartPlaylists();
+  }, [refreshSmartPlaylists]);
+
+  const selectedSmartPlaylist = useMemo(
+    () => smartPlaylists.find((item) => item.id === selectedSmartPlaylistId) ?? null,
+    [selectedSmartPlaylistId, smartPlaylists],
+  );
+
+  // Evaluate selected SmartPlaylist tracks (with automatic OfflineBundle fallback when offline).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: smartPlaylistRefreshNonce intentionally retriggers evaluation.
+  useEffect(() => {
+    if (
+      !isAuthenticated ||
+      activeSection !== "smart-playlists" ||
+      !selectedSmartPlaylistId ||
+      smartPlaylistBuilderMode !== "closed"
+    ) {
+      return;
+    }
+
+    const controller = new AbortController();
+    let cancelled = false;
+
+    const loadOfflineFallback = async (fallbackReason: string): Promise<void> => {
+      const bundle = offline.getBundleForSmartPlaylist(selectedSmartPlaylistId);
+      if (bundle) {
+        const cachedTracks = await offline.getBundleTracks(bundle.id);
+        if (!cancelled) {
+          setSmartPlaylistTracksState({
+            tracks: cachedTracks,
+            isLoading: false,
+            isUsingOfflineCache: true,
+            errorMessage: null,
+          });
+        }
+        return;
+      }
+      if (!cancelled) {
+        setSmartPlaylistTracksState({
+          tracks: [],
+          isLoading: false,
+          isUsingOfflineCache: false,
+          errorMessage: fallbackReason,
+        });
+      }
+    };
+
+    setSmartPlaylistTracksState((prev) => ({
+      ...prev,
+      isLoading: true,
+      errorMessage: null,
+    }));
+
+    if (!offline.isOnline) {
+      void loadOfflineFallback(
+        "Offline mode: this Smart Playlist has not been downloaded as an Offline Bundle.",
+      );
+      return () => {
+        cancelled = true;
+        controller.abort();
+      };
+    }
+
+    void defaultApiClient
+      .evaluateSmartPlaylistTracks(selectedSmartPlaylistId, controller.signal)
+      .then((result) => {
+        if (!cancelled) {
+          setSmartPlaylistTracksState({
+            tracks: result.items,
+            isLoading: false,
+            isUsingOfflineCache: false,
+            errorMessage: null,
+          });
+        }
+      })
+      .catch((err: unknown) => {
+        if (controller.signal.aborted || cancelled) {
+          return;
+        }
+        const message =
+          err instanceof Error ? err.message : "Failed to evaluate Smart Playlist tracks";
+        void loadOfflineFallback(message);
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [
+    activeSection,
+    isAuthenticated,
+    offline.getBundleForSmartPlaylist,
+    offline.getBundleTracks,
+    offline.isOnline,
+    selectedSmartPlaylistId,
+    smartPlaylistBuilderMode,
+    smartPlaylistRefreshNonce,
+  ]);
 
   const activePreferenceFilter: Preference | undefined =
     activeSection === "liked" ? "liked" : activeSection === "disliked" ? "disliked" : undefined;
@@ -129,25 +287,39 @@ export function App(): React.JSX.Element {
     [activePreferenceFilter, debouncedSearch, selectedTag, sortBy, sortDirection],
   );
 
-  const paginatedTracks = usePaginatedTracks(trackQueryFilter, isAuthenticated);
+  const paginatedTracks = usePaginatedTracks(trackQueryFilter, isAuthenticated && offline.isOnline);
 
   const handleTrackPlayed = useCallback(
     (updated: Track): void => {
       paginatedTracks.replaceTrack(updated);
+      setSmartPlaylistTracksState((prev) => ({
+        ...prev,
+        tracks: prev.tracks.map((item) => (item.id === updated.id ? updated : item)),
+      }));
     },
     [paginatedTracks],
   );
 
-  const player = useAudioPlayer(defaultApiClient, handleTrackPlayed);
+  const player = useAudioPlayer(defaultApiClient, {
+    onTrackPlayed: handleTrackPlayed,
+    resolveOfflineAudioUrl: offline.resolveOfflineAudioBlobUrl,
+  });
 
   const syncTrackEverywhere = useCallback(
     (updated: Track): void => {
       paginatedTracks.replaceTrack(updated);
       player.syncTrack(updated);
       setEditingTrack((prev) => (prev?.id === updated.id ? updated : prev));
+      setSmartPlaylistTracksState((prev) => ({
+        ...prev,
+        tracks: prev.tracks.map((item) => (item.id === updated.id ? updated : item)),
+      }));
+      void offline.syncCachedTrack(updated);
     },
-    [paginatedTracks, player],
+    [offline, paginatedTracks, player],
   );
+
+  syncTrackRef.current = syncTrackEverywhere;
 
   const handlePreferenceChange = useCallback(
     (track: Track, nextPreference: Preference): void => {
@@ -155,17 +327,26 @@ export function App(): React.JSX.Element {
       const optimistic: Track = { ...track, preference: nextPreference };
       syncTrackEverywhere(optimistic);
 
+      if (!offline.isOnline) {
+        void offline.queuePreference(track.id, nextPreference);
+        return;
+      }
+
       void defaultApiClient
         .setTrackPreference(track.id, nextPreference)
         .then((saved) => {
           syncTrackEverywhere(saved);
         })
         .catch((err: unknown) => {
+          if (!(err instanceof HumApiError)) {
+            void offline.queuePreference(track.id, nextPreference);
+            return;
+          }
           syncTrackEverywhere(track);
-          setActionError(err instanceof Error ? err.message : "Failed to update preference");
+          setActionError(err.message);
         });
     },
-    [syncTrackEverywhere],
+    [offline, syncTrackEverywhere],
   );
 
   const handleSaveMetadata = useCallback(
@@ -192,6 +373,49 @@ export function App(): React.JSX.Element {
       refreshTags();
     },
     [refreshTags, syncTrackEverywhere],
+  );
+
+  const handleSaveSmartPlaylist = useCallback(
+    async (input: CreateSmartPlaylistInput, existingId: string | null): Promise<void> => {
+      const saved = existingId
+        ? await defaultApiClient.updateSmartPlaylist(existingId, input)
+        : await defaultApiClient.createSmartPlaylist(input);
+
+      setSmartPlaylists((prev) => {
+        const without = prev.filter((item) => item.id !== saved.id);
+        return [saved, ...without];
+      });
+      setSelectedSmartPlaylistId(saved.id);
+      setSmartPlaylistBuilderMode("closed");
+      setActiveSection("smart-playlists");
+      setSmartPlaylistRefreshNonce((prev) => prev + 1);
+    },
+    [],
+  );
+
+  const handleDeleteSmartPlaylist = useCallback(
+    async (playlist: SmartPlaylist): Promise<void> => {
+      setActionError(null);
+      try {
+        await defaultApiClient.deleteSmartPlaylist(playlist.id);
+        setSmartPlaylists((prev) => prev.filter((item) => item.id !== playlist.id));
+        if (selectedSmartPlaylistId === playlist.id) {
+          setSelectedSmartPlaylistId(null);
+          setSmartPlaylistBuilderMode("closed");
+          setSmartPlaylistTracksState(EMPTY_SMART_PLAYLIST_TRACKS);
+        }
+      } catch (err: unknown) {
+        setActionError(err instanceof Error ? err.message : "Failed to delete Smart Playlist");
+      }
+    },
+    [selectedSmartPlaylistId],
+  );
+
+  const handleDownloadSmartPlaylistOffline = useCallback(
+    async (playlist: SmartPlaylist, quality: OfflineDownloadQuality): Promise<void> => {
+      await offline.downloadSmartPlaylist(playlist, quality);
+    },
+    [offline],
   );
 
   const handleUploadFiles = useCallback(
@@ -360,17 +584,37 @@ export function App(): React.JSX.Element {
   const sectionHeading =
     activeSection === "queue"
       ? "Playback Queue"
-      : activeSection === "liked"
-        ? "Liked Tracks"
-        : activeSection === "disliked"
-          ? "Disliked Tracks"
-          : selectedTag
-            ? `#${selectedTag}`
-            : activeSection === "tags"
-              ? "Tags"
-              : "Library";
+      : activeSection === "offline"
+        ? "Offline Bundles"
+        : activeSection === "smart-playlists"
+          ? smartPlaylistBuilderMode === "create"
+            ? "New Smart Playlist"
+            : selectedSmartPlaylist
+              ? selectedSmartPlaylist.name
+              : "Smart Playlists"
+          : activeSection === "liked"
+            ? "Liked Tracks"
+            : activeSection === "disliked"
+              ? "Disliked Tracks"
+              : selectedTag
+                ? `#${selectedTag}`
+                : activeSection === "tags"
+                  ? "Tags"
+                  : "Library";
 
-  const showTrackList = activeSection !== "queue";
+  const showLibraryTrackList =
+    activeSection === "library" ||
+    activeSection === "liked" ||
+    activeSection === "disliked" ||
+    activeSection === "tags";
+
+  const headerTrackCount = showLibraryTrackList
+    ? paginatedTracks.totalCount
+    : activeSection === "smart-playlists" &&
+        selectedSmartPlaylist &&
+        smartPlaylistBuilderMode === "closed"
+      ? smartPlaylistTracksState.tracks.length
+      : null;
 
   return (
     <div
@@ -394,11 +638,29 @@ export function App(): React.JSX.Element {
       <Sidebar
         activeSection={activeSection}
         selectedTag={selectedTag}
+        selectedSmartPlaylistId={selectedSmartPlaylistId}
         tags={tags}
+        smartPlaylists={smartPlaylists}
         queueCount={player.queue.trackIds.length}
+        offlineBundleCount={offline.bundles.length}
+        pendingPreferenceCount={offline.pendingPreferences.length}
+        isOnline={offline.isOnline}
         authEnabled={authState.authEnabled}
-        onSelectSection={setActiveSection}
+        onSelectSection={(section) => {
+          setSmartPlaylistBuilderMode("closed");
+          setActiveSection(section);
+        }}
         onSelectTag={setSelectedTag}
+        onSelectSmartPlaylist={(playlistId) => {
+          setSmartPlaylistBuilderMode("closed");
+          setSelectedSmartPlaylistId(playlistId);
+        }}
+        onCreateSmartPlaylist={() => {
+          setSelectedTag(null);
+          setSelectedSmartPlaylistId(null);
+          setSmartPlaylistBuilderMode("create");
+          setActiveSection("smart-playlists");
+        }}
         onTriggerUpload={() => fileInputRef.current?.click()}
         onLogout={handleLogout}
       />
@@ -407,15 +669,15 @@ export function App(): React.JSX.Element {
         <header className="top-bar">
           <div className="top-bar-heading">
             <h1>{sectionHeading}</h1>
-            {showTrackList ? (
+            {headerTrackCount !== null ? (
               <span className="track-count-pill">
-                {paginatedTracks.totalCount.toLocaleString()} tracks
+                {headerTrackCount.toLocaleString()} {headerTrackCount === 1 ? "track" : "tracks"}
               </span>
             ) : null}
           </div>
 
           <div className="top-bar-controls">
-            {showTrackList ? (
+            {showLibraryTrackList ? (
               <>
                 <div className="search-box">
                   <Search size={15} className="search-icon" />
@@ -476,6 +738,7 @@ export function App(): React.JSX.Element {
             <button
               type="button"
               className="btn-secondary mobile-upload-btn"
+              disabled={!offline.isOnline}
               onClick={() => fileInputRef.current?.click()}
               aria-label="Upload audio files"
             >
@@ -484,6 +747,45 @@ export function App(): React.JSX.Element {
             </button>
           </div>
         </header>
+
+        {!offline.isOnline ? (
+          <output className="offline-status-banner">
+            <WifiOff size={14} />
+            <span>
+              Offline Mode — cached Offline Bundles play and seek locally.
+              {offline.pendingPreferences.length > 0
+                ? ` ${offline.pendingPreferences.length} preference ${
+                    offline.pendingPreferences.length === 1 ? "change" : "changes"
+                  } queued for sync.`
+                : ""}
+            </span>
+            {activeSection !== "offline" ? (
+              <button
+                type="button"
+                className="btn-ghost btn-xs"
+                onClick={() => setActiveSection("offline")}
+              >
+                Open Offline Bundles
+              </button>
+            ) : null}
+          </output>
+        ) : offline.pendingPreferences.length > 0 ? (
+          <output className="offline-status-banner offline-status-banner--sync">
+            <RefreshCw size={14} />
+            <span>
+              {offline.pendingPreferences.length} offline preference{" "}
+              {offline.pendingPreferences.length === 1 ? "change" : "changes"} pending sync.
+            </span>
+            <button
+              type="button"
+              className="btn-ghost btn-xs"
+              disabled={offline.isSyncingPreferences}
+              onClick={() => void offline.syncPendingPreferences()}
+            >
+              {offline.isSyncingPreferences ? "Syncing…" : "Sync Now"}
+            </button>
+          </output>
+        ) : null}
 
         {activeSection === "tags" || selectedTag ? (
           <div className="tag-filter-bar" aria-label="Filter by Tag">
@@ -508,7 +810,8 @@ export function App(): React.JSX.Element {
           </div>
         ) : null}
 
-        {actionError || paginatedTracks.errorMessage ? (
+        {actionError ||
+        (showLibraryTrackList && paginatedTracks.errorMessage && offline.isOnline) ? (
           <div className="error-banner" role="alert">
             <span>{actionError ?? paginatedTracks.errorMessage}</span>
             <button
@@ -525,7 +828,7 @@ export function App(): React.JSX.Element {
           </div>
         ) : null}
 
-        {showTrackList ? (
+        {showLibraryTrackList ? (
           <TrackList
             tracks={paginatedTracks.tracks}
             totalCount={paginatedTracks.totalCount}
@@ -544,6 +847,64 @@ export function App(): React.JSX.Element {
             onEditMetadata={setEditingTrack}
             onEnqueueTrack={player.enqueueTrack}
             onLoadMore={paginatedTracks.loadMore}
+          />
+        ) : activeSection === "smart-playlists" ? (
+          <SmartPlaylistsView
+            smartPlaylists={smartPlaylists}
+            selectedPlaylist={selectedSmartPlaylist}
+            tracks={smartPlaylistTracksState.tracks}
+            isLoadingTracks={smartPlaylistTracksState.isLoading}
+            isUsingOfflineCache={smartPlaylistTracksState.isUsingOfflineCache}
+            tracksError={smartPlaylistTracksState.errorMessage}
+            builderMode={smartPlaylistBuilderMode}
+            tags={tags}
+            isOnline={offline.isOnline}
+            activeTrackId={player.currentTrack?.id ?? null}
+            isPlaying={player.isPlaying}
+            activeDownload={offline.activeDownload}
+            getBundleForSmartPlaylist={offline.getBundleForSmartPlaylist}
+            onSelectPlaylist={(id) => {
+              setSmartPlaylistBuilderMode("closed");
+              setSelectedSmartPlaylistId(id);
+            }}
+            onOpenCreate={() => {
+              setSelectedSmartPlaylistId(null);
+              setSmartPlaylistBuilderMode("create");
+            }}
+            onOpenEdit={(playlist) => {
+              setSelectedSmartPlaylistId(playlist.id);
+              setSmartPlaylistBuilderMode("edit");
+            }}
+            onCloseBuilder={() => setSmartPlaylistBuilderMode("closed")}
+            onSavePlaylist={handleSaveSmartPlaylist}
+            onDeletePlaylist={handleDeleteSmartPlaylist}
+            onDownloadOffline={handleDownloadSmartPlaylistOffline}
+            onDeleteOfflineBundle={offline.deleteBundle}
+            onPlayTrack={(track, contextTracks) => player.playTrackFromList(track, contextTracks)}
+            onTogglePlayPause={player.togglePlayPause}
+            onPreferenceChange={handlePreferenceChange}
+            onSelectTag={(tagName) => {
+              setSelectedTag(tagName);
+              setActiveSection("tags");
+            }}
+            onEditMetadata={setEditingTrack}
+            onEnqueueTrack={player.enqueueTrack}
+          />
+        ) : activeSection === "offline" ? (
+          <OfflineBundlesView
+            offline={offline}
+            smartPlaylists={smartPlaylists}
+            activeTrackId={player.currentTrack?.id ?? null}
+            isPlaying={player.isPlaying}
+            onPlayTrack={(track, contextTracks) => player.playTrackFromList(track, contextTracks)}
+            onTogglePlayPause={player.togglePlayPause}
+            onPreferenceChange={handlePreferenceChange}
+            onSelectTag={(tagName) => {
+              setSelectedTag(tagName);
+              setActiveSection("tags");
+            }}
+            onEditMetadata={setEditingTrack}
+            onEnqueueTrack={player.enqueueTrack}
           />
         ) : (
           <QueuePanel player={player} />
@@ -569,7 +930,12 @@ export function App(): React.JSX.Element {
       <MobileTabBar
         activeSection={activeSection}
         queueCount={player.queue.trackIds.length}
-        onSelectSection={setActiveSection}
+        offlineBundleCount={offline.bundles.length}
+        isOnline={offline.isOnline}
+        onSelectSection={(section) => {
+          setSmartPlaylistBuilderMode("closed");
+          setActiveSection(section);
+        }}
         onClearTag={() => setSelectedTag(null)}
       />
 

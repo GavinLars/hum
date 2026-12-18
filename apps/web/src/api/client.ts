@@ -2,7 +2,11 @@ import {
   type LibraryRoot,
   LibraryRootSchema,
   type Preference,
+  type RuleGroup,
+  type SmartPlaylist,
+  SmartPlaylistSchema,
   type SortDirection,
+  type SortOrder,
   type StreamProfile,
   type Tag,
   TagSchema,
@@ -54,6 +58,57 @@ const TagsListResponseSchema = z.strictObject({
 const LibraryRootsResponseSchema = z.strictObject({
   items: z.array(LibraryRootSchema),
 });
+
+const SmartPlaylistsListResponseSchema = z.strictObject({
+  items: z.array(SmartPlaylistSchema),
+});
+
+const SmartPlaylistEnvelopeSchema = z.strictObject({
+  smartPlaylist: SmartPlaylistSchema,
+});
+
+export interface SmartPlaylistPreviewResponse {
+  readonly items: readonly Track[];
+  readonly totalCount: number;
+}
+
+const SmartPlaylistPreviewResponseSchema: z.ZodType<SmartPlaylistPreviewResponse> = z.strictObject({
+  items: z.array(TrackSchema),
+  totalCount: z.int().nonnegative(),
+});
+
+export interface SmartPlaylistTracksResponse {
+  readonly smartPlaylist: SmartPlaylist;
+  readonly items: readonly Track[];
+  readonly totalCount: number;
+}
+
+const SmartPlaylistTracksResponseSchema: z.ZodType<SmartPlaylistTracksResponse> = z.strictObject({
+  smartPlaylist: SmartPlaylistSchema,
+  items: z.array(TrackSchema),
+  totalCount: z.int().nonnegative(),
+});
+
+export interface CreateSmartPlaylistInput {
+  readonly name: string;
+  readonly ruleGroup: RuleGroup;
+  readonly sortOrder: SortOrder;
+  readonly limit: number | null;
+}
+
+export interface UpdateSmartPlaylistInput {
+  readonly name?: string | undefined;
+  readonly ruleGroup?: RuleGroup | undefined;
+  readonly sortOrder?: SortOrder | undefined;
+  readonly limit?: number | null | undefined;
+}
+
+export interface PreviewSmartPlaylistInput {
+  readonly ruleGroup: RuleGroup;
+  readonly sortOrder: SortOrder;
+  readonly limit: number | null;
+  readonly includeMissing?: boolean | undefined;
+}
 
 const ApiErrorEnvelopeSchema = z.object({
   error: z.object({
@@ -122,6 +177,18 @@ export interface HumApiClient {
   listTags(signal?: AbortSignal): Promise<readonly Tag[]>;
   listLibraryRoots(signal?: AbortSignal): Promise<readonly LibraryRoot[]>;
   uploadTrackFile(file: File, libraryRootId?: string): Promise<UploadTrackResult>;
+  listSmartPlaylists(signal?: AbortSignal): Promise<readonly SmartPlaylist[]>;
+  createSmartPlaylist(input: CreateSmartPlaylistInput): Promise<SmartPlaylist>;
+  updateSmartPlaylist(id: string, patch: UpdateSmartPlaylistInput): Promise<SmartPlaylist>;
+  deleteSmartPlaylist(id: string): Promise<void>;
+  previewSmartPlaylist(
+    input: PreviewSmartPlaylistInput,
+    signal?: AbortSignal,
+  ): Promise<SmartPlaylistPreviewResponse>;
+  evaluateSmartPlaylistTracks(
+    id: string,
+    signal?: AbortSignal,
+  ): Promise<SmartPlaylistTracksResponse>;
   getTrackStreamUrl(trackId: string, options?: StreamUrlOptions): string;
 }
 
@@ -334,6 +401,72 @@ export function createHumApiClient(
         method: "POST",
         body: formData,
       });
+    },
+
+    async listSmartPlaylists(signal?: AbortSignal): Promise<readonly SmartPlaylist[]> {
+      const result = await requestJson("/api/smart-playlists", SmartPlaylistsListResponseSchema, {
+        method: "GET",
+        ...(signal ? { signal } : {}),
+      });
+      return result.items;
+    },
+
+    async createSmartPlaylist(input: CreateSmartPlaylistInput): Promise<SmartPlaylist> {
+      const result = await requestJson("/api/smart-playlists", SmartPlaylistEnvelopeSchema, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      });
+      return result.smartPlaylist;
+    },
+
+    async updateSmartPlaylist(id: string, patch: UpdateSmartPlaylistInput): Promise<SmartPlaylist> {
+      const result = await requestJson(
+        `/api/smart-playlists/${encodeURIComponent(id)}`,
+        SmartPlaylistEnvelopeSchema,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(patch),
+        },
+      );
+      return result.smartPlaylist;
+    },
+
+    async deleteSmartPlaylist(id: string): Promise<void> {
+      const response = await fetchFn(`${baseUrl}/api/smart-playlists/${encodeURIComponent(id)}`, {
+        credentials: "same-origin",
+        method: "DELETE",
+      });
+      if (!response.ok) {
+        throw await readErrorResponse(response);
+      }
+    },
+
+    previewSmartPlaylist(
+      input: PreviewSmartPlaylistInput,
+      signal?: AbortSignal,
+    ): Promise<SmartPlaylistPreviewResponse> {
+      return requestJson("/api/smart-playlists/preview", SmartPlaylistPreviewResponseSchema, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+        ...(signal ? { signal } : {}),
+      });
+    },
+
+    evaluateSmartPlaylistTracks(
+      id: string,
+      signal?: AbortSignal,
+    ): Promise<SmartPlaylistTracksResponse> {
+      return requestJson(
+        `/api/smart-playlists/${encodeURIComponent(id)}/tracks`,
+        SmartPlaylistTracksResponseSchema,
+        {
+          method: "GET",
+          ...(signal ? { signal } : {}),
+        },
+      );
     },
 
     getTrackStreamUrl(trackId: string, streamOptions: StreamUrlOptions = {}): string {

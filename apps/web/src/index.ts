@@ -1,13 +1,18 @@
 export { App } from "./App";
 export {
   type AuthStatusResponse,
+  type CreateSmartPlaylistInput,
   type HumApiClient,
   HumApiError,
   type ListTracksParams,
+  type PreviewSmartPlaylistInput,
+  type SmartPlaylistPreviewResponse,
+  type SmartPlaylistTracksResponse,
   type TrackListSortField,
   TrackListSortFieldSchema,
   type TrackMetadataUpdate,
   type TrackPageResponse,
+  type UpdateSmartPlaylistInput,
   buildListTracksQueryString,
   createHumApiClient,
 } from "./api/client";
@@ -25,3 +30,49 @@ export {
   togglePlaybackRepeat,
   togglePlaybackShuffle,
 } from "./player/playback-queue";
+export {
+  type CompiledRuleGroupResult,
+  type CompiledSmartPlaylistResult,
+  type DraftRuleCondition,
+  type DraftRuleGroup,
+  type DraftSmartPlaylist,
+  type RuleConditionField,
+  RuleConditionFieldSchema,
+  addConditionToGroup,
+  addNestedGroupToGroup,
+  compileDraftRuleGroup,
+  compileDraftSmartPlaylist,
+  createDefaultDraftCondition,
+  createEmptyDraftGroup,
+  createEmptyDraftSmartPlaylist,
+  draftFromSmartPlaylist,
+  draftTargetsDisliked,
+  removeConditionFromGroup,
+  removeNestedGroupFromGroup,
+  summarizeRuleGroup,
+  updateConditionInGroup,
+  updateConditionOperator,
+  updateConditionValue,
+  updateGroupCombinator,
+} from "./smart-playlist/rule-tree";
+export {
+  OFFLINE_AUDIO_CACHE_NAME,
+  type OfflineBundleDownloadProgress,
+  type OfflineBundleManager,
+  type PreferenceSyncResult,
+  type StoragePersistenceInfo,
+  createMemoryAudioCacheAdapter,
+  createOfflineBundleManager,
+  getCanonicalTrackCacheKey,
+} from "./offline/offline-manager";
+export {
+  type OfflineMetadataStore,
+  type PendingPreferenceMutation,
+  createIndexedDbOfflineStore,
+  createMemoryOfflineStore,
+} from "./offline/offline-store";
+export {
+  type OfflineDownloadQuality,
+  selectOfflineTrackDownloadProfile,
+} from "./offline/profile-selection";
+export { buildRangedAudioResponse, parseSingleByteRange } from "./offline/range-response";

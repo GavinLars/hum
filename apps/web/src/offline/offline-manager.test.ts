@@ -1,0 +1,230 @@
+import { type Preference, PreferenceSchema, type SmartPlaylist, type Track } from "@hum/domain";
+import { describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+import { type FetchLike, createHumApiClient } from "../api/client.js";
+import {
+  type OfflineBundleDownloadProgress,
+  type StoragePersistenceAdapter,
+  createMemoryAudioCacheAdapter,
+  createOfflineBundleManager,
+  getCanonicalTrackCacheKey,
+} from "./offline-manager.js";
+import { createMemoryOfflineStore } from "./offline-store.js";
+
+function makeTrack(id: string, overrides: Partial<Track> = {}): Track {
+  return {
+    id,
+    libraryRootId: "root-1",
+    relativePath: `music/${id}.flac`,
+    contentHash: `hash-${id}`,
+    codec: "flac",
+    bitrateKbps: 920,
+    durationSeconds: 180,
+    sizeBytes: 20_000_000,
+    mtimeMs: 1_700_000_000_000,
+    metadata: {
+      title: `Track ${id}`,
+      artist: "Ambient Artist",
+      album: "Night Sessions",
+      albumArtist: "Ambient Artist",
+      trackNumber: 1,
+      year: 2026,
+      genres: ["ambient"],
+    },
+    preference: "neutral",
+    tags: ["late-night"],
+    playCount: 2,
+    addedAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    missing: false,
+    ...overrides,
+  };
+}
+
+function makePlaylist(id: string, name: string): SmartPlaylist {
+  return {
+    id,
+    name,
+    ruleGroup: {
+      combinator: "and",
+      conditions: [{ field: "genre", operator: "contains", value: "ambient" }],
+      groups: [],
+    },
+    sortOrder: { field: "addedAt", direction: "desc" },
+    limit: null,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  };
+}
+
+describe("OfflineBundleManager", () => {
+  it("downloads a SmartPlaylist with progress, persistent storage request, and reference-counted eviction", async () => {
+    const trackA = makeTrack("trk-a", { codec: "flac", bitrateKbps: 920 });
+    const trackB = makeTrack("trk-b", {
+      codec: "mp3",
+      bitrateKbps: 192,
+      relativePath: "music/trk-b.mp3",
+    });
+    const playlist1 = makePlaylist("sp-1", "Ambient Night");
+    const playlist2 = makePlaylist("sp-2", "Shared Subset");
+
+    const requestedStreamUrls: string[] = [];
+    const apiFetch: FetchLike = async (input) => {
+      if (input.endsWith("/api/smart-playlists/sp-1/tracks")) {
+        return new Response(
+          JSON.stringify({ smartPlaylist: playlist1, items: [trackA, trackB], totalCount: 2 }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (input.endsWith("/api/smart-playlists/sp-2/tracks")) {
+        return new Response(
+          JSON.stringify({ smartPlaylist: playlist2, items: [trackB], totalCount: 1 }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("Not Found", { status: 404 });
+    };
+
+    const audioFetch: FetchLike = async (input) => {
+      requestedStreamUrls.push(input);
+      if (input.includes("trk-a")) {
+        return new Response(new Uint8Array(4096), {
+          status: 200,
+          headers: {
+            "Content-Type": "audio/mp4",
+            "X-Hum-Stream-Profile": "transcoded",
+          },
+        });
+      }
+      return new Response(new Uint8Array(2048), {
+        status: 200,
+        headers: {
+          "Content-Type": "audio/mpeg",
+          "X-Hum-Stream-Profile": "direct",
+        },
+      });
+    };
+
+    let persistRequests = 0;
+    const storagePersistence: StoragePersistenceAdapter = {
+      async getInfo() {
+        return {
+          supported: true,
+          persisted: persistRequests > 0,
+          usageBytes: 6144,
+          quotaBytes: 1_000_000,
+        };
+      },
+      async requestPersist() {
+        persistRequests += 1;
+        return { supported: true, persisted: true, usageBytes: 6144, quotaBytes: 1_000_000 };
+      },
+    };
+
+    const store = createMemoryOfflineStore();
+    const audioCache = createMemoryAudioCacheAdapter();
+    const manager = createOfflineBundleManager({
+      apiClient: createHumApiClient({ fetchImpl: apiFetch }),
+      store,
+      audioCache,
+      storagePersistence,
+      fetchImpl: audioFetch,
+    });
+
+    const progressEvents: OfflineBundleDownloadProgress[] = [];
+    const bundle1 = await manager.downloadSmartPlaylist(playlist1, {
+      onProgress: (p) => progressEvents.push(p),
+    });
+
+    expect(persistRequests).toBe(1);
+    expect(bundle1.status).toBe("ready");
+    expect(bundle1.streamProfile).toBe("transcoded");
+    expect(bundle1.cachedTrackIds).toEqual(["trk-a", "trk-b"]);
+    expect(bundle1.totalBytes).toBe(4096 + 2048);
+    expect(progressEvents.length).toBeGreaterThanOrEqual(3);
+    expect(progressEvents[progressEvents.length - 1]?.completedTracks).toBe(2);
+
+    // FLAC requested transcoded AAC; compact MP3 requested direct
+    expect(requestedStreamUrls[0]).toContain("profile=transcoded");
+    expect(requestedStreamUrls[0]).toContain("format=aac");
+    expect(requestedStreamUrls[1]).toContain("profile=direct");
+
+    // Both cached audio responses are retrievable via canonical key
+    expect(await audioCache.match(getCanonicalTrackCacheKey("trk-a"))).toBeDefined();
+    expect(await audioCache.match(getCanonicalTrackCacheKey("trk-b"))).toBeDefined();
+    expect((await manager.getBundleTracks(bundle1.id)).map((t) => t.id)).toEqual([
+      "trk-a",
+      "trk-b",
+    ]);
+
+    // Download second bundle sharing trk-b, then delete bundle1
+    const bundle2 = await manager.downloadSmartPlaylist(playlist2);
+    expect(bundle2.status).toBe("ready");
+    expect(bundle2.streamProfile).toBe("direct");
+
+    await manager.deleteBundle(bundle1.id);
+    expect(await manager.listBundles()).toHaveLength(1);
+    // trk-a evicted because no remaining bundle references it; trk-b retained for bundle2
+    expect(await audioCache.match(getCanonicalTrackCacheKey("trk-a"))).toBeUndefined();
+    expect(await audioCache.match(getCanonicalTrackCacheKey("trk-b"))).toBeDefined();
+
+    await manager.deleteBundle(bundle2.id);
+    expect(await audioCache.match(getCanonicalTrackCacheKey("trk-b"))).toBeUndefined();
+  });
+
+  it("coalesces offline Preference mutations and syncs them when back online", async () => {
+    const track = makeTrack("trk-sync", { preference: "neutral" });
+    const playlist = makePlaylist("sp-sync", "Sync Test");
+    const serverPreferences: Preference[] = [];
+
+    const setPrefSpy = vi.fn(async (input: string, init?: RequestInit): Promise<Response> => {
+      if (input.endsWith("/api/smart-playlists/sp-sync/tracks")) {
+        return new Response(
+          JSON.stringify({ smartPlaylist: playlist, items: [track], totalCount: 1 }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (input.endsWith("/api/tracks/trk-sync/preference") && init?.method === "PUT") {
+        const parsed = z
+          .strictObject({ preference: PreferenceSchema })
+          .parse(JSON.parse(String(init.body)));
+        serverPreferences.push(parsed.preference);
+        return new Response(
+          JSON.stringify({ track: { ...track, preference: parsed.preference } }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("Not Found", { status: 404 });
+    });
+
+    const manager = createOfflineBundleManager({
+      apiClient: createHumApiClient({ fetchImpl: setPrefSpy }),
+      store: createMemoryOfflineStore(),
+      audioCache: createMemoryAudioCacheAdapter(),
+      fetchImpl: async () =>
+        new Response(new Uint8Array(1024), {
+          status: 200,
+          headers: { "Content-Type": "audio/mp4", "X-Hum-Stream-Profile": "transcoded" },
+        }),
+    });
+
+    const bundle = await manager.downloadSmartPlaylist(playlist);
+
+    // Toggle preference twice offline -> coalesces to latest value ("liked")
+    await manager.queuePreference("trk-sync", "disliked");
+    const queued = await manager.queuePreference("trk-sync", "liked");
+    expect(queued).toHaveLength(1);
+    expect(queued[0]?.preference).toBe("liked");
+
+    // Offline cached track snapshot already reflects "liked"
+    const offlineTracks = await manager.getBundleTracks(bundle.id);
+    expect(offlineTracks[0]?.preference).toBe("liked");
+
+    // Back online -> flush queue once with coalesced value
+    const syncResult = await manager.syncPendingPreferences();
+    expect(syncResult.remainingCount).toBe(0);
+    expect(syncResult.failedTrackIds).toEqual([]);
+    expect(syncResult.syncedTracks[0]?.preference).toBe("liked");
+    expect(serverPreferences).toEqual(["liked"]);
+  });
+});

@@ -1,9 +1,11 @@
-import { Disc3, Hash, Heart, ListMusic } from "lucide-react";
+import { CloudDownload, Disc3, ListMusic, Sparkles } from "lucide-react";
 import type { NavigationSection } from "./Sidebar";
 
 export interface MobileTabBarProps {
   readonly activeSection: NavigationSection;
   readonly queueCount: number;
+  readonly offlineBundleCount: number;
+  readonly isOnline: boolean;
   readonly onSelectSection: (section: NavigationSection) => void;
   readonly onClearTag: () => void;
 }
@@ -11,6 +13,8 @@ export interface MobileTabBarProps {
 export function MobileTabBar({
   activeSection,
   queueCount,
+  offlineBundleCount,
+  isOnline,
   onSelectSection,
   onClearTag,
 }: MobileTabBarProps): React.JSX.Element {
@@ -18,7 +22,7 @@ export function MobileTabBar({
     <nav className="mobile-tab-bar" aria-label="Mobile navigation">
       <button
         type="button"
-        className={`mobile-tab ${activeSection === "library" ? "mobile-tab--active" : ""}`}
+        className={`mobile-tab ${activeSection === "library" || activeSection === "liked" || activeSection === "tags" ? "mobile-tab--active" : ""}`}
         onClick={() => {
           onClearTag();
           onSelectSection("library");
@@ -30,23 +34,29 @@ export function MobileTabBar({
 
       <button
         type="button"
-        className={`mobile-tab ${activeSection === "liked" ? "mobile-tab--active" : ""}`}
+        className={`mobile-tab ${activeSection === "smart-playlists" ? "mobile-tab--active" : ""}`}
         onClick={() => {
           onClearTag();
-          onSelectSection("liked");
+          onSelectSection("smart-playlists");
         }}
       >
-        <Heart size={20} />
-        <span>Liked</span>
+        <Sparkles size={20} />
+        <span>Smart</span>
       </button>
 
       <button
         type="button"
-        className={`mobile-tab ${activeSection === "tags" ? "mobile-tab--active" : ""}`}
-        onClick={() => onSelectSection("tags")}
+        className={`mobile-tab ${activeSection === "offline" ? "mobile-tab--active" : ""}`}
+        onClick={() => {
+          onClearTag();
+          onSelectSection("offline");
+        }}
       >
-        <Hash size={20} />
-        <span>Tags</span>
+        <span className="mobile-tab-icon-wrap">
+          <CloudDownload size={20} />
+          {!isOnline || offlineBundleCount > 0 ? <span className="mobile-tab-dot" /> : null}
+        </span>
+        <span>Offline</span>
       </button>
 
       <button

@@ -139,6 +139,58 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
     const played = await client.recordTrackPlay(uploaded.track.id);
     expect(played.playCount).toBe(1);
 
+    // SmartPlaylist CRUD + nested AND/OR preview + track evaluation
+    const nestedRuleGroup = {
+      combinator: "and" as const,
+      conditions: [
+        { field: "preference" as const, operator: "equals" as const, value: "liked" as const },
+      ],
+      groups: [
+        {
+          combinator: "or" as const,
+          conditions: [
+            { field: "genre" as const, operator: "contains" as const, value: "ambient" },
+            { field: "playCount" as const, operator: "gte" as const, value: 1 },
+          ],
+          groups: [],
+        },
+      ],
+    };
+
+    const preview = await client.previewSmartPlaylist({
+      ruleGroup: nestedRuleGroup,
+      sortOrder: { field: "addedAt", direction: "desc" },
+      limit: 50,
+    });
+    expect(preview.totalCount).toBe(1);
+    expect(preview.items[0]?.id).toBe(uploaded.track.id);
+
+    const createdPlaylist = await client.createSmartPlaylist({
+      name: "Late Night Ambient",
+      ruleGroup: nestedRuleGroup,
+      sortOrder: { field: "addedAt", direction: "desc" },
+      limit: 25,
+    });
+    expect(createdPlaylist.name).toBe("Late Night Ambient");
+
+    const listedPlaylists = await client.listSmartPlaylists();
+    expect(listedPlaylists.map((p) => p.id)).toEqual([createdPlaylist.id]);
+
+    const evaluated = await client.evaluateSmartPlaylistTracks(createdPlaylist.id);
+    expect(evaluated.smartPlaylist.id).toBe(createdPlaylist.id);
+    expect(evaluated.totalCount).toBe(1);
+    expect(evaluated.items[0]?.id).toBe(uploaded.track.id);
+
+    const updatedPlaylist = await client.updateSmartPlaylist(createdPlaylist.id, {
+      name: "Midnight Ambient Picks",
+      limit: 10,
+    });
+    expect(updatedPlaylist.name).toBe("Midnight Ambient Picks");
+    expect(updatedPlaylist.limit).toBe(10);
+
+    await client.deleteSmartPlaylist(createdPlaylist.id);
+    expect(await client.listSmartPlaylists()).toEqual([]);
+
     // Logout
     const loggedOut = await client.logout();
     expect(loggedOut).toEqual({ authEnabled: true, authenticated: false });

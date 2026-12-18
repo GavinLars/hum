@@ -94,16 +94,38 @@ function updateMediaSessionPosition(
 
 const DEFAULT_VOLUME = 0.9;
 
+export interface UseAudioPlayerOptions {
+  readonly onTrackPlayed?: ((updatedTrack: Track) => void) | undefined;
+  readonly resolveOfflineAudioUrl?: ((trackId: string) => Promise<string | null>) | undefined;
+}
+
 export function useAudioPlayer(
   apiClient: HumApiClient = defaultApiClient,
-  onTrackPlayed?: (updatedTrack: Track) => void,
+  onTrackPlayedOrOptions?: ((updatedTrack: Track) => void) | UseAudioPlayerOptions,
 ): AudioPlayerController {
+  const options: UseAudioPlayerOptions =
+    typeof onTrackPlayedOrOptions === "function"
+      ? { onTrackPlayed: onTrackPlayedOrOptions }
+      : (onTrackPlayedOrOptions ?? {});
+
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const loadedTrackIdRef = useRef<string | null>(null);
   const autoPlayNextLoadRef = useRef<boolean>(false);
   const recordedPlayTrackIdRef = useRef<string | null>(null);
-  const onTrackPlayedRef = useRef(onTrackPlayed);
-  onTrackPlayedRef.current = onTrackPlayed;
+  const activeBlobUrlRef = useRef<string | null>(null);
+  const offlineFallbackTriedTrackRef = useRef<string | null>(null);
+  const loadNonceRef = useRef(0);
+  const onTrackPlayedRef = useRef(options.onTrackPlayed);
+  onTrackPlayedRef.current = options.onTrackPlayed;
+  const resolveOfflineAudioUrlRef = useRef(options.resolveOfflineAudioUrl);
+  resolveOfflineAudioUrlRef.current = options.resolveOfflineAudioUrl;
+
+  const revokeActiveBlobUrl = useCallback((): void => {
+    if (activeBlobUrlRef.current) {
+      URL.revokeObjectURL(activeBlobUrlRef.current);
+      activeBlobUrlRef.current = null;
+    }
+  }, []);
 
   const [queueState, setQueueState] = useState<PlaybackQueueState>(createEmptyPlaybackQueueState);
   const [tracksById, setTracksById] = useState<ReadonlyMap<string, Track>>(() => new Map());
@@ -317,21 +339,24 @@ export function useAudioPlayer(
   }, []);
 
   const clearQueue = useCallback((): void => {
+    loadNonceRef.current += 1;
     const audio = audioRef.current;
     if (audio) {
       audio.pause();
       audio.removeAttribute("src");
       audio.load();
     }
+    revokeActiveBlobUrl();
     loadedTrackIdRef.current = null;
     recordedPlayTrackIdRef.current = null;
+    offlineFallbackTriedTrackRef.current = null;
     setIsPlaying(false);
     setIsBuffering(false);
     setCurrentTime(0);
     setDuration(0);
     setErrorMessage(null);
     setQueueState(createEmptyPlaybackQueueState());
-  }, []);
+  }, [revokeActiveBlobUrl]);
 
   // Attach persistent single <audio> event listeners once.
   useEffect(() => {
@@ -406,6 +431,35 @@ export function useAudioPlayer(
     };
 
     const handleError = (): void => {
+      const failedTrackId = loadedTrackIdRef.current;
+      const resolver = resolveOfflineAudioUrlRef.current;
+      if (failedTrackId && resolver && offlineFallbackTriedTrackRef.current !== failedTrackId) {
+        offlineFallbackTriedTrackRef.current = failedTrackId;
+        const expectedNonce = loadNonceRef.current;
+        void resolver(failedTrackId).then((blobUrl) => {
+          if (!blobUrl) {
+            setIsBuffering(false);
+            setIsPlaying(false);
+            setErrorMessage("Unable to stream this track");
+            return;
+          }
+          if (
+            loadNonceRef.current !== expectedNonce ||
+            loadedTrackIdRef.current !== failedTrackId
+          ) {
+            URL.revokeObjectURL(blobUrl);
+            return;
+          }
+          revokeActiveBlobUrl();
+          activeBlobUrlRef.current = blobUrl;
+          setErrorMessage(null);
+          audio.src = blobUrl;
+          audio.load();
+          startPlayback(audio);
+        });
+        return;
+      }
+
       setIsBuffering(false);
       setIsPlaying(false);
       setErrorMessage("Unable to stream this track");
@@ -430,8 +484,9 @@ export function useAudioPlayer(
       audio.removeEventListener("ended", handleEnded);
       audio.removeEventListener("error", handleError);
       audio.pause();
+      revokeActiveBlobUrl();
     };
-  }, [apiClient, getOrCreateAudio, startPlayback, syncTrack]);
+  }, [apiClient, getOrCreateAudio, revokeActiveBlobUrl, startPlayback, syncTrack]);
 
   // Load new track source into the single persistent <audio> element when currentTrackId changes.
   useEffect(() => {
@@ -439,11 +494,14 @@ export function useAudioPlayer(
 
     if (!currentTrack) {
       if (loadedTrackIdRef.current !== null) {
+        loadNonceRef.current += 1;
         audio.pause();
         audio.removeAttribute("src");
         audio.load();
+        revokeActiveBlobUrl();
         loadedTrackIdRef.current = null;
         recordedPlayTrackIdRef.current = null;
+        offlineFallbackTriedTrackRef.current = null;
       }
       setCurrentTime(0);
       setDuration(0);
@@ -458,21 +516,59 @@ export function useAudioPlayer(
       return;
     }
 
+    loadNonceRef.current += 1;
+    const currentLoadNonce = loadNonceRef.current;
     loadedTrackIdRef.current = currentTrack.id;
     recordedPlayTrackIdRef.current = null;
+    offlineFallbackTriedTrackRef.current = null;
+    revokeActiveBlobUrl();
     setErrorMessage(null);
     setCurrentTime(0);
     setDuration(currentTrack.durationSeconds);
     setIsBuffering(true);
 
-    audio.src = apiClient.getTrackStreamUrl(currentTrack.id);
-    audio.load();
+    const shouldAutoPlay = autoPlayNextLoadRef.current;
+    autoPlayNextLoadRef.current = false;
 
-    if (autoPlayNextLoadRef.current) {
-      autoPlayNextLoadRef.current = false;
-      startPlayback(audio);
+    const loadNetworkOrSwStream = (): void => {
+      audio.src = apiClient.getTrackStreamUrl(currentTrack.id);
+      audio.load();
+      if (shouldAutoPlay) {
+        startPlayback(audio);
+      }
+    };
+
+    const isOfflineWithoutSwController =
+      typeof navigator !== "undefined" &&
+      !navigator.onLine &&
+      !("serviceWorker" in navigator && navigator.serviceWorker.controller);
+
+    const offlineResolver = resolveOfflineAudioUrlRef.current;
+    if (isOfflineWithoutSwController && offlineResolver) {
+      offlineFallbackTriedTrackRef.current = currentTrack.id;
+      void offlineResolver(currentTrack.id).then((blobUrl) => {
+        if (loadNonceRef.current !== currentLoadNonce) {
+          if (blobUrl) {
+            URL.revokeObjectURL(blobUrl);
+          }
+          return;
+        }
+        if (blobUrl) {
+          activeBlobUrlRef.current = blobUrl;
+          audio.src = blobUrl;
+          audio.load();
+          if (shouldAutoPlay) {
+            startPlayback(audio);
+          }
+          return;
+        }
+        loadNetworkOrSwStream();
+      });
+      return;
     }
-  }, [apiClient, currentTrack, getOrCreateAudio, startPlayback]);
+
+    loadNetworkOrSwStream();
+  }, [apiClient, currentTrack, getOrCreateAudio, revokeActiveBlobUrl, startPlayback]);
 
   // Wire navigator.mediaSession action handlers for iOS Lock Screen & Control Center.
   useEffect(() => {

@@ -1,0 +1,279 @@
+import type { OfflineBundle, Preference, SmartPlaylist, Track } from "@hum/domain";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { type HumApiClient, defaultApiClient } from "../api/client";
+import {
+  type OfflineBundleDownloadProgress,
+  type OfflineBundleManager,
+  type StoragePersistenceInfo,
+  createOfflineBundleManager,
+} from "./offline-manager";
+import type { PendingPreferenceMutation } from "./offline-store";
+import type { OfflineDownloadQuality } from "./profile-selection";
+import { registerHumServiceWorker } from "./sw-register";
+
+export interface OfflineBundlesController {
+  readonly isOnline: boolean;
+  readonly swRegistered: boolean;
+  readonly bundles: readonly OfflineBundle[];
+  readonly cachedTrackIds: ReadonlySet<string>;
+  readonly pendingPreferences: readonly PendingPreferenceMutation[];
+  readonly storageInfo: StoragePersistenceInfo;
+  readonly activeDownload: OfflineBundleDownloadProgress | null;
+  readonly isSyncingPreferences: boolean;
+  readonly errorMessage: string | null;
+  readonly totalCachedBytes: number;
+  downloadSmartPlaylist(
+    playlist: SmartPlaylist,
+    quality?: OfflineDownloadQuality,
+  ): Promise<OfflineBundle | null>;
+  deleteBundle(bundleId: string): Promise<void>;
+  getBundleTracks(bundleId: string): Promise<readonly Track[]>;
+  getBundleForSmartPlaylist(smartPlaylistId: string): OfflineBundle | null;
+  queuePreference(trackId: string, preference: Preference): Promise<void>;
+  syncCachedTrack(track: Track): Promise<void>;
+  syncPendingPreferences(): Promise<void>;
+  requestPersistentStorage(): Promise<void>;
+  resolveOfflineAudioBlobUrl(trackId: string): Promise<string | null>;
+  clearError(): void;
+}
+
+const DEFAULT_STORAGE_INFO: StoragePersistenceInfo = {
+  supported: false,
+  persisted: false,
+  usageBytes: null,
+  quotaBytes: null,
+};
+
+export function useOfflineBundles(options: {
+  readonly apiClient?: HumApiClient | undefined;
+  readonly enabled: boolean;
+  readonly onPreferencesSynced?: ((tracks: readonly Track[]) => void) | undefined;
+}): OfflineBundlesController {
+  const apiClient = options.apiClient ?? defaultApiClient;
+  const onPreferencesSyncedRef = useRef(options.onPreferencesSynced);
+  onPreferencesSyncedRef.current = options.onPreferencesSynced;
+
+  const managerRef = useRef<OfflineBundleManager | null>(null);
+  const getManager = useCallback((): OfflineBundleManager => {
+    if (!managerRef.current) {
+      managerRef.current = createOfflineBundleManager({ apiClient });
+    }
+    return managerRef.current;
+  }, [apiClient]);
+
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== "undefined" ? navigator.onLine : true,
+  );
+  const [swRegistered, setSwRegistered] = useState(false);
+  const [bundles, setBundles] = useState<readonly OfflineBundle[]>([]);
+  const [cachedTrackIds, setCachedTrackIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [totalCachedBytes, setTotalCachedBytes] = useState(0);
+  const [pendingPreferences, setPendingPreferences] = useState<
+    readonly PendingPreferenceMutation[]
+  >([]);
+  const [storageInfo, setStorageInfo] = useState<StoragePersistenceInfo>(DEFAULT_STORAGE_INFO);
+  const [activeDownload, setActiveDownload] = useState<OfflineBundleDownloadProgress | null>(null);
+  const [isSyncingPreferences, setIsSyncingPreferences] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const refreshState = useCallback(async (): Promise<void> => {
+    const manager = getManager();
+    try {
+      const [nextBundles, nextCachedTracks, nextPending, nextStorage] = await Promise.all([
+        manager.listBundles(),
+        manager.listCachedTracks(),
+        manager.listPendingPreferences(),
+        manager.getStorageInfo(),
+      ]);
+      setBundles(nextBundles);
+      setCachedTrackIds(new Set(nextCachedTracks.map((record) => record.id)));
+      setTotalCachedBytes(nextCachedTracks.reduce((sum, record) => sum + record.cachedBytes, 0));
+      setPendingPreferences(nextPending);
+      setStorageInfo(nextStorage);
+    } catch (err: unknown) {
+      setErrorMessage(err instanceof Error ? err.message : "Unable to read offline bundle storage");
+    }
+  }, [getManager]);
+
+  const syncPendingPreferences = useCallback(async (): Promise<void> => {
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      return;
+    }
+    const manager = getManager();
+    const pending = await manager.listPendingPreferences();
+    if (pending.length === 0) {
+      return;
+    }
+
+    setIsSyncingPreferences(true);
+    try {
+      const result = await manager.syncPendingPreferences();
+      if (result.syncedTracks.length > 0) {
+        onPreferencesSyncedRef.current?.(result.syncedTracks);
+      }
+      await refreshState();
+    } catch (err: unknown) {
+      setErrorMessage(
+        err instanceof Error ? err.message : "Failed to sync queued offline preferences",
+      );
+    } finally {
+      setIsSyncingPreferences(false);
+    }
+  }, [getManager, refreshState]);
+
+  // Register Service Worker once on mount.
+  useEffect(() => {
+    void registerHumServiceWorker().then((res) => {
+      setSwRegistered(res.registered);
+    });
+  }, []);
+
+  // Track browser online / offline transitions and auto-flush queued preferences when back online.
+  useEffect(() => {
+    const handleOnline = (): void => {
+      setIsOnline(true);
+      if (options.enabled) {
+        void syncPendingPreferences();
+      }
+    };
+    const handleOffline = (): void => {
+      setIsOnline(false);
+    };
+
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+    };
+  }, [options.enabled, syncPendingPreferences]);
+
+  // Load IndexedDB manifest + attempt initial preference sync when authenticated & online.
+  useEffect(() => {
+    if (!options.enabled) {
+      return;
+    }
+    void refreshState().then(() => {
+      if (typeof navigator === "undefined" || navigator.onLine) {
+        void syncPendingPreferences();
+      }
+    });
+  }, [options.enabled, refreshState, syncPendingPreferences]);
+
+  const downloadSmartPlaylist = useCallback(
+    async (
+      playlist: SmartPlaylist,
+      quality: OfflineDownloadQuality = "mobile-compact",
+    ): Promise<OfflineBundle | null> => {
+      setErrorMessage(null);
+      const manager = getManager();
+      try {
+        const result = await manager.downloadSmartPlaylist(playlist, {
+          quality,
+          onProgress: (progress) => {
+            setActiveDownload(progress);
+          },
+        });
+        await refreshState();
+        return result;
+      } catch (err: unknown) {
+        setErrorMessage(err instanceof Error ? err.message : "Failed to download Offline Bundle");
+        await refreshState();
+        return null;
+      } finally {
+        setActiveDownload(null);
+      }
+    },
+    [getManager, refreshState],
+  );
+
+  const deleteBundle = useCallback(
+    async (bundleId: string): Promise<void> => {
+      setErrorMessage(null);
+      try {
+        await getManager().deleteBundle(bundleId);
+        await refreshState();
+      } catch (err: unknown) {
+        setErrorMessage(err instanceof Error ? err.message : "Failed to delete Offline Bundle");
+      }
+    },
+    [getManager, refreshState],
+  );
+
+  const getBundleTracks = useCallback(
+    (bundleId: string): Promise<readonly Track[]> => {
+      return getManager().getBundleTracks(bundleId);
+    },
+    [getManager],
+  );
+
+  const getBundleForSmartPlaylist = useCallback(
+    (smartPlaylistId: string): OfflineBundle | null => {
+      return bundles.find((bundle) => bundle.smartPlaylistId === smartPlaylistId) ?? null;
+    },
+    [bundles],
+  );
+
+  const queuePreference = useCallback(
+    async (trackId: string, preference: Preference): Promise<void> => {
+      const updated = await getManager().queuePreference(trackId, preference);
+      setPendingPreferences(updated);
+    },
+    [getManager],
+  );
+
+  const syncCachedTrack = useCallback(
+    async (track: Track): Promise<void> => {
+      await getManager().syncCachedTrack(track);
+    },
+    [getManager],
+  );
+
+  const requestPersistentStorage = useCallback(async (): Promise<void> => {
+    const info = await getManager().requestPersistentStorage();
+    setStorageInfo(info);
+  }, [getManager]);
+
+  const resolveOfflineAudioBlobUrl = useCallback(
+    async (trackId: string): Promise<string | null> => {
+      try {
+        const cached = await getManager().getCachedAudioResponse(trackId);
+        if (!cached) {
+          return null;
+        }
+        const blob = await cached.blob();
+        return URL.createObjectURL(blob);
+      } catch {
+        return null;
+      }
+    },
+    [getManager],
+  );
+
+  const clearError = useCallback((): void => {
+    setErrorMessage(null);
+  }, []);
+
+  return {
+    isOnline,
+    swRegistered,
+    bundles,
+    cachedTrackIds,
+    pendingPreferences,
+    storageInfo,
+    activeDownload,
+    isSyncingPreferences,
+    errorMessage,
+    totalCachedBytes,
+    downloadSmartPlaylist,
+    deleteBundle,
+    getBundleTracks,
+    getBundleForSmartPlaylist,
+    queuePreference,
+    syncCachedTrack,
+    syncPendingPreferences,
+    requestPersistentStorage,
+    resolveOfflineAudioBlobUrl,
+    clearError,
+  };
+}
