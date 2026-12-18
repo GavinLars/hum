@@ -126,7 +126,7 @@ describe("SmartPlaylist presets, decade pills, and starter templates", () => {
   });
 
   it("compiles every starter template into a valid SmartPlaylist payload", () => {
-    expect(STARTER_TEMPLATES).toHaveLength(6);
+    expect(STARTER_TEMPLATES).toHaveLength(9);
     for (const template of STARTER_TEMPLATES) {
       const draft = createDraftFromTemplate(template.id, { topArtist: "Baby Keem" });
       const compiled = compileDraftSmartPlaylist(draft);

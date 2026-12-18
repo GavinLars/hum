@@ -249,9 +249,12 @@ export function applyDecadePresetToGroup(
 
 export type StarterTemplateId =
   | "liked-tracks"
-  | "most-played"
+  | "decade-80s"
+  | "decade-90s"
+  | "decade-2000s"
   | "decade-2010s"
   | "decade-2020s"
+  | "most-played"
   | "unheard-gems"
   | "artist-mix";
 
@@ -268,19 +271,34 @@ export const STARTER_TEMPLATES: readonly StarterTemplateDefinition[] = [
     description: "All tracks you've liked",
   },
   {
-    id: "most-played",
-    label: "Most Played",
-    description: "Top replayed tracks",
+    id: "decade-80s",
+    label: "80s",
+    description: "Released 1980–1989",
+  },
+  {
+    id: "decade-90s",
+    label: "90s",
+    description: "Released 1990–1999",
+  },
+  {
+    id: "decade-2000s",
+    label: "2000s",
+    description: "Released 2000–2009",
   },
   {
     id: "decade-2010s",
-    label: "2010s Mix",
+    label: "2010s",
     description: "Released 2010–2019",
   },
   {
     id: "decade-2020s",
-    label: "2020s Mix",
+    label: "2020s",
     description: "Released 2020–2029",
+  },
+  {
+    id: "most-played",
+    label: "Most Played",
+    description: "Top replayed tracks",
   },
   {
     id: "unheard-gems",
@@ -340,6 +358,81 @@ export function createDraftFromTemplate(
         },
         sortOrder: { field: "playCount", direction: "desc" },
         limitText: "50",
+      };
+    case "decade-80s":
+      return {
+        name: "80s Mix",
+        ruleGroup: {
+          id: createDraftNodeId("grp"),
+          combinator: "and",
+          conditions: [
+            {
+              id: createDraftNodeId("cond"),
+              field: "year",
+              operator: "gte",
+              value: "1980",
+            },
+            {
+              id: createDraftNodeId("cond"),
+              field: "year",
+              operator: "lte",
+              value: "1989",
+            },
+          ],
+          groups: [],
+        },
+        sortOrder: { field: "random", direction: "desc" },
+        limitText: "",
+      };
+    case "decade-90s":
+      return {
+        name: "90s Mix",
+        ruleGroup: {
+          id: createDraftNodeId("grp"),
+          combinator: "and",
+          conditions: [
+            {
+              id: createDraftNodeId("cond"),
+              field: "year",
+              operator: "gte",
+              value: "1990",
+            },
+            {
+              id: createDraftNodeId("cond"),
+              field: "year",
+              operator: "lte",
+              value: "1999",
+            },
+          ],
+          groups: [],
+        },
+        sortOrder: { field: "random", direction: "desc" },
+        limitText: "",
+      };
+    case "decade-2000s":
+      return {
+        name: "2000s Mix",
+        ruleGroup: {
+          id: createDraftNodeId("grp"),
+          combinator: "and",
+          conditions: [
+            {
+              id: createDraftNodeId("cond"),
+              field: "year",
+              operator: "gte",
+              value: "2000",
+            },
+            {
+              id: createDraftNodeId("cond"),
+              field: "year",
+              operator: "lte",
+              value: "2009",
+            },
+          ],
+          groups: [],
+        },
+        sortOrder: { field: "random", direction: "desc" },
+        limitText: "",
       };
     case "decade-2010s":
       return {
