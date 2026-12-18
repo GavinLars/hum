@@ -150,7 +150,7 @@ describe("@hum/domain EQ schemas and pure helpers", () => {
     ).toBe(false);
   });
 
-  it("computes loudness normalization preamp targeting -14 LUFS clamped to [-6, +6] dB", () => {
+  it("computes loudness normalization preamp targeting -11 LUFS clamped to [-4, +6] dB", () => {
     const flatBands = { hz60: -20, hz230: -20, hz910: -20, hz3600: -20, hz14000: -20 };
 
     expect(
@@ -162,19 +162,19 @@ describe("@hum/domain EQ schemas and pure helpers", () => {
 
     expect(
       computeAutoEqFromMeasurements({
-        integratedLufs: -17.5,
+        integratedLufs: -14.5,
         bandLevelsDb: flatBands,
       }).recommendedPreampDb,
     ).toBe(3.5);
 
     expect(
       computeAutoEqFromMeasurements({
-        integratedLufs: -9.2,
+        integratedLufs: -8.6,
         bandLevelsDb: flatBands,
       }).recommendedPreampDb,
-    ).toBe(-4.8);
+    ).toBe(-2.4);
 
-    // Very quiet master (-28 LUFS -> +14 dB raw) clamped safely to +6 dB
+    // Very quiet master (-28 LUFS -> +17 dB raw) clamped safely to +6 dB
     expect(
       computeAutoEqFromMeasurements({
         integratedLufs: -28,
@@ -182,7 +182,7 @@ describe("@hum/domain EQ schemas and pure helpers", () => {
       }).recommendedPreampDb,
     ).toBe(AUTO_EQ_PREAMP_MAX_DB);
 
-    // Very loud master (-5 LUFS -> -9 dB raw) clamped safely to -6 dB
+    // Very loud master (-5 LUFS -> -6 dB raw) clamped safely to -4 dB
     expect(
       computeAutoEqFromMeasurements({
         integratedLufs: -5,
@@ -262,7 +262,7 @@ describe("@hum/domain EQ schemas and pure helpers", () => {
     };
     const analysis: TrackAudioAnalysis = {
       trackId: "track-1",
-      integratedLufs: -19,
+      integratedLufs: -16,
       recommendedPreampDb: 5,
       autoEqBands: { hz60: 2, hz230: 0.5, hz910: -0.5, hz3600: -1, hz14000: -1.5 },
       analyzedAt: "2026-12-18T00:00:00.000Z",
@@ -322,7 +322,7 @@ describe("@hum/domain EQ schemas and pure helpers", () => {
         loudnessNormalizationEnabled: true,
       }),
     ).toEqual({
-      bands: { hz60: 12, hz230: -12, hz910: 0, hz3600: 12, hz14000: -12 },
+      bands: { hz60: 12, hz230: -11.8, hz910: 0, hz3600: 12, hz14000: -12 },
       preampDb: 12,
     });
   });

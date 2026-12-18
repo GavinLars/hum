@@ -6,11 +6,13 @@ const NonEmptyStringSchema = z.string().trim().min(1);
 export const EQ_MIN_DB = -12;
 export const EQ_MAX_DB = 12;
 
-export const LOUDNESS_TARGET_LUFS = -14;
-export const AUTO_EQ_PREAMP_MIN_DB = -6;
+export const LOUDNESS_TARGET_LUFS = -11;
+export const AUTO_EQ_PREAMP_MIN_DB = -4;
 export const AUTO_EQ_PREAMP_MAX_DB = 6;
 export const AUTO_EQ_BAND_MIN_DB = -3.5;
 export const AUTO_EQ_BAND_MAX_DB = 3.5;
+export const AUTO_EQ_MIDRANGE_MIN_DB = -0.8;
+export const AUTO_EQ_AIR_MAX_DB = 1.5;
 export const AUTO_EQ_CORRECTION_SCALE = 0.45;
 export const AUTO_EQ_SILENCE_FLOOR_DB = -90;
 export const INTEGRATED_LUFS_MIN = -120;
@@ -170,7 +172,7 @@ export const IntegratedLufsSchema: z.ZodType<number> = z
 export const AutoEqPreampDbSchema: z.ZodType<number> = z
   .number()
   .finite()
-  .min(AUTO_EQ_PREAMP_MIN_DB, `Recommended preamp must be at least ${AUTO_EQ_PREAMP_MIN_DB} dB`)
+  .min(-6, "Recommended preamp must be at least -6 dB")
   .max(AUTO_EQ_PREAMP_MAX_DB, `Recommended preamp must be at most ${AUTO_EQ_PREAMP_MAX_DB} dB`);
 
 export const AutoEqBandGainDbSchema: z.ZodType<number> = z
@@ -383,7 +385,10 @@ export function computeAutoEqFromMeasurements(input: AutoEqMeasurementsInput): C
     const relativeDb = measuredDb - meanLevelDb;
     const deviationDb = AUTO_EQ_REFERENCE_CURVE_DB[key] - relativeDb;
     const scaled = deviationDb * AUTO_EQ_CORRECTION_SCALE;
-    return roundToTenth(clampRange(scaled, AUTO_EQ_BAND_MIN_DB, AUTO_EQ_BAND_MAX_DB));
+    const minDb =
+      key === "hz230" || key === "hz910" ? AUTO_EQ_MIDRANGE_MIN_DB : AUTO_EQ_BAND_MIN_DB;
+    const maxDb = key === "hz14000" ? AUTO_EQ_AIR_MAX_DB : AUTO_EQ_BAND_MAX_DB;
+    return roundToTenth(clampRange(scaled, minDb, maxDb));
   };
 
   return {
@@ -419,12 +424,30 @@ export function computeEffectiveEq(
       ? options?.autoEqEnabled === true && analysis !== null
       : false;
 
-  const perTrackBands =
-    trackOverride?.bands ?? (useAutoBands && analysis ? analysis.autoEqBands : FLAT_EQ_BANDS);
+  const protectedAutoBands: EqBands =
+    useAutoBands && analysis
+      ? {
+          hz60: analysis.autoEqBands.hz60,
+          hz230: Math.max(AUTO_EQ_MIDRANGE_MIN_DB, analysis.autoEqBands.hz230),
+          hz910: Math.max(AUTO_EQ_MIDRANGE_MIN_DB, analysis.autoEqBands.hz910),
+          hz3600: analysis.autoEqBands.hz3600,
+          hz14000: Math.min(AUTO_EQ_AIR_MAX_DB, analysis.autoEqBands.hz14000),
+        }
+      : FLAT_EQ_BANDS;
+
+  const perTrackBands = trackOverride?.bands ?? protectedAutoBands;
   const perTrackManualPreamp = trackOverride?.preampDb ?? 0;
   const loudnessPreamp =
     options?.loudnessNormalizationEnabled === true && analysis !== null
-      ? analysis.recommendedPreampDb
+      ? Number.isFinite(analysis.integratedLufs)
+        ? roundToTenth(
+            clampRange(
+              LOUDNESS_TARGET_LUFS - analysis.integratedLufs,
+              AUTO_EQ_PREAMP_MIN_DB,
+              AUTO_EQ_PREAMP_MAX_DB,
+            ),
+          )
+        : analysis.recommendedPreampDb
       : 0;
 
   return {
