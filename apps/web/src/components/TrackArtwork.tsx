@@ -14,7 +14,7 @@ const VARIANT_DIMENSIONS: Record<TrackArtworkVariant, number> = {
   row: 40,
   bar: 44,
   mini: 40,
-  sheet: 260,
+  sheet: 360,
 };
 
 export function TrackArtwork({
@@ -39,7 +39,7 @@ export function TrackArtwork({
           alt={isSheet ? `Album artwork for ${title}` : ""}
           width={dimension}
           height={dimension}
-          loading="lazy"
+          loading={isSheet ? "eager" : "lazy"}
           decoding="async"
           className="track-artwork-img"
           onError={() => {

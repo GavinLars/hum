@@ -12,7 +12,8 @@ import {
   SkipForward,
   SlidersHorizontal,
 } from "lucide-react";
-import type { CSSProperties } from "react";
+import { type CSSProperties, useEffect, useState } from "react";
+import { getCanonicalArtworkCacheKey } from "../offline/sw-constants";
 import type { AudioPlayerController } from "../player/use-audio-player";
 import { PreferenceButtons } from "./PreferenceButtons";
 import { TrackArtwork } from "./TrackArtwork";
@@ -38,6 +39,22 @@ export function MobileNowPlaying({
   onOpenQueue,
 }: MobileNowPlayingProps): React.JSX.Element | null {
   const { currentTrack, isPlaying, isBuffering, currentTime, duration, queue } = player;
+  const [failedBackdropHash, setFailedBackdropHash] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!expanded) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") {
+        onExpandedChange(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [expanded, onExpandedChange]);
 
   if (!currentTrack) {
     return null;
@@ -47,6 +64,8 @@ export function MobileNowPlaying({
   const progressPct =
     effectiveDuration > 0 ? Math.min(100, (currentTime / effectiveDuration) * 100) : 0;
   const seekStyle: SliderStyle = { "--progress": `${progressPct}%` };
+  const artworkHash = currentTrack.artworkHash;
+  const showAmbientArtwork = artworkHash !== null && failedBackdropHash !== artworkHash;
 
   return (
     <>
@@ -62,7 +81,7 @@ export function MobileNowPlaying({
             aria-label={`Open Now Playing for ${currentTrack.metadata.title}`}
           >
             <TrackArtwork
-              artworkHash={currentTrack.artworkHash}
+              artworkHash={artworkHash}
               title={currentTrack.metadata.title}
               variant="mini"
               isPlaying={isPlaying}
@@ -100,148 +119,175 @@ export function MobileNowPlaying({
 
       {expanded ? (
         <dialog open className="now-playing-sheet" aria-label="Now Playing">
-          <div className="sheet-header">
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={() => onExpandedChange(false)}
-              aria-label="Collapse Now Playing"
-            >
-              <ChevronDown size={22} />
-            </button>
-            <div className="sheet-header-label">Now Playing</div>
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={() => {
-                onExpandedChange(false);
-                onEditMetadata(currentTrack);
-              }}
-              aria-label="Edit Track Metadata"
-            >
-              <SlidersHorizontal size={18} />
-            </button>
+          <div className="sheet-ambient-backdrop" aria-hidden="true">
+            {showAmbientArtwork ? (
+              <img
+                key={artworkHash}
+                src={getCanonicalArtworkCacheKey(artworkHash)}
+                alt=""
+                decoding="async"
+                className="sheet-ambient-img"
+                onError={() => {
+                  setFailedBackdropHash(artworkHash);
+                }}
+              />
+            ) : (
+              <div className="sheet-ambient-fallback" />
+            )}
+            <div className="sheet-ambient-scrim" />
           </div>
 
-          <div className="sheet-artwork">
-            <TrackArtwork
-              artworkHash={currentTrack.artworkHash}
-              title={currentTrack.metadata.title}
-              variant="sheet"
-              isPlaying={isPlaying}
-            />
-          </div>
-
-          <div className="sheet-meta-row">
-            <div className="sheet-meta-text">
-              <h2 className="sheet-title">{currentTrack.metadata.title}</h2>
-              <p className="sheet-artist">
-                {currentTrack.metadata.artist ?? "Unknown Artist"}
-                {currentTrack.metadata.album ? ` · ${currentTrack.metadata.album}` : ""}
-              </p>
+          <div className="sheet-content">
+            <div className="sheet-top">
+              <div className="sheet-grabber" aria-hidden="true" />
+              <div className="sheet-header">
+                <button
+                  type="button"
+                  className="icon-btn sheet-icon-btn"
+                  onClick={() => onExpandedChange(false)}
+                  aria-label="Collapse Now Playing"
+                >
+                  <ChevronDown size={24} />
+                </button>
+                <div className="sheet-header-label">Now Playing</div>
+                <button
+                  type="button"
+                  className="icon-btn sheet-icon-btn"
+                  onClick={() => {
+                    onExpandedChange(false);
+                    onEditMetadata(currentTrack);
+                  }}
+                  aria-label="Edit Track Metadata"
+                >
+                  <SlidersHorizontal size={19} />
+                </button>
+              </div>
             </div>
-            <PreferenceButtons
-              preference={currentTrack.preference}
-              size="md"
-              trackTitle={currentTrack.metadata.title}
-              onChange={(next) => onPreferenceChange(currentTrack, next)}
-            />
-          </div>
 
-          {currentTrack.tags.length > 0 ? (
-            <div className="sheet-tags">
-              {currentTrack.tags.map((tagName) => (
-                <span key={tagName} className="tag-chip">
-                  #{tagName}
-                </span>
-              ))}
+            <div className="sheet-artwork">
+              <TrackArtwork
+                artworkHash={artworkHash}
+                title={currentTrack.metadata.title}
+                variant="sheet"
+                isPlaying={isPlaying}
+              />
             </div>
-          ) : null}
 
-          <div className="sheet-seek">
-            <input
-              type="range"
-              className="seek-slider seek-slider--lg"
-              min={0}
-              max={effectiveDuration || 1}
-              step={0.25}
-              value={Math.min(currentTime, effectiveDuration || 1)}
-              aria-label="Seek playback position"
-              style={seekStyle}
-              onChange={(event) => player.seekTo(Number(event.target.value))}
-            />
-            <div className="sheet-time-row">
-              <span className="time-label">{formatDuration(currentTime)}</span>
-              <span className="time-label">{formatDuration(effectiveDuration)}</span>
+            <div className="sheet-lower">
+              <div className="sheet-meta-row">
+                <div className="sheet-meta-text">
+                  <h2 className="sheet-title">{currentTrack.metadata.title}</h2>
+                  <p className="sheet-artist">
+                    {currentTrack.metadata.artist ?? "Unknown Artist"}
+                    {currentTrack.metadata.album ? ` · ${currentTrack.metadata.album}` : ""}
+                  </p>
+                </div>
+                <PreferenceButtons
+                  preference={currentTrack.preference}
+                  size="md"
+                  trackTitle={currentTrack.metadata.title}
+                  onChange={(next) => onPreferenceChange(currentTrack, next)}
+                />
+              </div>
+
+              {currentTrack.tags.length > 0 ? (
+                <div className="sheet-tags">
+                  {currentTrack.tags.map((tagName) => (
+                    <span key={tagName} className="tag-chip sheet-tag-chip">
+                      #{tagName}
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+
+              <div className="sheet-seek">
+                <input
+                  type="range"
+                  className="seek-slider seek-slider--lg sheet-seek-slider"
+                  min={0}
+                  max={effectiveDuration || 1}
+                  step={0.25}
+                  value={Math.min(currentTime, effectiveDuration || 1)}
+                  aria-label="Seek playback position"
+                  style={seekStyle}
+                  onChange={(event) => player.seekTo(Number(event.target.value))}
+                />
+                <div className="sheet-time-row">
+                  <span className="time-label sheet-time-label">{formatDuration(currentTime)}</span>
+                  <span className="time-label sheet-time-label">
+                    {formatDuration(effectiveDuration)}
+                  </span>
+                </div>
+              </div>
+
+              <div className="sheet-controls">
+                <button
+                  type="button"
+                  className={`icon-btn sheet-icon-btn ${queue.shuffled ? "icon-btn--accent" : ""}`}
+                  onClick={player.toggleShuffle}
+                  aria-label="Toggle shuffle"
+                >
+                  <Shuffle size={20} />
+                </button>
+
+                <button
+                  type="button"
+                  className="icon-btn sheet-transport-btn"
+                  onClick={player.playPrevious}
+                  aria-label="Previous track"
+                >
+                  <SkipBack size={28} fill="currentColor" />
+                </button>
+
+                <button
+                  type="button"
+                  className="play-primary-btn play-primary-btn--lg sheet-play-btn"
+                  onClick={player.togglePlayPause}
+                  aria-label={isPlaying ? "Pause" : "Play"}
+                >
+                  {isBuffering ? (
+                    <Loader2 size={28} className="spin" />
+                  ) : isPlaying ? (
+                    <Pause size={28} fill="currentColor" />
+                  ) : (
+                    <Play size={28} fill="currentColor" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  className="icon-btn sheet-transport-btn"
+                  onClick={player.playNext}
+                  aria-label="Next track"
+                >
+                  <SkipForward size={28} fill="currentColor" />
+                </button>
+
+                <button
+                  type="button"
+                  className={`icon-btn sheet-icon-btn ${queue.repeatMode !== "off" ? "icon-btn--accent" : ""}`}
+                  onClick={player.toggleRepeat}
+                  aria-label={`Repeat mode: ${queue.repeatMode}`}
+                >
+                  {queue.repeatMode === "one" ? <Repeat1 size={20} /> : <Repeat size={20} />}
+                </button>
+              </div>
+
+              <div className="sheet-footer">
+                <span className="sheet-codec-pill">{currentTrack.codec.toUpperCase()}</span>
+                <button
+                  type="button"
+                  className="btn-ghost sheet-queue-btn"
+                  onClick={() => {
+                    onExpandedChange(false);
+                    onOpenQueue();
+                  }}
+                >
+                  <ListMusic size={16} />
+                  <span>Queue ({queue.trackIds.length})</span>
+                </button>
+              </div>
             </div>
-          </div>
-
-          <div className="sheet-controls">
-            <button
-              type="button"
-              className={`icon-btn ${queue.shuffled ? "icon-btn--accent" : ""}`}
-              onClick={player.toggleShuffle}
-              aria-label="Toggle shuffle"
-            >
-              <Shuffle size={20} />
-            </button>
-
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={player.playPrevious}
-              aria-label="Previous track"
-            >
-              <SkipBack size={26} fill="currentColor" />
-            </button>
-
-            <button
-              type="button"
-              className="play-primary-btn play-primary-btn--lg"
-              onClick={player.togglePlayPause}
-              aria-label={isPlaying ? "Pause" : "Play"}
-            >
-              {isBuffering ? (
-                <Loader2 size={26} className="spin" />
-              ) : isPlaying ? (
-                <Pause size={26} fill="currentColor" />
-              ) : (
-                <Play size={26} fill="currentColor" />
-              )}
-            </button>
-
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={player.playNext}
-              aria-label="Next track"
-            >
-              <SkipForward size={26} fill="currentColor" />
-            </button>
-
-            <button
-              type="button"
-              className={`icon-btn ${queue.repeatMode !== "off" ? "icon-btn--accent" : ""}`}
-              onClick={player.toggleRepeat}
-              aria-label={`Repeat mode: ${queue.repeatMode}`}
-            >
-              {queue.repeatMode === "one" ? <Repeat1 size={20} /> : <Repeat size={20} />}
-            </button>
-          </div>
-
-          <div className="sheet-footer">
-            <span className="sheet-codec-pill">{currentTrack.codec.toUpperCase()}</span>
-            <button
-              type="button"
-              className="btn-ghost"
-              onClick={() => {
-                onExpandedChange(false);
-                onOpenQueue();
-              }}
-            >
-              <ListMusic size={15} />
-              <span>Queue ({queue.trackIds.length})</span>
-            </button>
           </div>
         </dialog>
       ) : null}

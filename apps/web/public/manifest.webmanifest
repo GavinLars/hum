@@ -1,4 +1,5 @@
 {
+  "id": "/",
   "name": "hum",
   "short_name": "hum",
   "description": "Atmospheric, fast local music player",
@@ -8,7 +9,14 @@
   "orientation": "portrait",
   "background_color": "#09090b",
   "theme_color": "#09090b",
+  "categories": ["music", "entertainment"],
   "icons": [
+    {
+      "src": "/icons/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png",
+      "purpose": "any"
+    },
     {
       "src": "/icons/icon-192.png",
       "sizes": "192x192",
