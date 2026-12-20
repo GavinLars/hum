@@ -21,6 +21,7 @@ import {
 import { useEffect, useState } from "react";
 import { isAlbumBundleId } from "../offline/offline-manager";
 import type { OfflineBundlesController } from "../offline/use-offline-bundles";
+import { PlaybackDebugLogPanel } from "./PlaybackDebugLogPanel";
 import { TrackList } from "./TrackList";
 import { formatFileSize } from "./format";
 
@@ -440,6 +441,8 @@ export function OfflineBundlesView({
           </div>
         </section>
       ) : null}
+
+      <PlaybackDebugLogPanel />
     </div>
   );
 }

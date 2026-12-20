@@ -46,7 +46,7 @@ export function createServiceWorkerHandlers(deps: ServiceWorkerHandlerDeps): Ser
     const cached =
       (await cache.match(canonicalUrl)) ?? (await cache.match(request, { ignoreSearch: true }));
 
-    if (cached) {
+    if (cached && cached.headers.get("Content-Length") !== "0") {
       return buildRangedAudioResponse(cached, request);
     }
 

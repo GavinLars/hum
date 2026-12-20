@@ -100,5 +100,57 @@ describe("OfflineBundle Range response helpers", () => {
     );
     expect(oob.status).toBe(416);
     expect(oob.headers.get("Content-Range")).toBe("bytes */10");
+    expect(oob.headers.get("Accept-Ranges")).toBe("bytes");
+    expect(oob.headers.get("Content-Type")).toBe("audio/mp4");
+    expect(oob.headers.get("Content-Length")).toBe("0");
+
+    // HEAD without Range
+    const headFull = await buildRangedAudioResponse(
+      makeCached(),
+      new Request("http://127.0.0.1/api/tracks/trk-1/stream", { method: "HEAD" }),
+    );
+    expect(headFull.status).toBe(200);
+    expect(headFull.headers.get("Accept-Ranges")).toBe("bytes");
+    expect(headFull.headers.get("Content-Type")).toBe("audio/mp4");
+    expect(headFull.headers.get("Content-Length")).toBe("10");
+    expect((await headFull.arrayBuffer()).byteLength).toBe(0);
+  });
+
+  it("ensures non-empty Content-Type (audio/mp4 for Compact AAC / ftyp) when cached header is missing or generic", async () => {
+    // Minimal MP4 ftyp box header (bytes 4..7 = 'f','t','y','p')
+    const mp4Bytes = new Uint8Array([
+      0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x4d, 0x34, 0x41, 0x20,
+    ]);
+    const makeGenericCached = (contentType: string): Response =>
+      new Response(mp4Bytes.slice(), {
+        status: 200,
+        headers: {
+          ...(contentType ? { "Content-Type": contentType } : {}),
+          "X-Hum-Stream-Profile": "transcoded",
+        },
+      });
+
+    for (const rawType of ["", "application/octet-stream", "text/plain"]) {
+      const full = await buildRangedAudioResponse(
+        makeGenericCached(rawType),
+        new Request("http://127.0.0.1/api/tracks/trk-aac/stream"),
+      );
+      expect(full.status).toBe(200);
+      expect(full.headers.get("Content-Type")).toBe("audio/mp4");
+      expect(full.headers.get("Accept-Ranges")).toBe("bytes");
+      expect(full.headers.get("Content-Length")).toBe("12");
+
+      const partial = await buildRangedAudioResponse(
+        makeGenericCached(rawType),
+        new Request("http://127.0.0.1/api/tracks/trk-aac/stream", {
+          headers: { Range: "bytes=0-1" },
+        }),
+      );
+      expect(partial.status).toBe(206);
+      expect(partial.headers.get("Content-Type")).toBe("audio/mp4");
+      expect(partial.headers.get("Accept-Ranges")).toBe("bytes");
+      expect(partial.headers.get("Content-Range")).toBe("bytes 0-1/12");
+      expect(partial.headers.get("Content-Length")).toBe("2");
+    }
   });
 });

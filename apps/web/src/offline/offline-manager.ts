@@ -35,6 +35,7 @@ import {
   type OfflineDownloadQuality,
   selectOfflineTrackDownloadProfile,
 } from "./profile-selection";
+import { resolveAudioContentType } from "./range-response";
 import {
   OFFLINE_ARTWORK_CACHE_NAME,
   OFFLINE_AUDIO_CACHE_NAME,
@@ -374,13 +375,21 @@ export function createOfflineBundleManager(
         }
 
         const audioBytes = await response.arrayBuffer();
-        const contentType = response.headers.get("Content-Type") ?? "audio/mpeg";
+        if (audioBytes.byteLength === 0) {
+          hadError = true;
+          continue;
+        }
         const headerProfile = StreamProfileSchema.safeParse(
           response.headers.get("X-Hum-Stream-Profile"),
         );
         const actualProfile: StreamProfile = headerProfile.success
           ? headerProfile.data
           : selected.profile;
+        const contentType = resolveAudioContentType(
+          audioBytes,
+          response.headers.get("Content-Type"),
+          actualProfile,
+        );
 
         if (actualProfile === "transcoded") {
           resolvedBundleProfile = "transcoded";

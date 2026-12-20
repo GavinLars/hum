@@ -1,7 +1,12 @@
-import type { PlaybackQueue, Track } from "@hum/domain";
+import type { Track } from "@hum/domain";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type HumApiClient, defaultApiClient } from "../api/client";
-import { attachAudioElementListeners } from "./audio-events";
+import {
+  type AudioElementLike,
+  attachAudioElementListeners,
+  detectOfflineWithoutSwController,
+  loadAudioElementSource,
+} from "./audio-events";
 import {
   type FlushedPlayEvent,
   type ListeningTracker,
@@ -15,6 +20,7 @@ import {
   updateMediaSessionPlaybackState,
   updateMediaSessionPosition,
 } from "./media-session";
+import { type PlaybackAudioSource, defaultPlaybackDebugLog } from "./playback-log";
 import {
   type PlaybackQueueState,
   advancePlaybackQueue,
@@ -31,48 +37,13 @@ import {
   togglePlaybackRepeat,
   togglePlaybackShuffle,
 } from "./playback-queue";
+import type { AudioPlayerController, UseAudioPlayerOptions } from "./player-types";
 import { createQueuePrewarmScheduler } from "./prewarm-scheduler";
+import { useTransientNotice } from "./use-transient-notice";
 
-export interface AudioPlayerController {
-  readonly queue: PlaybackQueue;
-  readonly currentTrack: Track | null;
-  readonly queuedTracks: readonly Track[];
-  readonly isPlaying: boolean;
-  readonly isBuffering: boolean;
-  readonly currentTime: number;
-  readonly duration: number;
-  readonly volume: number;
-  readonly muted: boolean;
-  readonly errorMessage: string | null;
-  playTrackFromList(track: Track, contextTracks: readonly Track[]): void;
-  togglePlayPause(): void;
-  playNext(): void;
-  playPrevious(): void;
-  seekTo(seconds: number): void;
-  setVolume(volume: number): void;
-  toggleMute(): void;
-  toggleShuffle(): void;
-  toggleRepeat(): void;
-  jumpToIndex(index: number): void;
-  enqueueTrack(track: Track): void;
-  playTrackNext(track: Track): void;
-  reorderQueue(fromIndex: number, toIndex: number): void;
-  removeQueueIndex(index: number): void;
-  clearQueue(): void;
-  stopAndClearQueue(): void;
-  syncTrack(updated: Track): void;
-  getAudioElement(): HTMLAudioElement;
-}
+export type { AudioPlayerController, UseAudioPlayerOptions };
 
 const DEFAULT_VOLUME = 0.9;
-
-export interface UseAudioPlayerOptions {
-  readonly onTrackPlayed?: ((updatedTrack: Track) => void) | undefined;
-  readonly resolveOfflineAudioUrl?: ((trackId: string) => Promise<string | null>) | undefined;
-  readonly onQueueOfflinePlayEvent?:
-    | ((event: FlushedPlayEvent) => Promise<void> | void)
-    | undefined;
-}
 
 export function useAudioPlayer(
   apiClient: HumApiClient = defaultApiClient,
@@ -91,9 +62,16 @@ export function useAudioPlayer(
     listeningTrackerRef.current = createListeningTracker();
   }
   const activeBlobUrlRef = useRef<string | null>(null);
+  const activeSourceRef = useRef<PlaybackAudioSource>("sw-or-network");
   const offlineFallbackTriedTrackRef = useRef<string | null>(null);
+  const lastMediaSessionTrackRef = useRef<Track | null>(null);
+  const consecutiveOfflineSkipsRef = useRef(0);
   const loadNonceRef = useRef(0);
   const lastKnownTimeRef = useRef(0);
+  const apiClientRef = useRef(apiClient);
+  apiClientRef.current = apiClient;
+  const playbackLogRef = useRef(options.playbackLog ?? defaultPlaybackDebugLog);
+  playbackLogRef.current = options.playbackLog ?? defaultPlaybackDebugLog;
   const onTrackPlayedRef = useRef(options.onTrackPlayed);
   onTrackPlayedRef.current = options.onTrackPlayed;
   const resolveOfflineAudioUrlRef = useRef(options.resolveOfflineAudioUrl);
@@ -117,6 +95,7 @@ export function useAudioPlayer(
   const [volume, setVolumeState] = useState(DEFAULT_VOLUME);
   const [muted, setMuted] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const { notice: statusNotice, setNotice: setStatusNotice } = useTransientNotice();
 
   const currentTrackId = getCurrentTrackId(queueState.queue);
   const currentTrack = currentTrackId ? (tracksById.get(currentTrackId) ?? null) : null;
@@ -134,6 +113,21 @@ export function useAudioPlayer(
 
   const queueStateRef = useRef(queueState);
   queueStateRef.current = queueState;
+  const tracksByIdRef = useRef(tracksById);
+  tracksByIdRef.current = tracksById;
+
+  const setMediaSessionTrack = useCallback((track: Track | null): void => {
+    if (lastMediaSessionTrackRef.current === track) {
+      return;
+    }
+    lastMediaSessionTrackRef.current = track;
+    updateMediaSessionMetadata(track);
+  }, []);
+
+  const commitQueueState = useCallback((next: PlaybackQueueState): void => {
+    queueStateRef.current = next;
+    setQueueState(next);
+  }, []);
 
   const prewarmScheduler = useMemo(
     () =>
@@ -160,10 +154,14 @@ export function useAudioPlayer(
     return audioRef.current;
   }, []);
 
-  const startPlayback = useCallback((audio: HTMLAudioElement): void => {
+  const startPlayback = useCallback((audio: AudioElementLike): void => {
+    const expectedNonce = loadNonceRef.current;
     const playPromise = audio.play();
     if (playPromise !== undefined) {
       playPromise.catch((err: unknown) => {
+        if (loadNonceRef.current !== expectedNonce) {
+          return;
+        }
         const message = err instanceof Error ? err.message : "Audio playback could not start";
         if (err instanceof DOMException && err.name === "AbortError") {
           return;
@@ -206,7 +204,9 @@ export function useAudioPlayer(
 
   const playTrackFromList = useCallback(
     (track: Track, contextTracks: readonly Track[]): void => {
+      consecutiveOfflineSkipsRef.current = 0;
       setErrorMessage(null);
+      setStatusNotice(null);
       setTracksById((prev) => {
         const next = new Map(prev);
         for (const item of contextTracks) {
@@ -233,7 +233,7 @@ export function useAudioPlayer(
       autoPlayNextLoadRef.current = true;
       setQueueState((prev) => startPlaybackQueue(contextIds, track.id, prev));
     },
-    [emitPlayEvent, getOrCreateAudio, startPlayback],
+    [emitPlayEvent, getOrCreateAudio, setStatusNotice, startPlayback],
   );
 
   const resumeCurrentAudio = useCallback(
@@ -263,6 +263,8 @@ export function useAudioPlayer(
   }, [currentTrackId, getOrCreateAudio, resumeCurrentAudio]);
 
   const playNext = useCallback((): void => {
+    consecutiveOfflineSkipsRef.current = 0;
+    setStatusNotice(null);
     const prev = queueStateRef.current;
     const next = advancePlaybackQueue(prev, "manual");
     if (next.queue.currentIndex === prev.queue.currentIndex && next.queue.trackIds.length > 0) {
@@ -273,10 +275,12 @@ export function useAudioPlayer(
       return;
     }
     autoPlayNextLoadRef.current = true;
-    setQueueState(next);
-  }, [emitPlayEvent, getOrCreateAudio, startPlayback]);
+    commitQueueState(next);
+  }, [commitQueueState, emitPlayEvent, getOrCreateAudio, setStatusNotice, startPlayback]);
 
   const playPrevious = useCallback((): void => {
+    consecutiveOfflineSkipsRef.current = 0;
+    setStatusNotice(null);
     const audio = getOrCreateAudio();
     if (audio.currentTime > 3) {
       audio.currentTime = 0;
@@ -291,8 +295,8 @@ export function useAudioPlayer(
       return;
     }
     autoPlayNextLoadRef.current = true;
-    setQueueState(next);
-  }, [getOrCreateAudio]);
+    commitQueueState(next);
+  }, [commitQueueState, getOrCreateAudio, setStatusNotice]);
 
   const seekTo = useCallback(
     (seconds: number): void => {
@@ -339,6 +343,8 @@ export function useAudioPlayer(
 
   const jumpToIndex = useCallback(
     (index: number): void => {
+      consecutiveOfflineSkipsRef.current = 0;
+      setStatusNotice(null);
       const targetId = queueStateRef.current.queue.trackIds[index];
       if (!targetId) {
         return;
@@ -353,7 +359,7 @@ export function useAudioPlayer(
       autoPlayNextLoadRef.current = true;
       setQueueState((prev) => jumpToQueueIndex(prev, index));
     },
-    [emitPlayEvent, getOrCreateAudio, startPlayback],
+    [emitPlayEvent, getOrCreateAudio, setStatusNotice, startPlayback],
   );
 
   const enqueueTrack = useCallback((track: Track): void => {
@@ -405,16 +411,27 @@ export function useAudioPlayer(
     }
     revokeActiveBlobUrl();
     loadedTrackIdRef.current = null;
+    activeSourceRef.current = "sw-or-network";
     offlineFallbackTriedTrackRef.current = null;
+    consecutiveOfflineSkipsRef.current = 0;
     lastKnownTimeRef.current = 0;
     setIsPlaying(false);
     setIsBuffering(false);
     setCurrentTime(0);
     setDuration(0);
     setErrorMessage(null);
+    setStatusNotice(null);
+    setMediaSessionTrack(null);
     updateMediaSessionPlaybackState("none");
-    setQueueState(createEmptyPlaybackQueueState());
-  }, [emitPlayEvent, prewarmScheduler, revokeActiveBlobUrl]);
+    commitQueueState(createEmptyPlaybackQueueState());
+  }, [
+    commitQueueState,
+    emitPlayEvent,
+    prewarmScheduler,
+    revokeActiveBlobUrl,
+    setMediaSessionTrack,
+    setStatusNotice,
+  ]);
 
   // Attach persistent single <audio> event listeners once.
   useEffect(() => {
@@ -422,8 +439,17 @@ export function useAudioPlayer(
     return attachAudioElementListeners({
       audio,
       getLoadedTrackId: () => loadedTrackIdRef.current,
+      setLoadedTrackId: (trackId) => {
+        loadedTrackIdRef.current = trackId;
+      },
       getQueueState: () => queueStateRef.current,
+      getTrackById: (trackId) => tracksByIdRef.current.get(trackId) ?? null,
+      getTrackStreamUrl: (trackId) => apiClientRef.current.getTrackStreamUrl(trackId),
       getLoadNonce: () => loadNonceRef.current,
+      advanceLoadNonce: () => {
+        loadNonceRef.current += 1;
+        return loadNonceRef.current;
+      },
       getListeningTracker: () => listeningTrackerRef.current,
       getOfflineFallbackTriedTrack: () => offlineFallbackTriedTrackRef.current,
       setOfflineFallbackTriedTrack: (trackId) => {
@@ -433,24 +459,46 @@ export function useAudioPlayer(
       setActiveBlobUrl: (url) => {
         activeBlobUrlRef.current = url;
       },
+      getActiveSource: () => activeSourceRef.current,
+      setActiveSource: (source) => {
+        activeSourceRef.current = source;
+      },
+      getLastKnownTime: () => lastKnownTimeRef.current,
       setLastKnownTime: (seconds) => {
         lastKnownTimeRef.current = seconds;
       },
-      setAutoPlayNextLoad: (value) => {
-        autoPlayNextLoadRef.current = value;
-      },
-      setQueueState,
+      setMediaSessionTrack,
+      commitQueueState,
       setIsPlaying,
       setIsBuffering,
       setCurrentTime,
       setDuration,
       setErrorMessage,
+      setStatusNotice,
+      getConsecutiveOfflineSkips: () => consecutiveOfflineSkipsRef.current,
+      incrementConsecutiveOfflineSkips: () => {
+        consecutiveOfflineSkipsRef.current += 1;
+        return consecutiveOfflineSkipsRef.current;
+      },
+      resetConsecutiveOfflineSkips: () => {
+        consecutiveOfflineSkipsRef.current = 0;
+      },
       emitPlayEvent,
       revokeActiveBlobUrl,
       prewarmScheduler,
       startPlayback,
+      playbackLog: playbackLogRef.current,
     });
-  }, [emitPlayEvent, getOrCreateAudio, prewarmScheduler, revokeActiveBlobUrl, startPlayback]);
+  }, [
+    commitQueueState,
+    emitPlayEvent,
+    getOrCreateAudio,
+    prewarmScheduler,
+    revokeActiveBlobUrl,
+    setMediaSessionTrack,
+    setStatusNotice,
+    startPlayback,
+  ]);
 
   // Load new track source into the single persistent <audio> element when currentTrackId changes.
   useEffect(() => {
@@ -465,18 +513,19 @@ export function useAudioPlayer(
         audio.load();
         revokeActiveBlobUrl();
         loadedTrackIdRef.current = null;
+        activeSourceRef.current = "sw-or-network";
         offlineFallbackTriedTrackRef.current = null;
       }
       setCurrentTime(0);
       setDuration(0);
       setIsPlaying(false);
       lastKnownTimeRef.current = 0;
-      updateMediaSessionMetadata(null);
+      setMediaSessionTrack(null);
       updateMediaSessionPlaybackState("none");
       return;
     }
 
-    updateMediaSessionMetadata(currentTrack);
+    setMediaSessionTrack(currentTrack);
 
     if (loadedTrackIdRef.current === currentTrack.id) {
       return;
@@ -497,50 +546,34 @@ export function useAudioPlayer(
     const shouldAutoPlay = autoPlayNextLoadRef.current;
     autoPlayNextLoadRef.current = false;
 
-    const loadNetworkOrSwStream = (): void => {
-      audio.src = apiClient.getTrackStreamUrl(currentTrack.id);
-      audio.load();
-      if (shouldAutoPlay) {
-        startPlayback(audio);
-      }
-    };
-
-    const isOfflineWithoutSwController =
-      typeof navigator !== "undefined" &&
-      !navigator.onLine &&
-      !("serviceWorker" in navigator && navigator.serviceWorker.controller);
-
-    const offlineResolver = resolveOfflineAudioUrlRef.current;
-    if (isOfflineWithoutSwController && offlineResolver) {
-      offlineFallbackTriedTrackRef.current = currentTrack.id;
-      void offlineResolver(currentTrack.id).then((blobUrl) => {
-        if (loadNonceRef.current !== currentLoadNonce) {
-          if (blobUrl) {
-            URL.revokeObjectURL(blobUrl);
-          }
-          return;
-        }
-        if (blobUrl) {
-          activeBlobUrlRef.current = blobUrl;
-          audio.src = blobUrl;
-          audio.load();
-          if (shouldAutoPlay) {
-            startPlayback(audio);
-          }
-          return;
-        }
-        loadNetworkOrSwStream();
-      });
-      return;
-    }
-
-    loadNetworkOrSwStream();
+    loadAudioElementSource({
+      audio,
+      trackId: currentTrack.id,
+      expectedNonce: currentLoadNonce,
+      shouldAutoPlay,
+      getTrackStreamUrl: (trackId) => apiClient.getTrackStreamUrl(trackId),
+      getLoadNonce: () => loadNonceRef.current,
+      getLoadedTrackId: () => loadedTrackIdRef.current,
+      setOfflineFallbackTriedTrack: (trackId) => {
+        offlineFallbackTriedTrackRef.current = trackId;
+      },
+      setActiveBlobUrl: (url) => {
+        activeBlobUrlRef.current = url;
+      },
+      setActiveSource: (source) => {
+        activeSourceRef.current = source;
+      },
+      startPlayback,
+      offlineResolver: resolveOfflineAudioUrlRef.current,
+      isOfflineWithoutSwController: detectOfflineWithoutSwController,
+    });
   }, [
     apiClient,
     currentTrack,
     emitPlayEvent,
     getOrCreateAudio,
     revokeActiveBlobUrl,
+    setMediaSessionTrack,
     startPlayback,
   ]);
 
@@ -591,6 +624,7 @@ export function useAudioPlayer(
       volume,
       muted,
       errorMessage,
+      statusNotice,
       playTrackFromList,
       togglePlayPause,
       playNext,
@@ -632,6 +666,7 @@ export function useAudioPlayer(
       reorderQueue,
       seekTo,
       setVolume,
+      statusNotice,
       stopAndClearQueue,
       syncTrack,
       toggleMute,

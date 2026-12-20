@@ -120,6 +120,16 @@ describe("Service Worker fetch & cache contract", () => {
       }),
     );
 
+    // Full 200 response
+    const full = await handlers.handleFetch(new Request(`${origin}/api/tracks/trk-42/stream`));
+    if (!full) {
+      throw new Error("Expected cached full Response");
+    }
+    expect(full.status).toBe(200);
+    expect(full.headers.get("Content-Type")).toBe("audio/mp4");
+    expect(full.headers.get("Accept-Ranges")).toBe("bytes");
+    expect(full.headers.get("Content-Length")).toBe("10");
+
     // 206 partial seek even when query string differs (canonical cache match)
     const partialPromise = handlers.handleFetch(
       new Request(`${origin}/api/tracks/trk-42/stream?profile=direct`, {
@@ -132,6 +142,9 @@ describe("Service Worker fetch & cache contract", () => {
       throw new Error("Expected cached partial Response");
     }
     expect(partial.status).toBe(206);
+    expect(partial.headers.get("Content-Type")).toBe("audio/mp4");
+    expect(partial.headers.get("Accept-Ranges")).toBe("bytes");
+    expect(partial.headers.get("Content-Length")).toBe("4");
     expect(partial.headers.get("Content-Range")).toBe("bytes 2-5/10");
     expect(partial.headers.get("X-Hum-Offline-Cached")).toBe("1");
     expect(new Uint8Array(await partial.arrayBuffer())).toEqual(new Uint8Array([12, 13, 14, 15]));
@@ -143,7 +156,10 @@ describe("Service Worker fetch & cache contract", () => {
       }),
     );
     expect(oob?.status).toBe(416);
+    expect(oob?.headers.get("Content-Type")).toBe("audio/mp4");
+    expect(oob?.headers.get("Accept-Ranges")).toBe("bytes");
     expect(oob?.headers.get("Content-Range")).toBe("bytes */10");
+    expect(oob?.headers.get("Content-Length")).toBe("0");
 
     // HEAD probe
     const head = await handlers.handleFetch(
@@ -156,6 +172,10 @@ describe("Service Worker fetch & cache contract", () => {
       throw new Error("Expected cached HEAD Response");
     }
     expect(head.status).toBe(206);
+    expect(head.headers.get("Content-Type")).toBe("audio/mp4");
+    expect(head.headers.get("Accept-Ranges")).toBe("bytes");
+    expect(head.headers.get("Content-Range")).toBe("bytes 0-1/10");
+    expect(head.headers.get("Content-Length")).toBe("2");
     expect((await head.arrayBuffer()).byteLength).toBe(0);
 
     // Network was never touched for cached tracks

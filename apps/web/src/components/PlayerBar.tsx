@@ -174,6 +174,9 @@ export function PlayerBar({
         </div>
 
         {player.errorMessage ? <div className="player-error">{player.errorMessage}</div> : null}
+        {!player.errorMessage && player.statusNotice ? (
+          <output className="player-notice">{player.statusNotice}</output>
+        ) : null}
       </div>
 
       <div className="player-bar-right">

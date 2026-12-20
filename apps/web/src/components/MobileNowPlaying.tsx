@@ -114,7 +114,7 @@ export function MobileNowPlaying({
             <div className="mini-player-meta">
               <div className="mini-player-title">{currentTrack.metadata.title}</div>
               <div className="mini-player-artist">
-                {currentTrack.metadata.artist ?? "Unknown Artist"}
+                {player.statusNotice ?? currentTrack.metadata.artist ?? "Unknown Artist"}
               </div>
             </div>
           </button>
@@ -333,6 +333,14 @@ export function MobileNowPlaying({
                   {queue.repeatMode === "one" ? <Repeat1 size={20} /> : <Repeat size={20} />}
                 </button>
               </div>
+
+              {player.errorMessage ? (
+                <div className="player-error sheet-status-line" role="alert">
+                  {player.errorMessage}
+                </div>
+              ) : player.statusNotice ? (
+                <output className="player-notice sheet-status-line">{player.statusNotice}</output>
+              ) : null}
 
               <div className="sheet-footer">
                 <span className="sheet-codec-pill">{currentTrack.codec.toUpperCase()}</span>

@@ -12,6 +12,7 @@ import {
 } from "./offline-manager";
 import type { PendingPlayEvent, PendingPreferenceMutation } from "./offline-store";
 import type { OfflineDownloadQuality } from "./profile-selection";
+import { resolveAudioContentType } from "./range-response";
 import { registerHumServiceWorker } from "./sw-register";
 
 export interface OfflineBundlesController {
@@ -341,7 +342,17 @@ export function useOfflineBundles(options: {
         if (!cached) {
           return null;
         }
-        const blob = await cached.blob();
+        const buffer = await cached.arrayBuffer();
+        if (buffer.byteLength === 0) {
+          return null;
+        }
+        const streamProfile = cached.headers.get("X-Hum-Stream-Profile") ?? "direct";
+        const contentType = resolveAudioContentType(
+          buffer,
+          cached.headers.get("Content-Type"),
+          streamProfile,
+        );
+        const blob = new Blob([buffer], { type: contentType });
         return URL.createObjectURL(blob);
       } catch {
         return null;
