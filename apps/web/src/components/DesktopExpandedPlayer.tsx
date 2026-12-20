@@ -7,13 +7,13 @@ import {
   MessageSquareQuote,
   Minimize2,
   Pause,
+  Pencil,
   Play,
   Repeat,
   Repeat1,
   Shuffle,
   SkipBack,
   SkipForward,
-  SlidersHorizontal,
   Volume2,
   VolumeX,
 } from "lucide-react";
@@ -151,7 +151,6 @@ export function DesktopExpandedPlayer({
         <header className="desktop-expanded-topbar">
           <div className="desktop-expanded-brand">
             <span className="desktop-expanded-eyebrow">Now Playing</span>
-            <span className="desktop-expanded-codec-pill">{currentTrack.codec.toUpperCase()}</span>
           </div>
 
           <div className="desktop-expanded-topbar-actions">
@@ -253,7 +252,7 @@ export function DesktopExpandedPlayer({
                   aria-label="Edit current track metadata"
                   onClick={() => onEditMetadata(currentTrack)}
                 >
-                  <SlidersHorizontal size={16} />
+                  <Pencil size={16} />
                 </button>
               </div>
             </div>

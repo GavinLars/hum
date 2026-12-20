@@ -5,27 +5,19 @@ import {
   type PlaylistSummary,
   type Preference,
   type Track,
+  type VibeId,
 } from "@hum/domain";
 import {
-  ArrowDown,
   ArrowLeft,
-  ArrowUp,
   CheckCircle2,
   CloudDownload,
-  FolderPlus,
-  GripVertical,
   ListMusic,
-  ListPlus,
-  ListStart,
-  Pause,
   Pencil,
   Play,
   RefreshCw,
   Shuffle,
-  SlidersHorizontal,
   Trash2,
   WifiOff,
-  X,
 } from "lucide-react";
 import { type PointerEvent, useEffect, useRef, useState } from "react";
 import {
@@ -33,10 +25,10 @@ import {
   getBundleIdForPlaylist,
 } from "../offline/offline-manager";
 import { computeDragAutoScrollDelta } from "../player/drag-auto-scroll";
+import { ManualPlaylistTrackRow } from "./ManualPlaylistTrackRow";
 import { PlaylistCover } from "./PlaylistCover";
-import { PreferenceButtons } from "./PreferenceButtons";
-import { TrackArtwork } from "./TrackArtwork";
-import { formatDuration, formatFileSize } from "./format";
+import { TrackActionSheet } from "./TrackActionSheet";
+import { formatFileSize } from "./format";
 
 export interface ManualPlaylistDetailViewProps {
   readonly playlist: PlaylistSummary;
@@ -54,6 +46,7 @@ export interface ManualPlaylistDetailViewProps {
   readonly onShuffleTracks: (tracks: readonly Track[]) => void;
   readonly onTogglePlayPause: () => void;
   readonly onPreferenceChange: (track: Track, next: Preference) => void;
+  readonly onToggleVibe?: ((track: Track, vibeId: VibeId) => Promise<void>) | undefined;
   readonly onEditMetadata: (track: Track) => void;
   readonly onPlayTrackNext: (track: Track) => void;
   readonly onEnqueueTrack: (track: Track) => void;
@@ -136,6 +129,7 @@ export function ManualPlaylistDetailView({
   onShuffleTracks,
   onTogglePlayPause,
   onPreferenceChange,
+  onToggleVibe,
   onEditMetadata,
   onPlayTrackNext,
   onEnqueueTrack,
@@ -149,6 +143,9 @@ export function ManualPlaylistDetailView({
 }: ManualPlaylistDetailViewProps): React.JSX.Element {
   const [downloadQuality, setDownloadQuality] = useState<OfflineDownloadQuality>("mobile-compact");
   const [dragState, setDragState] = useState<DragReorderState | null>(null);
+  const [actionSheetTrackId, setActionSheetTrackId] = useState<string | null>(null);
+  const actionSheetTrack =
+    actionSheetTrackId !== null ? (tracks.find((t) => t.id === actionSheetTrackId) ?? null) : null;
   const scrollRef = useRef<HTMLElement | null>(null);
   const listRef = useRef<HTMLUListElement | null>(null);
   const pointerYRef = useRef<number | null>(null);
@@ -353,7 +350,7 @@ export function ManualPlaylistDetailView({
                   }
                 }}
               >
-                <option value="mobile-compact">Compact AAC (iOS/Mobile)</option>
+                <option value="mobile-compact">Compact AAC</option>
                 <option value="direct">Original (Direct)</option>
               </select>
 
@@ -459,224 +456,61 @@ export function ManualPlaylistDetailView({
             {tracks.map((track, index) => {
               const isCurrent = track.id === activeTrackId;
               const isCurrentlyPlaying = isCurrent && isPlaying;
-              const isDisliked = track.preference === "disliked";
               const isDragging = dragState !== null && dragState.fromIndex === index;
               const isDropBefore =
                 dragState !== null && dragState.overIndex === index && dragState.fromIndex > index;
               const isDropAfter =
                 dragState !== null && dragState.overIndex === index && dragState.fromIndex < index;
 
-              const activate = (): void => {
-                if (isCurrent) {
-                  onTogglePlayPause();
-                } else {
-                  onPlayTrack(track, tracks);
-                }
-              };
-
-              const rowClasses = [
-                "browse-track-row",
-                "playlist-track-row",
-                isCurrent ? "browse-track-row--active" : "",
-                isDisliked ? "browse-track-row--disliked" : "",
-                isDragging ? "queue-row--dragging" : "",
-                isDropBefore ? "queue-row--drop-before" : "",
-                isDropAfter ? "queue-row--drop-after" : "",
-              ]
-                .filter(Boolean)
-                .join(" ");
-
               return (
-                <li
+                <ManualPlaylistTrackRow
                   key={track.id}
-                  data-playlist-index={index}
-                  data-track-id={track.id}
-                  className={rowClasses}
-                  onClick={activate}
-                  onKeyDown={(event) => {
-                    if (
-                      event.target === event.currentTarget &&
-                      (event.key === "Enter" || event.key === " ")
-                    ) {
-                      event.preventDefault();
-                      activate();
+                  track={track}
+                  index={index}
+                  totalTracks={tracks.length}
+                  playlistName={playlist.name}
+                  isOnline={isOnline}
+                  isCurrent={isCurrent}
+                  isCurrentlyPlaying={isCurrentlyPlaying}
+                  isDragging={isDragging}
+                  isDropBefore={isDropBefore}
+                  isDropAfter={isDropAfter}
+                  onActivate={() => {
+                    if (isCurrent) {
+                      onTogglePlayPause();
+                    } else {
+                      onPlayTrack(track, tracks);
                     }
                   }}
-                >
-                  <button
-                    type="button"
-                    className="icon-btn queue-drag-handle"
-                    title="Drag to reorder"
-                    disabled={!isOnline}
-                    aria-label={`Reorder ${track.metadata.title} (use Up or Down arrow keys)`}
-                    onClick={(event) => event.stopPropagation()}
-                    onPointerDown={(event) => handleDragStart(event, index)}
-                    onPointerMove={handleDragMove}
-                    onPointerUp={(event) => finishDrag(event, true)}
-                    onPointerCancel={(event) => finishDrag(event, false)}
-                    onKeyDown={(event) => {
-                      if (!isOnline) {
-                        return;
-                      }
-                      if (event.key === "ArrowUp" && index > 0) {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        void onReorderTracks(playlist.id, index, index - 1);
-                      } else if (event.key === "ArrowDown" && index < tracks.length - 1) {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        void onReorderTracks(playlist.id, index, index + 1);
-                      }
-                    }}
-                  >
-                    <GripVertical size={15} />
-                  </button>
-
-                  <button
-                    type="button"
-                    className={`browse-track-num-btn ${isCurrent ? "browse-track-num-btn--active" : ""}`}
-                    aria-label={
-                      isCurrentlyPlaying
-                        ? `Pause ${track.metadata.title}`
-                        : `Play ${track.metadata.title}`
-                    }
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      activate();
-                    }}
-                  >
-                    {isCurrentlyPlaying ? (
-                      <Pause size={14} fill="currentColor" />
-                    ) : isCurrent ? (
-                      <Play size={14} fill="currentColor" />
-                    ) : (
-                      <span className="browse-track-num">{index + 1}</span>
-                    )}
-                  </button>
-
-                  <TrackArtwork
-                    artworkHash={track.artworkHash}
-                    title={track.metadata.title}
-                    variant="row"
-                    isPlaying={isCurrentlyPlaying}
-                  />
-
-                  <div className="browse-track-main">
-                    <span className="browse-track-title">{track.metadata.title}</span>
-                    <span className="browse-track-sub">
-                      {track.metadata.artist ?? "Unknown Artist"}
-                      {track.metadata.album ? ` · ${track.metadata.album}` : ""}
-                    </span>
-                  </div>
-
-                  <div className="browse-track-pref">
-                    <PreferenceButtons
-                      preference={track.preference}
-                      size="sm"
-                      trackTitle={track.metadata.title}
-                      onChange={(next) => onPreferenceChange(track, next)}
-                    />
-                  </div>
-
-                  <span className="browse-track-duration">
-                    {formatDuration(track.durationSeconds)}
-                  </span>
-
-                  <div className="browse-track-actions playlist-track-actions">
-                    <button
-                      type="button"
-                      className="icon-btn playlist-move-btn"
-                      title="Move Up"
-                      aria-label={`Move ${track.metadata.title} up`}
-                      disabled={!isOnline || index === 0}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        void onReorderTracks(playlist.id, index, index - 1);
-                      }}
-                    >
-                      <ArrowUp size={14} />
-                    </button>
-                    <button
-                      type="button"
-                      className="icon-btn playlist-move-btn"
-                      title="Move Down"
-                      aria-label={`Move ${track.metadata.title} down`}
-                      disabled={!isOnline || index === tracks.length - 1}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        void onReorderTracks(playlist.id, index, index + 1);
-                      }}
-                    >
-                      <ArrowDown size={14} />
-                    </button>
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      title="Play Next"
-                      aria-label={`Play ${track.metadata.title} next`}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        onPlayTrackNext(track);
-                      }}
-                    >
-                      <ListStart size={15} />
-                    </button>
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      title="Add to Queue"
-                      aria-label={`Add ${track.metadata.title} to queue`}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        onEnqueueTrack(track);
-                      }}
-                    >
-                      <ListPlus size={15} />
-                    </button>
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      title="Add to Playlist"
-                      aria-label={`Add ${track.metadata.title} to another playlist`}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        onAddToPlaylist(track);
-                      }}
-                    >
-                      <FolderPlus size={14} />
-                    </button>
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      title="Edit Track Metadata & Tags"
-                      aria-label={`Edit metadata for ${track.metadata.title}`}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        onEditMetadata(track);
-                      }}
-                    >
-                      <SlidersHorizontal size={14} />
-                    </button>
-                    <button
-                      type="button"
-                      className="icon-btn rule-remove-btn"
-                      title="Remove from Playlist"
-                      aria-label={`Remove ${track.metadata.title} from ${playlist.name}`}
-                      disabled={!isOnline}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        void onRemoveTrack(playlist.id, track.id);
-                      }}
-                    >
-                      <X size={14} />
-                    </button>
-                  </div>
-                </li>
+                  onDragStart={handleDragStart}
+                  onDragMove={handleDragMove}
+                  onFinishDrag={finishDrag}
+                  onReorder={(from, to) => void onReorderTracks(playlist.id, from, to)}
+                  onPreferenceChange={onPreferenceChange}
+                  onPlayTrackNext={onPlayTrackNext}
+                  onEnqueueTrack={onEnqueueTrack}
+                  onAddToPlaylist={onAddToPlaylist}
+                  onEditMetadata={onEditMetadata}
+                  onRemoveTrack={(trackId) => void onRemoveTrack(playlist.id, trackId)}
+                  onOpenActionSheet={setActionSheetTrackId}
+                />
               );
             })}
           </ul>
         )}
       </div>
+      <TrackActionSheet
+        track={actionSheetTrack}
+        isOnline={isOnline}
+        onClose={() => setActionSheetTrackId(null)}
+        onPreferenceChange={onPreferenceChange}
+        onPlayTrackNext={onPlayTrackNext}
+        onEnqueueTrack={onEnqueueTrack}
+        onAddToPlaylist={onAddToPlaylist}
+        onToggleVibe={onToggleVibe}
+        onEditMetadata={onEditMetadata}
+        onRemoveFromPlaylist={(t) => void onRemoveTrack(playlist.id, t.id)}
+      />
     </section>
   );
 }

@@ -300,7 +300,9 @@ export function QueuePanel({
                   >
                     <ListStart size={14} />
                   </button>
-                ) : null}
+                ) : (
+                  <span className="queue-action-spacer" aria-hidden="true" />
+                )}
                 <button
                   type="button"
                   className="icon-btn"

@@ -45,6 +45,7 @@ export interface LibraryBrowseViewProps {
   readonly onShuffleTracks: (tracks: readonly Track[]) => void;
   readonly onTogglePlayPause: () => void;
   readonly onPreferenceChange: (track: Track, next: Preference) => void;
+  readonly onToggleVibe?: ((track: Track, vibeId: VibeId) => Promise<void>) | undefined;
   readonly onEditMetadata: (track: Track) => void;
   readonly onPlayTrackNext: (track: Track) => void;
   readonly onEnqueueTrack: (track: Track) => void;
@@ -139,6 +140,7 @@ export function LibraryBrowseView({
   onShuffleTracks,
   onTogglePlayPause,
   onPreferenceChange,
+  onToggleVibe,
   onEditMetadata,
   onPlayTrackNext,
   onEnqueueTrack,
@@ -325,9 +327,11 @@ export function LibraryBrowseView({
               showAlbumColumn={false}
               activeTrackId={activeTrackId}
               isPlaying={isPlaying}
+              isOnline={isOnline}
               onPlayTrack={onPlayTrack}
               onTogglePlayPause={onTogglePlayPause}
               onPreferenceChange={onPreferenceChange}
+              onToggleVibe={onToggleVibe}
               onEditMetadata={onEditMetadata}
               onPlayTrackNext={onPlayTrackNext}
               onEnqueueTrack={onEnqueueTrack}
@@ -446,9 +450,11 @@ export function LibraryBrowseView({
                     showAlbumColumn
                     activeTrackId={activeTrackId}
                     isPlaying={isPlaying}
+                    isOnline={isOnline}
                     onPlayTrack={onPlayTrack}
                     onTogglePlayPause={onTogglePlayPause}
                     onPreferenceChange={onPreferenceChange}
+                    onToggleVibe={onToggleVibe}
                     onEditMetadata={onEditMetadata}
                     onPlayTrackNext={onPlayTrackNext}
                     onEnqueueTrack={onEnqueueTrack}

@@ -5,6 +5,7 @@ import {
   type Preference,
   type Track,
   type Vibe,
+  type VibeId,
 } from "@hum/domain";
 import {
   ArrowLeft,
@@ -42,6 +43,7 @@ export interface VibeDetailViewProps {
   readonly onShuffleTracks: (tracks: readonly Track[]) => void;
   readonly onTogglePlayPause: () => void;
   readonly onPreferenceChange: (track: Track, next: Preference) => void;
+  readonly onToggleVibe?: ((track: Track, vibeId: VibeId) => Promise<void>) | undefined;
   readonly onSelectTag: (tagName: string) => void;
   readonly onEditMetadata: (track: Track) => void;
   readonly onPlayTrackNext: (track: Track) => void;
@@ -73,6 +75,7 @@ export function VibeDetailView({
   onShuffleTracks,
   onTogglePlayPause,
   onPreferenceChange,
+  onToggleVibe,
   onSelectTag,
   onEditMetadata,
   onPlayTrackNext,
@@ -183,7 +186,7 @@ export function VibeDetailView({
               }
             }}
           >
-            <option value="mobile-compact">Compact AAC (iOS/Mobile)</option>
+            <option value="mobile-compact">Compact AAC</option>
             <option value="direct">Original (Direct)</option>
           </select>
 
@@ -266,9 +269,11 @@ export function VibeDetailView({
         isLoadingMore={false}
         activeTrackId={activeTrackId}
         isPlaying={isPlaying}
+        isOnline={isOnline}
         onPlayTrack={(track) => onPlayTrack(track, tracks)}
         onTogglePlayPause={onTogglePlayPause}
         onPreferenceChange={onPreferenceChange}
+        onToggleVibe={onToggleVibe}
         onSelectTag={onSelectTag}
         onEditMetadata={onEditMetadata}
         onPlayTrackNext={onPlayTrackNext}

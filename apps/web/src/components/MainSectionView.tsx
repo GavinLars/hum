@@ -1,4 +1,12 @@
-import type { PlaylistSummary, Preference, SmartPlaylist, Tag, Track, Vibe } from "@hum/domain";
+import type {
+  PlaylistSummary,
+  Preference,
+  SmartPlaylist,
+  Tag,
+  Track,
+  Vibe,
+  VibeId,
+} from "@hum/domain";
 import { lazy } from "react";
 import type { CreateSmartPlaylistInput } from "../api/client";
 import type { LibraryBrowseController } from "../hooks/use-library-browse";
@@ -44,6 +52,7 @@ export interface MainSectionViewProps {
   readonly player: AudioPlayerController;
   readonly onShuffleTracks: (tracks: readonly Track[]) => void;
   readonly onPreferenceChange: (track: Track, nextPreference: Preference) => void;
+  readonly onToggleVibe?: ((track: Track, vibeId: VibeId) => Promise<void>) | undefined;
   readonly onSelectTagFromTrack: (tagName: string) => void;
   readonly onEditMetadata: (track: Track) => void;
   readonly onAddToPlaylist: (track: Track) => void;
@@ -79,6 +88,7 @@ export function MainSectionView({
   player,
   onShuffleTracks,
   onPreferenceChange,
+  onToggleVibe,
   onSelectTagFromTrack,
   onEditMetadata,
   onAddToPlaylist,
@@ -112,6 +122,7 @@ export function MainSectionView({
           onShuffleTracks={onShuffleTracks}
           onTogglePlayPause={player.togglePlayPause}
           onPreferenceChange={onPreferenceChange}
+          onToggleVibe={onToggleVibe}
           onEditMetadata={onEditMetadata}
           onPlayTrackNext={player.playTrackNext}
           onEnqueueTrack={player.enqueueTrack}
@@ -135,9 +146,11 @@ export function MainSectionView({
         isLoadingMore={paginatedTracks.isLoadingMore}
         activeTrackId={activeTrackId}
         isPlaying={player.isPlaying}
+        isOnline={offline.isOnline}
         onPlayTrack={(track) => player.playTrackFromList(track, paginatedTracks.tracks)}
         onTogglePlayPause={player.togglePlayPause}
         onPreferenceChange={onPreferenceChange}
+        onToggleVibe={onToggleVibe}
         onSelectTag={onSelectTagFromTrack}
         onEditMetadata={onEditMetadata}
         onPlayTrackNext={player.playTrackNext}
@@ -184,6 +197,7 @@ export function MainSectionView({
           onShuffleTracks={onShuffleTracks}
           onTogglePlayPause={player.togglePlayPause}
           onPreferenceChange={onPreferenceChange}
+          onToggleVibe={onToggleVibe}
           onSelectTag={onSelectTagFromTrack}
           onEditMetadata={onEditMetadata}
           onPlayTrackNext={player.playTrackNext}
@@ -228,6 +242,7 @@ export function MainSectionView({
         onPlayTrack={(track, contextTracks) => player.playTrackFromList(track, contextTracks)}
         onTogglePlayPause={player.togglePlayPause}
         onPreferenceChange={onPreferenceChange}
+        onToggleVibe={onToggleVibe}
         onSelectTag={onSelectTagFromTrack}
         onEditMetadata={onEditMetadata}
         onPlayTrackNext={player.playTrackNext}

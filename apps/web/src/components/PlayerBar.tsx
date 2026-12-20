@@ -7,13 +7,13 @@ import {
   Maximize2,
   MessageSquareQuote,
   Pause,
+  Pencil,
   Play,
   Repeat,
   Repeat1,
   Shuffle,
   SkipBack,
   SkipForward,
-  SlidersHorizontal,
   Volume2,
   VolumeX,
 } from "lucide-react";
@@ -136,7 +136,7 @@ export function PlayerBar({
               aria-label="Edit current track metadata"
               onClick={() => onEditMetadata(currentTrack)}
             >
-              <SlidersHorizontal size={15} />
+              <Pencil size={15} />
             </button>
           </>
         ) : (

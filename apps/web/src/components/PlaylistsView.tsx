@@ -70,6 +70,7 @@ export interface PlaylistsViewProps {
   readonly onShuffleTracks: (tracks: readonly Track[]) => void;
   readonly onTogglePlayPause: () => void;
   readonly onPreferenceChange: (track: Track, next: Preference) => void;
+  readonly onToggleVibe?: ((track: Track, vibeId: VibeId) => Promise<void>) | undefined;
   readonly onSelectTag: (tagName: string) => void;
   readonly onEditMetadata: (track: Track) => void;
   readonly onPlayTrackNext: (track: Track) => void;
@@ -117,6 +118,7 @@ export function PlaylistsView({
   onShuffleTracks,
   onTogglePlayPause,
   onPreferenceChange,
+  onToggleVibe,
   onSelectTag,
   onEditMetadata,
   onPlayTrackNext,
@@ -155,6 +157,7 @@ export function PlaylistsView({
         onPlayTrack={onPlayTrack}
         onTogglePlayPause={onTogglePlayPause}
         onPreferenceChange={onPreferenceChange}
+        onToggleVibe={onToggleVibe}
         onSelectTag={onSelectTag}
         onEditMetadata={onEditMetadata}
         onPlayTrackNext={onPlayTrackNext}
@@ -183,6 +186,7 @@ export function PlaylistsView({
         onShuffleTracks={onShuffleTracks}
         onTogglePlayPause={onTogglePlayPause}
         onPreferenceChange={onPreferenceChange}
+        onToggleVibe={onToggleVibe}
         onSelectTag={onSelectTag}
         onEditMetadata={onEditMetadata}
         onPlayTrackNext={onPlayTrackNext}
@@ -224,6 +228,7 @@ export function PlaylistsView({
         onShuffleTracks={onShuffleTracks}
         onTogglePlayPause={onTogglePlayPause}
         onPreferenceChange={onPreferenceChange}
+        onToggleVibe={onToggleVibe}
         onEditMetadata={onEditMetadata}
         onPlayTrackNext={onPlayTrackNext}
         onEnqueueTrack={onEnqueueTrack}
@@ -238,9 +243,264 @@ export function PlaylistsView({
     );
   }
 
-  // 3. Unified Playlists Overview (My Playlists + Smart Playlists)
+  // 3. Unified Playlists Overview (My Playlists + Vibes + Smart Playlists)
   const showManual = segment === "all" || segment === "manual";
   const showSmart = segment === "all" || segment === "smart";
+  const hasManualPlaylists = manualPlaylists.playlists.length > 0;
+  const placeSmartFirst = segment === "all" && !hasManualPlaylists;
+
+  const manualSection = showManual ? (
+    <section className="playlists-section" aria-label="My Playlists">
+      <div className="playlists-section-header">
+        <div className="playlists-section-title">
+          <span className="playlist-kind-badge playlist-kind-badge--manual">
+            <ListMusic size={12} />
+            Manual
+          </span>
+          <h2>My Playlists</h2>
+          <span className="track-count-pill">{manualPlaylists.playlists.length}</span>
+        </div>
+        {hasManualPlaylists ? (
+          <p className="playlists-section-sub">
+            Hand-picked, ordered playlists with custom covers and one-tap offline downloads.
+          </p>
+        ) : null}
+      </div>
+
+      {!hasManualPlaylists ? (
+        <button
+          type="button"
+          className="playlists-compact-create-row"
+          disabled={!isOnline}
+          onClick={onOpenCreateManual}
+        >
+          <span className="playlists-compact-create-icon" aria-hidden="true">
+            <Plus size={16} />
+          </span>
+          <span className="playlists-compact-create-text">
+            <strong>No manual playlists yet</strong>
+            <span>Create one in your own order, or save any Vibe or Queue.</span>
+          </span>
+        </button>
+      ) : (
+        <div className="manual-playlist-grid">
+          {manualPlaylists.playlists.map((playlist) => {
+            const bundle = getBundleForPlaylist(playlist.id);
+            const isDownloadingThis =
+              activeDownload !== null &&
+              activeDownload.bundleId === getBundleIdForPlaylist(playlist.id);
+            const durationLabel = formatShortDuration(playlist.totalDurationSeconds);
+
+            return (
+              <article key={playlist.id} className="manual-playlist-card">
+                <button
+                  type="button"
+                  className="manual-playlist-card-main"
+                  onClick={() => {
+                    smartPlaylists.selectPlaylist(null);
+                    manualPlaylists.selectPlaylist(playlist.id);
+                  }}
+                >
+                  <div className="manual-playlist-cover-wrap">
+                    <PlaylistCover
+                      name={playlist.name}
+                      coverStyle={playlist.coverStyle}
+                      coverPreset={playlist.coverPreset}
+                      coverImageHash={playlist.coverImageHash}
+                      mosaicArtworkHashes={playlist.mosaicArtworkHashes}
+                      variant="card"
+                    />
+                    <span className="manual-playlist-cover-badge">
+                      <ListMusic size={11} />
+                      Manual
+                    </span>
+                  </div>
+
+                  <div className="manual-playlist-card-body">
+                    <h3 className="manual-playlist-card-title" title={playlist.name}>
+                      {playlist.name}
+                    </h3>
+                    {playlist.description ? (
+                      <p className="manual-playlist-card-desc">{playlist.description}</p>
+                    ) : null}
+                    <div className="sp-card-meta">
+                      <span>
+                        {playlist.trackCount} {playlist.trackCount === 1 ? "track" : "tracks"}
+                      </span>
+                      {durationLabel ? <span>{durationLabel}</span> : null}
+                      {bundle && bundle.status === "ready" ? (
+                        <span className="offline-pill offline-pill--ready">
+                          <CheckCircle2 size={12} />
+                          Offline · {formatFileSize(bundle.totalBytes)}
+                        </span>
+                      ) : null}
+                    </div>
+                  </div>
+                </button>
+
+                <div className="sp-card-actions">
+                  <button
+                    type="button"
+                    className="btn-secondary btn-xs"
+                    disabled={!isOnline || playlist.trackCount === 0 || activeDownload !== null}
+                    onClick={() => void onDownloadManualPlaylistOffline(playlist, "mobile-compact")}
+                  >
+                    <CloudDownload size={13} />
+                    <span>
+                      {isDownloadingThis
+                        ? `Caching ${activeDownload.completedTracks}/${activeDownload.totalTracks}…`
+                        : bundle?.status === "ready"
+                          ? "Re-sync Offline"
+                          : "Download Offline"}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    title={`Edit ${playlist.name}`}
+                    aria-label={`Edit ${playlist.name}`}
+                    disabled={!isOnline}
+                    onClick={() => onOpenEditManual(playlist)}
+                  >
+                    <Pencil size={14} />
+                  </button>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  ) : null;
+
+  const smartSection = showSmart ? (
+    <section className="playlists-section" aria-label="Vibes and Smart Playlists">
+      <VibesStrip
+        vibes={vibes.vibes}
+        getBundleForVibe={getBundleForVibe}
+        onSelectVibe={(vibeId) => {
+          manualPlaylists.selectPlaylist(null);
+          smartPlaylists.selectPlaylist(null);
+          vibes.selectVibe(vibeId);
+        }}
+      />
+
+      <div className="playlists-section-header">
+        <div className="playlists-section-title">
+          <span className="playlist-kind-badge playlist-kind-badge--smart">
+            <Sparkles size={12} />
+            Smart
+          </span>
+          <h2>Smart Playlists</h2>
+          <span className="track-count-pill">{smartPlaylists.smartPlaylists.length}</span>
+        </div>
+        <p className="playlists-section-sub">
+          Dynamic rule-driven playlists that stay up to date automatically as your library grows.
+        </p>
+      </div>
+
+      {smartPlaylists.smartPlaylists.length === 0 ? (
+        <div className="playlists-empty-card">
+          <Sparkles size={24} className="sp-accent-icon" />
+          <div>
+            <p className="empty-title">No Smart Playlists yet</p>
+            <p className="empty-subtitle">
+              Combine Preference, Genre, Tag, Artist, Album, Play Count, and Date Added rules to
+              slice your library dynamically.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={!isOnline}
+            onClick={() => {
+              manualPlaylists.selectPlaylist(null);
+              smartPlaylists.openCreate();
+            }}
+          >
+            <Plus size={15} />
+            <span>Create Smart Playlist</span>
+          </button>
+        </div>
+      ) : (
+        <div className="sp-card-grid">
+          {smartPlaylists.smartPlaylists.map((playlist) => {
+            const bundle = getBundleForSmartPlaylist(playlist.id);
+            const isDownloadingThis =
+              activeDownload !== null &&
+              activeDownload.bundleId === getBundleIdForSmartPlaylist(playlist.id);
+
+            return (
+              <article key={playlist.id} className="sp-card">
+                <button
+                  type="button"
+                  className="sp-card-main"
+                  onClick={() => {
+                    manualPlaylists.selectPlaylist(null);
+                    smartPlaylists.selectPlaylist(playlist.id);
+                  }}
+                >
+                  <div className="sp-card-title-row">
+                    <span className="playlist-kind-badge playlist-kind-badge--smart">
+                      <Sparkles size={11} />
+                      Smart
+                    </span>
+                    <h3>{playlist.name}</h3>
+                  </div>
+                  <p className="sp-card-summary">{summarizeRuleGroup(playlist.ruleGroup)}</p>
+                  <div className="sp-card-meta">
+                    <span>
+                      Sort: {SMART_PLAYLIST_SORT_LABELS[playlist.sortOrder.field]} (
+                      {playlist.sortOrder.direction})
+                    </span>
+                    {playlist.limit !== null ? <span>Limit: {playlist.limit}</span> : null}
+                    {bundle && bundle.status === "ready" ? (
+                      <span className="offline-pill offline-pill--ready">
+                        <CheckCircle2 size={12} />
+                        Offline · {formatFileSize(bundle.totalBytes)}
+                      </span>
+                    ) : null}
+                  </div>
+                </button>
+
+                <div className="sp-card-actions">
+                  <button
+                    type="button"
+                    className="btn-secondary btn-xs"
+                    disabled={!isOnline || activeDownload !== null}
+                    onClick={() => void onDownloadSmartPlaylistOffline(playlist, "mobile-compact")}
+                  >
+                    <CloudDownload size={13} />
+                    <span>
+                      {isDownloadingThis
+                        ? `Caching ${activeDownload.completedTracks}/${activeDownload.totalTracks}…`
+                        : bundle?.status === "ready"
+                          ? "Re-sync Offline"
+                          : "Download Offline"}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    title={`Edit ${playlist.name}`}
+                    aria-label={`Edit ${playlist.name}`}
+                    disabled={!isOnline}
+                    onClick={() => {
+                      manualPlaylists.selectPlaylist(null);
+                      smartPlaylists.selectPlaylist(playlist.id);
+                      smartPlaylists.openEdit(playlist);
+                    }}
+                  >
+                    <Pencil size={14} />
+                  </button>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  ) : null;
 
   return (
     <div className="panel-scroll playlists-overview">
@@ -271,7 +531,7 @@ export function PlaylistsView({
             className={`segmented-tab ${segment === "smart" ? "segmented-tab--active" : ""}`}
             onClick={() => setSegment("smart")}
           >
-            Smart ({smartPlaylists.smartPlaylists.length + vibes.vibes.length})
+            Vibes &amp; Smart ({vibes.vibes.length + smartPlaylists.smartPlaylists.length})
           </button>
         </div>
 
@@ -300,266 +560,17 @@ export function PlaylistsView({
         </div>
       </div>
 
-      {showManual ? (
-        <section className="playlists-section" aria-label="My Playlists">
-          <div className="playlists-section-header">
-            <div className="playlists-section-title">
-              <span className="playlist-kind-badge playlist-kind-badge--manual">
-                <ListMusic size={12} />
-                Manual
-              </span>
-              <h2>My Playlists</h2>
-              <span className="track-count-pill">{manualPlaylists.playlists.length}</span>
-            </div>
-            <p className="playlists-section-sub">
-              Hand-picked, ordered playlists with custom covers and one-tap offline downloads.
-            </p>
-          </div>
-
-          {manualPlaylists.playlists.length === 0 ? (
-            <div className="playlists-empty-card">
-              <ListMusic size={24} className="sp-accent-icon" />
-              <div>
-                <p className="empty-title">No manual Playlists yet</p>
-                <p className="empty-subtitle">
-                  Create a Playlist to curate tracks in your own order, or save any Smart Playlist
-                  or Playback Queue as an editable Playlist.
-                </p>
-              </div>
-              <button
-                type="button"
-                className="btn-primary"
-                disabled={!isOnline}
-                onClick={onOpenCreateManual}
-              >
-                <Plus size={15} />
-                <span>Create First Playlist</span>
-              </button>
-            </div>
-          ) : (
-            <div className="manual-playlist-grid">
-              {manualPlaylists.playlists.map((playlist) => {
-                const bundle = getBundleForPlaylist(playlist.id);
-                const isDownloadingThis =
-                  activeDownload !== null &&
-                  activeDownload.bundleId === getBundleIdForPlaylist(playlist.id);
-                const durationLabel = formatShortDuration(playlist.totalDurationSeconds);
-
-                return (
-                  <article key={playlist.id} className="manual-playlist-card">
-                    <button
-                      type="button"
-                      className="manual-playlist-card-main"
-                      onClick={() => {
-                        smartPlaylists.selectPlaylist(null);
-                        manualPlaylists.selectPlaylist(playlist.id);
-                      }}
-                    >
-                      <div className="manual-playlist-cover-wrap">
-                        <PlaylistCover
-                          name={playlist.name}
-                          coverStyle={playlist.coverStyle}
-                          coverPreset={playlist.coverPreset}
-                          coverImageHash={playlist.coverImageHash}
-                          mosaicArtworkHashes={playlist.mosaicArtworkHashes}
-                          variant="card"
-                        />
-                        <span className="manual-playlist-cover-badge">
-                          <ListMusic size={11} />
-                          Manual
-                        </span>
-                      </div>
-
-                      <div className="manual-playlist-card-body">
-                        <h3 className="manual-playlist-card-title" title={playlist.name}>
-                          {playlist.name}
-                        </h3>
-                        {playlist.description ? (
-                          <p className="manual-playlist-card-desc">{playlist.description}</p>
-                        ) : null}
-                        <div className="sp-card-meta">
-                          <span>
-                            {playlist.trackCount} {playlist.trackCount === 1 ? "track" : "tracks"}
-                          </span>
-                          {durationLabel ? <span>{durationLabel}</span> : null}
-                          {bundle && bundle.status === "ready" ? (
-                            <span className="offline-pill offline-pill--ready">
-                              <CheckCircle2 size={12} />
-                              Offline · {formatFileSize(bundle.totalBytes)}
-                            </span>
-                          ) : null}
-                        </div>
-                      </div>
-                    </button>
-
-                    <div className="sp-card-actions">
-                      <button
-                        type="button"
-                        className="btn-secondary btn-xs"
-                        disabled={!isOnline || playlist.trackCount === 0 || activeDownload !== null}
-                        onClick={() =>
-                          void onDownloadManualPlaylistOffline(playlist, "mobile-compact")
-                        }
-                      >
-                        <CloudDownload size={13} />
-                        <span>
-                          {isDownloadingThis
-                            ? `Caching ${activeDownload.completedTracks}/${activeDownload.totalTracks}…`
-                            : bundle?.status === "ready"
-                              ? "Re-sync Offline"
-                              : "Download Offline"}
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        title={`Edit ${playlist.name}`}
-                        aria-label={`Edit ${playlist.name}`}
-                        disabled={!isOnline}
-                        onClick={() => onOpenEditManual(playlist)}
-                      >
-                        <Pencil size={14} />
-                      </button>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          )}
-        </section>
-      ) : null}
-
-      {showSmart ? (
-        <section className="playlists-section" aria-label="Smart Playlists">
-          <div className="playlists-section-header">
-            <div className="playlists-section-title">
-              <span className="playlist-kind-badge playlist-kind-badge--smart">
-                <Sparkles size={12} />
-                Smart
-              </span>
-              <h2>Smart Playlists</h2>
-              <span className="track-count-pill">{smartPlaylists.smartPlaylists.length}</span>
-            </div>
-            <p className="playlists-section-sub">
-              Curated Vibes and dynamic rule-driven playlists that stay up to date automatically as
-              your library grows.
-            </p>
-          </div>
-
-          <VibesStrip
-            vibes={vibes.vibes}
-            getBundleForVibe={getBundleForVibe}
-            onSelectVibe={(vibeId) => {
-              manualPlaylists.selectPlaylist(null);
-              smartPlaylists.selectPlaylist(null);
-              vibes.selectVibe(vibeId);
-            }}
-          />
-
-          {smartPlaylists.smartPlaylists.length === 0 ? (
-            <div className="playlists-empty-card">
-              <Sparkles size={24} className="sp-accent-icon" />
-              <div>
-                <p className="empty-title">No Smart Playlists yet</p>
-                <p className="empty-subtitle">
-                  Combine Preference, Genre, Tag, Artist, Album, Play Count, and Date Added rules to
-                  slice your library dynamically.
-                </p>
-              </div>
-              <button
-                type="button"
-                className="btn-secondary"
-                disabled={!isOnline}
-                onClick={() => {
-                  manualPlaylists.selectPlaylist(null);
-                  smartPlaylists.openCreate();
-                }}
-              >
-                <Plus size={15} />
-                <span>Create Smart Playlist</span>
-              </button>
-            </div>
-          ) : (
-            <div className="sp-card-grid">
-              {smartPlaylists.smartPlaylists.map((playlist) => {
-                const bundle = getBundleForSmartPlaylist(playlist.id);
-                const isDownloadingThis =
-                  activeDownload !== null &&
-                  activeDownload.bundleId === getBundleIdForSmartPlaylist(playlist.id);
-
-                return (
-                  <article key={playlist.id} className="sp-card">
-                    <button
-                      type="button"
-                      className="sp-card-main"
-                      onClick={() => {
-                        manualPlaylists.selectPlaylist(null);
-                        smartPlaylists.selectPlaylist(playlist.id);
-                      }}
-                    >
-                      <div className="sp-card-title-row">
-                        <span className="playlist-kind-badge playlist-kind-badge--smart">
-                          <Sparkles size={11} />
-                          Smart
-                        </span>
-                        <h3>{playlist.name}</h3>
-                      </div>
-                      <p className="sp-card-summary">{summarizeRuleGroup(playlist.ruleGroup)}</p>
-                      <div className="sp-card-meta">
-                        <span>
-                          Sort: {SMART_PLAYLIST_SORT_LABELS[playlist.sortOrder.field]} (
-                          {playlist.sortOrder.direction})
-                        </span>
-                        {playlist.limit !== null ? <span>Limit: {playlist.limit}</span> : null}
-                        {bundle && bundle.status === "ready" ? (
-                          <span className="offline-pill offline-pill--ready">
-                            <CheckCircle2 size={12} />
-                            Offline · {formatFileSize(bundle.totalBytes)}
-                          </span>
-                        ) : null}
-                      </div>
-                    </button>
-
-                    <div className="sp-card-actions">
-                      <button
-                        type="button"
-                        className="btn-secondary btn-xs"
-                        disabled={!isOnline || activeDownload !== null}
-                        onClick={() =>
-                          void onDownloadSmartPlaylistOffline(playlist, "mobile-compact")
-                        }
-                      >
-                        <CloudDownload size={13} />
-                        <span>
-                          {isDownloadingThis
-                            ? `Caching ${activeDownload.completedTracks}/${activeDownload.totalTracks}…`
-                            : bundle?.status === "ready"
-                              ? "Re-sync Offline"
-                              : "Download Offline"}
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        title={`Edit ${playlist.name}`}
-                        aria-label={`Edit ${playlist.name}`}
-                        disabled={!isOnline}
-                        onClick={() => {
-                          manualPlaylists.selectPlaylist(null);
-                          smartPlaylists.selectPlaylist(playlist.id);
-                          smartPlaylists.openEdit(playlist);
-                        }}
-                      >
-                        <Pencil size={14} />
-                      </button>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          )}
-        </section>
-      ) : null}
+      {placeSmartFirst ? (
+        <>
+          {smartSection}
+          {manualSection}
+        </>
+      ) : (
+        <>
+          {manualSection}
+          {smartSection}
+        </>
+      )}
     </div>
   );
 }

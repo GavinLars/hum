@@ -6,6 +6,7 @@ import {
   type Preference,
   type SmartPlaylist,
   type Track,
+  type VibeId,
 } from "@hum/domain";
 import {
   ArrowLeft,
@@ -19,6 +20,7 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
+  Wifi,
   WifiOff,
 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -42,6 +44,7 @@ export interface OfflineBundlesViewProps {
   readonly onPlayTrack: (track: Track, contextTracks: readonly Track[]) => void;
   readonly onTogglePlayPause: () => void;
   readonly onPreferenceChange: (track: Track, next: Preference) => void;
+  readonly onToggleVibe?: ((track: Track, vibeId: VibeId) => Promise<void>) | undefined;
   readonly onSelectTag: (tagName: string) => void;
   readonly onEditMetadata: (track: Track) => void;
   readonly onPlayTrackNext: (track: Track) => void;
@@ -59,6 +62,7 @@ export function OfflineBundlesView({
   onPlayTrack,
   onTogglePlayPause,
   onPreferenceChange,
+  onToggleVibe,
   onSelectTag,
   onEditMetadata,
   onPlayTrackNext,
@@ -201,6 +205,7 @@ export function OfflineBundlesView({
           isLoadingMore={false}
           activeTrackId={activeTrackId}
           isPlaying={isPlaying}
+          isOnline={offline.isOnline}
           onPlayTrack={(track) => onPlayTrack(track, selectedTracks)}
           onTogglePlayPause={onTogglePlayPause}
           onPreferenceChange={(track, next) => {
@@ -209,6 +214,7 @@ export function OfflineBundlesView({
               prev.map((item) => (item.id === track.id ? { ...item, preference: next } : item)),
             );
           }}
+          onToggleVibe={onToggleVibe}
           onSelectTag={onSelectTag}
           onEditMetadata={onEditMetadata}
           onPlayTrackNext={onPlayTrackNext}
@@ -275,7 +281,7 @@ export function OfflineBundlesView({
 
         <div className="offline-stat-card">
           <div className="offline-stat-label">
-            <WifiOff size={14} />
+            {offline.isOnline ? <Wifi size={14} /> : <WifiOff size={14} />}
             <span>Connection & Sync</span>
           </div>
           <div className="offline-stat-value">{offline.isOnline ? "Online" : "Offline Mode"}</div>
@@ -454,7 +460,14 @@ export function OfflineBundlesView({
       {offline.isOnline && (uncachedManualPlaylists.length > 0 || uncachedPlaylists.length > 0) ? (
         <section className="offline-section">
           <div className="offline-section-header">
-            <h2>Available Playlists</h2>
+            <div className="offline-section-title-group">
+              <h2>Available Playlists</h2>
+              <span className="offline-quality-hint">
+                {quality === "mobile-compact"
+                  ? "Compact AAC recommended for iPhone & mobile"
+                  : "Original audio files (best for desktop)"}
+              </span>
+            </div>
             <select
               className="rule-control sp-quality-select"
               aria-label="Download profile for new Offline Bundles"
@@ -466,7 +479,7 @@ export function OfflineBundlesView({
                 }
               }}
             >
-              <option value="mobile-compact">Compact AAC (iOS/Mobile)</option>
+              <option value="mobile-compact">Compact AAC</option>
               <option value="direct">Original (Direct)</option>
             </select>
           </div>

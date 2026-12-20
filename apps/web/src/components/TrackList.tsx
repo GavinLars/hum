@@ -1,8 +1,9 @@
-import type { Preference, Track } from "@hum/domain";
+import type { Preference, Track, VibeId } from "@hum/domain";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { FolderPlus, ListPlus, ListStart, Pause, Play, SlidersHorizontal } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { FolderPlus, ListPlus, ListStart, MoreHorizontal, Pause, Pencil, Play } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { PreferenceButtons } from "./PreferenceButtons";
+import { TrackActionSheet } from "./TrackActionSheet";
 import { TrackArtwork } from "./TrackArtwork";
 import { formatDuration } from "./format";
 
@@ -14,9 +15,11 @@ export interface TrackListProps {
   readonly isLoadingMore: boolean;
   readonly activeTrackId: string | null;
   readonly isPlaying: boolean;
+  readonly isOnline?: boolean | undefined;
   readonly onPlayTrack: (track: Track) => void;
   readonly onTogglePlayPause: () => void;
   readonly onPreferenceChange: (track: Track, next: Preference) => void;
+  readonly onToggleVibe?: ((track: Track, vibeId: VibeId) => Promise<void>) | undefined;
   readonly onSelectTag: (tagName: string) => void;
   readonly onEditMetadata: (track: Track) => void;
   readonly onPlayTrackNext: (track: Track) => void;
@@ -35,9 +38,11 @@ export function TrackList({
   isLoadingMore,
   activeTrackId,
   isPlaying,
+  isOnline = true,
   onPlayTrack,
   onTogglePlayPause,
   onPreferenceChange,
+  onToggleVibe,
   onSelectTag,
   onEditMetadata,
   onPlayTrackNext,
@@ -46,6 +51,9 @@ export function TrackList({
   onLoadMore,
 }: TrackListProps): React.JSX.Element {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const [actionSheetTrackId, setActionSheetTrackId] = useState<string | null>(null);
+  const actionSheetTrack =
+    actionSheetTrackId !== null ? (tracks.find((t) => t.id === actionSheetTrackId) ?? null) : null;
 
   const rowCount = hasMore ? tracks.length + 1 : tracks.length;
 
@@ -280,14 +288,38 @@ export function TrackList({
                       onEditMetadata(track);
                     }}
                   >
-                    <SlidersHorizontal size={15} />
+                    <Pencil size={15} />
                   </button>
                 </div>
+
+                <button
+                  type="button"
+                  className="icon-btn track-overflow-btn"
+                  aria-label={`More actions for ${track.metadata.title}`}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setActionSheetTrackId(track.id);
+                  }}
+                >
+                  <MoreHorizontal size={20} />
+                </button>
               </li>
             );
           })}
         </ul>
       </div>
+
+      <TrackActionSheet
+        track={actionSheetTrack}
+        isOnline={isOnline}
+        onClose={() => setActionSheetTrackId(null)}
+        onPreferenceChange={onPreferenceChange}
+        onPlayTrackNext={onPlayTrackNext}
+        onEnqueueTrack={onEnqueueTrack}
+        onAddToPlaylist={onAddToPlaylist}
+        onToggleVibe={onToggleVibe}
+        onEditMetadata={onEditMetadata}
+      />
     </div>
   );
 }

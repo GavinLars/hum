@@ -596,6 +596,7 @@ export function App(): React.JSX.Element {
           player={player}
           onShuffleTracks={handleShuffleTracks}
           onPreferenceChange={handlePreferenceChange}
+          onToggleVibe={handleToggleVibe}
           onSelectTagFromTrack={handleSelectTagFromTrack}
           onEditMetadata={setEditingTrack}
           onAddToPlaylist={playlistModals.openAddToPlaylist}

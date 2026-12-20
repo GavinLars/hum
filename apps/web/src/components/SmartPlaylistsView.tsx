@@ -6,6 +6,7 @@ import {
   type SmartPlaylist,
   type Tag,
   type Track,
+  type VibeId,
 } from "@hum/domain";
 import {
   ArrowLeft,
@@ -66,6 +67,7 @@ export interface SmartPlaylistsViewProps {
   readonly onPlayTrack: (track: Track, contextTracks: readonly Track[]) => void;
   readonly onTogglePlayPause: () => void;
   readonly onPreferenceChange: (track: Track, next: Preference) => void;
+  readonly onToggleVibe?: ((track: Track, vibeId: VibeId) => Promise<void>) | undefined;
   readonly onSelectTag: (tagName: string) => void;
   readonly onEditMetadata: (track: Track) => void;
   readonly onPlayTrackNext: (track: Track) => void;
@@ -100,6 +102,7 @@ export function SmartPlaylistsView({
   onPlayTrack,
   onTogglePlayPause,
   onPreferenceChange,
+  onToggleVibe,
   onSelectTag,
   onEditMetadata,
   onPlayTrackNext,
@@ -313,7 +316,7 @@ export function SmartPlaylistsView({
               }
             }}
           >
-            <option value="mobile-compact">Compact AAC (iOS/Mobile)</option>
+            <option value="mobile-compact">Compact AAC</option>
             <option value="direct">Original (Direct)</option>
           </select>
 
@@ -409,9 +412,11 @@ export function SmartPlaylistsView({
         isLoadingMore={false}
         activeTrackId={activeTrackId}
         isPlaying={isPlaying}
+        isOnline={isOnline}
         onPlayTrack={(track) => onPlayTrack(track, tracks)}
         onTogglePlayPause={onTogglePlayPause}
         onPreferenceChange={onPreferenceChange}
+        onToggleVibe={onToggleVibe}
         onSelectTag={onSelectTag}
         onEditMetadata={onEditMetadata}
         onPlayTrackNext={onPlayTrackNext}

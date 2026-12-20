@@ -273,9 +273,7 @@ export function EqualizerDrawer({
               <h2 className="drawer-title">EQ &amp; Output Mode</h2>
             </div>
             <p className="drawer-subtitle">
-              {eq.enabled
-                ? `Active · ${activeLayerParts.join(" + ")}`
-                : "Bypassed · Pure native audio (iOS safe)"}
+              {eq.enabled ? `Active · ${activeLayerParts.join(" + ")}` : "EQ Off · Direct playback"}
             </p>
           </div>
           <div className="eq-header-actions">
@@ -290,7 +288,7 @@ export function EqualizerDrawer({
               <span className="eq-power-switch-track" aria-hidden="true">
                 <span className="eq-power-switch-thumb" />
               </span>
-              <span className="eq-power-switch-label">{eq.enabled ? "EQ On" : "Bypass"}</span>
+              <span className="eq-power-switch-label">{eq.enabled ? "EQ On" : "EQ Off"}</span>
             </button>
             <button
               type="button"
@@ -303,20 +301,14 @@ export function EqualizerDrawer({
           </div>
         </div>
 
-        <div className="drawer-body eq-drawer-body">
+        <div
+          className={`drawer-body eq-drawer-body ${eq.enabled ? "" : "eq-drawer-body--bypassed"}`}
+        >
           {!eq.enabled ? (
             <div className="eq-bypass-banner">
               <span>
-                Bypass keeps pure native <code>&lt;audio&gt;</code> active for rock-solid iOS
-                background playback.
+                EQ is off. Audio plays directly with no processing for reliable background playback.
               </span>
-              <button
-                type="button"
-                className="btn-secondary eq-bypass-enable-btn"
-                onClick={() => eq.setEnabled(true)}
-              >
-                Enable EQ
-              </button>
             </div>
           ) : null}
 
@@ -526,6 +518,7 @@ export function EqualizerDrawer({
                       max={EQ_MAX_DB}
                       step={editTarget === "track" ? 0.1 : 0.5}
                       value={editedValue}
+                      disabled={!eq.enabled}
                       style={sliderStyle}
                       aria-label={`${editTarget === "track" ? "Track" : eq.activeProfile.name} ${def.label} gain in dB`}
                       onChange={(event) => handleBandChange(def.key, Number(event.target.value))}
@@ -551,6 +544,7 @@ export function EqualizerDrawer({
                   max={EQ_MAX_DB}
                   step={0.5}
                   value={editedSettings.preampDb}
+                  disabled={!eq.enabled}
                   style={preampSliderStyle}
                   aria-label={`${editTarget === "track" ? "Track" : eq.activeProfile.name} Preamp gain in dB`}
                   onChange={(event) => handlePreampChange(Number(event.target.value))}
@@ -584,7 +578,7 @@ export function EqualizerDrawer({
               </span>
             </button>
             <span className="eq-save-status">
-              {eq.isSaving ? "Saving..." : canSyncToServer ? "Synced to SQLite" : "Local only"}
+              {eq.isSaving ? "Saving…" : canSyncToServer ? "Saved" : "Local only"}
             </span>
           </div>
         </div>

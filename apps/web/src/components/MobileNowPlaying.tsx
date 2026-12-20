@@ -1,12 +1,12 @@
 import type { Lyrics, Preference, Track, VibeId } from "@hum/domain";
 import {
-  AudioLines,
   ChevronDown,
   FolderPlus,
   ListMusic,
   Loader2,
   MessageSquareQuote,
   Pause,
+  Pencil,
   Play,
   Repeat,
   Repeat1,
@@ -20,12 +20,14 @@ import { useTrackLyrics } from "../hooks/use-track-lyrics";
 import { getCanonicalArtworkCacheKey } from "../offline/sw-constants";
 import type { AudioPlayerController } from "../player/use-audio-player";
 import { PreferenceButtons } from "./PreferenceButtons";
+import { QueuePanel } from "./QueuePanel";
 import { SyncedLyricsView } from "./SyncedLyricsView";
 import { TrackArtwork } from "./TrackArtwork";
 import { VibePicker } from "./VibePicker";
 import { formatDuration } from "./format";
 
 type SliderStyle = CSSProperties & { "--progress": string };
+type SheetViewMode = "artwork" | "lyrics" | "queue";
 
 export interface MobileNowPlayingProps {
   readonly player: AudioPlayerController;
@@ -52,7 +54,7 @@ export function MobileNowPlaying({
   onToggleVibe,
   onEditMetadata,
   onAddToPlaylist,
-  onOpenQueue,
+  onOpenQueue: _onOpenQueue,
   eqEnabled,
   eqProfileName,
   onOpenEq,
@@ -62,7 +64,16 @@ export function MobileNowPlaying({
 }: MobileNowPlayingProps): React.JSX.Element | null {
   const { currentTrack, isPlaying, isBuffering, currentTime, duration, queue } = player;
   const [failedBackdropHash, setFailedBackdropHash] = useState<string | null>(null);
-  const [showLyrics, setShowLyrics] = useState(false);
+  const [sheetView, setSheetView] = useState<SheetViewMode>("artwork");
+  const showLyrics = sheetView === "lyrics";
+  const showQueue = sheetView === "queue";
+  const isUtilityStage = showLyrics || showQueue;
+
+  useEffect(() => {
+    if (!expanded) {
+      setSheetView("artwork");
+    }
+  }, [expanded]);
 
   const lyricsState = useTrackLyrics({
     trackId: currentTrack?.id ?? null,
@@ -128,6 +139,7 @@ export function MobileNowPlaying({
             <PreferenceButtons
               preference={currentTrack.preference}
               trackTitle={currentTrack.metadata.title}
+              showDislike={false}
               onChange={(next) => onPreferenceChange(currentTrack, next)}
             />
             <button
@@ -180,7 +192,9 @@ export function MobileNowPlaying({
                 >
                   <ChevronDown size={24} />
                 </button>
-                <div className="sheet-header-label">{showLyrics ? "Lyrics" : "Now Playing"}</div>
+                <div className="sheet-header-label">
+                  {showLyrics ? "Lyrics" : showQueue ? "Up Next" : "Now Playing"}
+                </div>
                 <div className="sheet-header-actions">
                   {onAddToPlaylist ? (
                     <button
@@ -204,7 +218,7 @@ export function MobileNowPlaying({
                     }}
                     aria-label="Edit Track Metadata"
                   >
-                    <SlidersHorizontal size={19} />
+                    <Pencil size={19} />
                   </button>
                 </div>
               </div>
@@ -242,6 +256,32 @@ export function MobileNowPlaying({
                   canFixLyrics={isOnline && isAuthenticated}
                 />
               </div>
+            ) : showQueue ? (
+              <div className="sheet-queue-stage">
+                <div className="sheet-lyrics-mini-bar">
+                  <TrackArtwork
+                    artworkHash={artworkHash}
+                    title={currentTrack.metadata.title}
+                    variant="mini"
+                    isPlaying={isPlaying}
+                  />
+                  <div className="sheet-meta-text">
+                    <h2 className="sheet-lyrics-title">{currentTrack.metadata.title}</h2>
+                    <p className="sheet-lyrics-artist">
+                      {currentTrack.metadata.artist ?? "Unknown Artist"}
+                    </p>
+                  </div>
+                  <PreferenceButtons
+                    preference={currentTrack.preference}
+                    size="md"
+                    trackTitle={currentTrack.metadata.title}
+                    onChange={(next) => onPreferenceChange(currentTrack, next)}
+                  />
+                </div>
+                <div className="sheet-queue-body">
+                  <QueuePanel player={player} isOnline={isOnline} />
+                </div>
+              </div>
             ) : (
               <div className="sheet-artwork">
                 <TrackArtwork
@@ -253,8 +293,8 @@ export function MobileNowPlaying({
               </div>
             )}
 
-            <div className={`sheet-lower ${showLyrics ? "sheet-lower--compact" : ""}`}>
-              {!showLyrics ? (
+            <div className={`sheet-lower ${isUtilityStage ? "sheet-lower--compact" : ""}`}>
+              {!isUtilityStage ? (
                 <>
                   <div className="sheet-meta-row">
                     <div className="sheet-meta-text">
@@ -377,15 +417,14 @@ export function MobileNowPlaying({
               ) : null}
 
               <div className="sheet-footer">
-                <span className="sheet-codec-pill">{currentTrack.codec.toUpperCase()}</span>
                 <div className="sheet-footer-actions">
                   <button
                     type="button"
                     className={`btn-ghost sheet-eq-btn ${eqEnabled ? "sheet-lyrics-toggle--active" : ""}`}
-                    aria-label={`Open EQ & Output Mode (${eqEnabled ? eqProfileName : "Bypassed"})`}
+                    aria-label={`Open EQ & Output Mode (${eqEnabled ? eqProfileName : "Off"})`}
                     onClick={onOpenEq}
                   >
-                    <AudioLines size={16} />
+                    <SlidersHorizontal size={16} />
                     <span>{eqEnabled ? eqProfileName : "EQ"}</span>
                   </button>
                   <button
@@ -393,18 +432,19 @@ export function MobileNowPlaying({
                     className={`btn-ghost sheet-lyrics-toggle ${showLyrics ? "sheet-lyrics-toggle--active" : ""}`}
                     aria-pressed={showLyrics}
                     aria-label={showLyrics ? "Hide Lyrics" : "Show Lyrics"}
-                    onClick={() => setShowLyrics((prev) => !prev)}
+                    onClick={() =>
+                      setSheetView((prev) => (prev === "lyrics" ? "artwork" : "lyrics"))
+                    }
                   >
                     <MessageSquareQuote size={16} />
                     <span>Lyrics</span>
                   </button>
                   <button
                     type="button"
-                    className="btn-ghost sheet-queue-btn"
-                    onClick={() => {
-                      onExpandedChange(false);
-                      onOpenQueue();
-                    }}
+                    className={`btn-ghost sheet-queue-btn ${showQueue ? "sheet-lyrics-toggle--active" : ""}`}
+                    aria-pressed={showQueue}
+                    aria-label={showQueue ? "Hide Queue" : "Show Queue"}
+                    onClick={() => setSheetView((prev) => (prev === "queue" ? "artwork" : "queue"))}
                   >
                     <ListMusic size={16} />
                     <span>Queue ({queue.trackIds.length})</span>

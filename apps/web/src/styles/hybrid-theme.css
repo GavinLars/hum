@@ -14,8 +14,8 @@
   --border-subtle: rgba(255, 255, 255, 0.085);
   --border-strong: rgba(255, 255, 255, 0.16);
   --text-primary: #f6f7fb;
-  --text-secondary: rgba(235, 239, 250, 0.68);
-  --text-muted: rgba(235, 239, 250, 0.44);
+  --text-secondary: rgba(235, 239, 250, 0.78);
+  --text-muted: rgba(235, 239, 250, 0.62);
   --accent: #ff4d6d;
   --accent-strong: #ff6b86;
   --accent-dim: rgba(255, 77, 109, 0.16);
@@ -192,7 +192,7 @@
 }
 
 .quick-access-sub {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-secondary);
   white-space: nowrap;
   overflow: hidden;
@@ -356,7 +356,7 @@
   }
 
   .quick-access-sub {
-    font-size: 11px;
+    font-size: 12px;
   }
 
   .mobile-mini-player {
@@ -381,5 +381,631 @@
 
   .now-playing-sheet {
     background: #090a0f;
+  }
+}
+
+/* ==========================================================================
+   Ticket 038: Pre-Merge UI Redesign Polish
+   ========================================================================== */
+
+/* Dark-Theme Scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.3);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Typography & Contrast Bumps */
+.sp-card-summary,
+.sp-detail-summary {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.track-subline,
+.browse-track-sub,
+.browse-card-subtitle,
+.browse-card-footnote,
+.sp-card-meta,
+.sp-detail-meta,
+.offline-stat-sub,
+.offline-bundle-meta,
+.eq-smart-toggle-desc,
+.eq-target-caption,
+.eq-save-status,
+.drawer-subtitle,
+.vibe-card-subtitle,
+.vibe-card-tag-pill,
+.vibe-card-offline-badge {
+  font-size: 12px;
+}
+
+.drawer-section-label {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+/* Desktop Track Row Overflow Button & Hover-Revealed Secondary Actions */
+.track-overflow-btn {
+  display: none;
+}
+
+@media (min-width: 768px) and (hover: hover) {
+  .track-row .col-actions,
+  .browse-track-row .browse-track-actions {
+    opacity: 0;
+    transition: opacity 140ms ease;
+  }
+
+  .track-row:hover .col-actions,
+  .track-row:focus-within .col-actions,
+  .track-row--active .col-actions,
+  .browse-track-row:hover .browse-track-actions,
+  .browse-track-row:focus-within .browse-track-actions,
+  .browse-track-row--active .browse-track-actions {
+    opacity: 1;
+  }
+}
+
+/* Queue Row Fixed-Width Spacer for Column-Aligned Durations */
+.queue-action-spacer {
+  display: inline-block;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+}
+
+/* Balanced Desktop Vibes Grid (Never Orphan 7th Card) */
+@media (min-width: 1200px) {
+  .vibes-card-strip {
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .vibe-card {
+    padding: 12px 11px;
+    min-height: 126px;
+  }
+
+  .vibe-card-top {
+    gap: 4px;
+  }
+
+  .vibe-card-icon {
+    width: 30px;
+    height: 30px;
+    flex-shrink: 0;
+  }
+
+  .vibe-card-tag-pill,
+  .vibe-card-offline-badge {
+    padding: 2px 6px;
+    font-size: 11px;
+    white-space: nowrap;
+  }
+}
+
+@media (min-width: 769px) and (max-width: 1199px) {
+  .vibes-card-strip {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+  }
+}
+
+/* Compact Single-Row Manual Playlist Empty State */
+.playlists-compact-create-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 54px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  border: 1px dashed var(--border-strong);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.playlists-compact-create-row:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.065);
+  border-color: var(--accent);
+}
+
+.playlists-compact-create-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  background: var(--accent-dim);
+  color: var(--accent-strong);
+  flex-shrink: 0;
+}
+
+.playlists-compact-create-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.playlists-compact-create-text strong {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.playlists-compact-create-text span {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+/* Now Playing Title Breathing Room (2 Lines Before Truncation) */
+.desktop-expanded-title,
+.sheet-title {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Mobile Now Playing: Right-Edge Fade Mask on Vibes & In-Place Queue Stage */
+.sheet-vibes .vibe-pill-list {
+  padding-right: 24px;
+  mask-image: linear-gradient(90deg, #000000 84%, transparent 100%);
+  -webkit-mask-image: linear-gradient(90deg, #000000 84%, transparent 100%);
+}
+
+.sheet-queue-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: hidden;
+}
+
+.sheet-queue-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  background: rgba(15, 17, 26, 0.56);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.sheet-queue-body .queue-panel {
+  height: 100%;
+}
+
+.sheet-queue-body .queue-list {
+  padding: 6px 8px 16px;
+}
+
+.queue-meta .track-title,
+.queue-meta .track-subline {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sheet-footer {
+  justify-content: center;
+}
+
+.sheet-footer-actions {
+  width: 100%;
+  justify-content: space-between;
+}
+
+/* Dimmed Bypassed EQ Controls */
+.eq-drawer-body--bypassed .eq-smart-toggles--disabled {
+  opacity: 0.48;
+}
+
+.eq-drawer-body--bypassed .eq-mini-switch:disabled {
+  cursor: not-allowed;
+}
+
+.eq-drawer-body--bypassed .eq-profile-chip--active {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: var(--border-strong);
+  color: var(--text-secondary);
+  box-shadow: none;
+}
+
+.eq-drawer-body--bypassed .eq-curve-effective--bypassed {
+  stroke: rgba(235, 239, 250, 0.32);
+}
+
+.eq-drawer-body--bypassed .eq-band-value {
+  color: var(--text-muted);
+}
+
+.eq-drawer-body--bypassed .eq-band-slider:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  filter: grayscale(1);
+}
+
+/* Offline Empty State Alignment, Helper Hint & Diagnostics Disclosure */
+.offline-empty-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 6px;
+}
+
+.offline-empty-box .empty-title,
+.offline-empty-box .empty-subtitle {
+  margin: 0 auto;
+  text-align: center;
+}
+
+.offline-empty-box .empty-subtitle {
+  max-width: 440px;
+}
+
+.offline-section-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.offline-quality-hint {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.offline-diagnostics-disclosure {
+  margin-top: 8px;
+}
+
+.offline-diagnostics-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  list-style: none;
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  padding: 6px 2px;
+  user-select: none;
+}
+
+.offline-diagnostics-summary::-webkit-details-marker {
+  display: none;
+}
+
+.offline-diagnostics-summary:hover {
+  color: var(--text-secondary);
+}
+
+.offline-diagnostics-chevron {
+  transition: transform 140ms ease;
+}
+
+.offline-diagnostics-disclosure[open] .offline-diagnostics-chevron {
+  transform: rotate(90deg);
+}
+
+.offline-diagnostics-disclosure .playback-debug-section {
+  margin-top: 8px;
+}
+
+/* Mobile Track Action Sheet (Bottom Sheet) */
+.track-action-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 220;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.track-action-sheet-scrim {
+  position: fixed;
+  inset: 0;
+  background: rgba(5, 6, 10, 0.72);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  border: 0;
+  padding: 0;
+}
+
+.track-action-sheet {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 520px;
+  max-height: 82dvh;
+  margin: 0;
+  padding: 10px 14px calc(16px + env(safe-area-inset-bottom, 0px));
+  border: 1px solid var(--border-strong);
+  border-bottom: 0;
+  border-radius: 20px 20px 0 0;
+  background: rgba(18, 20, 29, 0.96);
+  backdrop-filter: blur(28px) saturate(160%);
+  -webkit-backdrop-filter: blur(28px) saturate(160%);
+  color: var(--text-primary);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  box-shadow: 0 -16px 48px rgba(0, 0, 0, 0.6);
+}
+
+.track-action-sheet-grabber {
+  width: 38px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.24);
+  margin: 0 auto 2px;
+  flex-shrink: 0;
+}
+
+.track-action-sheet-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 2px 2px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.track-action-sheet-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.track-action-sheet-title {
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.track-action-sheet-artist {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 2px;
+}
+
+.track-action-sheet-close {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+}
+
+.track-action-sheet-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.track-action-sheet-item {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 48px;
+  padding: 0 12px;
+  border-radius: 12px;
+  background: transparent;
+  border: 0;
+  color: var(--text-primary);
+  font-size: 15px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+
+.track-action-sheet-item:hover:not(:disabled),
+.track-action-sheet-item:active:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.track-action-sheet-item--liked {
+  color: var(--like-color);
+}
+
+.track-action-sheet-item--disliked {
+  color: #fca5a5;
+}
+
+.track-action-sheet-item--danger {
+  color: #fca5a5;
+}
+
+.track-action-sheet-vibes-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.track-action-sheet-vibes-picker {
+  padding: 4px 12px 10px;
+}
+
+.track-action-sheet-vibes-picker .vibe-pill {
+  min-height: 38px;
+  padding: 6px 12px;
+  font-size: 13px;
+}
+
+/* Mobile Layout Overrides (<= 767px) */
+@media (max-width: 767px) {
+  /* Hide Pinned Library Header & Mode Bar on Album/Artist Detail Views */
+  .top-bar--hide-mobile,
+  .library-mode-bar--hide-mobile {
+    display: none;
+  }
+
+  .browse-detail {
+    padding-top: calc(10px + env(safe-area-inset-top, 0px));
+  }
+
+  /* Hide Horizontal Scrollbar Under Mobile Vibes Carousel */
+  .vibes-card-strip {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  .vibes-card-strip::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* Mobile Track Rows: Artwork + Title + Artist + Single 44x44 Overflow Button */
+  .track-row {
+    grid-template-columns: minmax(0, 1fr) 44px;
+    gap: 8px;
+    padding: 0 8px 0 14px;
+  }
+
+  .track-row .col-play,
+  .track-row .col-album,
+  .track-row .col-tags,
+  .track-row .col-pref,
+  .track-row .col-duration,
+  .track-row .col-actions {
+    display: none;
+  }
+
+  .browse-track-row {
+    grid-template-columns: 28px minmax(0, 1fr) 44px;
+    gap: 8px;
+    padding: 6px 6px 6px 10px;
+    min-height: 56px;
+  }
+
+  .browse-track-row:has(.track-artwork--row),
+  .browse-track-row.playlist-track-row,
+  .browse-track-row.playlist-track-row:has(.track-artwork--row) {
+    grid-template-columns: 40px minmax(0, 1fr) 44px;
+    gap: 10px;
+    padding: 6px 6px 6px 10px;
+  }
+
+  .browse-track-row:has(.track-artwork--row) .browse-track-num-btn,
+  .browse-track-row.playlist-track-row .queue-drag-handle,
+  .browse-track-row.playlist-track-row .browse-track-num-btn,
+  .browse-track-row .browse-track-pref,
+  .browse-track-row .browse-track-duration,
+  .browse-track-row .browse-track-actions {
+    display: none;
+  }
+
+  .track-overflow-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    border-radius: 999px;
+    color: var(--text-secondary);
+  }
+
+  .track-overflow-btn:active {
+    background: rgba(255, 255, 255, 0.1);
+    color: var(--text-primary);
+  }
+
+  /* >= 44px Touch Targets on Mobile Interactive Controls */
+  .playlists-toolbar .segmented-control {
+    display: flex;
+    width: 100%;
+  }
+
+  .playlists-toolbar .segmented-tab {
+    flex: 1 1 auto;
+    white-space: nowrap;
+    padding: 8px 8px;
+    font-size: 12.5px;
+  }
+
+  .segmented-tab {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 8px 10px;
+    font-size: 13px;
+  }
+
+  .browse-back-btn,
+  .playlist-back-btn,
+  .sp-detail-title-row .btn-secondary {
+    min-height: 44px;
+    padding: 0 14px;
+    font-size: 13.5px;
+  }
+
+  .browse-hero-actions .btn-primary,
+  .browse-hero-actions .btn-secondary,
+  .browse-hero-actions .btn-ghost,
+  .sp-detail-actions .btn-primary,
+  .sp-detail-actions .btn-secondary,
+  .sp-detail-actions .btn-ghost,
+  .sp-detail-actions .sp-quality-select,
+  .queue-panel-actions .btn-secondary,
+  .queue-panel-actions .btn-ghost,
+  .playlists-toolbar-actions .btn-primary,
+  .playlists-toolbar-actions .btn-secondary {
+    min-height: 44px;
+  }
+
+  .mini-player-actions .pref-btn,
+  .mini-play-btn {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
   }
 }

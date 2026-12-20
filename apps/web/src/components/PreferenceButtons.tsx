@@ -7,6 +7,7 @@ export interface PreferenceButtonsProps {
   readonly onChange: (next: Preference) => void;
   readonly size?: "sm" | "md" | undefined;
   readonly trackTitle?: string | undefined;
+  readonly showDislike?: boolean | undefined;
 }
 
 export function PreferenceButtons({
@@ -14,6 +15,7 @@ export function PreferenceButtons({
   onChange,
   size = "sm",
   trackTitle,
+  showDislike = true,
 }: PreferenceButtonsProps): React.JSX.Element {
   const iconSize = size === "md" ? 18 : 15;
   const labelSuffix = trackTitle ? ` for ${trackTitle}` : "";
@@ -40,16 +42,18 @@ export function PreferenceButtons({
       >
         <Heart size={iconSize} fill={preference === "liked" ? "currentColor" : "none"} />
       </button>
-      <button
-        type="button"
-        className={`icon-btn pref-btn ${preference === "disliked" ? "pref-btn--disliked" : ""}`}
-        onClick={handleDislikeClick}
-        aria-label={`Dislike${labelSuffix}`}
-        aria-pressed={preference === "disliked"}
-        title={preference === "disliked" ? "Clear disliked preference" : "Mark as disliked"}
-      >
-        <ThumbsDown size={iconSize} fill={preference === "disliked" ? "currentColor" : "none"} />
-      </button>
+      {showDislike ? (
+        <button
+          type="button"
+          className={`icon-btn pref-btn ${preference === "disliked" ? "pref-btn--disliked" : ""}`}
+          onClick={handleDislikeClick}
+          aria-label={`Dislike${labelSuffix}`}
+          aria-pressed={preference === "disliked"}
+          title={preference === "disliked" ? "Clear disliked preference" : "Mark as disliked"}
+        >
+          <ThumbsDown size={iconSize} fill={preference === "disliked" ? "currentColor" : "none"} />
+        </button>
+      ) : null}
     </div>
   );
 }

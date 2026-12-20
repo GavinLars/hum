@@ -218,6 +218,9 @@ export function AppHeader({
   const isAlbumsGrid = showLibraryBrowseSwitcher && libraryBrowseMode === "albums";
   const isArtistsGrid = showLibraryBrowseSwitcher && libraryBrowseMode === "artists";
   const showSearchAndSort = showLibraryTrackList && !isBrowseDetailOpen;
+  const showMobileUpload =
+    (activeSection === "library" && !isBrowseDetailOpen) || activeSection === "library-roots";
+  const showTopBarControls = showSearchAndSort || showMobileUpload;
   const searchPlaceholder = isAlbumsGrid
     ? "Search albums or artists…"
     : isArtistsGrid
@@ -226,7 +229,7 @@ export function AppHeader({
 
   return (
     <>
-      <header className="top-bar">
+      <header className={`top-bar ${isBrowseDetailOpen ? "top-bar--hide-mobile" : ""}`}>
         <div className="top-bar-heading">
           <h1>{sectionHeading}</h1>
           {headerTrackCount !== null ? (
@@ -237,149 +240,157 @@ export function AppHeader({
           ) : null}
         </div>
 
-        <div className="top-bar-controls">
-          {showSearchAndSort ? (
-            <>
-              <div className="search-box">
-                <Search size={15} className="search-icon" />
-                <input
-                  ref={searchInputRef}
-                  type="search"
-                  className="search-input"
-                  placeholder={searchPlaceholder}
-                  value={searchInput}
-                  onChange={(event) => onSearchInputChange(event.target.value)}
-                  aria-label={searchPlaceholder}
-                />
-                {searchInput.length > 0 ? (
-                  <button
-                    type="button"
-                    className="icon-btn search-clear-btn"
-                    onClick={() => onSearchInputChange("")}
-                    aria-label="Clear search"
-                  >
-                    <X size={14} />
-                  </button>
-                ) : null}
-              </div>
+        {showTopBarControls ? (
+          <div className="top-bar-controls">
+            {showSearchAndSort ? (
+              <>
+                <div className="search-box">
+                  <Search size={15} className="search-icon" />
+                  <input
+                    ref={searchInputRef}
+                    type="search"
+                    className="search-input"
+                    placeholder={searchPlaceholder}
+                    value={searchInput}
+                    onChange={(event) => onSearchInputChange(event.target.value)}
+                    aria-label={searchPlaceholder}
+                  />
+                  {searchInput.length > 0 ? (
+                    <button
+                      type="button"
+                      className="icon-btn search-clear-btn"
+                      onClick={() => onSearchInputChange("")}
+                      aria-label="Clear search"
+                    >
+                      <X size={14} />
+                    </button>
+                  ) : null}
+                </div>
 
-              {isAlbumsGrid ? (
-                <div className="sort-group">
-                  <span className="sort-label" aria-hidden="true">
-                    Sort
-                  </span>
-                  <select
-                    className="sort-select"
-                    aria-label="Sort albums by"
-                    value={albumSortBy}
-                    onChange={(event) => {
-                      const parsed = AlbumListSortFieldSchema.safeParse(event.target.value);
-                      if (parsed.success) {
-                        onAlbumSortByChange(parsed.data);
-                      }
-                    }}
-                  >
-                    {AlbumListSortFieldSchema.options.map((field) => (
-                      <option key={field} value={field}>
-                        {ALBUM_SORT_LABELS[field]}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    className="icon-btn sort-dir-btn"
-                    title={`Sort direction: ${albumSortDirection}`}
-                    aria-label={`Toggle sort direction (currently ${albumSortDirection})`}
-                    onClick={onToggleAlbumSortDirection}
-                  >
-                    <ArrowDownUp size={15} />
-                  </button>
-                </div>
-              ) : isArtistsGrid ? (
-                <div className="sort-group">
-                  <span className="sort-label" aria-hidden="true">
-                    Sort
-                  </span>
-                  <select
-                    className="sort-select"
-                    aria-label="Sort artists by"
-                    value={artistSortBy}
-                    onChange={(event) => {
-                      const parsed = ArtistListSortFieldSchema.safeParse(event.target.value);
-                      if (parsed.success) {
-                        onArtistSortByChange(parsed.data);
-                      }
-                    }}
-                  >
-                    {ArtistListSortFieldSchema.options.map((field) => (
-                      <option key={field} value={field}>
-                        {ARTIST_SORT_LABELS[field]}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    className="icon-btn sort-dir-btn"
-                    title={`Sort direction: ${artistSortDirection}`}
-                    aria-label={`Toggle sort direction (currently ${artistSortDirection})`}
-                    onClick={onToggleArtistSortDirection}
-                  >
-                    <ArrowDownUp size={15} />
-                  </button>
-                </div>
-              ) : (
-                <div className="sort-group">
-                  <span className="sort-label" aria-hidden="true">
-                    Sort
-                  </span>
-                  <select
-                    className="sort-select"
-                    aria-label="Sort tracks by"
-                    value={sortBy}
-                    disabled={debouncedSearch.trim().length > 0}
-                    onChange={(event) => {
-                      const parsed = TrackListSortFieldSchema.safeParse(event.target.value);
-                      if (parsed.success) {
-                        onSortByChange(parsed.data);
-                      }
-                    }}
-                  >
-                    {TrackListSortFieldSchema.options.map((field) => (
-                      <option key={field} value={field}>
-                        {SORT_LABELS[field]}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    className="icon-btn sort-dir-btn"
-                    disabled={debouncedSearch.trim().length > 0}
-                    title={`Sort direction: ${sortDirection}`}
-                    aria-label={`Toggle sort direction (currently ${sortDirection})`}
-                    onClick={onToggleSortDirection}
-                  >
-                    <ArrowDownUp size={15} />
-                  </button>
-                </div>
-              )}
-            </>
-          ) : null}
+                {isAlbumsGrid ? (
+                  <div className="sort-group">
+                    <span className="sort-label" aria-hidden="true">
+                      Sort
+                    </span>
+                    <select
+                      className="sort-select"
+                      aria-label="Sort albums by"
+                      value={albumSortBy}
+                      onChange={(event) => {
+                        const parsed = AlbumListSortFieldSchema.safeParse(event.target.value);
+                        if (parsed.success) {
+                          onAlbumSortByChange(parsed.data);
+                        }
+                      }}
+                    >
+                      {AlbumListSortFieldSchema.options.map((field) => (
+                        <option key={field} value={field}>
+                          {ALBUM_SORT_LABELS[field]}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      className="icon-btn sort-dir-btn"
+                      title={`Sort direction: ${albumSortDirection}`}
+                      aria-label={`Toggle sort direction (currently ${albumSortDirection})`}
+                      onClick={onToggleAlbumSortDirection}
+                    >
+                      <ArrowDownUp size={15} />
+                    </button>
+                  </div>
+                ) : isArtistsGrid ? (
+                  <div className="sort-group">
+                    <span className="sort-label" aria-hidden="true">
+                      Sort
+                    </span>
+                    <select
+                      className="sort-select"
+                      aria-label="Sort artists by"
+                      value={artistSortBy}
+                      onChange={(event) => {
+                        const parsed = ArtistListSortFieldSchema.safeParse(event.target.value);
+                        if (parsed.success) {
+                          onArtistSortByChange(parsed.data);
+                        }
+                      }}
+                    >
+                      {ArtistListSortFieldSchema.options.map((field) => (
+                        <option key={field} value={field}>
+                          {ARTIST_SORT_LABELS[field]}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      className="icon-btn sort-dir-btn"
+                      title={`Sort direction: ${artistSortDirection}`}
+                      aria-label={`Toggle sort direction (currently ${artistSortDirection})`}
+                      onClick={onToggleArtistSortDirection}
+                    >
+                      <ArrowDownUp size={15} />
+                    </button>
+                  </div>
+                ) : (
+                  <div className="sort-group">
+                    <span className="sort-label" aria-hidden="true">
+                      Sort
+                    </span>
+                    <select
+                      className="sort-select"
+                      aria-label="Sort tracks by"
+                      value={sortBy}
+                      disabled={debouncedSearch.trim().length > 0}
+                      onChange={(event) => {
+                        const parsed = TrackListSortFieldSchema.safeParse(event.target.value);
+                        if (parsed.success) {
+                          onSortByChange(parsed.data);
+                        }
+                      }}
+                    >
+                      {TrackListSortFieldSchema.options.map((field) => (
+                        <option key={field} value={field}>
+                          {SORT_LABELS[field]}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      className="icon-btn sort-dir-btn"
+                      disabled={debouncedSearch.trim().length > 0}
+                      title={`Sort direction: ${sortDirection}`}
+                      aria-label={`Toggle sort direction (currently ${sortDirection})`}
+                      onClick={onToggleSortDirection}
+                    >
+                      <ArrowDownUp size={15} />
+                    </button>
+                  </div>
+                )}
+              </>
+            ) : null}
 
-          <button
-            type="button"
-            className="btn-secondary mobile-upload-btn"
-            disabled={!isOnline}
-            onClick={onTriggerUpload}
-            aria-label="Upload audio files"
-          >
-            <Upload size={14} />
-            <span>Upload</span>
-          </button>
-        </div>
+            {showMobileUpload ? (
+              <button
+                type="button"
+                className="btn-secondary mobile-upload-btn"
+                disabled={!isOnline}
+                onClick={onTriggerUpload}
+                aria-label="Upload audio files"
+              >
+                <Upload size={14} />
+                <span>Upload</span>
+              </button>
+            ) : null}
+          </div>
+        ) : null}
       </header>
 
       {showLibraryBrowseSwitcher ? (
-        <div className="library-mode-bar" role="tablist" aria-label="Library view">
+        <div
+          className={`library-mode-bar ${isBrowseDetailOpen ? "library-mode-bar--hide-mobile" : ""}`}
+          role="tablist"
+          aria-label="Library view"
+        >
           <div className="segmented-control">
             {BROWSE_MODES.map((modeOption) => {
               const isSelected = libraryBrowseMode === modeOption;

@@ -29,7 +29,11 @@ export function EqualizerAutoSection({
   const analysis = eq.currentTrackAnalysis;
   const batchStatus = eq.libraryAnalysisStatus;
   const isAutoEqActiveForTrack =
-    currentTrack !== null && eq.autoEqEnabled && !hasManualTrackOverride && analysis !== null;
+    eq.enabled &&
+    currentTrack !== null &&
+    eq.autoEqEnabled &&
+    !hasManualTrackOverride &&
+    analysis !== null;
   const isBatchRunning = batchStatus?.state === "running";
 
   const totalTracks = batchStatus?.totalTracks ?? 0;
@@ -54,12 +58,12 @@ export function EqualizerAutoSection({
         ) : null}
       </div>
 
-      <div className="eq-smart-toggles">
+      <div className={`eq-smart-toggles ${eq.enabled ? "" : "eq-smart-toggles--disabled"}`}>
         <div className="eq-smart-toggle-row">
           <div className="eq-smart-toggle-info">
             <div className="eq-smart-toggle-title">
               <Sparkles size={14} className="eq-smart-toggle-icon" />
-              <span>Auto-EQ (Per-Song)</span>
+              <span>Auto-EQ (Per-Track)</span>
             </div>
             <p className="eq-smart-toggle-desc">
               {hasManualTrackOverride && eq.autoEqEnabled
@@ -73,8 +77,9 @@ export function EqualizerAutoSection({
             type="button"
             role="switch"
             aria-checked={eq.autoEqEnabled}
-            aria-label="Toggle Auto-EQ (Per-Song)"
-            className={`eq-mini-switch ${eq.autoEqEnabled ? "eq-mini-switch--on" : ""}`}
+            aria-label="Toggle Auto-EQ (Per-Track)"
+            disabled={!eq.enabled}
+            className={`eq-mini-switch ${eq.autoEqEnabled && eq.enabled ? "eq-mini-switch--on" : ""}`}
             onClick={() => eq.setAutoEqEnabled(!eq.autoEqEnabled)}
           >
             <span className="eq-power-switch-track" aria-hidden="true">
@@ -100,7 +105,8 @@ export function EqualizerAutoSection({
             role="switch"
             aria-checked={eq.loudnessNormalizationEnabled}
             aria-label="Toggle Loudness Normalization"
-            className={`eq-mini-switch ${eq.loudnessNormalizationEnabled ? "eq-mini-switch--on" : ""}`}
+            disabled={!eq.enabled}
+            className={`eq-mini-switch ${eq.loudnessNormalizationEnabled && eq.enabled ? "eq-mini-switch--on" : ""}`}
             onClick={() => eq.setLoudnessNormalizationEnabled(!eq.loudnessNormalizationEnabled)}
           >
             <span className="eq-power-switch-track" aria-hidden="true">
