@@ -53,9 +53,10 @@ export interface SmartPlaylistsController {
   readonly selectedPlaylistId: string | null;
   readonly selectedPlaylist: SmartPlaylist | null;
   readonly builderMode: SmartPlaylistBuilderMode;
+  readonly builderSeedDraft: CreateSmartPlaylistInput | null;
   readonly tracksState: SmartPlaylistTracksViewState;
   selectPlaylist(playlistId: string | null): void;
-  openCreate(): void;
+  openCreate(seedDraft?: CreateSmartPlaylistInput): void;
   openEdit(playlist: SmartPlaylist): void;
   closeBuilder(): void;
   savePlaylist(input: CreateSmartPlaylistInput, existingId: string | null): Promise<SmartPlaylist>;
@@ -77,6 +78,7 @@ export function useSmartPlaylists(options: UseSmartPlaylistsOptions): SmartPlayl
   const [smartPlaylists, setSmartPlaylists] = useState<readonly SmartPlaylist[]>([]);
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
   const [builderMode, setBuilderMode] = useState<SmartPlaylistBuilderMode>("closed");
+  const [builderSeedDraft, setBuilderSeedDraft] = useState<CreateSmartPlaylistInput | null>(null);
   const [tracksState, setTracksState] = useState<SmartPlaylistTracksViewState>(
     EMPTY_SMART_PLAYLIST_TRACKS,
   );
@@ -192,21 +194,25 @@ export function useSmartPlaylists(options: UseSmartPlaylistsOptions): SmartPlayl
 
   const selectPlaylist = useCallback((playlistId: string | null): void => {
     setBuilderMode("closed");
+    setBuilderSeedDraft(null);
     setSelectedPlaylistId(playlistId);
   }, []);
 
-  const openCreate = useCallback((): void => {
+  const openCreate = useCallback((seedDraft?: CreateSmartPlaylistInput): void => {
     setSelectedPlaylistId(null);
+    setBuilderSeedDraft(seedDraft ?? null);
     setBuilderMode("create");
   }, []);
 
   const openEdit = useCallback((playlist: SmartPlaylist): void => {
     setSelectedPlaylistId(playlist.id);
+    setBuilderSeedDraft(null);
     setBuilderMode("edit");
   }, []);
 
   const closeBuilder = useCallback((): void => {
     setBuilderMode("closed");
+    setBuilderSeedDraft(null);
   }, []);
 
   const savePlaylist = useCallback(
@@ -218,6 +224,7 @@ export function useSmartPlaylists(options: UseSmartPlaylistsOptions): SmartPlayl
       setSmartPlaylists((prev) => upsertSmartPlaylistInList(prev, saved));
       setSelectedPlaylistId(saved.id);
       setBuilderMode("closed");
+      setBuilderSeedDraft(null);
       setTracksRefreshNonce((prev) => prev + 1);
       return saved;
     },
@@ -251,6 +258,7 @@ export function useSmartPlaylists(options: UseSmartPlaylistsOptions): SmartPlayl
       selectedPlaylistId,
       selectedPlaylist,
       builderMode,
+      builderSeedDraft,
       tracksState,
       selectPlaylist,
       openCreate,
@@ -264,6 +272,7 @@ export function useSmartPlaylists(options: UseSmartPlaylistsOptions): SmartPlayl
     }),
     [
       builderMode,
+      builderSeedDraft,
       closeBuilder,
       deletePlaylist,
       openCreate,

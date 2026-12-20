@@ -53,6 +53,7 @@ import { formatDuration } from "./format";
 
 export interface SmartPlaylistBuilderProps {
   readonly initialPlaylist: SmartPlaylist | null;
+  readonly seedDraft?: CreateSmartPlaylistInput | null | undefined;
   readonly tags: readonly Tag[];
   readonly apiClient?: HumApiClient | undefined;
   readonly isOnline: boolean;
@@ -82,22 +83,38 @@ function createBlankSimpleDraft(): DraftSmartPlaylist {
   };
 }
 
-function createInitialBuilderState(initialPlaylist: SmartPlaylist | null): InitialBuilderState {
-  if (!initialPlaylist) {
+function createInitialBuilderState(
+  initialPlaylist: SmartPlaylist | null,
+  seedDraft: CreateSmartPlaylistInput | null | undefined,
+): InitialBuilderState {
+  if (initialPlaylist) {
+    const extraction = extractSimpleFiltersFromRuleGroup(initialPlaylist.ruleGroup);
     return {
-      draft: createBlankSimpleDraft(),
-      isAdvancedMode: false,
+      draft: draftFromSmartPlaylist(initialPlaylist),
+      isAdvancedMode: !extraction.ok,
     };
   }
-  const extraction = extractSimpleFiltersFromRuleGroup(initialPlaylist.ruleGroup);
+  if (seedDraft) {
+    const extraction = extractSimpleFiltersFromRuleGroup(seedDraft.ruleGroup);
+    return {
+      draft: {
+        name: seedDraft.name,
+        ruleGroup: draftGroupFromDomain(seedDraft.ruleGroup),
+        sortOrder: seedDraft.sortOrder,
+        limitText: seedDraft.limit !== null ? String(seedDraft.limit) : "",
+      },
+      isAdvancedMode: !extraction.ok,
+    };
+  }
   return {
-    draft: draftFromSmartPlaylist(initialPlaylist),
-    isAdvancedMode: !extraction.ok,
+    draft: createBlankSimpleDraft(),
+    isAdvancedMode: false,
   };
 }
 
 export function SmartPlaylistBuilder({
   initialPlaylist,
+  seedDraft,
   tags,
   apiClient = defaultApiClient,
   isOnline,
@@ -106,7 +123,7 @@ export function SmartPlaylistBuilder({
   onPlayPreviewTrack,
 }: SmartPlaylistBuilderProps): React.JSX.Element {
   const [initialState] = useState<InitialBuilderState>(() =>
-    createInitialBuilderState(initialPlaylist),
+    createInitialBuilderState(initialPlaylist, seedDraft),
   );
   const [draft, setDraft] = useState<DraftSmartPlaylist>(initialState.draft);
   const [isAdvancedMode, setIsAdvancedMode] = useState<boolean>(initialState.isAdvancedMode);
@@ -121,12 +138,12 @@ export function SmartPlaylistBuilder({
   const tagListId = "hum-smart-playlist-tags-datalist";
 
   useEffect(() => {
-    const nextState = createInitialBuilderState(initialPlaylist);
+    const nextState = createInitialBuilderState(initialPlaylist, seedDraft);
     setDraft(nextState.draft);
     setIsAdvancedMode(nextState.isAdvancedMode);
     setActiveTemplateId(null);
     setSaveError(null);
-  }, [initialPlaylist]);
+  }, [initialPlaylist, seedDraft]);
 
   useEffect(() => {
     if (!isOnline) {

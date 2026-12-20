@@ -9,6 +9,7 @@ import {
   type Tag,
   type TrackListSortField,
   TrackListSortFieldSchema,
+  type Vibe,
 } from "@hum/domain";
 import { ArrowDownUp, Hash, RefreshCw, Search, Upload, WifiOff, X } from "lucide-react";
 import type { RefObject } from "react";
@@ -55,6 +56,7 @@ export interface SectionHeadingContext {
   readonly selectedTag: string | null;
   readonly selectedPlaylist?: PlaylistSummary | null | undefined;
   readonly selectedSmartPlaylist: SmartPlaylist | null;
+  readonly selectedVibe?: Vibe | null | undefined;
   readonly smartPlaylistBuilderMode: SmartPlaylistBuilderMode;
 }
 
@@ -75,6 +77,9 @@ export function computeSectionHeading(ctx: SectionHeadingContext): string {
       if (ctx.selectedSmartPlaylist) {
         return ctx.selectedSmartPlaylist.name;
       }
+      if (ctx.selectedVibe) {
+        return `${ctx.selectedVibe.label} Vibe`;
+      }
       if (ctx.selectedPlaylist) {
         return ctx.selectedPlaylist.name;
       }
@@ -88,6 +93,49 @@ export function computeSectionHeading(ctx: SectionHeadingContext): string {
     case "library":
       return ctx.selectedTag ? `#${ctx.selectedTag}` : "Library";
   }
+}
+
+export interface HeaderTrackCountContext {
+  readonly activeSection: NavigationSection;
+  readonly showBrowseView: boolean;
+  readonly isBrowseDetailOpen: boolean;
+  readonly showLibraryTrackList: boolean;
+  readonly libraryBrowseMode: LibraryBrowseMode;
+  readonly albumsTotalCount: number;
+  readonly artistsTotalCount: number;
+  readonly paginatedTotalCount: number;
+  readonly smartPlaylistBuilderMode: SmartPlaylistBuilderMode;
+  readonly hasSelectedSmartPlaylist: boolean;
+  readonly smartPlaylistTracksCount: number;
+  readonly hasSelectedVibe: boolean;
+  readonly vibeTracksCount: number;
+  readonly hasSelectedManualPlaylist: boolean;
+  readonly manualPlaylistTracksCount: number;
+}
+
+export function computeHeaderTrackCount(ctx: HeaderTrackCountContext): number | null {
+  if (ctx.isBrowseDetailOpen) {
+    return null;
+  }
+  if (ctx.showBrowseView) {
+    return ctx.libraryBrowseMode === "albums" ? ctx.albumsTotalCount : ctx.artistsTotalCount;
+  }
+  if (ctx.showLibraryTrackList) {
+    return ctx.paginatedTotalCount;
+  }
+  if (ctx.activeSection !== "smart-playlists" || ctx.smartPlaylistBuilderMode !== "closed") {
+    return null;
+  }
+  if (ctx.hasSelectedSmartPlaylist) {
+    return ctx.smartPlaylistTracksCount;
+  }
+  if (ctx.hasSelectedVibe) {
+    return ctx.vibeTracksCount;
+  }
+  if (ctx.hasSelectedManualPlaylist) {
+    return ctx.manualPlaylistTracksCount;
+  }
+  return null;
 }
 
 export interface AppHeaderProps {

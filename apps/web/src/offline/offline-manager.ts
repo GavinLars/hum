@@ -8,6 +8,7 @@ import {
   StreamProfileSchema,
   type Track,
   type TranscodeFormat,
+  type Vibe,
 } from "@hum/domain";
 import { type FetchLike, type HumApiClient, HumApiError, defaultApiClient } from "../api/client";
 import {
@@ -46,11 +47,13 @@ import {
   getBundleIdForAlbum,
   getBundleIdForPlaylist,
   getBundleIdForSmartPlaylist,
+  getBundleIdForVibe,
   getCanonicalArtworkCacheKey,
   getCanonicalSquareArtworkCacheKey,
   getCanonicalTrackCacheKey,
   isAlbumBundleId,
   isPlaylistBundleId,
+  isVibeBundleId,
 } from "./sw-constants";
 
 export {
@@ -67,11 +70,13 @@ export {
   getBundleIdForAlbum,
   getBundleIdForPlaylist,
   getBundleIdForSmartPlaylist,
+  getBundleIdForVibe,
   getCanonicalArtworkCacheKey,
   getCanonicalSquareArtworkCacheKey,
   getCanonicalTrackCacheKey,
   isAlbumBundleId,
   isPlaylistBundleId,
+  isVibeBundleId,
 };
 
 export interface OfflineBundleDownloadProgress {
@@ -136,6 +141,11 @@ export interface OfflineBundleManager {
   ): Promise<OfflineBundle>;
   downloadAlbumBundle(
     albumSummary: AlbumBundleTarget,
+    tracks: readonly Track[],
+    options?: DownloadOfflineBundleOptions,
+  ): Promise<OfflineBundle>;
+  downloadVibeBundle(
+    vibe: Vibe,
     tracks: readonly Track[],
     options?: DownloadOfflineBundleOptions,
   ): Promise<OfflineBundle>;
@@ -557,6 +567,20 @@ export function createOfflineBundleManager(
       return downloadTracksIntoBundle({
         bundleId: getBundleIdForAlbum(artistKey, albumSummary.album),
         bundleName: formatAlbumBundleName(albumSummary),
+        smartPlaylistId: null,
+        tracks,
+        downloadOptions,
+      });
+    },
+
+    async downloadVibeBundle(
+      vibe: Vibe,
+      tracks: readonly Track[],
+      downloadOptions: DownloadOfflineBundleOptions = {},
+    ): Promise<OfflineBundle> {
+      return downloadTracksIntoBundle({
+        bundleId: getBundleIdForVibe(vibe.id),
+        bundleName: `${vibe.label} Vibe`,
         smartPlaylistId: null,
         tracks,
         downloadOptions,

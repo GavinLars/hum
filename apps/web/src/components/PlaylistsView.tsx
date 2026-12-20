@@ -6,12 +6,15 @@ import type {
   SmartPlaylist,
   Tag,
   Track,
+  Vibe,
+  VibeId,
 } from "@hum/domain";
 import { CheckCircle2, CloudDownload, ListMusic, Pencil, Plus, Sparkles } from "lucide-react";
 import { useState } from "react";
 import type { CreateSmartPlaylistInput } from "../api/client";
 import type { PlaylistsController } from "../hooks/use-playlists";
 import type { SmartPlaylistsController } from "../hooks/use-smart-playlists";
+import type { VibesController } from "../hooks/use-vibes";
 import {
   type OfflineBundleDownloadProgress,
   getBundleIdForPlaylist,
@@ -21,6 +24,8 @@ import { SMART_PLAYLIST_SORT_LABELS, summarizeRuleGroup } from "../smart-playlis
 import { ManualPlaylistDetailView } from "./ManualPlaylistDetailView";
 import { PlaylistCover } from "./PlaylistCover";
 import { SmartPlaylistsView } from "./SmartPlaylistsView";
+import { VibeDetailView } from "./VibeDetailView";
+import { VibesStrip } from "./VibesStrip";
 import { formatFileSize } from "./format";
 
 type PlaylistsFilterSegment = "all" | "manual" | "smart";
@@ -28,6 +33,7 @@ type PlaylistsFilterSegment = "all" | "manual" | "smart";
 export interface PlaylistsViewProps {
   readonly manualPlaylists: PlaylistsController;
   readonly smartPlaylists: SmartPlaylistsController;
+  readonly vibes: VibesController;
   readonly tags: readonly Tag[];
   readonly isOnline: boolean;
   readonly activeTrackId: string | null;
@@ -35,6 +41,7 @@ export interface PlaylistsViewProps {
   readonly activeDownload: OfflineBundleDownloadProgress | null;
   readonly getBundleForPlaylist: (playlistId: string) => OfflineBundle | null;
   readonly getBundleForSmartPlaylist: (smartPlaylistId: string) => OfflineBundle | null;
+  readonly getBundleForVibe: (vibeId: VibeId) => OfflineBundle | null;
   readonly onOpenCreateManual: () => void;
   readonly onOpenEditManual: (playlist: PlaylistSummary) => void;
   readonly onDeleteManualPlaylist: (playlist: PlaylistSummary) => Promise<void>;
@@ -51,7 +58,13 @@ export interface PlaylistsViewProps {
     playlist: SmartPlaylist,
     quality: OfflineDownloadQuality,
   ) => Promise<void>;
+  readonly onDownloadVibeOffline: (
+    vibe: Vibe,
+    tracks: readonly Track[],
+    quality: OfflineDownloadQuality,
+  ) => Promise<void>;
   readonly onSaveSmartPlaylistAsManual: (playlist: SmartPlaylist, tracks: readonly Track[]) => void;
+  readonly onSaveVibeAsManual: (vibe: Vibe, tracks: readonly Track[]) => void;
   readonly onDeleteOfflineBundle: (bundleId: string) => Promise<void>;
   readonly onPlayTrack: (track: Track, contextTracks: readonly Track[]) => void;
   readonly onShuffleTracks: (tracks: readonly Track[]) => void;
@@ -80,6 +93,7 @@ function formatShortDuration(seconds: number): string {
 export function PlaylistsView({
   manualPlaylists,
   smartPlaylists,
+  vibes,
   tags,
   isOnline,
   activeTrackId,
@@ -87,6 +101,7 @@ export function PlaylistsView({
   activeDownload,
   getBundleForPlaylist,
   getBundleForSmartPlaylist,
+  getBundleForVibe,
   onOpenCreateManual,
   onOpenEditManual,
   onDeleteManualPlaylist,
@@ -94,7 +109,9 @@ export function PlaylistsView({
   onSaveSmartPlaylist,
   onDeleteSmartPlaylist,
   onDownloadSmartPlaylistOffline,
+  onDownloadVibeOffline,
   onSaveSmartPlaylistAsManual,
+  onSaveVibeAsManual,
   onDeleteOfflineBundle,
   onPlayTrack,
   onShuffleTracks,
@@ -119,6 +136,7 @@ export function PlaylistsView({
         isUsingOfflineCache={smartPlaylists.tracksState.isUsingOfflineCache}
         tracksError={smartPlaylists.tracksState.errorMessage}
         builderMode={smartPlaylists.builderMode}
+        builderSeedDraft={smartPlaylists.builderSeedDraft}
         tags={tags}
         isOnline={isOnline}
         activeTrackId={activeTrackId}
@@ -126,7 +144,7 @@ export function PlaylistsView({
         activeDownload={activeDownload}
         getBundleForSmartPlaylist={getBundleForSmartPlaylist}
         onSelectPlaylist={smartPlaylists.selectPlaylist}
-        onOpenCreate={smartPlaylists.openCreate}
+        onOpenCreate={() => smartPlaylists.openCreate()}
         onOpenEdit={smartPlaylists.openEdit}
         onCloseBuilder={smartPlaylists.closeBuilder}
         onSavePlaylist={onSaveSmartPlaylist}
@@ -142,6 +160,47 @@ export function PlaylistsView({
         onPlayTrackNext={onPlayTrackNext}
         onEnqueueTrack={onEnqueueTrack}
         onAddToPlaylist={onAddToPlaylist}
+      />
+    );
+  }
+
+  // 2. Built-in Vibe detail view active
+  if (vibes.selectedVibe !== null) {
+    return (
+      <VibeDetailView
+        vibe={vibes.selectedVibe}
+        tracks={vibes.tracksState.tracks}
+        isLoadingTracks={vibes.tracksState.isLoading}
+        isUsingOfflineCache={vibes.tracksState.isUsingOfflineCache}
+        tracksError={vibes.tracksState.errorMessage}
+        isOnline={isOnline}
+        activeTrackId={activeTrackId}
+        isPlaying={isPlaying}
+        activeDownload={activeDownload}
+        bundle={getBundleForVibe(vibes.selectedVibe.id)}
+        onBack={() => vibes.selectVibe(null)}
+        onPlayTrack={onPlayTrack}
+        onShuffleTracks={onShuffleTracks}
+        onTogglePlayPause={onTogglePlayPause}
+        onPreferenceChange={onPreferenceChange}
+        onSelectTag={onSelectTag}
+        onEditMetadata={onEditMetadata}
+        onPlayTrackNext={onPlayTrackNext}
+        onEnqueueTrack={onEnqueueTrack}
+        onAddToPlaylist={onAddToPlaylist}
+        onDownloadOffline={onDownloadVibeOffline}
+        onDeleteOfflineBundle={onDeleteOfflineBundle}
+        onSaveAsPlaylist={onSaveVibeAsManual}
+        onCustomizeAsSmartPlaylist={(vibe) => {
+          vibes.selectVibe(null);
+          manualPlaylists.selectPlaylist(null);
+          smartPlaylists.openCreate({
+            name: `${vibe.label} Vibe`,
+            ruleGroup: vibe.ruleGroup,
+            sortOrder: vibe.sortOrder,
+            limit: vibe.limit,
+          });
+        }}
       />
     );
   }
@@ -212,7 +271,7 @@ export function PlaylistsView({
             className={`segmented-tab ${segment === "smart" ? "segmented-tab--active" : ""}`}
             onClick={() => setSegment("smart")}
           >
-            Smart ({smartPlaylists.smartPlaylists.length})
+            Smart ({smartPlaylists.smartPlaylists.length + vibes.vibes.length})
           </button>
         </div>
 
@@ -382,10 +441,20 @@ export function PlaylistsView({
               <span className="track-count-pill">{smartPlaylists.smartPlaylists.length}</span>
             </div>
             <p className="playlists-section-sub">
-              Dynamic rule-driven playlists that stay up to date automatically as your library
-              grows.
+              Curated Vibes and dynamic rule-driven playlists that stay up to date automatically as
+              your library grows.
             </p>
           </div>
+
+          <VibesStrip
+            vibes={vibes.vibes}
+            getBundleForVibe={getBundleForVibe}
+            onSelectVibe={(vibeId) => {
+              manualPlaylists.selectPlaylist(null);
+              smartPlaylists.selectPlaylist(null);
+              vibes.selectVibe(vibeId);
+            }}
+          />
 
           {smartPlaylists.smartPlaylists.length === 0 ? (
             <div className="playlists-empty-card">

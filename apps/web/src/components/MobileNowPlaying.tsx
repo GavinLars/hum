@@ -1,4 +1,4 @@
-import type { Lyrics, Preference, Track } from "@hum/domain";
+import type { Lyrics, Preference, Track, VibeId } from "@hum/domain";
 import {
   AudioLines,
   ChevronDown,
@@ -22,6 +22,7 @@ import type { AudioPlayerController } from "../player/use-audio-player";
 import { PreferenceButtons } from "./PreferenceButtons";
 import { SyncedLyricsView } from "./SyncedLyricsView";
 import { TrackArtwork } from "./TrackArtwork";
+import { VibePicker } from "./VibePicker";
 import { formatDuration } from "./format";
 
 type SliderStyle = CSSProperties & { "--progress": string };
@@ -31,6 +32,7 @@ export interface MobileNowPlayingProps {
   readonly expanded: boolean;
   readonly onExpandedChange: (expanded: boolean) => void;
   readonly onPreferenceChange: (track: Track, next: Preference) => void;
+  readonly onToggleVibe?: ((track: Track, vibeId: VibeId) => Promise<void>) | undefined;
   readonly onEditMetadata: (track: Track) => void;
   readonly onAddToPlaylist?: ((track: Track) => void) | undefined;
   readonly onOpenQueue: () => void;
@@ -47,6 +49,7 @@ export function MobileNowPlaying({
   expanded,
   onExpandedChange,
   onPreferenceChange,
+  onToggleVibe,
   onEditMetadata,
   onAddToPlaylist,
   onOpenQueue,
@@ -266,6 +269,17 @@ export function MobileNowPlaying({
                       onChange={(next) => onPreferenceChange(currentTrack, next)}
                     />
                   </div>
+
+                  {onToggleVibe ? (
+                    <div className="sheet-vibes">
+                      <VibePicker
+                        track={currentTrack}
+                        variant="pills"
+                        disabled={!isOnline}
+                        onToggleVibe={onToggleVibe}
+                      />
+                    </div>
+                  ) : null}
 
                   {currentTrack.tags.length > 0 ? (
                     <div className="sheet-tags">

@@ -1,4 +1,4 @@
-import type { Preference, Track } from "@hum/domain";
+import type { Preference, Track, VibeId } from "@hum/domain";
 import {
   AudioLines,
   FolderPlus,
@@ -20,6 +20,7 @@ import type { CSSProperties } from "react";
 import type { AudioPlayerController } from "../player/use-audio-player";
 import { PreferenceButtons } from "./PreferenceButtons";
 import { TrackArtwork } from "./TrackArtwork";
+import { VibePicker } from "./VibePicker";
 import { formatDuration } from "./format";
 
 type SliderStyle = CSSProperties & { "--progress": string };
@@ -33,6 +34,8 @@ export interface PlayerBarProps {
   readonly eqProfileName: string;
   readonly onToggleEq: () => void;
   readonly onPreferenceChange: (track: Track, next: Preference) => void;
+  readonly onToggleVibe?: ((track: Track, vibeId: VibeId) => Promise<void>) | undefined;
+  readonly isOnline?: boolean | undefined;
   readonly onEditMetadata: (track: Track) => void;
   readonly onAddToPlaylist?: ((track: Track) => void) | undefined;
   readonly onOpenQueue: () => void;
@@ -47,6 +50,8 @@ export function PlayerBar({
   eqProfileName,
   onToggleEq,
   onPreferenceChange,
+  onToggleVibe,
+  isOnline = true,
   onEditMetadata,
   onAddToPlaylist,
   onOpenQueue,
@@ -84,6 +89,14 @@ export function PlayerBar({
               trackTitle={currentTrack.metadata.title}
               onChange={(next) => onPreferenceChange(currentTrack, next)}
             />
+            {onToggleVibe ? (
+              <VibePicker
+                track={currentTrack}
+                variant="popover"
+                disabled={!isOnline}
+                onToggleVibe={onToggleVibe}
+              />
+            ) : null}
             {onAddToPlaylist ? (
               <button
                 type="button"

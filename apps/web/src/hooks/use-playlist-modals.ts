@@ -4,6 +4,7 @@ import type {
   SmartPlaylist,
   Track,
   UpdatePlaylistInput,
+  Vibe,
 } from "@hum/domain";
 import { useCallback, useMemo, useState } from "react";
 import type { PlaylistSnapshotSeed } from "../components/PlaylistEditorModal";
@@ -31,6 +32,7 @@ export interface PlaylistModalsController {
   openCreate(): void;
   openEdit(playlist: PlaylistSummary): void;
   openSaveSmartPlaylist(playlist: SmartPlaylist, tracks: readonly Track[]): void;
+  openSaveVibe(vibe: Vibe, tracks: readonly Track[]): void;
   openSaveQueue(tracks: readonly Track[]): void;
   closeEditor(): void;
   handleCreate(input: CreatePlaylistInput, coverFile: File | null): Promise<PlaylistSummary>;
@@ -105,6 +107,13 @@ export function usePlaylistModals({
     [openSnapshot],
   );
 
+  const openSaveVibe = useCallback(
+    (vibe: Vibe, tracks: readonly Track[]): void => {
+      openSnapshot(`${vibe.label} Vibe`, tracks, `${vibe.label} Vibe`);
+    },
+    [openSnapshot],
+  );
+
   const openSaveQueue = useCallback(
     (tracks: readonly Track[]): void => {
       openSnapshot("Queue Snapshot", tracks, "Playback Queue");
@@ -147,6 +156,7 @@ export function usePlaylistModals({
       openCreate,
       openEdit,
       openSaveSmartPlaylist,
+      openSaveVibe,
       openSaveQueue,
       closeEditor,
       handleCreate,
@@ -165,6 +175,7 @@ export function usePlaylistModals({
       openEdit,
       openSaveQueue,
       openSaveSmartPlaylist,
+      openSaveVibe,
       snapshotSeed,
     ],
   );

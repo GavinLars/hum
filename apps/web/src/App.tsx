@@ -8,14 +8,14 @@ import type {
   TrackListSortField,
 } from "@hum/domain";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  type CreateSmartPlaylistInput,
-  HumApiError,
-  type TrackMetadataUpdate,
-  defaultApiClient,
-} from "./api/client";
+import { type CreateSmartPlaylistInput, defaultApiClient } from "./api/client";
 import { AddToPlaylistModal } from "./components/AddToPlaylistModal";
-import { AppHeader, computeSectionHeading, isLibraryTrackSection } from "./components/AppHeader";
+import {
+  AppHeader,
+  computeHeaderTrackCount,
+  computeSectionHeading,
+  isLibraryTrackSection,
+} from "./components/AppHeader";
 import { AuthGate } from "./components/AuthGate";
 import { MainSectionView } from "./components/MainSectionView";
 import { MobileTabBar } from "./components/MobileTabBar";
@@ -37,7 +37,8 @@ import { usePlaylistModals } from "./hooks/use-playlist-modals";
 import { usePlaylists } from "./hooks/use-playlists";
 import { useRecap } from "./hooks/use-recap";
 import { useSmartPlaylists } from "./hooks/use-smart-playlists";
-import type { OfflineDownloadQuality } from "./offline/profile-selection";
+import { useTrackMutations } from "./hooks/use-track-mutations";
+import { useVibes } from "./hooks/use-vibes";
 import { useOfflineBundles } from "./offline/use-offline-bundles";
 import { shuffleArray } from "./player/playback-queue";
 import { useAudioPlayer } from "./player/use-audio-player";
@@ -122,7 +123,18 @@ export function App(): React.JSX.Element {
     getBundleTracks: offline.getBundleTracks,
   });
 
-  triggerSmartPlaylistRefreshRef.current = smartPlaylists.triggerTracksRefresh;
+  const vibes = useVibes({
+    isAuthenticated,
+    isOnline: offline.isOnline,
+    isActiveSection: activeSection === "smart-playlists",
+    getBundleForVibe: offline.getBundleForVibe,
+    getBundleTracks: offline.getBundleTracks,
+  });
+
+  triggerSmartPlaylistRefreshRef.current = () => {
+    smartPlaylists.triggerTracksRefresh();
+    vibes.triggerTracksRefresh();
+  };
 
   const activePreferenceFilter: Preference | undefined =
     activeSection === "liked" ? "liked" : activeSection === "disliked" ? "disliked" : undefined;
@@ -144,6 +156,7 @@ export function App(): React.JSX.Element {
   const refreshPaginatedTracks = paginatedTracks.refresh;
   const syncManualPlaylistTrack = manualPlaylists.syncTrack;
   const syncSmartPlaylistTrack = smartPlaylists.syncTrack;
+  const syncVibeTrack = vibes.syncTrack;
 
   const showLibraryBrowseSwitcher = activeSection === "library" && selectedTag === null;
   const libraryBrowse = useLibraryBrowse({
@@ -172,10 +185,17 @@ export function App(): React.JSX.Element {
       replacePaginatedTrack(updated);
       syncManualPlaylistTrack(updated);
       syncSmartPlaylistTrack(updated);
+      syncVibeTrack(updated);
       syncBrowseTrack(updated);
       syncRecapTrackRef.current(updated);
     },
-    [replacePaginatedTrack, syncBrowseTrack, syncManualPlaylistTrack, syncSmartPlaylistTrack],
+    [
+      replacePaginatedTrack,
+      syncBrowseTrack,
+      syncManualPlaylistTrack,
+      syncSmartPlaylistTrack,
+      syncVibeTrack,
+    ],
   );
 
   const player = useAudioPlayer(defaultApiClient, {
@@ -203,8 +223,6 @@ export function App(): React.JSX.Element {
   const syncPlayerTrack = player.syncTrack;
   const syncOfflineCachedTrack = offline.syncCachedTrack;
   const queueOfflinePreference = offline.queuePreference;
-  const downloadOfflinePlaylist = offline.downloadPlaylist;
-  const downloadOfflineSmartPlaylist = offline.downloadSmartPlaylist;
   const isOnline = offline.isOnline;
 
   const syncTrackEverywhere = useCallback(
@@ -213,6 +231,7 @@ export function App(): React.JSX.Element {
       syncPlayerTrack(updated);
       syncManualPlaylistTrack(updated);
       syncSmartPlaylistTrack(updated);
+      syncVibeTrack(updated);
       syncBrowseTrack(updated);
       syncRecapTrackRef.current(updated);
       setEditingTrack((prev) => (prev?.id === updated.id ? updated : prev));
@@ -225,6 +244,7 @@ export function App(): React.JSX.Element {
       syncOfflineCachedTrack,
       syncPlayerTrack,
       syncSmartPlaylistTrack,
+      syncVibeTrack,
     ],
   );
 
@@ -234,59 +254,25 @@ export function App(): React.JSX.Element {
     onTrackUploaded: prependPaginatedTrack,
   });
 
-  const handlePreferenceChange = useCallback(
-    (track: Track, nextPreference: Preference): void => {
-      setActionError(null);
-      const optimistic: Track = { ...track, preference: nextPreference };
-      syncTrackEverywhere(optimistic);
+  const triggerDynamicPlaylistsRefresh = useCallback((): void => {
+    triggerSmartPlaylistRefreshRef.current();
+  }, []);
 
-      if (!isAuthenticated || !isOnline) {
-        void queueOfflinePreference(track.id, nextPreference);
-        return;
-      }
-
-      void defaultApiClient
-        .setTrackPreference(track.id, nextPreference)
-        .then((saved) => {
-          syncTrackEverywhere(saved);
-        })
-        .catch((err: unknown) => {
-          if (!(err instanceof HumApiError)) {
-            void queueOfflinePreference(track.id, nextPreference);
-            return;
-          }
-          syncTrackEverywhere(track);
-          setActionError(err.message);
-        });
-    },
-    [isAuthenticated, isOnline, queueOfflinePreference, syncTrackEverywhere],
-  );
-
-  const handleSaveMetadata = useCallback(
-    async (trackId: string, patch: TrackMetadataUpdate): Promise<void> => {
-      const updated = await defaultApiClient.updateTrackMetadata(trackId, patch);
-      syncTrackEverywhere(updated);
-    },
-    [syncTrackEverywhere],
-  );
-
-  const handleAttachTag = useCallback(
-    async (trackId: string, tagName: string): Promise<void> => {
-      const updated = await defaultApiClient.attachTrackTag(trackId, tagName);
-      syncTrackEverywhere(updated);
-      refreshTags();
-    },
-    [refreshTags, syncTrackEverywhere],
-  );
-
-  const handleDetachTag = useCallback(
-    async (trackId: string, tagName: string): Promise<void> => {
-      const updated = await defaultApiClient.detachTrackTag(trackId, tagName);
-      syncTrackEverywhere(updated);
-      refreshTags();
-    },
-    [refreshTags, syncTrackEverywhere],
-  );
+  const {
+    handlePreferenceChange,
+    handleSaveMetadata,
+    handleAttachTag,
+    handleDetachTag,
+    handleToggleVibe,
+  } = useTrackMutations({
+    isAuthenticated,
+    isOnline,
+    syncTrackEverywhere,
+    queueOfflinePreference,
+    refreshTags,
+    triggerDynamicPlaylistsRefresh,
+    onActionError: setActionError,
+  });
 
   const saveSmartPlaylist = smartPlaylists.savePlaylist;
   const deleteSmartPlaylist = smartPlaylists.deletePlaylist;
@@ -311,24 +297,19 @@ export function App(): React.JSX.Element {
     [deleteSmartPlaylist],
   );
 
-  const handleDownloadSmartPlaylistOffline = useCallback(
-    async (playlist: SmartPlaylist, quality: OfflineDownloadQuality): Promise<void> => {
-      await downloadOfflineSmartPlaylist(playlist, quality);
-    },
-    [downloadOfflineSmartPlaylist],
-  );
-
   const deleteManualPlaylist = manualPlaylists.deletePlaylist;
   const selectManualPlaylist = manualPlaylists.selectPlaylist;
   const selectSmartPlaylist = smartPlaylists.selectPlaylist;
+  const selectVibe = vibes.selectVibe;
 
   const handlePlaylistCreated = useCallback(
     (created: PlaylistSummary): void => {
       selectSmartPlaylist(null);
+      selectVibe(null);
       selectManualPlaylist(created.id);
       setActiveSection("smart-playlists");
     },
-    [selectManualPlaylist, selectSmartPlaylist],
+    [selectManualPlaylist, selectSmartPlaylist, selectVibe],
   );
 
   const playlistModals = usePlaylistModals({
@@ -347,13 +328,6 @@ export function App(): React.JSX.Element {
       }
     },
     [deleteManualPlaylist],
-  );
-
-  const handleDownloadManualPlaylistOffline = useCallback(
-    async (playlist: PlaylistSummary, quality: OfflineDownloadQuality): Promise<void> => {
-      await downloadOfflinePlaylist(playlist, quality);
-    },
-    [downloadOfflinePlaylist],
   );
 
   const handleSelectTagFromTrack = useCallback((tagName: string): void => {
@@ -449,6 +423,7 @@ export function App(): React.JSX.Element {
     selectedTag,
     selectedPlaylist: manualPlaylists.selectedPlaylist,
     selectedSmartPlaylist: smartPlaylists.selectedPlaylist,
+    selectedVibe: vibes.selectedVibe,
     smartPlaylistBuilderMode: smartPlaylists.builderMode,
   });
 
@@ -459,23 +434,23 @@ export function App(): React.JSX.Element {
         : "artist"
       : "track";
 
-  const headerTrackCount = isBrowseDetailOpen
-    ? null
-    : showBrowseView
-      ? libraryBrowse.mode === "albums"
-        ? libraryBrowse.albumsTotalCount
-        : libraryBrowse.artistsTotalCount
-      : showLibraryTrackList
-        ? paginatedTracks.totalCount
-        : activeSection === "smart-playlists" &&
-            smartPlaylists.selectedPlaylist &&
-            smartPlaylists.builderMode === "closed"
-          ? smartPlaylists.tracksState.tracks.length
-          : activeSection === "smart-playlists" &&
-              manualPlaylists.selectedPlaylist &&
-              smartPlaylists.builderMode === "closed"
-            ? manualPlaylists.tracksState.tracks.length
-            : null;
+  const headerTrackCount = computeHeaderTrackCount({
+    activeSection,
+    showBrowseView,
+    isBrowseDetailOpen,
+    showLibraryTrackList,
+    libraryBrowseMode: libraryBrowse.mode,
+    albumsTotalCount: libraryBrowse.albumsTotalCount,
+    artistsTotalCount: libraryBrowse.artistsTotalCount,
+    paginatedTotalCount: paginatedTracks.totalCount,
+    smartPlaylistBuilderMode: smartPlaylists.builderMode,
+    hasSelectedSmartPlaylist: smartPlaylists.selectedPlaylist !== null,
+    smartPlaylistTracksCount: smartPlaylists.tracksState.tracks.length,
+    hasSelectedVibe: vibes.selectedVibe !== null,
+    vibeTracksCount: vibes.tracksState.tracks.length,
+    hasSelectedManualPlaylist: manualPlaylists.selectedPlaylist !== null,
+    manualPlaylistTracksCount: manualPlaylists.tracksState.tracks.length,
+  });
 
   const browseError =
     showBrowseView && offline.isOnline
@@ -529,11 +504,18 @@ export function App(): React.JSX.Element {
           setActiveSection(section);
         }}
         onSelectTag={setSelectedTag}
-        onSelectPlaylist={manualPlaylists.selectPlaylist}
-        onSelectSmartPlaylist={smartPlaylists.selectPlaylist}
+        onSelectPlaylist={(id) => {
+          vibes.selectVibe(null);
+          manualPlaylists.selectPlaylist(id);
+        }}
+        onSelectSmartPlaylist={(id) => {
+          vibes.selectVibe(null);
+          smartPlaylists.selectPlaylist(id);
+        }}
         onCreatePlaylist={playlistModals.openCreate}
         onCreateSmartPlaylist={() => {
           setSelectedTag(null);
+          vibes.selectVibe(null);
           manualPlaylists.selectPlaylist(null);
           smartPlaylists.openCreate();
           setActiveSection("smart-playlists");
@@ -597,6 +579,7 @@ export function App(): React.JSX.Element {
           libraryBrowse={libraryBrowse}
           manualPlaylists={manualPlaylists}
           smartPlaylists={smartPlaylists}
+          vibes={vibes}
           recap={recap}
           libraryRoots={libraryRoots}
           offline={offline}
@@ -609,11 +592,10 @@ export function App(): React.JSX.Element {
           onOpenCreateManualPlaylist={playlistModals.openCreate}
           onOpenEditManualPlaylist={playlistModals.openEdit}
           onDeleteManualPlaylist={handleDeleteManualPlaylist}
-          onDownloadManualPlaylistOffline={handleDownloadManualPlaylistOffline}
           onSaveSmartPlaylist={handleSaveSmartPlaylist}
           onDeleteSmartPlaylist={handleDeleteSmartPlaylist}
-          onDownloadSmartPlaylistOffline={handleDownloadSmartPlaylistOffline}
           onSaveSmartPlaylistAsManual={playlistModals.openSaveSmartPlaylist}
+          onSaveVibeAsManual={playlistModals.openSaveVibe}
           onSaveQueueAsManual={playlistModals.openSaveQueue}
         />
       </main>
@@ -634,6 +616,7 @@ export function App(): React.JSX.Element {
         onOpenEq={() => setEqOpen(true)}
         onCloseEq={() => setEqOpen(false)}
         onPreferenceChange={handlePreferenceChange}
+        onToggleVibe={handleToggleVibe}
         onEditMetadata={setEditingTrack}
         onAddToPlaylist={playlistModals.openAddToPlaylist}
         onOpenQueue={() => setActiveSection("queue")}
@@ -648,6 +631,7 @@ export function App(): React.JSX.Element {
           if (section === "smart-playlists") {
             manualPlaylists.selectPlaylist(null);
             smartPlaylists.selectPlaylist(null);
+            vibes.selectVibe(null);
           }
           setActiveSection(section);
         }}
@@ -660,6 +644,7 @@ export function App(): React.JSX.Element {
         onSaveMetadata={handleSaveMetadata}
         onAttachTag={handleAttachTag}
         onDetachTag={handleDetachTag}
+        onToggleVibe={handleToggleVibe}
         onPreferenceChange={handlePreferenceChange}
       />
 

@@ -39,6 +39,7 @@ export interface SmartPlaylistsViewProps {
   readonly isUsingOfflineCache: boolean;
   readonly tracksError: string | null;
   readonly builderMode: "closed" | "create" | "edit";
+  readonly builderSeedDraft?: CreateSmartPlaylistInput | null | undefined;
   readonly tags: readonly Tag[];
   readonly isOnline: boolean;
   readonly activeTrackId: string | null;
@@ -80,6 +81,7 @@ export function SmartPlaylistsView({
   isUsingOfflineCache,
   tracksError,
   builderMode,
+  builderSeedDraft,
   tags,
   isOnline,
   activeTrackId,
@@ -111,6 +113,7 @@ export function SmartPlaylistsView({
       <div className="panel-scroll">
         <SmartPlaylistBuilder
           initialPlaylist={builderMode === "edit" ? selectedPlaylist : null}
+          seedDraft={builderMode === "create" ? builderSeedDraft : null}
           tags={tags}
           isOnline={isOnline}
           onSave={onSavePlaylist}

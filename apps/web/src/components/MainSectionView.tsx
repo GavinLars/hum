@@ -1,4 +1,4 @@
-import type { PlaylistSummary, Preference, SmartPlaylist, Tag, Track } from "@hum/domain";
+import type { PlaylistSummary, Preference, SmartPlaylist, Tag, Track, Vibe } from "@hum/domain";
 import { lazy } from "react";
 import type { CreateSmartPlaylistInput } from "../api/client";
 import type { LibraryBrowseController } from "../hooks/use-library-browse";
@@ -7,7 +7,7 @@ import type { PaginatedTracksState } from "../hooks/use-paginated-tracks";
 import type { PlaylistsController } from "../hooks/use-playlists";
 import type { RecapController } from "../hooks/use-recap";
 import type { SmartPlaylistsController } from "../hooks/use-smart-playlists";
-import type { OfflineDownloadQuality } from "../offline/profile-selection";
+import type { VibesController } from "../hooks/use-vibes";
 import type { OfflineBundlesController } from "../offline/use-offline-bundles";
 import type { AudioPlayerController } from "../player/use-audio-player";
 import { LazyViewBoundary } from "./LazyViewBoundary";
@@ -36,6 +36,7 @@ export interface MainSectionViewProps {
   readonly libraryBrowse: LibraryBrowseController;
   readonly manualPlaylists: PlaylistsController;
   readonly smartPlaylists: SmartPlaylistsController;
+  readonly vibes: VibesController;
   readonly recap: RecapController;
   readonly libraryRoots: LibraryRootsController;
   readonly offline: OfflineBundlesController;
@@ -48,20 +49,13 @@ export interface MainSectionViewProps {
   readonly onOpenCreateManualPlaylist: () => void;
   readonly onOpenEditManualPlaylist: (playlist: PlaylistSummary) => void;
   readonly onDeleteManualPlaylist: (playlist: PlaylistSummary) => Promise<void>;
-  readonly onDownloadManualPlaylistOffline: (
-    playlist: PlaylistSummary,
-    quality: OfflineDownloadQuality,
-  ) => Promise<void>;
   readonly onSaveSmartPlaylist: (
     input: CreateSmartPlaylistInput,
     existingId: string | null,
   ) => Promise<void>;
   readonly onDeleteSmartPlaylist: (playlist: SmartPlaylist) => Promise<void>;
-  readonly onDownloadSmartPlaylistOffline: (
-    playlist: SmartPlaylist,
-    quality: OfflineDownloadQuality,
-  ) => Promise<void>;
   readonly onSaveSmartPlaylistAsManual: (playlist: SmartPlaylist, tracks: readonly Track[]) => void;
+  readonly onSaveVibeAsManual: (vibe: Vibe, tracks: readonly Track[]) => void;
   readonly onSaveQueueAsManual: (tracks: readonly Track[]) => void;
 }
 
@@ -74,6 +68,7 @@ export function MainSectionView({
   libraryBrowse,
   manualPlaylists,
   smartPlaylists,
+  vibes,
   recap,
   libraryRoots,
   offline,
@@ -86,11 +81,10 @@ export function MainSectionView({
   onOpenCreateManualPlaylist,
   onOpenEditManualPlaylist,
   onDeleteManualPlaylist,
-  onDownloadManualPlaylistOffline,
   onSaveSmartPlaylist,
   onDeleteSmartPlaylist,
-  onDownloadSmartPlaylistOffline,
   onSaveSmartPlaylistAsManual,
+  onSaveVibeAsManual,
   onSaveQueueAsManual,
 }: MainSectionViewProps): React.JSX.Element {
   const activeTrackId = player.currentTrack?.id ?? null;
@@ -149,6 +143,7 @@ export function MainSectionView({
         <LazyPlaylistsView
           manualPlaylists={manualPlaylists}
           smartPlaylists={smartPlaylists}
+          vibes={vibes}
           tags={tags}
           isOnline={offline.isOnline}
           activeTrackId={activeTrackId}
@@ -156,14 +151,23 @@ export function MainSectionView({
           activeDownload={offline.activeDownload}
           getBundleForPlaylist={offline.getBundleForPlaylist}
           getBundleForSmartPlaylist={offline.getBundleForSmartPlaylist}
+          getBundleForVibe={offline.getBundleForVibe}
           onOpenCreateManual={onOpenCreateManualPlaylist}
           onOpenEditManual={onOpenEditManualPlaylist}
           onDeleteManualPlaylist={onDeleteManualPlaylist}
-          onDownloadManualPlaylistOffline={onDownloadManualPlaylistOffline}
+          onDownloadManualPlaylistOffline={async (playlist, quality) => {
+            await offline.downloadPlaylist(playlist, quality);
+          }}
           onSaveSmartPlaylist={onSaveSmartPlaylist}
           onDeleteSmartPlaylist={onDeleteSmartPlaylist}
-          onDownloadSmartPlaylistOffline={onDownloadSmartPlaylistOffline}
+          onDownloadSmartPlaylistOffline={async (playlist, quality) => {
+            await offline.downloadSmartPlaylist(playlist, quality);
+          }}
+          onDownloadVibeOffline={async (vibe, tracks, quality) => {
+            await offline.downloadVibeBundle(vibe, tracks, quality);
+          }}
           onSaveSmartPlaylistAsManual={onSaveSmartPlaylistAsManual}
+          onSaveVibeAsManual={onSaveVibeAsManual}
           onDeleteOfflineBundle={offline.deleteBundle}
           onPlayTrack={(track, contextTracks) => player.playTrackFromList(track, contextTracks)}
           onShuffleTracks={onShuffleTracks}

@@ -1,4 +1,4 @@
-import type { Lyrics, Preference, Track } from "@hum/domain";
+import type { Lyrics, Preference, Track, VibeId } from "@hum/domain";
 import type { EqualizerController } from "../hooks/use-equalizer";
 import type { AudioPlayerController } from "../player/use-audio-player";
 import { DesktopLyricsPanel } from "./DesktopLyricsPanel";
@@ -22,6 +22,7 @@ export interface PlaybackChromeProps {
   readonly onOpenEq: () => void;
   readonly onCloseEq: () => void;
   readonly onPreferenceChange: (track: Track, nextPreference: Preference) => void;
+  readonly onToggleVibe?: ((track: Track, vibeId: VibeId) => Promise<void>) | undefined;
   readonly onEditMetadata: (track: Track) => void;
   readonly onAddToPlaylist?: ((track: Track) => void) | undefined;
   readonly onOpenQueue: () => void;
@@ -48,6 +49,7 @@ export function PlaybackChrome({
   onOpenEq,
   onCloseEq,
   onPreferenceChange,
+  onToggleVibe,
   onEditMetadata,
   onAddToPlaylist,
   onOpenQueue,
@@ -63,6 +65,8 @@ export function PlaybackChrome({
         eqProfileName={eq.activeProfile.name}
         onToggleEq={onToggleEq}
         onPreferenceChange={onPreferenceChange}
+        onToggleVibe={onToggleVibe}
+        isOnline={isOnline}
         onEditMetadata={onEditMetadata}
         onAddToPlaylist={onAddToPlaylist}
         onOpenQueue={onOpenQueue}
@@ -82,6 +86,7 @@ export function PlaybackChrome({
         expanded={mobileSheetExpanded}
         onExpandedChange={onMobileSheetExpandedChange}
         onPreferenceChange={onPreferenceChange}
+        onToggleVibe={onToggleVibe}
         onEditMetadata={onEditMetadata}
         onAddToPlaylist={onAddToPlaylist}
         onOpenQueue={onOpenQueue}

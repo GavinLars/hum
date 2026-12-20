@@ -17,6 +17,7 @@ import {
   Play,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
   Trash2,
   WifiOff,
 } from "lucide-react";
@@ -25,6 +26,7 @@ import {
   getBundleIdForPlaylist,
   isAlbumBundleId,
   isPlaylistBundleId,
+  isVibeBundleId,
 } from "../offline/offline-manager";
 import type { OfflineBundlesController } from "../offline/use-offline-bundles";
 import { PlaybackDebugLogPanel } from "./PlaybackDebugLogPanel";
@@ -138,6 +140,11 @@ export function OfflineBundlesView({
                 <span className="offline-pill offline-pill--cached">
                   <ListMusic size={12} />
                   Playlist
+                </span>
+              ) : isVibeBundleId(selectedBundle.id) ? (
+                <span className="offline-pill offline-pill--cached">
+                  <Sparkles size={12} />
+                  Vibe
                 </span>
               ) : null}
               <span className="offline-pill">

@@ -56,3 +56,13 @@ export function getBundleIdForPlaylist(playlistId: string): string {
 export function isPlaylistBundleId(bundleId: string): boolean {
   return bundleId.startsWith(PLAYLIST_BUNDLE_ID_PREFIX);
 }
+
+const VIBE_BUNDLE_ID_PREFIX = "vibe:";
+
+export function getBundleIdForVibe(vibeId: string): string {
+  return `${VIBE_BUNDLE_ID_PREFIX}${vibeId}`;
+}
+
+export function isVibeBundleId(bundleId: string): boolean {
+  return bundleId.startsWith(VIBE_BUNDLE_ID_PREFIX);
+}

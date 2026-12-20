@@ -5,6 +5,8 @@ import type {
   Preference,
   SmartPlaylist,
   Track,
+  Vibe,
+  VibeId,
 } from "@hum/domain";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type HumApiClient, defaultApiClient } from "../api/client";
@@ -17,6 +19,7 @@ import {
   createOfflineBundleManager,
   getBundleIdForAlbum,
   getBundleIdForPlaylist,
+  getBundleIdForVibe,
 } from "./offline-manager";
 import type { PendingPlayEvent, PendingPreferenceMutation } from "./offline-store";
 import type { OfflineDownloadQuality } from "./profile-selection";
@@ -48,11 +51,17 @@ export interface OfflineBundlesController {
     tracks: readonly Track[],
     quality?: OfflineDownloadQuality,
   ): Promise<OfflineBundle | null>;
+  downloadVibeBundle(
+    vibe: Vibe,
+    tracks: readonly Track[],
+    quality?: OfflineDownloadQuality,
+  ): Promise<OfflineBundle | null>;
   deleteBundle(bundleId: string): Promise<void>;
   getBundleTracks(bundleId: string): Promise<readonly Track[]>;
   getBundleForSmartPlaylist(smartPlaylistId: string): OfflineBundle | null;
   getBundleForPlaylist(playlistId: string): OfflineBundle | null;
   getBundleForAlbum(artist: string, album: string): OfflineBundle | null;
+  getBundleForVibe(vibeId: VibeId): OfflineBundle | null;
   queuePreference(trackId: string, preference: Preference): Promise<void>;
   queuePlayEvent(input: PendingPlayEventInput): Promise<void>;
   syncCachedTrack(track: Track): Promise<void>;
@@ -312,6 +321,34 @@ export function useOfflineBundles(options: {
     [getManager, refreshState],
   );
 
+  const downloadVibeBundle = useCallback(
+    async (
+      vibe: Vibe,
+      tracks: readonly Track[],
+      quality: OfflineDownloadQuality = "mobile-compact",
+    ): Promise<OfflineBundle | null> => {
+      setErrorMessage(null);
+      const manager = getManager();
+      try {
+        const result = await manager.downloadVibeBundle(vibe, tracks, {
+          quality,
+          onProgress: (progress) => {
+            setActiveDownload(progress);
+          },
+        });
+        await refreshState();
+        return result;
+      } catch (err: unknown) {
+        setErrorMessage(err instanceof Error ? err.message : "Failed to download Vibe Offline");
+        await refreshState();
+        return null;
+      } finally {
+        setActiveDownload(null);
+      }
+    },
+    [getManager, refreshState],
+  );
+
   const deleteBundle = useCallback(
     async (bundleId: string): Promise<void> => {
       setErrorMessage(null);
@@ -350,6 +387,14 @@ export function useOfflineBundles(options: {
   const getBundleForAlbum = useCallback(
     (artist: string, album: string): OfflineBundle | null => {
       const targetId = getBundleIdForAlbum(artist, album);
+      return bundles.find((bundle) => bundle.id === targetId) ?? null;
+    },
+    [bundles],
+  );
+
+  const getBundleForVibe = useCallback(
+    (vibeId: VibeId): OfflineBundle | null => {
+      const targetId = getBundleIdForVibe(vibeId);
       return bundles.find((bundle) => bundle.id === targetId) ?? null;
     },
     [bundles],
@@ -440,11 +485,13 @@ export function useOfflineBundles(options: {
       downloadSmartPlaylist,
       downloadPlaylist,
       downloadAlbumBundle,
+      downloadVibeBundle,
       deleteBundle,
       getBundleTracks,
       getBundleForSmartPlaylist,
       getBundleForPlaylist,
       getBundleForAlbum,
+      getBundleForVibe,
       queuePreference,
       queuePlayEvent,
       syncCachedTrack,
@@ -464,10 +511,12 @@ export function useOfflineBundles(options: {
       downloadAlbumBundle,
       downloadPlaylist,
       downloadSmartPlaylist,
+      downloadVibeBundle,
       errorMessage,
       getBundleForAlbum,
       getBundleForPlaylist,
       getBundleForSmartPlaylist,
+      getBundleForVibe,
       getBundleTracks,
       getCachedLyrics,
       isOnline,

@@ -1,8 +1,9 @@
-import { type Preference, TagNameSchema, type Track } from "@hum/domain";
+import { type Preference, TagNameSchema, type Track, type VibeId } from "@hum/domain";
 import { Plus, X } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import type { TrackMetadataUpdate } from "../api/client";
 import { PreferenceButtons } from "./PreferenceButtons";
+import { VibePicker } from "./VibePicker";
 import { formatBitrate, formatDuration, formatFileSize } from "./format";
 
 export interface TrackMetadataDrawerProps {
@@ -11,6 +12,7 @@ export interface TrackMetadataDrawerProps {
   readonly onSaveMetadata: (trackId: string, patch: TrackMetadataUpdate) => Promise<void>;
   readonly onAttachTag: (trackId: string, tagName: string) => Promise<void>;
   readonly onDetachTag: (trackId: string, tagName: string) => Promise<void>;
+  readonly onToggleVibe?: ((track: Track, vibeId: VibeId) => Promise<void>) | undefined;
   readonly onPreferenceChange: (track: Track, next: Preference) => void;
 }
 
@@ -20,6 +22,7 @@ export function TrackMetadataDrawer({
   onSaveMetadata,
   onAttachTag,
   onDetachTag,
+  onToggleVibe,
   onPreferenceChange,
 }: TrackMetadataDrawerProps): React.JSX.Element | null {
   const [title, setTitle] = useState("");
@@ -178,6 +181,24 @@ export function TrackMetadataDrawer({
               size="md"
               trackTitle={track.metadata.title}
               onChange={(next) => onPreferenceChange(track, next)}
+            />
+          </div>
+
+          <div className="drawer-section">
+            <div className="drawer-section-label">Vibes</div>
+            <VibePicker
+              track={track}
+              variant="pills"
+              onToggleVibe={
+                onToggleVibe ??
+                (async (targetTrack, vibeId) => {
+                  if (targetTrack.tags.includes(vibeId)) {
+                    await onDetachTag(targetTrack.id, vibeId);
+                  } else {
+                    await onAttachTag(targetTrack.id, vibeId);
+                  }
+                })
+              }
             />
           </div>
 

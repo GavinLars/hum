@@ -250,3 +250,16 @@ export {
   computeRecapRangeBounds,
   shouldCountAsTrackPlay,
 } from "./stats.js";
+
+export {
+  BUILT_IN_VIBES,
+  type Vibe,
+  type VibeIcon,
+  VibeIconSchema,
+  type VibeId,
+  VibeIdSchema,
+  VibeSchema,
+  getBuiltInVibeById,
+  getTrackVibeIds,
+  isVibeTagName,
+} from "./vibe.js";
