@@ -4,16 +4,24 @@ import type { HumDatabase } from "@hum/db";
 import {
   type LibraryRoot,
   type Lyrics,
+  type LyricsCandidate,
+  type LyricsMatchTarget,
   LyricsSchema,
+  MAX_LYRICS_TEXT_BYTES,
+  type RawLrclibCandidate,
   type Track,
+  cleanTitleForLyricsLookup,
+  isAcceptableLrclibAutoMatch,
   parseLrc,
   parseSafeRelativePathSegments,
+  rankLrclibCandidates,
 } from "@hum/domain";
 import { z } from "zod";
 
 export const DEFAULT_LRCLIB_BASE_URL = "https://lrclib.net";
 export const DEFAULT_LRCLIB_TIMEOUT_MS = 5000;
-export const MAX_SIDECAR_LRC_BYTES = 512 * 1024;
+export const MAX_SIDECAR_LRC_BYTES = MAX_LYRICS_TEXT_BYTES;
+const MAX_CANDIDATES_RETURNED = 20;
 
 export type LyricsFetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -26,12 +34,17 @@ export interface LyricsResolverOptions {
   readonly now?: (() => string) | undefined;
 }
 
+export interface GetLyricsOptions {
+  readonly forceRefresh?: boolean | undefined;
+}
+
 export interface LyricsResolver {
-  getLyricsForTrack(track: Track): Promise<Lyrics>;
+  getLyricsForTrack(track: Track, options?: GetLyricsOptions): Promise<Lyrics>;
+  searchCandidatesForTrack(track: Track, query?: string): Promise<readonly LyricsCandidate[]>;
 }
 
 const LrclibResponseSchema = z.object({
-  id: z.number().optional(),
+  id: z.union([z.number(), z.string()]).optional(),
   trackName: z.string().nullable().optional(),
   artistName: z.string().nullable().optional(),
   albumName: z.string().nullable().optional(),
@@ -40,6 +53,8 @@ const LrclibResponseSchema = z.object({
   plainLyrics: z.string().nullable().optional(),
   syncedLyrics: z.string().nullable().optional(),
 });
+
+const LrclibSearchResponseSchema = z.array(LrclibResponseSchema);
 
 function isPathContained(rootRealPath: string, candidatePath: string): boolean {
   const normalizedRoot = path.resolve(rootRealPath);
@@ -137,12 +152,39 @@ function normalizeNonEmpty(value: string | null | undefined): string | null {
   return value.trim().length > 0 ? value : null;
 }
 
+function sanitizeLrclibCandidate(raw: z.infer<typeof LrclibResponseSchema>): RawLrclibCandidate {
+  return {
+    id: raw.id,
+    trackName: raw.trackName,
+    artistName: raw.artistName,
+    albumName: raw.albumName,
+    duration: raw.duration,
+    instrumental: raw.instrumental,
+    plainLyrics: normalizeNonEmpty(raw.plainLyrics),
+    syncedLyrics: normalizeNonEmpty(raw.syncedLyrics),
+  };
+}
+
+function buildMatchTarget(track: Track): LyricsMatchTarget {
+  return {
+    title: track.metadata.title.trim(),
+    artist: (track.metadata.artist ?? track.metadata.albumArtist ?? "").trim() || null,
+    album: track.metadata.album?.trim() || null,
+    durationSeconds: track.durationSeconds,
+  };
+}
+
 type LrclibLookupOutcome =
   | {
       readonly kind: "found";
       readonly plainLyrics: string | null;
       readonly syncedLrc: string | null;
     }
+  | { readonly kind: "not_found" }
+  | { readonly kind: "transient_error" };
+
+type LrclibHttpResult<T> =
+  | { readonly kind: "ok"; readonly data: T }
   | { readonly kind: "not_found" }
   | { readonly kind: "transient_error" };
 
@@ -157,32 +199,17 @@ export function createLyricsResolver(options: LyricsResolverOptions): LyricsReso
 
   const inFlight = new Map<string, Promise<Lyrics>>();
 
-  async function lookupLrclib(track: Track): Promise<LrclibLookupOutcome> {
-    const trackName = track.metadata.title.trim();
-    const artistName = (track.metadata.artist ?? track.metadata.albumArtist ?? "").trim();
-    if (trackName.length === 0 || artistName.length === 0) {
-      return { kind: "not_found" };
-    }
-
-    const params = new URLSearchParams({
-      track_name: trackName,
-      artist_name: artistName,
-    });
-    const albumName = track.metadata.album?.trim();
-    if (albumName && albumName.length > 0) {
-      params.set("album_name", albumName);
-    }
-    if (Number.isFinite(track.durationSeconds) && track.durationSeconds > 0) {
-      params.set("duration", String(Math.round(track.durationSeconds)));
-    }
-
+  async function fetchLrclibJson<T>(
+    url: string,
+    schema: z.ZodType<T>,
+  ): Promise<LrclibHttpResult<T>> {
     const controller = new AbortController();
     const timer = setTimeout(() => {
       controller.abort();
     }, lrclibTimeoutMs);
 
     try {
-      const response = await fetchFn(`${lrclibBaseUrl}/api/get?${params.toString()}`, {
+      const response = await fetchFn(url, {
         method: "GET",
         headers: {
           Accept: "application/json",
@@ -199,33 +226,112 @@ export function createLyricsResolver(options: LyricsResolverOptions): LyricsReso
       }
 
       const rawJson: unknown = await response.json();
-      const parsed = LrclibResponseSchema.safeParse(rawJson);
+      const parsed = schema.safeParse(rawJson);
       if (!parsed.success) {
         return { kind: "transient_error" };
       }
-
-      const syncedRaw = normalizeNonEmpty(parsed.data.syncedLyrics);
-      const plainRaw = normalizeNonEmpty(parsed.data.plainLyrics);
-      const parsedSynced = syncedRaw ? parseLrc(syncedRaw) : null;
-      const syncedLrc = parsedSynced && parsedSynced.lines.length > 0 ? syncedRaw : null;
-      const plainLyrics =
-        plainRaw ??
-        (parsedSynced && parsedSynced.plainText.length > 0 ? parsedSynced.plainText : null);
-
-      if (syncedLrc === null && plainLyrics === null) {
-        return { kind: "not_found" };
-      }
-
-      return {
-        kind: "found",
-        plainLyrics,
-        syncedLrc,
-      };
+      return { kind: "ok", data: parsed.data };
     } catch {
       return { kind: "transient_error" };
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  async function fetchSearchCandidates(
+    params: URLSearchParams,
+  ): Promise<LrclibHttpResult<readonly RawLrclibCandidate[]>> {
+    const result = await fetchLrclibJson(
+      `${lrclibBaseUrl}/api/search?${params.toString()}`,
+      LrclibSearchResponseSchema,
+    );
+    if (result.kind !== "ok") {
+      return result;
+    }
+    return {
+      kind: "ok",
+      data: result.data.map(sanitizeLrclibCandidate),
+    };
+  }
+
+  async function lookupLrclib(track: Track): Promise<LrclibLookupOutcome> {
+    const target = buildMatchTarget(track);
+    if (target.title.length === 0 || !target.artist) {
+      return { kind: "not_found" };
+    }
+
+    const getParams = new URLSearchParams({
+      track_name: target.title,
+      artist_name: target.artist,
+    });
+    if (target.album) {
+      getParams.set("album_name", target.album);
+    }
+    if (Number.isFinite(target.durationSeconds) && target.durationSeconds > 0) {
+      getParams.set("duration", String(Math.round(target.durationSeconds)));
+    }
+
+    const collected: RawLrclibCandidate[] = [];
+    const directRes = await fetchLrclibJson(
+      `${lrclibBaseUrl}/api/get?${getParams.toString()}`,
+      LrclibResponseSchema,
+    );
+
+    if (directRes.kind === "transient_error") {
+      return { kind: "transient_error" };
+    }
+
+    if (directRes.kind === "ok") {
+      const sanitizedRaw = sanitizeLrclibCandidate(directRes.data);
+      const sanitized: RawLrclibCandidate = {
+        ...sanitizedRaw,
+        trackName: sanitizedRaw.trackName ?? target.title,
+        artistName: sanitizedRaw.artistName ?? target.artist,
+      };
+      collected.push(sanitized);
+
+      // Fast path: if /api/get returned a high-confidence synced match with tight duration, accept immediately.
+      const directRanked = rankLrclibCandidates(target, [sanitized]);
+      const directTop = directRanked[0];
+      if (directTop?.hasSyncedLyrics && isAcceptableLrclibAutoMatch(directTop, target)) {
+        const durationDiff =
+          directTop.durationSeconds !== null && target.durationSeconds > 0
+            ? Math.abs(target.durationSeconds - directTop.durationSeconds)
+            : 0;
+        if (durationDiff <= 4 && directTop.score >= 55) {
+          return {
+            kind: "found",
+            plainLyrics: directTop.plainLyrics,
+            syncedLrc: directTop.syncedLrc,
+          };
+        }
+      }
+    }
+
+    // Fallback to /api/search so we can rank candidates by duration, album, artist, and synced quality.
+    const cleanedTitle = cleanTitleForLyricsLookup(target.title);
+    const searchParams = new URLSearchParams({
+      track_name: cleanedTitle.length > 0 ? cleanedTitle : target.title,
+      artist_name: target.artist,
+    });
+    const searchRes = await fetchSearchCandidates(searchParams);
+    if (searchRes.kind === "ok") {
+      collected.push(...searchRes.data);
+    } else if (searchRes.kind === "transient_error" && collected.length === 0) {
+      return { kind: "transient_error" };
+    }
+
+    const ranked = rankLrclibCandidates(target, collected);
+    const best = ranked[0];
+    if (best && isAcceptableLrclibAutoMatch(best, target)) {
+      return {
+        kind: "found",
+        plainLyrics: best.plainLyrics,
+        syncedLrc: best.syncedLrc,
+      };
+    }
+
+    return { kind: "not_found" };
   }
 
   async function resolveUncached(track: Track): Promise<Lyrics> {
@@ -294,22 +400,69 @@ export function createLyricsResolver(options: LyricsResolverOptions): LyricsReso
   }
 
   return {
-    async getLyricsForTrack(track: Track): Promise<Lyrics> {
-      const cached = db.lyrics.getByTrackId(track.id);
-      if (cached) {
-        return cached;
+    async getLyricsForTrack(track: Track, getOptions?: GetLyricsOptions): Promise<Lyrics> {
+      const forceRefresh = getOptions?.forceRefresh === true;
+      if (!forceRefresh) {
+        const cached = db.lyrics.getByTrackId(track.id);
+        if (cached) {
+          return cached;
+        }
       }
 
-      const existingPromise = inFlight.get(track.id);
+      const flightKey = forceRefresh ? `${track.id}:refresh` : track.id;
+      const existingPromise = inFlight.get(flightKey);
       if (existingPromise) {
         return existingPromise;
       }
 
       const promise = resolveUncached(track).finally(() => {
-        inFlight.delete(track.id);
+        inFlight.delete(flightKey);
       });
-      inFlight.set(track.id, promise);
+      inFlight.set(flightKey, promise);
       return promise;
+    },
+
+    async searchCandidatesForTrack(
+      track: Track,
+      customQuery?: string,
+    ): Promise<readonly LyricsCandidate[]> {
+      const target = buildMatchTarget(track);
+      const trimmedQuery = customQuery?.trim() ?? "";
+
+      const collected: RawLrclibCandidate[] = [];
+      if (trimmedQuery.length > 0) {
+        const res = await fetchSearchCandidates(new URLSearchParams({ q: trimmedQuery }));
+        if (res.kind === "ok") {
+          collected.push(...res.data);
+        }
+      } else {
+        const cleanedTitle = cleanTitleForLyricsLookup(target.title);
+        const searchTitle = cleanedTitle.length > 0 ? cleanedTitle : target.title;
+        if (searchTitle.length === 0) {
+          return [];
+        }
+        const params = new URLSearchParams({ track_name: searchTitle });
+        if (target.artist) {
+          params.set("artist_name", target.artist);
+        }
+        const res = await fetchSearchCandidates(params);
+        if (res.kind === "ok") {
+          collected.push(...res.data);
+        }
+
+        // If structured search returned nothing, fall back to a broad q= query.
+        if (collected.length === 0) {
+          const fallbackQuery = [searchTitle, target.artist ?? ""].join(" ").trim();
+          if (fallbackQuery.length > 0) {
+            const broadRes = await fetchSearchCandidates(new URLSearchParams({ q: fallbackQuery }));
+            if (broadRes.kind === "ok") {
+              collected.push(...broadRes.data);
+            }
+          }
+        }
+      }
+
+      return rankLrclibCandidates(target, collected).slice(0, MAX_CANDIDATES_RETURNED);
     },
   };
 }

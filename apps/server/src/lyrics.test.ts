@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { type HumDatabase, openHumDatabase } from "@hum/db";
-import { LyricsSchema } from "@hum/domain";
+import { LyricsCandidateSchema, LyricsSchema } from "@hum/domain";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import {
@@ -14,6 +14,10 @@ import {
 
 const LyricsEnvelopeSchema = z.strictObject({
   lyrics: LyricsSchema,
+});
+
+const LyricsCandidatesEnvelopeSchema = z.strictObject({
+  candidates: z.array(LyricsCandidateSchema),
 });
 
 const tempDirs: string[] = [];
@@ -317,6 +321,13 @@ describe("GET /api/tracks/:id/lyrics & LyricsResolver", () => {
       const parsedUrl = new URL(input);
       const trackName = parsedUrl.searchParams.get("track_name");
 
+      if (parsedUrl.pathname === "/api/search") {
+        return new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+
       if (trackName === "Starlight") {
         return new Response(
           JSON.stringify({
@@ -377,14 +388,15 @@ describe("GET /api/tracks/:id/lyrics & LyricsResolver", () => {
     expect(foundRes2.status).toBe(200);
     expect(lrclibFetch).toHaveBeenCalledTimes(1);
 
-    // 2. 404 negative caching: only 1 LRCLIB call across 2 requests
+    // 2. 404 + empty /api/search negative caching: no further LRCLIB calls on 2nd request
     const missRes1 = await app.request(`/api/tracks/${missTrack.id}/lyrics`);
     expect(missRes1.status).toBe(200);
     expect(LyricsEnvelopeSchema.parse(await missRes1.json()).lyrics.status).toBe("not_found");
+    const callsAfterFirstMiss = lrclibFetch.mock.calls.length;
     const missRes2 = await app.request(`/api/tracks/${missTrack.id}/lyrics`);
     expect(missRes2.status).toBe(200);
     expect(LyricsEnvelopeSchema.parse(await missRes2.json()).lyrics.status).toBe("not_found");
-    expect(lrclibFetch).toHaveBeenCalledTimes(2);
+    expect(lrclibFetch).toHaveBeenCalledTimes(callsAfterFirstMiss);
     expect(db.lyrics.getByTrackId(missTrack.id)?.status).toBe("not_found");
 
     // 3. Transient 503 does NOT poison negative cache, so next request retries and succeeds
@@ -417,5 +429,163 @@ describe("GET /api/tracks/:id/lyrics & LyricsResolver", () => {
     });
     const missingRes = await openApp.request("/api/tracks/missing-track/lyrics");
     expect(missingRes.status).toBe(404);
+  });
+
+  it("ranks LRCLIB /api/search candidates by duration/album/artist and supports candidates picker + PUT manual save", async () => {
+    const db = openTestDb();
+    const musicDir = await makeTempDir("hum-lyrics-candidates-");
+    const root = db.libraryRoots.create({
+      name: "Music",
+      path: musicDir,
+      kind: "watched",
+    });
+
+    const track = db.tracks.upsertTrack({
+      id: "trk-lrc-rank",
+      libraryRootId: root.id,
+      relativePath: "dreams.opus",
+      contentHash: "hash-lrc-rank",
+      codec: "opus",
+      bitrateKbps: 130,
+      durationSeconds: 257,
+      sizeBytes: 1000,
+      mtimeMs: 1_700_000_000_000,
+      metadata: {
+        title: "Dreams (2004 Remaster)",
+        artist: "Fleetwood Mac",
+        album: "Rumours",
+        albumArtist: "Fleetwood Mac",
+        trackNumber: 2,
+        year: 1977,
+        genres: ["rock"],
+      },
+    });
+
+    const lrclibFetch = vi.fn<LyricsFetchLike>(async (input) => {
+      const parsedUrl = new URL(input);
+      if (parsedUrl.pathname === "/api/get") {
+        // Simulate LRCLIB /api/get returning a mismatched radio edit (> 30s off)
+        return new Response(
+          JSON.stringify({
+            id: 100,
+            trackName: "Dreams (Radio Edit)",
+            artistName: "Fleetwood Mac",
+            albumName: "Singles",
+            duration: 210,
+            syncedLyrics: "[00:05.00]Wrong short edit",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+
+      if (parsedUrl.pathname === "/api/search") {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 100,
+              trackName: "Dreams (Radio Edit)",
+              artistName: "Fleetwood Mac",
+              albumName: "Singles",
+              duration: 210,
+              syncedLyrics: "[00:05.00]Wrong short edit",
+            },
+            {
+              id: 200,
+              trackName: "Dreams",
+              artistName: "Fleetwood Mac",
+              albumName: "Rumours",
+              duration: 258,
+              syncedLyrics:
+                "[00:10.00]Now here you go again\n[00:14.00]You say you want your freedom",
+            },
+            {
+              id: 300,
+              trackName: "Dreams (Live)",
+              artistName: "Fleetwood Mac",
+              albumName: "The Dance",
+              duration: 278,
+              plainLyrics: "Live performance plain lyrics",
+            },
+          ]),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+
+      return new Response("Not Found", { status: 404 });
+    });
+
+    const { app } = createServerApp({ db, lrclibFetch });
+
+    // Auto-fetch rejects the mismatched /api/get radio edit and picks the Rumours studio match from /api/search
+    const autoRes = await app.request(`/api/tracks/${track.id}/lyrics`);
+    expect(autoRes.status).toBe(200);
+    const autoBody = LyricsEnvelopeSchema.parse(await autoRes.json());
+    expect(autoBody.lyrics.status).toBe("found");
+    if (autoBody.lyrics.status !== "found") {
+      throw new Error("Expected auto-matched lyrics");
+    }
+    expect(autoBody.lyrics.source).toBe("lrclib");
+    expect(autoBody.lyrics.syncedLines[0]?.text).toBe("Now here you go again");
+
+    // GET /api/tracks/:id/lyrics/candidates returns ranked candidates
+    const candRes = await app.request(`/api/tracks/${track.id}/lyrics/candidates`);
+    expect(candRes.status).toBe(200);
+    const candBody = LyricsCandidatesEnvelopeSchema.parse(await candRes.json());
+    expect(candBody.candidates).toHaveLength(3);
+    expect(candBody.candidates[0]?.id).toBe("200");
+    expect(candBody.candidates[0]?.hasSyncedLyrics).toBe(true);
+    expect(candBody.candidates[0]?.preview).toContain("Now here you go again");
+
+    // Custom ?q= search works
+    const customCandRes = await app.request(
+      `/api/tracks/${track.id}/lyrics/candidates?q=${encodeURIComponent("Dreams Fleetwood")}`,
+    );
+    expect(customCandRes.status).toBe(200);
+    expect(
+      LyricsCandidatesEnvelopeSchema.parse(await customCandRes.json()).candidates,
+    ).toHaveLength(3);
+
+    // PUT /api/tracks/:id/lyrics persists custom LRC with source: "manual"
+    const putRes = await app.request(`/api/tracks/${track.id}/lyrics`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        syncedLrc: "[00:08.50]Custom corrected opening line\n[00:13.00]Second custom line",
+      }),
+    });
+    expect(putRes.status).toBe(200);
+    const putBody = LyricsEnvelopeSchema.parse(await putRes.json());
+    expect(putBody.lyrics.status).toBe("found");
+    if (putBody.lyrics.status !== "found") {
+      throw new Error("Expected saved manual lyrics");
+    }
+    expect(putBody.lyrics.source).toBe("manual");
+    expect(putBody.lyrics.syncedLines[0]?.text).toBe("Custom corrected opening line");
+
+    // Subsequent GET returns the saved manual lyrics without calling LRCLIB again
+    const callsBeforeGet = lrclibFetch.mock.calls.length;
+    const afterPutGet = await app.request(`/api/tracks/${track.id}/lyrics`);
+    expect(afterPutGet.status).toBe(200);
+    const afterPutBody = LyricsEnvelopeSchema.parse(await afterPutGet.json());
+    expect(afterPutBody.lyrics).toEqual(putBody.lyrics);
+    expect(lrclibFetch).toHaveBeenCalledTimes(callsBeforeGet);
+
+    // Validation rejects empty payload
+    const badPut = await app.request(`/api/tracks/${track.id}/lyrics`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ syncedLrc: "   ", plainLyrics: null }),
+    });
+    expect(badPut.status).toBe(400);
+
+    // Explicit ?refresh=true re-fetches from LRCLIB
+    const refreshRes = await app.request(`/api/tracks/${track.id}/lyrics?refresh=true`);
+    expect(refreshRes.status).toBe(200);
+    const refreshBody = LyricsEnvelopeSchema.parse(await refreshRes.json());
+    expect(refreshBody.lyrics.status).toBe("found");
+    if (refreshBody.lyrics.status === "found") {
+      expect(refreshBody.lyrics.source).toBe("lrclib");
+      expect(refreshBody.lyrics.syncedLines[0]?.text).toBe("Now here you go again");
+    }
   });
 });

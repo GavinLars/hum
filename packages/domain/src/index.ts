@@ -131,7 +131,12 @@ export {
   LyricsSourceSchema,
   type LyricsStatus,
   LyricsStatusSchema,
+  MAX_LYRICS_TEXT_BYTES,
   type ParsedLrcResult,
+  type SaveTrackLyricsInput,
+  SaveTrackLyricsInputSchema,
+  type SaveTrackLyricsSource,
+  SaveTrackLyricsSourceSchema,
   type SyncedLyricLine,
   SyncedLyricLineSchema,
   type SyncedLyricWord,
@@ -139,7 +144,18 @@ export {
   computeLyricWordProgress,
   findActiveLyricLineIndex,
   parseLrc,
+  synthesizeLineWordTimings,
 } from "./lyrics.js";
+
+export {
+  type LyricsCandidate,
+  LyricsCandidateSchema,
+  type LyricsMatchTarget,
+  type RawLrclibCandidate,
+  cleanTitleForLyricsLookup,
+  isAcceptableLrclibAutoMatch,
+  rankLrclibCandidates,
+} from "./lyrics-matching.js";
 
 export {
   DEFAULT_MAX_ENRICHED_GENRES,

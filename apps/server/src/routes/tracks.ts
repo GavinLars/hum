@@ -1,13 +1,16 @@
 import type { HumDatabase } from "@hum/db";
-import { TagNameSchema } from "@hum/domain";
+import { MAX_LYRICS_TEXT_BYTES, TagNameSchema, parseLrc } from "@hum/domain";
 import type { MediaStreamer } from "@hum/media-streamer";
 import { type Context, Hono } from "hono";
 import { ApiError } from "../errors.js";
 import type { LyricsResolver } from "../lyrics-resolver.js";
 import {
+  GetTrackLyricsCandidatesQuerySchema,
+  GetTrackLyricsQuerySchema,
   IdParamSchema,
   ListTracksQuerySchema,
   PatchTrackMetadataBodySchema,
+  PutTrackLyricsBodySchema,
   SearchTracksQuerySchema,
   SetPreferenceBodySchema,
   StreamTrackQuerySchema,
@@ -81,12 +84,77 @@ export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRo
 
   routes.get("/tracks/:id/lyrics", async (c) => {
     const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Track id");
+    const query = parseQuery(c, GetTrackLyricsQuerySchema);
     const track = db.tracks.getById(id);
     if (!track) {
       throw new ApiError(404, "NOT_FOUND", `Track "${id}" not found`);
     }
-    const lyrics = await lyricsResolver.getLyricsForTrack(track);
+    const lyrics = await lyricsResolver.getLyricsForTrack(track, {
+      forceRefresh: query.refresh === true,
+    });
     c.header("Cache-Control", "private, max-age=0, must-revalidate");
+    return c.json({ lyrics });
+  });
+
+  routes.get("/tracks/:id/lyrics/candidates", async (c) => {
+    const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Track id");
+    const query = parseQuery(c, GetTrackLyricsCandidatesQuerySchema);
+    const track = db.tracks.getById(id);
+    if (!track) {
+      throw new ApiError(404, "NOT_FOUND", `Track "${id}" not found`);
+    }
+    const candidates = await lyricsResolver.searchCandidatesForTrack(track, query.q);
+    c.header("Cache-Control", "no-store");
+    return c.json({ candidates });
+  });
+
+  routes.put("/tracks/:id/lyrics", async (c) => {
+    const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Track id");
+    const track = db.tracks.getById(id);
+    if (!track) {
+      throw new ApiError(404, "NOT_FOUND", `Track "${id}" not found`);
+    }
+    const body = await parseJsonBody(c, PutTrackLyricsBodySchema);
+
+    const rawSynced =
+      typeof body.syncedLrc === "string" && body.syncedLrc.trim().length > 0
+        ? body.syncedLrc
+        : null;
+    const rawPlain =
+      typeof body.plainLyrics === "string" && body.plainLyrics.trim().length > 0
+        ? body.plainLyrics
+        : null;
+
+    if (rawSynced !== null && Buffer.byteLength(rawSynced, "utf8") > MAX_LYRICS_TEXT_BYTES) {
+      throw new ApiError(400, "VALIDATION_ERROR", "Synced LRC payload exceeds maximum size");
+    }
+    if (rawPlain !== null && Buffer.byteLength(rawPlain, "utf8") > MAX_LYRICS_TEXT_BYTES) {
+      throw new ApiError(400, "VALIDATION_ERROR", "Plain lyrics payload exceeds maximum size");
+    }
+
+    let syncedLrc: string | null = null;
+    let plainLyrics: string | null = rawPlain;
+
+    if (rawSynced !== null) {
+      const parsed = parseLrc(rawSynced);
+      if (parsed.lines.length > 0) {
+        syncedLrc = rawSynced;
+        if (plainLyrics === null && parsed.plainText.length > 0) {
+          plainLyrics = parsed.plainText;
+        }
+      } else if (plainLyrics === null) {
+        plainLyrics = rawSynced.trim();
+      }
+    }
+
+    const lyrics = db.lyrics.upsert({
+      trackId: track.id,
+      status: "found",
+      source: body.source ?? "manual",
+      plainLyrics,
+      syncedLrc,
+    });
+    c.header("Cache-Control", "no-store");
     return c.json({ lyrics });
   });
 

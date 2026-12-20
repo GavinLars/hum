@@ -1,9 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   LyricsSchema,
+  SaveTrackLyricsInputSchema,
+  cleanTitleForLyricsLookup,
   computeLyricWordProgress,
   findActiveLyricLineIndex,
+  isAcceptableLrclibAutoMatch,
   parseLrc,
+  rankLrclibCandidates,
+  synthesizeLineWordTimings,
 } from "./index.js";
 
 describe("@hum/domain parseLrc", () => {
@@ -252,5 +257,217 @@ describe("@hum/domain LyricsSchema & timing helpers", () => {
     expect(
       computeLyricWordProgress({ startTimeMs: 1000, endTimeMs: null, text: "End" }, 1000),
     ).toBe(1);
+  });
+
+  it("accepts manual source in LyricsSchema and validates SaveTrackLyricsInputSchema", () => {
+    const manual = LyricsSchema.parse({
+      trackId: "trk-manual",
+      status: "found",
+      source: "manual",
+      plainLyrics: "Edited lyrics",
+      syncedLrc: "[00:02.00]Edited lyrics",
+      syncedLines: [{ startTimeMs: 2000, endTimeMs: null, text: "Edited lyrics", words: null }],
+      hasWordTimings: false,
+      fetchedAt: "2026-12-20T00:00:00.000Z",
+    });
+    expect(manual.status).toBe("found");
+
+    expect(
+      SaveTrackLyricsInputSchema.safeParse({
+        syncedLrc: "[00:01.00]Hello",
+        plainLyrics: null,
+        source: "manual",
+      }).success,
+    ).toBe(true);
+    expect(
+      SaveTrackLyricsInputSchema.safeParse({ plainLyrics: "   ", syncedLrc: null }).success,
+    ).toBe(false);
+  });
+});
+
+describe("@hum/domain synthesizeLineWordTimings", () => {
+  it("keeps native enhanced word timings untouched as first priority", () => {
+    const parsed = parseLrc("[00:10.00] <00:10.00>Hello <00:10.50>world <00:11.20>");
+    const line = parsed.lines[0];
+    if (!line) {
+      throw new Error("Expected parsed line");
+    }
+    const result = synthesizeLineWordTimings(line, 15000);
+    expect(result).toBe(line.words);
+  });
+
+  it("preserves exact line text, monotonic boundaries, and syllable/punctuation weighting", () => {
+    const line = {
+      startTimeMs: 10000,
+      endTimeMs: 14000,
+      text: "I extraordinarily, remember it!",
+      words: null,
+    };
+
+    const words = synthesizeLineWordTimings(line);
+    expect(words.map((w) => w.text).join("")).toBe(line.text);
+    expect(words.length).toBe(4);
+    expect(words[0]?.startTimeMs).toBe(10000);
+    expect(words[words.length - 1]?.endTimeMs).toBe(14000);
+
+    for (let i = 0; i < words.length; i += 1) {
+      const current = words[i];
+      if (!current || current.endTimeMs === null) {
+        throw new Error("Expected synthesized word with endTimeMs");
+      }
+      expect(current.endTimeMs).toBeGreaterThanOrEqual(current.startTimeMs);
+      const next = words[i + 1];
+      if (next) {
+        expect(next.startTimeMs).toBe(current.endTimeMs);
+      }
+    }
+
+    const shortWordDuration = (words[0]?.endTimeMs ?? 0) - (words[0]?.startTimeMs ?? 0);
+    const longPunctuatedDuration = (words[1]?.endTimeMs ?? 0) - (words[1]?.startTimeMs ?? 0);
+    expect(longPunctuatedDuration).toBeGreaterThan(shortWordDuration * 2);
+  });
+
+  it("caps long instrumental gaps so words never stretch across 30 seconds of silence", () => {
+    const line = {
+      startTimeMs: 20000,
+      endTimeMs: 55000, // 35-second gap before next line
+      text: "Hold on tight",
+      words: null,
+    };
+
+    const words = synthesizeLineWordTimings(line);
+    expect(words.map((w) => w.text).join("")).toBe(line.text);
+    expect(words[0]?.startTimeMs).toBe(20000);
+    const lastEnd = words[words.length - 1]?.endTimeMs ?? 0;
+    expect(lastEnd).toBeGreaterThan(21500);
+    expect(lastEnd).toBeLessThan(28000);
+  });
+
+  it("synthesizes a sensible natural duration for the final line with null endTimeMs", () => {
+    const line = {
+      startTimeMs: 180000,
+      endTimeMs: null,
+      text: "Fade into the night",
+      words: null,
+    };
+
+    const words = synthesizeLineWordTimings(line, null);
+    expect(words.map((w) => w.text).join("")).toBe(line.text);
+    expect(words[0]?.startTimeMs).toBe(180000);
+    const lastEnd = words[words.length - 1]?.endTimeMs ?? 0;
+    expect(lastEnd).toBeGreaterThan(181500);
+    expect(lastEnd).toBeLessThanOrEqual(187500);
+  });
+});
+
+describe("@hum/domain rankLrclibCandidates", () => {
+  it("prefers matching duration, album, and artist over mismatched radio edits, live, or remix versions", () => {
+    const target = {
+      title: "Midnight Drift",
+      artist: "Neon Echo",
+      album: "Night Sessions",
+      durationSeconds: 215,
+    };
+
+    const ranked = rankLrclibCandidates(target, [
+      {
+        id: 1,
+        trackName: "Midnight Drift (Radio Edit)",
+        artistName: "Neon Echo",
+        albumName: "Midnight Drift - Single",
+        duration: 182, // 33s off
+        syncedLyrics: "[00:05.00]Radio edit line",
+      },
+      {
+        id: 2,
+        trackName: "Midnight Drift (Live at Red Rocks)",
+        artistName: "Neon Echo",
+        albumName: "Live Sessions",
+        duration: 216,
+        syncedLyrics: "[00:05.00]Live line",
+      },
+      {
+        id: 3,
+        trackName: "Midnight Drift",
+        artistName: "Neon Echo",
+        albumName: "Night Sessions",
+        duration: 214, // 1s off
+        syncedLyrics: "[00:05.00]Exact studio album line",
+      },
+      {
+        id: 4,
+        trackName: "Midnight Drift (Club Remix)",
+        artistName: "DJ Someone",
+        albumName: "Remixes",
+        duration: 215,
+        syncedLyrics: "[00:05.00]Remix line",
+      },
+      {
+        id: 5,
+        trackName: "Midnight Drift",
+        artistName: "Neon Echo",
+        albumName: "Night Sessions",
+        duration: 215,
+        instrumental: true,
+        plainLyrics: null,
+        syncedLyrics: null,
+      },
+    ]);
+
+    expect(ranked[0]?.id).toBe("3");
+    expect(ranked[1]?.id).toBe("2");
+    expect(ranked.map((c) => c.id)).toHaveLength(4);
+    expect(ranked[0]?.hasSyncedLyrics).toBe(true);
+    expect(ranked[0]?.preview).toBe("Exact studio album line");
+    const best = ranked[0];
+    const remix = ranked.find((c) => c.id === "4");
+    const radioEdit = ranked.find((c) => c.id === "1");
+    if (!best || !remix || !radioEdit) {
+      throw new Error("Expected ranked candidates");
+    }
+    expect(isAcceptableLrclibAutoMatch(best, target)).toBe(true);
+    expect(isAcceptableLrclibAutoMatch(remix, target)).toBe(false);
+    expect(isAcceptableLrclibAutoMatch(radioEdit, target)).toBe(false);
+  });
+
+  it("prefers synced lyrics over plain lyrics when metadata and duration are close", () => {
+    const target = {
+      title: "City Lights",
+      artist: "Solaris",
+      album: "Horizons",
+      durationSeconds: 200,
+    };
+
+    const ranked = rankLrclibCandidates(target, [
+      {
+        id: 10,
+        trackName: "City Lights",
+        artistName: "Solaris",
+        albumName: "Horizons",
+        duration: 200,
+        plainLyrics: "Plain city lights",
+        syncedLyrics: null,
+      },
+      {
+        id: 11,
+        trackName: "City Lights",
+        artistName: "Solaris",
+        albumName: "Horizons",
+        duration: 201,
+        plainLyrics: "Synced city lights",
+        syncedLyrics: "[00:04.00]Synced city lights",
+      },
+    ]);
+
+    expect(ranked[0]?.id).toBe("11");
+    expect(ranked[0]?.hasSyncedLyrics).toBe(true);
+    expect(ranked[1]?.id).toBe("10");
+    expect(ranked[1]?.hasSyncedLyrics).toBe(false);
+  });
+
+  it("strips parenthetical editions and remaster tags in cleanTitleForLyricsLookup", () => {
+    expect(cleanTitleForLyricsLookup("Dreams (2004 Remaster)")).toBe("Dreams");
+    expect(cleanTitleForLyricsLookup("Starlight - Radio Edit")).toBe("Starlight");
+    expect(cleanTitleForLyricsLookup("Afterglow feat. Guest Artist")).toBe("Afterglow");
   });
 });

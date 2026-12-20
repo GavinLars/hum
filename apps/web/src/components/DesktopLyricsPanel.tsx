@@ -112,6 +112,8 @@ export function DesktopLyricsPanel({
           isPlaying={isPlaying}
           onSeekTo={seekTo}
           variant="desktop"
+          track={currentTrack}
+          canFixLyrics={isOnline && isAuthenticated}
         />
       </div>
     </aside>

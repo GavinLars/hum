@@ -378,6 +378,8 @@ export function DesktopExpandedPlayer({
                   isPlaying={isPlaying}
                   onSeekTo={player.seekTo}
                   variant="desktop"
+                  track={currentTrack}
+                  canFixLyrics={isOnline && isAuthenticated}
                 />
               </div>
 

@@ -35,6 +35,28 @@ CREATE TABLE IF NOT EXISTS track_lyrics (
 );
 `;
 
+const MANUAL_LYRICS_SOURCE_MIGRATION_SQL = `
+CREATE TABLE track_lyrics_v2 (
+  track_id TEXT PRIMARY KEY NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+  source TEXT CHECK (source IS NULL OR source IN ('embedded', 'sidecar', 'lrclib', 'manual')),
+  plain_lyrics TEXT,
+  synced_lrc TEXT,
+  status TEXT NOT NULL CHECK (status IN ('found', 'not_found')),
+  fetched_at TEXT NOT NULL,
+  CHECK (
+    (status = 'not_found' AND source IS NULL AND plain_lyrics IS NULL AND synced_lrc IS NULL)
+    OR (status = 'found' AND source IS NOT NULL AND (plain_lyrics IS NOT NULL OR synced_lrc IS NOT NULL))
+  )
+);
+
+INSERT INTO track_lyrics_v2 (track_id, source, plain_lyrics, synced_lrc, status, fetched_at)
+SELECT track_id, source, plain_lyrics, synced_lrc, status, fetched_at
+FROM track_lyrics;
+
+DROP TABLE track_lyrics;
+ALTER TABLE track_lyrics_v2 RENAME TO track_lyrics;
+`;
+
 const BROWSE_INDEXES_MIGRATION_SQL = `
 CREATE INDEX IF NOT EXISTS idx_tracks_album_nocase ON tracks(album COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS idx_tracks_album_artist_nocase ON tracks(album_artist COLLATE NOCASE);
@@ -380,6 +402,11 @@ END;
     description:
       "Create playlists and playlist_tracks tables for ordered, duplicate-free manual Playlists",
     sql: MANUAL_PLAYLISTS_MIGRATION_SQL,
+  },
+  {
+    id: "0010_manual_lyrics_source",
+    description: "Allow source = 'manual' on track_lyrics for user-selected and custom lyrics",
+    sql: MANUAL_LYRICS_SOURCE_MIGRATION_SQL,
   },
 ];
 

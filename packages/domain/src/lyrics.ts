@@ -12,8 +12,28 @@ export type LyricsStatus = z.infer<typeof LyricsStatusSchema>;
 /**
  * Origin of resolved Track Lyrics (all read-only; never mutates audio files on disk).
  */
-export const LyricsSourceSchema = z.enum(["embedded", "sidecar", "lrclib"]);
+export const LyricsSourceSchema = z.enum(["embedded", "sidecar", "lrclib", "manual"]);
 export type LyricsSource = z.infer<typeof LyricsSourceSchema>;
+
+export const MAX_LYRICS_TEXT_BYTES = 512 * 1024;
+
+export const SaveTrackLyricsSourceSchema = z.enum(["manual", "lrclib"]);
+export type SaveTrackLyricsSource = z.infer<typeof SaveTrackLyricsSourceSchema>;
+
+export const SaveTrackLyricsInputSchema = z
+  .strictObject({
+    plainLyrics: z.string().nullable().optional(),
+    syncedLrc: z.string().nullable().optional(),
+    source: SaveTrackLyricsSourceSchema.optional(),
+  })
+  .refine(
+    (value) =>
+      (typeof value.plainLyrics === "string" && value.plainLyrics.trim().length > 0) ||
+      (typeof value.syncedLrc === "string" && value.syncedLrc.trim().length > 0),
+    "Lyrics update must provide non-empty plainLyrics or syncedLrc",
+  );
+
+export type SaveTrackLyricsInput = z.infer<typeof SaveTrackLyricsInputSchema>;
 
 /**
  * Single word or syllable segment within an enhanced word-by-word LRC line.
@@ -533,4 +553,138 @@ export function computeLyricWordProgress(word: SyncedLyricWord, currentTimeMs: n
     return 1;
   }
   return (currentTimeMs - word.startTimeMs) / (word.endTimeMs - word.startTimeMs);
+}
+
+const WORD_TOKEN_RE = /\S+\s*/g;
+const LATIN_WORD_RE = /[a-zA-Z]/;
+const VOWEL_GROUP_RE = /[aeiouy]+/gi;
+const SILENT_TRAILING_E_RE = /[^aeiouy]e$/i;
+const TRAILING_MINOR_PAUSE_RE = /[,;:]\s*$/;
+const TRAILING_MAJOR_PAUSE_RE = /[.!?…—–-]\s*$/;
+const CLEAN_CHAR_RE = /[^\p{L}\p{N}]/gu;
+
+function estimateWordSpokenWeight(token: string): number {
+  const trimmed = token.trim();
+  const clean = trimmed.replace(CLEAN_CHAR_RE, "");
+  if (clean.length === 0) {
+    return 0.6;
+  }
+
+  let baseWeight: number;
+  if (LATIN_WORD_RE.test(clean)) {
+    const vowelMatches = clean.match(VOWEL_GROUP_RE);
+    let syllables = vowelMatches ? vowelMatches.length : 1;
+    if (syllables > 1 && SILENT_TRAILING_E_RE.test(clean) && !clean.toLowerCase().endsWith("le")) {
+      syllables -= 1;
+    }
+    baseWeight = Math.max(0.9, syllables * 0.75 + clean.length * 0.22);
+  } else {
+    // Non-Latin scripts (CJK, Hangul, Cyrillic, etc.): weight proportionally by character count.
+    baseWeight = Math.max(1, clean.length * 0.85);
+  }
+
+  let pauseWeight = 0;
+  if (TRAILING_MAJOR_PAUSE_RE.test(trimmed)) {
+    pauseWeight = 1.05;
+  } else if (TRAILING_MINOR_PAUSE_RE.test(trimmed)) {
+    pauseWeight = 0.55;
+  }
+
+  return baseWeight + pauseWeight;
+}
+
+/**
+ * Returns native enhanced LRC word timings when present, or synthesizes monotonic,
+ * syllable- and punctuation-weighted word timings covering `[line.startTimeMs, lineEndMs]`
+ * while capping long instrumental gaps so the last word never stretches across silence.
+ */
+export function synthesizeLineWordTimings(
+  line: SyncedLyricLine,
+  nextLineStartMs: number | null = null,
+): readonly SyncedLyricWord[] {
+  if (line.words && line.words.length > 0) {
+    return line.words;
+  }
+  if (line.text.length === 0) {
+    return [];
+  }
+
+  const tokens: string[] = [];
+  const leadingSpaces = /^\s+/.exec(line.text)?.[0] ?? "";
+  WORD_TOKEN_RE.lastIndex = leadingSpaces.length;
+  let match = WORD_TOKEN_RE.exec(line.text);
+  while (match !== null) {
+    tokens.push(match[0]);
+    match = WORD_TOKEN_RE.exec(line.text);
+  }
+
+  if (tokens.length === 0) {
+    return [
+      {
+        startTimeMs: line.startTimeMs,
+        endTimeMs: line.endTimeMs ?? line.startTimeMs + 1500,
+        text: line.text,
+      },
+    ];
+  }
+
+  if (leadingSpaces.length > 0 && tokens[0] !== undefined) {
+    tokens[0] = `${leadingSpaces}${tokens[0]}`;
+  }
+
+  const weights = tokens.map((token) => estimateWordSpokenWeight(token));
+  let totalWeight = 0;
+  for (const weight of weights) {
+    totalWeight += weight;
+  }
+  if (totalWeight <= 0) {
+    totalWeight = tokens.length;
+  }
+
+  const rawEndMs =
+    line.endTimeMs !== null
+      ? line.endTimeMs
+      : nextLineStartMs !== null && nextLineStartMs >= line.startTimeMs
+        ? nextLineStartMs
+        : null;
+
+  // Natural ceiling prevents stretching a short phrase across a 30-second instrumental break.
+  const naturalMaxDurationMs = Math.min(
+    10_500,
+    Math.max(1_800, Math.round(totalWeight * 460 + 850)),
+  );
+  const fallbackDurationMs = Math.min(7_500, Math.max(1_600, Math.round(totalWeight * 340 + 600)));
+
+  const effectiveDurationMs =
+    rawEndMs !== null
+      ? Math.min(Math.max(0, rawEndMs - line.startTimeMs), naturalMaxDurationMs)
+      : fallbackDurationMs;
+
+  const lineEndMs = line.startTimeMs + effectiveDurationMs;
+  const synthesized: SyncedLyricWord[] = [];
+  let cumulativeWeight = 0;
+  let cursorMs = line.startTimeMs;
+
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i];
+    const weight = weights[i];
+    if (token === undefined || weight === undefined) {
+      continue;
+    }
+    const isLast = i === tokens.length - 1;
+    cumulativeWeight += weight;
+    const rawWordEndMs = isLast
+      ? lineEndMs
+      : line.startTimeMs + Math.round((cumulativeWeight / totalWeight) * effectiveDurationMs);
+    const wordEndMs = Math.max(cursorMs, Math.min(lineEndMs, rawWordEndMs));
+
+    synthesized.push({
+      startTimeMs: cursorMs,
+      endTimeMs: wordEndMs,
+      text: token,
+    });
+    cursorMs = wordEndMs;
+  }
+
+  return synthesized;
 }

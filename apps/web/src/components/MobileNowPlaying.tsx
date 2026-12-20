@@ -238,6 +238,8 @@ export function MobileNowPlaying({
                   isPlaying={isPlaying}
                   onSeekTo={player.seekTo}
                   variant="mobile"
+                  track={currentTrack}
+                  canFixLyrics={isOnline && isAuthenticated}
                 />
               </div>
             ) : (

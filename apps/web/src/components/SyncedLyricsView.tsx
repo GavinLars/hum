@@ -1,12 +1,16 @@
 import {
+  type Lyrics,
   type LyricsSource,
   type SyncedLyricLine,
+  type Track,
   computeLyricWordProgress,
   findActiveLyricLineIndex,
+  synthesizeLineWordTimings,
 } from "@hum/domain";
-import { Loader2, MessageSquareQuote, WifiOff } from "lucide-react";
-import { type CSSProperties, useCallback, useEffect, useRef, useState } from "react";
-import type { TrackLyricsState } from "../hooks/use-track-lyrics";
+import { Loader2, MessageSquareQuote, SlidersHorizontal, WifiOff } from "lucide-react";
+import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type TrackLyricsState, notifyTrackLyricsUpdated } from "../hooks/use-track-lyrics";
+import { FixLyricsModal } from "./FixLyricsModal";
 
 type WordProgressStyle = CSSProperties & { "--word-progress": string };
 
@@ -18,6 +22,8 @@ export interface SyncedLyricsViewProps {
   readonly isPlaying: boolean;
   readonly onSeekTo: (seconds: number) => void;
   readonly variant: "mobile" | "desktop";
+  readonly track?: Track | null | undefined;
+  readonly canFixLyrics?: boolean | undefined;
 }
 
 function formatSourceLabel(source: LyricsSource): string {
@@ -28,6 +34,8 @@ function formatSourceLabel(source: LyricsSource): string {
       return "LRCLIB";
     case "embedded":
       return "Embedded";
+    case "manual":
+      return "Custom";
   }
 }
 
@@ -41,20 +49,20 @@ function prefersReducedMotion(): boolean {
 
 interface SyncedLyricsLinesProps {
   readonly lines: readonly SyncedLyricLine[];
-  readonly hasWordTimings: boolean;
   readonly currentTime: number;
   readonly isPlaying: boolean;
   readonly onSeekTo: (seconds: number) => void;
   readonly footerLabel: string;
+  readonly onOpenFixLyrics?: (() => void) | undefined;
 }
 
 function SyncedLyricsLines({
   lines,
-  hasWordTimings,
   currentTime,
   isPlaying,
   onSeekTo,
   footerLabel,
+  onOpenFixLyrics,
 }: SyncedLyricsLinesProps): React.JSX.Element {
   const [displayTimeMs, setDisplayTimeMs] = useState<number>(() => Math.round(currentTime * 1000));
   const anchorRef = useRef<{ readonly baseTimeMs: number; readonly perfNow: number }>({
@@ -64,6 +72,15 @@ function SyncedLyricsLines({
   const lineRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const manualScrollUntilRef = useRef<number>(0);
   const lastScrolledIndexRef = useRef<number>(-1);
+
+  // Synthesize proportional word timings for line-synced tracks while preserving native enhanced timings.
+  const effectiveLineWords = useMemo(
+    () =>
+      lines.map((line, index) =>
+        synthesizeLineWordTimings(line, lines[index + 1]?.startTimeMs ?? null),
+      ),
+    [lines],
+  );
 
   // Anchor display clock to the player's authoritative currentTime updates.
   useEffect(() => {
@@ -75,9 +92,9 @@ function SyncedLyricsLines({
     setDisplayTimeMs(nextBaseMs);
   }, [currentTime]);
 
-  // Smooth 60fps clock interpolation for enhanced word-by-word karaoke fill while playing.
+  // Smooth 60fps clock interpolation for word-by-word karaoke fill across all synced tracks while playing.
   useEffect(() => {
-    if (!isPlaying || !hasWordTimings || prefersReducedMotion()) {
+    if (!isPlaying || lines.length === 0 || prefersReducedMotion()) {
       return;
     }
     let rafId = 0;
@@ -91,7 +108,7 @@ function SyncedLyricsLines({
     return () => {
       window.cancelAnimationFrame(rafId);
     };
-  }, [hasWordTimings, isPlaying]);
+  }, [isPlaying, lines.length]);
 
   const activeLineIndex = findActiveLyricLineIndex(lines, displayTimeMs);
 
@@ -152,6 +169,8 @@ function SyncedLyricsLines({
               ? "lyrics-line--past"
               : "lyrics-line--upcoming";
 
+          const lineWords = effectiveLineWords[index];
+
           return (
             <button
               key={`${line.startTimeMs}-${index}`}
@@ -163,9 +182,9 @@ function SyncedLyricsLines({
               aria-current={isActive ? "true" : undefined}
               onClick={() => handleLineClick(line, index)}
             >
-              {line.words && line.words.length > 0 ? (
+              {lineWords && lineWords.length > 0 ? (
                 <span className="lyrics-line-words">
-                  {line.words.map((word, wordIndex) => {
+                  {lineWords.map((word, wordIndex) => {
                     const progress = isActive
                       ? computeLyricWordProgress(word, displayTimeMs)
                       : isPast
@@ -191,7 +210,15 @@ function SyncedLyricsLines({
             </button>
           );
         })}
-        <div className="lyrics-source-footer">{footerLabel}</div>
+        <div className="lyrics-source-footer">
+          <span>{footerLabel}</span>
+          {onOpenFixLyrics ? (
+            <button type="button" className="lyrics-fix-btn" onClick={onOpenFixLyrics}>
+              <SlidersHorizontal size={12} />
+              <span>Fix Lyrics</span>
+            </button>
+          ) : null}
+        </div>
       </div>
     </div>
   );
@@ -203,8 +230,41 @@ export function SyncedLyricsView({
   isPlaying,
   onSeekTo,
   variant,
+  track = null,
+  canFixLyrics = false,
 }: SyncedLyricsViewProps): React.JSX.Element {
+  const [fixOpen, setFixOpen] = useState<boolean>(false);
   const containerClass = `lyrics-view lyrics-view--${variant}`;
+  const showFixAction = canFixLyrics && track !== null;
+
+  const openFixModal = useCallback((): void => {
+    setFixOpen(true);
+  }, []);
+
+  const closeFixModal = useCallback((): void => {
+    setFixOpen(false);
+  }, []);
+
+  const handleLyricsSaved = useCallback(
+    (saved: Lyrics): void => {
+      if (track) {
+        notifyTrackLyricsUpdated(track.id, saved);
+      }
+    },
+    [track],
+  );
+
+  const currentLyrics = state.status === "ready" ? state.lyrics : null;
+  const fixModal =
+    showFixAction && track ? (
+      <FixLyricsModal
+        open={fixOpen}
+        track={track}
+        currentLyrics={currentLyrics}
+        onSaved={handleLyricsSaved}
+        onClose={closeFixModal}
+      />
+    ) : null;
 
   if (state.status === "loading" || state.status === "idle") {
     return (
@@ -253,7 +313,18 @@ export function SyncedLyricsView({
           <p className="lyrics-status-subtitle">
             No sidecar .lrc file or LRCLIB entry was found for this track.
           </p>
+          {showFixAction ? (
+            <button
+              type="button"
+              className="lyrics-fix-btn lyrics-fix-btn--empty"
+              onClick={openFixModal}
+            >
+              <SlidersHorizontal size={13} />
+              <span>Fix Lyrics</span>
+            </button>
+          ) : null}
         </div>
+        {fixModal}
       </div>
     );
   }
@@ -275,14 +346,15 @@ export function SyncedLyricsView({
     return (
       <div className={containerClass}>
         <SyncedLyricsLines
-          key={lyrics.trackId}
+          key={`${lyrics.trackId}-${lyrics.fetchedAt}`}
           lines={lyrics.syncedLines}
-          hasWordTimings={lyrics.hasWordTimings}
           currentTime={currentTime}
           isPlaying={isPlaying}
           onSeekTo={onSeekTo}
           footerLabel={footerLabel}
+          onOpenFixLyrics={showFixAction ? openFixModal : undefined}
         />
+        {fixModal}
       </div>
     );
   }
@@ -292,9 +364,18 @@ export function SyncedLyricsView({
       <div className="lyrics-scroll lyrics-scroll--plain" aria-label="Plain lyrics">
         <div className="lyrics-plain-body">
           <div className="lyrics-plain-text">{lyrics.plainLyrics ?? ""}</div>
-          <div className="lyrics-source-footer">{footerLabel}</div>
+          <div className="lyrics-source-footer">
+            <span>{footerLabel}</span>
+            {showFixAction ? (
+              <button type="button" className="lyrics-fix-btn" onClick={openFixModal}>
+                <SlidersHorizontal size={12} />
+                <span>Fix Lyrics</span>
+              </button>
+            ) : null}
+          </div>
         </div>
       </div>
+      {fixModal}
     </div>
   );
 }

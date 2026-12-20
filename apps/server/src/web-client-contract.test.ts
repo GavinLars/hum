@@ -93,14 +93,32 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
       artworkCacheDir,
       readMetadata: createStubMetadataReader(),
       auth: { passphrase: "contract-secret-passphrase" },
-      lrclibFetch: async () =>
-        new Response(
+      lrclibFetch: async (input) => {
+        const parsed = new URL(input);
+        if (parsed.pathname === "/api/search") {
+          return new Response(
+            JSON.stringify([
+              {
+                id: 77,
+                trackName: "Midnight Drift",
+                artistName: "Contract Artist",
+                albumName: "Contract Album",
+                duration: 180,
+                plainLyrics: "Midnight drift across the city",
+                syncedLyrics: "[00:05.00]Midnight drift across the city",
+              },
+            ]),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response(
           JSON.stringify({
             plainLyrics: "Midnight drift across the city",
             syncedLyrics: "[00:05.00]Midnight drift across the city",
           }),
           { status: 200, headers: { "Content-Type": "application/json" } },
-        ),
+        );
+      },
       musicBrainzMinIntervalMs: 0,
       musicBrainzFetch: async () =>
         new Response(
@@ -294,6 +312,20 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
       expect(lyrics.source).toBe("lrclib");
       expect(lyrics.syncedLines).toHaveLength(1);
       expect(lyrics.syncedLines[0]?.text).toBe("Midnight drift across the city");
+    }
+
+    const candidates = await client.getTrackLyricsCandidates(uploaded.track.id);
+    expect(candidates).toHaveLength(1);
+    expect(candidates[0]?.id).toBe("77");
+
+    const savedManual = await client.saveTrackLyrics(uploaded.track.id, {
+      syncedLrc: "[00:02.00]Edited contract line",
+      source: "manual",
+    });
+    expect(savedManual.status).toBe("found");
+    if (savedManual.status === "found") {
+      expect(savedManual.source).toBe("manual");
+      expect(savedManual.syncedLines[0]?.text).toBe("Edited contract line");
     }
 
     // SmartPlaylist CRUD + nested AND/OR preview + track evaluation

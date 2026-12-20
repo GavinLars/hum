@@ -94,6 +94,23 @@ describe("@hum/db LyricsRepository & track_lyrics migration", () => {
     const fetched = db.lyrics.getByTrackId(track.id);
     expect(fetched).toEqual(found);
 
+    // Upsert manual custom lyrics (source: "manual")
+    const manual = db.lyrics.upsert({
+      trackId: track.id,
+      status: "found",
+      source: "manual",
+      plainLyrics: null,
+      syncedLrc: "[00:02.00]User corrected line",
+      fetchedAt: "2026-12-20T00:10:00.000Z",
+    });
+    expect(manual.status).toBe("found");
+    if (manual.status !== "found") {
+      throw new Error("Expected manual lyrics to be found");
+    }
+    expect(manual.source).toBe("manual");
+    expect(manual.plainLyrics).toBe("User corrected line");
+    expect(db.lyrics.getByTrackId(track.id)).toEqual(manual);
+
     // Delete explicitly
     expect(db.lyrics.deleteByTrackId(track.id)).toBe(true);
     expect(db.lyrics.deleteByTrackId(track.id)).toBe(false);

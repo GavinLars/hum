@@ -26,6 +26,19 @@ export interface UseTrackLyricsOptions {
 const OFFLINE_LYRICS_LOOKUP_TIMEOUT_MS = 400;
 const IDLE_LYRICS_STATE: TrackLyricsState = { status: "idle" };
 
+type LyricsUpdateListener = (trackId: string, lyrics: Lyrics) => void;
+const lyricsUpdateListeners = new Set<LyricsUpdateListener>();
+
+/**
+ * Broadcasts a freshly saved or re-fetched `Lyrics` record to all mounted `useTrackLyrics` hooks
+ * so desktop panels, expanded player, and mobile sheets stay immediately in sync.
+ */
+export function notifyTrackLyricsUpdated(trackId: string, lyrics: Lyrics): void {
+  for (const listener of lyricsUpdateListeners) {
+    listener(trackId, lyrics);
+  }
+}
+
 async function readCachedLyricsBounded(
   getCachedLyrics: (trackId: string) => Promise<Lyrics | null>,
   trackId: string,
@@ -59,6 +72,27 @@ export function useTrackLyrics(options: UseTrackLyricsOptions): TrackLyricsState
   const memoryCacheRef = useRef<Map<string, { lyrics: Lyrics; fromOfflineCache: boolean }>>(
     new Map(),
   );
+
+  useEffect(() => {
+    const handleUpdated: LyricsUpdateListener = (updatedTrackId, nextLyrics) => {
+      memoryCacheRef.current.set(updatedTrackId, {
+        lyrics: nextLyrics,
+        fromOfflineCache: false,
+      });
+      if (updatedTrackId === trackId) {
+        setState({
+          status: "ready",
+          trackId: updatedTrackId,
+          lyrics: nextLyrics,
+          fromOfflineCache: false,
+        });
+      }
+    };
+    lyricsUpdateListeners.add(handleUpdated);
+    return () => {
+      lyricsUpdateListeners.delete(handleUpdated);
+    };
+  }, [trackId]);
 
   useEffect(() => {
     if (!enabled || !trackId) {

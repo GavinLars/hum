@@ -14,6 +14,7 @@ import {
   RecordPlayEventInputSchema,
   ReorderPlaylistTracksInputSchema,
   RuleGroupSchema,
+  SaveTrackLyricsInputSchema,
   SortDirectionSchema,
   SortOrderSchema,
   StreamProfileSchema,
@@ -127,6 +128,16 @@ export const SetPreferenceBodySchema = z.strictObject({
 export const TagBodySchema = z.strictObject({
   name: TagNameSchema,
 });
+
+export const GetTrackLyricsQuerySchema = z.strictObject({
+  refresh: QueryBooleanSchema.optional(),
+});
+
+export const GetTrackLyricsCandidatesQuerySchema = z.strictObject({
+  q: z.string().trim().max(250).optional(),
+});
+
+export const PutTrackLyricsBodySchema = SaveTrackLyricsInputSchema;
 
 export const CreateSmartPlaylistBodySchema = z.strictObject({
   name: NonEmptyStringSchema.max(200),

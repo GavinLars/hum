@@ -4251,10 +4251,399 @@ button:disabled {
 .lyrics-source-footer {
   margin-top: 20px;
   padding: 6px 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
   font-size: 11.5px;
   font-weight: 500;
   letter-spacing: 0.03em;
   color: rgba(244, 244, 245, 0.5);
+}
+
+.lyrics-fix-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(244, 244, 245, 0.78);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  transition: background 160ms ease, border-color 160ms ease, color 160ms ease;
+}
+
+.lyrics-fix-btn:hover,
+.lyrics-fix-btn:focus-visible {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.28);
+  color: #ffffff;
+  outline: none;
+}
+
+.lyrics-fix-btn--empty {
+  margin-top: 10px;
+  padding: 8px 14px;
+  font-size: 13px;
+}
+
+.fix-lyrics-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(8, 9, 14, 0.72);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.fix-lyrics-modal {
+  width: min(640px, 100%);
+  max-height: min(82vh, 720px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(20, 21, 28, 0.96);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+  color: #f4f4f5;
+}
+
+.fix-lyrics-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 18px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.fix-lyrics-mobile-back {
+  display: none;
+}
+
+.fix-lyrics-title-group {
+  min-width: 0;
+  flex: 1;
+}
+
+.fix-lyrics-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.fix-lyrics-subtitle {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  color: rgba(244, 244, 245, 0.62);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fix-lyrics-tabs {
+  display: flex;
+  gap: 6px;
+  padding: 10px 18px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.fix-lyrics-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: rgba(244, 244, 245, 0.66);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+
+.fix-lyrics-tab--active {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+}
+
+.fix-lyrics-error {
+  margin: 10px 18px 0;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: rgba(239, 68, 68, 0.16);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  color: #fecaca;
+  font-size: 13px;
+}
+
+.fix-lyrics-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 18px 18px;
+  overflow: hidden;
+}
+
+.fix-lyrics-search-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.fix-lyrics-search-field {
+  position: relative;
+  flex: 1;
+  min-width: 180px;
+}
+
+.fix-lyrics-search-icon {
+  position: absolute;
+  left: 11px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: rgba(244, 244, 245, 0.45);
+  pointer-events: none;
+}
+
+.fix-lyrics-input {
+  width: 100%;
+  padding: 9px 12px 9px 34px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: #ffffff;
+  font-size: 14px;
+}
+
+.fix-lyrics-input:focus {
+  outline: none;
+  border-color: rgba(167, 139, 250, 0.7);
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.fix-lyrics-search-btn,
+.fix-lyrics-refetch-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 12px;
+  font-size: 13px;
+}
+
+.fix-lyrics-candidates {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 2px;
+}
+
+.fix-lyrics-empty {
+  padding: 28px 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-align: center;
+  font-size: 13.5px;
+  color: rgba(244, 244, 245, 0.62);
+}
+
+.fix-lyrics-candidate-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.fix-lyrics-candidate-main {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.fix-lyrics-candidate-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.fix-lyrics-candidate-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.fix-lyrics-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.fix-lyrics-badge--synced {
+  background: rgba(139, 92, 246, 0.24);
+  color: #ddd6fe;
+  border: 1px solid rgba(167, 139, 250, 0.4);
+}
+
+.fix-lyrics-badge--plain {
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(244, 244, 245, 0.72);
+}
+
+.fix-lyrics-badge--delta-good {
+  background: rgba(34, 197, 94, 0.16);
+  color: #bbf7d0;
+}
+
+.fix-lyrics-badge--delta-warn {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fde68a;
+}
+
+.fix-lyrics-badge--delta-bad {
+  background: rgba(239, 68, 68, 0.18);
+  color: #fecaca;
+}
+
+.fix-lyrics-candidate-meta {
+  font-size: 12.5px;
+  color: rgba(244, 244, 245, 0.68);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fix-lyrics-candidate-preview {
+  font-size: 12px;
+  color: rgba(244, 244, 245, 0.5);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fix-lyrics-use-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 12px;
+  font-size: 12.5px;
+}
+
+.fix-lyrics-editor-hint {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: rgba(244, 244, 245, 0.66);
+}
+
+.fix-lyrics-textarea {
+  flex: 1;
+  min-height: 220px;
+  width: 100%;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: #f4f4f5;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.fix-lyrics-textarea:focus {
+  outline: none;
+  border-color: rgba(167, 139, 250, 0.7);
+}
+
+.fix-lyrics-editor-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+@media (max-width: 767px) {
+  .fix-lyrics-backdrop {
+    padding: 0;
+    align-items: stretch;
+  }
+
+  .fix-lyrics-modal {
+    width: 100%;
+    max-height: 100dvh;
+    height: 100%;
+    border-radius: 0;
+    border: none;
+  }
+
+  .fix-lyrics-header {
+    padding-top: max(14px, env(safe-area-inset-top));
+  }
+
+  .fix-lyrics-mobile-back {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 7px 12px;
+    font-size: 13px;
+  }
+
+  .fix-lyrics-close-desktop {
+    display: none;
+  }
+
+  .fix-lyrics-input,
+  .fix-lyrics-textarea {
+    font-size: 16px;
+  }
+
+  .fix-lyrics-candidate-card {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .fix-lyrics-use-btn {
+    justify-content: center;
+  }
 }
 
 .lyrics-status-state {

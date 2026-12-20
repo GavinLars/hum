@@ -234,7 +234,7 @@ export const trackLyricsTable = sqliteTable(
   (table) => [
     check(
       "chk_track_lyrics_source",
-      sql`${table.source} IS NULL OR ${table.source} IN ('embedded', 'sidecar', 'lrclib')`,
+      sql`${table.source} IS NULL OR ${table.source} IN ('embedded', 'sidecar', 'lrclib', 'manual')`,
     ),
     check("chk_track_lyrics_status", sql`${table.status} IN ('found', 'not_found')`),
     check(
