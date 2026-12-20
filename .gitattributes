@@ -1,0 +1,27 @@
+# Enforce LF line endings across cross-platform source/config/doc files so Biome
+# (`formatter.lineEnding: "lf"`) never fights Windows `core.autocrlf = true`.
+* text=auto eol=lf
+
+# Windows-native scripts require CRLF
+*.ps1 text eol=crlf
+*.vbs text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary media, images, fonts, and SQLite databases
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+*.opus binary
+*.mp3 binary
+*.m4a binary
+*.flac binary
+*.wav binary
+*.ogg binary
+*.sqlite binary
+*.sqlite-wal binary
+*.sqlite-shm binary

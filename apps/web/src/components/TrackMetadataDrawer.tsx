@@ -158,7 +158,9 @@ export function TrackMetadataDrawer({
         <div className="drawer-header">
           <div>
             <h2 className="drawer-title">Track Metadata</h2>
-            <p className="drawer-subtitle">Stored in SQLite — original audio file is untouched.</p>
+            <p className="drawer-subtitle">
+              Saved in your hum library — original audio file is untouched.
+            </p>
           </div>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Close drawer">
             <X size={18} />

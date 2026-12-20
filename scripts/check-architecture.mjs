@@ -9,7 +9,19 @@ const DEFAULT_MAX_FILE_LINES = 700;
  * Shrink-only ceiling for legacy files that existed above DEFAULT_MAX_FILE_LINES
  * when this guardrail was introduced. Never add new entries; lower or remove as files split.
  */
-const LEGACY_LINE_LIMITS = new Map([["packages/db/src/repositories/track-repository.ts", 870]]);
+const LEGACY_LINE_LIMITS = new Map([["packages/db/src/repositories/track-repository.ts", 825]]);
+const DEFAULT_MAX_CSS_LINES = 1500;
+const LEGACY_CSS_LINE_LIMITS = new Map([["apps/web/src/styles/app.css", 8200]]);
+const WEB_STYLES_DIR = "apps/web/src/styles";
+const WEB_COMPONENTS_PREFIX = "apps/web/src/components/";
+const CONSUMER_COPY_JSX_ATTRS = new Set(["aria-label", "title", "placeholder"]);
+const FORBIDDEN_CONSUMER_COPY_PATTERNS = [
+  { label: "SQLite", pattern: /\bsqlite\b/i },
+  { label: "IndexedDB", pattern: /\bindexeddb\b/i },
+  { label: "FFmpeg", pattern: /\bffmpeg\b/i },
+  { label: "WebKit", pattern: /\bwebkit\b/i },
+  { label: "<audio>", pattern: /<audio>/i },
+];
 
 const RAW_SQL_STRICT_PREFIXES = ["packages/db/src/", "packages/playlist-engine/src/"];
 const ALLOWED_WEB_AUDIO_FILE = "apps/web/src/player/web-audio-eq.ts";
@@ -294,6 +306,76 @@ function checkIosPwaAudioInvariants(relPosixPath, sourceFile, errors) {
   visit(sourceFile);
 }
 
+function checkConsumerCopyLeaks(relPosixPath, sourceFile, errors) {
+  if (!relPosixPath.startsWith(WEB_COMPONENTS_PREFIX) || !relPosixPath.endsWith(".tsx")) {
+    return;
+  }
+
+  function inspectCopyText(text, node) {
+    if (text.trim().length === 0) {
+      return;
+    }
+    for (const { label, pattern } of FORBIDDEN_CONSUMER_COPY_PATTERNS) {
+      if (pattern.test(text)) {
+        const line = getLine(sourceFile, node);
+        errors.push(
+          `${relPosixPath}:${line}: consumer-facing JSX leaks internal implementation term "${label}"; use plain user-facing copy instead`,
+        );
+      }
+    }
+  }
+
+  function visit(node) {
+    if (ts.isJsxText(node)) {
+      inspectCopyText(node.getText(sourceFile), node);
+    } else if (ts.isJsxAttribute(node) && ts.isIdentifier(node.name)) {
+      if (CONSUMER_COPY_JSX_ATTRS.has(node.name.text) && node.initializer) {
+        if (ts.isStringLiteral(node.initializer)) {
+          inspectCopyText(node.initializer.text, node.initializer);
+        } else if (
+          ts.isJsxExpression(node.initializer) &&
+          node.initializer.expression &&
+          (ts.isStringLiteral(node.initializer.expression) ||
+            ts.isNoSubstitutionTemplateLiteral(node.initializer.expression))
+        ) {
+          inspectCopyText(node.initializer.expression.text, node.initializer.expression);
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  }
+
+  visit(sourceFile);
+}
+
+async function checkStylesheetCeilings(errors) {
+  let entries;
+  try {
+    entries = await readdir(WEB_STYLES_DIR, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+
+  let cssCount = 0;
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.endsWith(".css")) {
+      continue;
+    }
+    cssCount += 1;
+    const fullPath = path.join(WEB_STYLES_DIR, entry.name);
+    const relPosixPath = toPosixRelative(fullPath);
+    const content = await readFile(fullPath, "utf8");
+    const lineCount = content.split(/\r?\n/).length;
+    const maxLines = LEGACY_CSS_LINE_LIMITS.get(relPosixPath) ?? DEFAULT_MAX_CSS_LINES;
+    if (lineCount > maxLines) {
+      errors.push(
+        `${relPosixPath}: ${lineCount} lines exceeds the ${maxLines}-line stylesheet ceiling; split new styles into focused domain CSS modules`,
+      );
+    }
+  }
+  return cssCount;
+}
+
 async function checkIosViewportHtml(errors) {
   let html;
   try {
@@ -356,6 +438,7 @@ async function main() {
           checkStrictSqlProjection(relPosixPath, sourceFile, errors);
           checkGlossaryTerms(relPosixPath, sourceFile, errors);
           checkIosPwaAudioInvariants(relPosixPath, sourceFile, errors);
+          checkConsumerCopyLeaks(relPosixPath, sourceFile, errors);
 
           const lineCount = content.split(/\r?\n/).length;
           const maxLines = LEGACY_LINE_LIMITS.get(relPosixPath) ?? DEFAULT_MAX_FILE_LINES;
@@ -370,6 +453,7 @@ async function main() {
   }
 
   await checkIosViewportHtml(errors);
+  const cssCount = await checkStylesheetCeilings(errors);
 
   if (errors.length > 0) {
     console.error("Architecture guardrail violations detected:");
@@ -381,7 +465,7 @@ async function main() {
   }
 
   console.log(
-    `arch:check passed (${checkedCount} files: no deep imports, no raw SELECT *, canonical glossary terms, iOS PWA audio/viewport guards, within file-size ceilings).`,
+    `arch:check passed (${checkedCount} TS files, ${cssCount} CSS files: no deep imports, no raw SELECT *, canonical glossary terms, clean consumer copy, iOS PWA audio/viewport guards, within file-size ceilings).`,
   );
 }
 

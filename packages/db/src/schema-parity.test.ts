@@ -207,6 +207,24 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
         UPDATE listening_profiles SET name = 'Headphones' WHERE id = 'builtin-headphones';
       `);
 
+      // Seed a legacy library root, track, and pre-0010 lrclib lyrics row to verify
+      // table-rebuild migration 0010_manual_lyrics_source preserves data and enables source = 'manual'.
+      legacyClient.exec(`
+        INSERT INTO library_roots (id, name, path, kind, created_at)
+        VALUES ('legacy-root', 'Legacy Music', '/music', 'watched', '2026-01-01T00:00:00.000Z');
+        INSERT INTO tracks (
+          id, library_root_id, relative_path, content_hash, codec, duration_seconds,
+          size_bytes, mtime_ms, title, added_at, updated_at
+        ) VALUES (
+          'legacy-track', 'legacy-root', 'demo.opus', 'hash-legacy', 'opus', 180,
+          1024, 1700000000000, 'Legacy Track', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'
+        );
+        INSERT INTO track_lyrics (track_id, source, plain_lyrics, synced_lrc, status, fetched_at)
+        VALUES (
+          'legacy-track', 'lrclib', 'Legacy line', '[00:01.00]Legacy line', 'found', '2026-01-01T00:00:00.000Z'
+        );
+      `);
+
       const upgradeRun = runMigrations(legacyClient);
       expect(upgradeRun.appliedIds.length).toBeGreaterThan(0);
 
@@ -228,6 +246,22 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
         .all()
         .map((row) => readStringField(row, "name"));
       expect(upgradedPlaylistTables).toEqual(["playlist_tracks", "playlists"]);
+
+      const preservedLyrics = legacyClient
+        .prepare("SELECT source, plain_lyrics FROM track_lyrics WHERE track_id = 'legacy-track'")
+        .get();
+      expect(preservedLyrics).toEqual({ source: "lrclib", plain_lyrics: "Legacy line" });
+
+      // Confirm 0010_manual_lyrics_source updated the CHECK constraint to accept 'manual'.
+      legacyClient.exec(`
+        UPDATE track_lyrics
+        SET source = 'manual', plain_lyrics = 'Edited line'
+        WHERE track_id = 'legacy-track';
+      `);
+      const updatedLyrics = legacyClient
+        .prepare("SELECT source, plain_lyrics FROM track_lyrics WHERE track_id = 'legacy-track'")
+        .get();
+      expect(updatedLyrics).toEqual({ source: "manual", plain_lyrics: "Edited line" });
     } finally {
       legacyClient.close();
     }

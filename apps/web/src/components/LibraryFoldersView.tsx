@@ -286,7 +286,7 @@ export function LibraryFoldersView({
               <p className="folders-enrich-copy">
                 Looks up each unique artist &amp; album once via MusicBrainz (1 req / 1.1s) to fix
                 original release years and replace generic &ldquo;Music&rdquo; or empty genres in
-                SQLite. Original audio files are never modified on disk.
+                your hum library. Original audio files are never modified on disk.
               </p>
             </div>
 
@@ -497,7 +497,8 @@ export function LibraryFoldersView({
                         <AlertTriangle size={15} className="folders-confirm-icon" />
                         <span>
                           Remove <strong>{root.name}</strong>? Its indexed Tracks will be removed
-                          from SQLite, while your original audio files on disk remain untouched.
+                          from your hum library, while your original audio files on disk remain
+                          untouched.
                         </span>
                       </div>
                       <div className="folders-confirm-actions">
