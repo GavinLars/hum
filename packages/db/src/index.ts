@@ -35,6 +35,7 @@ export type {
 export type { LyricsRepository, UpsertTrackLyricsInput } from "./repositories/lyrics-repository.js";
 export type {
   AlbumEnrichmentTarget,
+  AlbumTrackPosition,
   ApplyAlbumEnrichmentInput,
   ApplyAlbumEnrichmentResult,
   ListAlbumTargetsInput,

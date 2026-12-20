@@ -104,6 +104,9 @@ function compileGenreCondition(
     case "contains":
       params.push(`%${escapeLikePattern(normalized)}%`);
       return `EXISTS (SELECT 1 FROM track_genres tg WHERE tg.track_id = t.id AND tg.genre_normalized LIKE ? ESCAPE '${LIKE_ESCAPE_CHAR}')`;
+    case "not_contains":
+      params.push(`%${escapeLikePattern(normalized)}%`);
+      return `NOT EXISTS (SELECT 1 FROM track_genres tg WHERE tg.track_id = t.id AND tg.genre_normalized LIKE ? ESCAPE '${LIKE_ESCAPE_CHAR}')`;
     default:
       return assertNever(operator);
   }

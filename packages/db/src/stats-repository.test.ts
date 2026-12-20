@@ -275,11 +275,107 @@ describe("@hum/db StatsRepository", () => {
     expect(recapAll.topArtists[0]?.artist).toBe("Artist Alpha");
     expect(recapAll.topArtists[0]?.totalListenedSeconds).toBe(1060);
 
-    // Exhaustive range enum coverage check: dailyActivity sum always equals totalListenedSeconds.
+    // Exhaustive range enum coverage check: dailyActivity sum always equals totalListenedSeconds,
+    // and totalPlays >= uniqueTracksPlayed always holds.
     for (const range of RecapRangeSchema.options) {
       const recap = db.stats.getRecap({ range, now });
       const dailyTotal = recap.dailyActivity.reduce((sum, entry) => sum + entry.listenedSeconds, 0);
       expect(Math.round(dailyTotal * 100) / 100).toBe(recap.totalListenedSeconds);
+      expect(recap.totalPlays).toBeGreaterThanOrEqual(recap.uniqueTracksPlayed);
+      expect(recap.totalPlays).toBeGreaterThanOrEqual(recap.uniqueArtistsPlayed);
     }
+  });
+
+  it("maintains totalPlays >= uniqueTracksPlayed across all Recap ranges even with heavy sub-threshold skips", () => {
+    const db = createTestDb();
+    const root = db.libraryRoots.create({ name: "Music", path: "/music", kind: "watched" });
+
+    const createdTracks = Array.from({ length: 12 }, (_, idx) =>
+      db.tracks.upsertTrack({
+        libraryRootId: root.id,
+        relativePath: `skip-test-${idx + 1}.opus`,
+        contentHash: `hash-skip-${idx + 1}`,
+        codec: "opus",
+        bitrateKbps: 160,
+        durationSeconds: 240,
+        sizeBytes: 3_000_000,
+        mtimeMs: 1_700_000_000_000 + idx,
+        metadata: {
+          title: `Track ${idx + 1}`,
+          artist: `Artist ${idx + 1}`,
+          album: `Album ${idx + 1}`,
+          albumArtist: `Artist ${idx + 1}`,
+          trackNumber: 1,
+          year: 2025,
+          genres: ["Rock"],
+        },
+      }),
+    );
+
+    const now = new Date("2026-06-15T18:00:00.000Z");
+
+    // Record 10 sub-threshold skips across 10 distinct tracks across all time windows.
+    const skipTimestamps = [
+      "2026-06-15T12:00:00.000Z", // 7d
+      "2026-06-14T12:00:00.000Z", // 7d
+      "2026-06-13T12:00:00.000Z", // 7d
+      "2026-06-01T12:00:00.000Z", // 30d
+      "2026-05-25T12:00:00.000Z", // 30d
+      "2026-03-10T12:00:00.000Z", // year
+      "2026-02-10T12:00:00.000Z", // year
+      "2025-11-10T12:00:00.000Z", // all
+      "2025-10-10T12:00:00.000Z", // all
+      "2025-09-10T12:00:00.000Z", // all
+    ];
+    for (let i = 0; i < skipTimestamps.length; i += 1) {
+      const track = createdTracks[i];
+      const playedAt = skipTimestamps[i];
+      if (!track || !playedAt) continue;
+      const recorded = db.stats.recordPlayEvent(track.id, {
+        listenedSeconds: 8,
+        completed: false,
+        playedAt,
+      });
+      expect(recorded?.countedAsPlay).toBe(false);
+    }
+
+    // Record only 2 qualified plays (one repeated track in 7d, one in year).
+    const qualifiedA = createdTracks[10];
+    const qualifiedB = createdTracks[11];
+    expect(qualifiedA).toBeDefined();
+    expect(qualifiedB).toBeDefined();
+    if (!qualifiedA || !qualifiedB) return;
+
+    db.stats.recordPlayEvent(qualifiedA.id, {
+      listenedSeconds: 120,
+      completed: false,
+      playedAt: "2026-06-15T10:00:00.000Z",
+    });
+    db.stats.recordPlayEvent(qualifiedA.id, {
+      listenedSeconds: 240,
+      completed: true,
+      playedAt: "2026-06-15T11:00:00.000Z",
+    });
+    db.stats.recordPlayEvent(qualifiedB.id, {
+      listenedSeconds: 45,
+      completed: false,
+      playedAt: "2026-02-15T10:00:00.000Z",
+    });
+
+    for (const range of RecapRangeSchema.options) {
+      const recap = db.stats.getRecap({ range, now });
+      expect(recap.totalPlays).toBeGreaterThanOrEqual(recap.uniqueTracksPlayed);
+      expect(recap.totalPlays).toBeGreaterThanOrEqual(recap.uniqueArtistsPlayed);
+    }
+
+    const recap7d = db.stats.getRecap({ range: "7d", now });
+    expect(recap7d.totalPlays).toBe(2);
+    expect(recap7d.uniqueTracksPlayed).toBe(1);
+    expect(recap7d.uniqueArtistsPlayed).toBe(1);
+
+    const recapAll = db.stats.getRecap({ range: "all", now });
+    expect(recapAll.totalPlays).toBe(3);
+    expect(recapAll.uniqueTracksPlayed).toBe(2);
+    expect(recapAll.uniqueArtistsPlayed).toBe(2);
   });
 });

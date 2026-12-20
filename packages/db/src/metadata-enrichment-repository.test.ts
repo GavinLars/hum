@@ -111,6 +111,7 @@ describe("MetadataEnrichmentRepository", () => {
       album: "Back In Black",
       trackCount: 2,
       sampleTrackTitle: "Back In Black",
+      missingTrackNumberCount: 0,
     });
   });
 
@@ -235,18 +236,21 @@ describe("MetadataEnrichmentRepository", () => {
         album: "Dirt",
         trackCount: 1,
         sampleTrackTitle: "Dirt",
+        missingTrackNumberCount: 0,
       },
       {
         primaryArtist: "Black Sabbath",
         album: "Paranoid",
         trackCount: 1,
         sampleTrackTitle: "Paranoid",
+        missingTrackNumberCount: 0,
       },
       {
         primaryArtist: "Coldplay",
         album: "Parachutes",
         trackCount: 2,
         sampleTrackTitle: "Track One",
+        missingTrackNumberCount: 0,
       },
     ]);
   });
@@ -343,5 +347,84 @@ describe("MetadataEnrichmentRepository", () => {
     expect(overwritePass).toEqual({ matchedTracks: 2, updatedTracks: 1 });
     expect(db.tracks.getById(customGenreTrack.id)?.metadata.genres).toEqual(["Hard Rock", "Rock"]);
     db.verifyFtsIntegrity();
+  });
+
+  it("backfills missing trackNumber non-destructively from trackPositions while preserving existing trackNumbers", () => {
+    const db = openTestDb();
+    const root = db.libraryRoots.create({
+      name: "Music",
+      path: "/music",
+      kind: "watched",
+    });
+
+    const missingTn1 = db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "acdc/hells-bells.opus",
+      contentHash: "hash-tn-1",
+      codec: "opus",
+      bitrateKbps: 160,
+      durationSeconds: 312,
+      sizeBytes: 1000,
+      mtimeMs: 100,
+      metadata: {
+        title: "Hells Bells (Remastered)",
+        artist: "AC/DC",
+        album: "Back In Black",
+        albumArtist: "AC/DC",
+        trackNumber: null,
+        year: 1980,
+        genres: ["Hard Rock"],
+      },
+    });
+
+    const existingTn = db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "acdc/back-in-black.opus",
+      contentHash: "hash-tn-2",
+      codec: "opus",
+      bitrateKbps: 160,
+      durationSeconds: 255,
+      sizeBytes: 1000,
+      mtimeMs: 100,
+      metadata: {
+        title: "Back In Black",
+        artist: "AC/DC",
+        album: "Back In Black",
+        albumArtist: "AC/DC",
+        trackNumber: 99,
+        year: 1980,
+        genres: ["Hard Rock"],
+      },
+    });
+
+    const targets = db.metadataEnrichment.listAlbumTargets({ onlyUnenriched: true });
+    expect(targets).toEqual([
+      {
+        primaryArtist: "AC/DC",
+        album: "Back In Black",
+        trackCount: 2,
+        sampleTrackTitle: "Back In Black",
+        missingTrackNumberCount: 1,
+      },
+    ]);
+
+    const result = db.metadataEnrichment.applyAlbumEnrichment({
+      primaryArtist: "AC/DC",
+      album: "Back In Black",
+      year: 1980,
+      genres: ["Hard Rock"],
+      overwrite: false,
+      trackPositions: [
+        { title: "Hells Bells", trackNumber: 1 },
+        { title: "Back in Black", trackNumber: 6 },
+      ],
+    });
+
+    expect(result).toEqual({ matchedTracks: 2, updatedTracks: 1 });
+    expect(db.tracks.getById(missingTn1.id)?.metadata.trackNumber).toBe(1);
+    // Existing non-null trackNumber must never be overwritten.
+    expect(db.tracks.getById(existingTn.id)?.metadata.trackNumber).toBe(99);
+    // Once all tracks have year, genre, and trackNumber, album is no longer unenriched.
+    expect(db.metadataEnrichment.listAlbumTargets({ onlyUnenriched: true })).toEqual([]);
   });
 });

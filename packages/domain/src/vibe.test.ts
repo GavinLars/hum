@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   BUILT_IN_VIBES,
+  EXCLUDED_SEASONAL_GENRE_TERMS,
   RuleGroupSchema,
   SortOrderSchema,
   TagNameSchema,
@@ -57,7 +58,7 @@ describe("BUILT_IN_VIBES", () => {
     }
   });
 
-  it("includes each Vibe's canonical tag inside its OR matching group alongside smart fallbacks", () => {
+  it("includes each Vibe's canonical tag inside its OR matching group alongside seasonal-filtered fallbacks", () => {
     for (const vibe of BUILT_IN_VIBES) {
       const orGroup = vibe.ruleGroup.groups.find((group) => group.combinator === "or");
       expect(orGroup).toBeDefined();
@@ -66,9 +67,48 @@ describe("BUILT_IN_VIBES", () => {
         operator: "includes",
         value: vibe.tagName,
       });
-      // Every Vibe also has fallback conditions so it works on day 1 before manual tagging.
-      expect((orGroup?.conditions.length ?? 0) > 1).toBe(true);
+
+      // Fallback rules live inside an AND group that excludes holiday/seasonal genres
+      // so explicit Vibe Tags still take priority over seasonal exclusions.
+      const fallbackAndGroup = orGroup?.groups.find((group) => group.combinator === "and");
+      expect(fallbackAndGroup).toBeDefined();
+      for (const term of EXCLUDED_SEASONAL_GENRE_TERMS) {
+        expect(fallbackAndGroup?.conditions).toContainEqual({
+          field: "genre",
+          operator: "not_contains",
+          value: term,
+        });
+      }
+
+      const fallbackOrGroup = fallbackAndGroup?.groups.find((group) => group.combinator === "or");
+      expect(fallbackOrGroup).toBeDefined();
+      expect((fallbackOrGroup?.conditions.length ?? 0) > 0).toBe(true);
     }
+  });
+
+  it("defines distinct fallback profiles across all 7 Vibes and separates Gym from Hype", () => {
+    const extractFallbackGenres = (vibeId: (typeof VibeIdSchema.options)[number]): string[] => {
+      const vibe = getBuiltInVibeById(vibeId);
+      const orGroup = vibe.ruleGroup.groups[0];
+      const fallbackAnd = orGroup?.groups[0];
+      const fallbackOr = fallbackAnd?.groups[0];
+      return (fallbackOr?.conditions ?? [])
+        .filter((c) => c.field === "genre" && c.operator === "contains")
+        .map((c) => String(c.value));
+    };
+
+    // All 7 Vibes must have unique serialized fallback rule profiles.
+    const serializedFallbacks = new Set(
+      BUILT_IN_VIBES.map((vibe) => JSON.stringify(vibe.ruleGroup.groups[0]?.groups[0])),
+    );
+    expect(serializedFallbacks.size).toBe(BUILT_IN_VIBES.length);
+
+    // Gym and Hype must have zero genre overlap and distinct sort orders so they do not open identically.
+    const gymGenres = new Set(extractFallbackGenres("gym"));
+    const hypeGenres = extractFallbackGenres("hype");
+    const sharedGymHypeGenres = hypeGenres.filter((genre) => gymGenres.has(genre));
+    expect(sharedGymHypeGenres).toEqual([]);
+    expect(getBuiltInVibeById("gym").sortOrder).not.toEqual(getBuiltInVibeById("hype").sortOrder);
   });
 
   it("looks up every Vibe by VibeId and extracts multi-vibe tags in canonical order", () => {

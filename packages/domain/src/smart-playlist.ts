@@ -19,6 +19,7 @@ export const GenreOperatorSchema = z.enum([
   "equals",
   "not_equals",
   "contains",
+  "not_contains",
   "includes",
   "not_includes",
 ]);

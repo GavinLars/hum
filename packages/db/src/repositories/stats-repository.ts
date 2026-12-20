@@ -93,11 +93,12 @@ const QUALIFIED_PLAY_CASE_SQL =
 
 const SUMMARY_SELECT_EXPRESSIONS: Readonly<Record<keyof typeof RawSummaryRowSchema.shape, string>> =
   {
-    total_listened_seconds: "COALESCE(SUM(pe.listened_seconds), 0) AS total_listened_seconds",
-    total_plays: `COALESCE(SUM(${QUALIFIED_PLAY_CASE_SQL}), 0) AS total_plays`,
-    unique_tracks_played: "COUNT(DISTINCT pe.track_id) AS unique_tracks_played",
+    total_listened_seconds: "COALESCE(SUM(listened_seconds), 0) AS total_listened_seconds",
+    total_plays: "COALESCE(SUM(is_qualified_play), 0) AS total_plays",
+    unique_tracks_played:
+      "COUNT(DISTINCT CASE WHEN is_qualified_play = 1 THEN track_id END) AS unique_tracks_played",
     unique_artists_played:
-      "COUNT(DISTINCT CASE WHEN t.artist IS NOT NULL AND TRIM(t.artist) != '' THEN t.artist END) AS unique_artists_played",
+      "COUNT(DISTINCT CASE WHEN is_qualified_play = 1 AND artist IS NOT NULL AND TRIM(artist) != '' THEN artist END) AS unique_artists_played",
   };
 
 const TOP_ARTIST_SELECT_EXPRESSIONS: Readonly<
@@ -326,10 +327,18 @@ export function createStatsRepository(
 
       const rawSummary = rawClient
         .prepare(
-          `SELECT ${SUMMARY_SELECT_SQL}
-           FROM play_events pe
-           INNER JOIN tracks t ON t.id = pe.track_id
-           ${baseWhereSql}`,
+          `WITH scoped_events AS (
+             SELECT
+               pe.track_id AS track_id,
+               pe.listened_seconds AS listened_seconds,
+               t.artist AS artist,
+               (${QUALIFIED_PLAY_CASE_SQL}) AS is_qualified_play
+             FROM play_events pe
+             INNER JOIN tracks t ON t.id = pe.track_id
+             ${baseWhereSql}
+           )
+           SELECT ${SUMMARY_SELECT_SQL}
+           FROM scoped_events`,
         )
         .get(...QUALIFIED_PLAY_PARAMS, ...dateParams);
 

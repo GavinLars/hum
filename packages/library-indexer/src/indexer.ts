@@ -33,6 +33,7 @@ const DEFAULT_MAX_UPLOAD_BYTES = 250 * 1024 * 1024; // 250 MiB
 const MAX_COLLISION_ATTEMPTS = 8;
 const MAX_ERROR_MESSAGE_LENGTH = 2000;
 const ARTWORK_BACKFILL_SETTING_PREFIX = "artwork_backfill_v1:";
+const TRACK_NUMBER_BACKFILL_SETTING_PREFIX = "track_number_backfill_v1:";
 
 export interface LibraryIndexerStore {
   readonly tracks: TrackRepository;
@@ -185,6 +186,8 @@ export function createLibraryIndexer(options: LibraryIndexerOptions): LibraryInd
       const discoveredFiles = await walkRootAudioFiles(rootRealPath, recordFileError);
       const backfillKey = `${ARTWORK_BACKFILL_SETTING_PREFIX}${root.id}`;
       const needsArtworkBackfill = store.settings.get(backfillKey) !== "1";
+      const trackNumberBackfillKey = `${TRACK_NUMBER_BACKFILL_SETTING_PREFIX}${root.id}`;
+      const needsTrackNumberBackfill = store.settings.get(trackNumberBackfillKey) !== "1";
 
       const seenPaths = new Set<string>(discoveredFiles.map((file) => file.relativePath));
       const claimedMovedTrackIds = new Set<string>();
@@ -193,22 +196,37 @@ export function createLibraryIndexer(options: LibraryIndexerOptions): LibraryInd
         const existing = existingByPath.get(file.relativePath);
 
         // Incremental skip: avoid hashing or reading audio tags when size and mtimeMs match,
-        // except during one-time artwork backfill for existing tracks missing artwork_hash.
+        // except during one-time artwork or trackNumber backfill for existing tracks missing them.
         if (
           existing !== undefined &&
           !existing.missing &&
           existing.sizeBytes === file.sizeBytes &&
           existing.mtimeMs === file.mtimeMs
         ) {
-          if (needsArtworkBackfill && existing.artworkHash === null) {
+          const shouldBackfillArtwork = needsArtworkBackfill && existing.artworkHash === null;
+          const shouldBackfillTrackNumber =
+            needsTrackNumberBackfill && existing.metadata.trackNumber === null;
+          if (shouldBackfillArtwork || shouldBackfillTrackNumber) {
             try {
               const audioInfo = await readMetadata(file.absolutePath, {
                 relativePath: file.relativePath,
                 extension: file.extension,
               });
-              const artworkHash = await persistExtractedArtwork(audioInfo.artwork);
-              if (artworkHash !== null) {
-                store.tracks.setArtworkHash(existing.id, artworkHash);
+              let didBackfill = false;
+              if (shouldBackfillArtwork) {
+                const artworkHash = await persistExtractedArtwork(audioInfo.artwork);
+                if (artworkHash !== null) {
+                  store.tracks.setArtworkHash(existing.id, artworkHash);
+                  didBackfill = true;
+                }
+              }
+              if (shouldBackfillTrackNumber && audioInfo.metadata.trackNumber !== null) {
+                store.tracks.updateMetadata(existing.id, {
+                  trackNumber: audioInfo.metadata.trackNumber,
+                });
+                didBackfill = true;
+              }
+              if (didBackfill) {
                 updatedCount += 1;
               }
             } catch (err) {
@@ -311,6 +329,9 @@ export function createLibraryIndexer(options: LibraryIndexerOptions): LibraryInd
 
       if (needsArtworkBackfill && backfillErrorCount === 0) {
         store.settings.set(backfillKey, "1");
+      }
+      if (needsTrackNumberBackfill && backfillErrorCount === 0) {
+        store.settings.set(trackNumberBackfillKey, "1");
       }
 
       const finished = store.scanRuns.finish(scanRun.id, {

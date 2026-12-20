@@ -30,6 +30,103 @@ export type AudioMetadataReader = (
 const MAX_TEXT_LENGTH = 500;
 const MAX_GENRE_LENGTH = 100;
 const MAX_GENRES = 50;
+const MIN_TRACK_NUMBER = 1;
+const MAX_TRACK_NUMBER = 9999;
+
+const TRACK_NUMBER_STRING_PATTERN = /^0*(\d{1,4})(?:\s*(?:\/|of)\s*\d+)?$/i;
+
+const NATIVE_TRACK_NUMBER_TAG_IDS: readonly string[] = [
+  "tracknumber",
+  "track",
+  "trck",
+  "trk",
+  "trkn",
+  "wm/tracknumber",
+  "track_number",
+  "track number",
+  "track:part_number",
+];
+
+/**
+ * Parses a raw track number value from `music-metadata` common or native tags.
+ * Supports positive integers, numeric strings (`"3"`, `"03"`), fraction strings
+ * (`"3/12"`, `"03/12"`, `"3 of 12"`), and `{ no }` objects.
+ */
+export function parseTrackNumberValue(raw: unknown): number | null {
+  if (typeof raw === "number") {
+    return Number.isInteger(raw) && raw >= MIN_TRACK_NUMBER && raw <= MAX_TRACK_NUMBER ? raw : null;
+  }
+
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    const match = TRACK_NUMBER_STRING_PATTERN.exec(trimmed);
+    if (!match?.[1]) {
+      return null;
+    }
+    const parsed = Number.parseInt(match[1], 10);
+    return Number.isInteger(parsed) && parsed >= MIN_TRACK_NUMBER && parsed <= MAX_TRACK_NUMBER
+      ? parsed
+      : null;
+  }
+
+  if (typeof raw === "object" && raw !== null && "no" in raw) {
+    return parseTrackNumberValue(raw.no);
+  }
+
+  return null;
+}
+
+export interface NativeTagEntry {
+  readonly id: string;
+  readonly value: unknown;
+}
+
+export interface TrackNumberTagSource {
+  readonly common: {
+    readonly trackNumber?: unknown;
+    readonly track?: unknown;
+  };
+  readonly native?: Readonly<Record<string, readonly NativeTagEntry[] | undefined>> | undefined;
+}
+
+/**
+ * Extracts a positive integer track number from `music-metadata` common fields,
+ * falling back to native Vorbis (`TRACKNUMBER`), ID3 (`TRCK`), iTunes (`trkn`),
+ * Matroska, and ASF tags when `common.trackNumber` is absent.
+ */
+export function extractTrackNumberFromTags(source: TrackNumberTagSource): number | null {
+  const fromCommon =
+    parseTrackNumberValue(source.common.trackNumber) ?? parseTrackNumberValue(source.common.track);
+  if (fromCommon !== null) {
+    return fromCommon;
+  }
+
+  if (!source.native) {
+    return null;
+  }
+
+  const allEntries: NativeTagEntry[] = [];
+  for (const entries of Object.values(source.native)) {
+    if (entries) {
+      for (const entry of entries) {
+        allEntries.push(entry);
+      }
+    }
+  }
+
+  for (const preferredId of NATIVE_TRACK_NUMBER_TAG_IDS) {
+    for (const entry of allEntries) {
+      if (entry.id.trim().toLowerCase() === preferredId) {
+        const parsed = parseTrackNumberValue(entry.value);
+        if (parsed !== null) {
+          return parsed;
+        }
+      }
+    }
+  }
+
+  return null;
+}
 
 function cleanOptionalText(value: string | undefined, maxLength = MAX_TEXT_LENGTH): string | null {
   if (value === undefined) {
@@ -117,14 +214,10 @@ export async function readAudioMetadata(
     const album = cleanOptionalText(common.album);
     const albumArtist = cleanOptionalText(common.albumArtist);
 
-    const rawTrackNo = common.trackNumber;
-    const trackNumber =
-      typeof rawTrackNo === "number" &&
-      Number.isInteger(rawTrackNo) &&
-      rawTrackNo >= 1 &&
-      rawTrackNo <= 9999
-        ? rawTrackNo
-        : null;
+    const trackNumber = extractTrackNumberFromTags({
+      common,
+      native: parsed.native,
+    });
 
     const rawYear = common.year;
     const year =

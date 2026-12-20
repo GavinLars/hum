@@ -81,6 +81,17 @@ export const VibeSchema: z.ZodType<Vibe> = z
     }
   });
 
+/**
+ * Seasonal/holiday genre substrings excluded from non-holiday Vibe fallbacks
+ * unless the Track explicitly carries that Vibe's canonical Tag.
+ */
+export const EXCLUDED_SEASONAL_GENRE_TERMS: readonly string[] = [
+  "christmas",
+  "holiday",
+  "xmas",
+  "seasonal",
+];
+
 function buildVibeRuleGroup(
   tagName: VibeId,
   fallbackGenres: readonly string[],
@@ -91,6 +102,14 @@ function buildVibeRuleGroup(
     operator: "contains",
     value: genre,
   }));
+
+  const seasonalExclusionConditions: RuleCondition[] = EXCLUDED_SEASONAL_GENRE_TERMS.map(
+    (term) => ({
+      field: "genre",
+      operator: "not_contains",
+      value: term,
+    }),
+  );
 
   return {
     combinator: "and",
@@ -110,9 +129,20 @@ function buildVibeRuleGroup(
             operator: "includes",
             value: tagName,
           },
-          ...genreConditions,
         ],
-        groups: fallbackGroups,
+        groups: [
+          {
+            combinator: "and",
+            conditions: seasonalExclusionConditions,
+            groups: [
+              {
+                combinator: "or",
+                conditions: genreConditions,
+                groups: fallbackGroups,
+              },
+            ],
+          },
+        ],
       },
     ],
   };
@@ -128,13 +158,22 @@ const BUILT_IN_VIBE_MAP: Readonly<Record<VibeId, Vibe>> = {
     icon: "car",
     ruleGroup: buildVibeRuleGroup(
       "car",
-      ["pop", "rock", "indie", "hip-hop", "r&b", "electronic", "funk", "soul", "alternative"],
+      [
+        "classic rock",
+        "pop rock",
+        "indie rock",
+        "alternative",
+        "blues rock",
+        "country rock",
+        "new wave",
+        "soul",
+      ],
       [
         {
           combinator: "and",
           conditions: [
             { field: "preference", operator: "equals", value: "liked" },
-            { field: "durationSeconds", operator: "gte", value: 150 },
+            { field: "durationSeconds", operator: "gte", value: 165 },
           ],
           groups: [],
         },
@@ -152,13 +191,22 @@ const BUILT_IN_VIBE_MAP: Readonly<Record<VibeId, Vibe>> = {
     icon: "plane",
     ruleGroup: buildVibeRuleGroup(
       "flight",
-      ["ambient", "electronic", "indie", "soundtrack", "classical", "folk", "chill", "jazz"],
+      [
+        "ambient",
+        "soundtrack",
+        "classical",
+        "art rock",
+        "psychedelic",
+        "folk",
+        "indie folk",
+        "jazz",
+      ],
       [
         {
           combinator: "and",
           conditions: [
             { field: "preference", operator: "equals", value: "liked" },
-            { field: "durationSeconds", operator: "gte", value: 240 },
+            { field: "durationSeconds", operator: "gte", value: 260 },
           ],
           groups: [],
         },
@@ -181,11 +229,11 @@ const BUILT_IN_VIBE_MAP: Readonly<Record<VibeId, Vibe>> = {
       "lo-fi",
       "lofi",
       "soundtrack",
-      "electronic",
-      "jazz",
       "minimal",
+      "jazz",
+      "downtempo",
     ]),
-    sortOrder: { field: "addedAt", direction: "desc" },
+    sortOrder: { field: "title", direction: "asc" },
     limit: 150,
   },
   gym: {
@@ -198,24 +246,24 @@ const BUILT_IN_VIBE_MAP: Readonly<Record<VibeId, Vibe>> = {
     ruleGroup: buildVibeRuleGroup(
       "gym",
       [
-        "hip-hop",
-        "rap",
-        "electronic",
-        "dance",
-        "house",
-        "techno",
-        "edm",
-        "rock",
         "metal",
+        "hard rock",
         "punk",
+        "pop punk",
+        "rap",
         "trap",
+        "techno",
+        "drum and bass",
+        "industrial",
+        "garage rock",
       ],
       [
         {
           combinator: "and",
           conditions: [
             { field: "playCount", operator: "gte", value: 5 },
-            { field: "durationSeconds", operator: "lte", value: 270 },
+            { field: "durationSeconds", operator: "gte", value: 120 },
+            { field: "durationSeconds", operator: "lte", value: 255 },
           ],
           groups: [],
         },
@@ -236,22 +284,21 @@ const BUILT_IN_VIBE_MAP: Readonly<Record<VibeId, Vibe>> = {
       [
         "r&b",
         "soul",
-        "ambient",
         "lo-fi",
         "lofi",
-        "jazz",
         "downtempo",
         "trip-hop",
         "synthwave",
-        "chill",
-        "indie",
+        "jazz",
+        "blues",
+        "neo-soul",
       ],
       [
         {
           combinator: "and",
           conditions: [
             { field: "preference", operator: "equals", value: "liked" },
-            { field: "durationSeconds", operator: "gte", value: 210 },
+            { field: "durationSeconds", operator: "gte", value: 220 },
           ],
           groups: [],
         },
@@ -269,18 +316,16 @@ const BUILT_IN_VIBE_MAP: Readonly<Record<VibeId, Vibe>> = {
     icon: "coffee",
     ruleGroup: buildVibeRuleGroup("chill", [
       "chill",
-      "ambient",
-      "lo-fi",
-      "lofi",
-      "indie",
-      "folk",
       "acoustic",
-      "soul",
-      "jazz",
-      "r&b",
+      "folk",
+      "indie folk",
+      "indie pop",
+      "reggae",
       "bossa",
+      "ambient",
+      "singer-songwriter",
     ]),
-    sortOrder: { field: "addedAt", direction: "desc" },
+    sortOrder: { field: "artist", direction: "asc" },
     limit: 150,
   },
   hype: {
@@ -292,31 +337,20 @@ const BUILT_IN_VIBE_MAP: Readonly<Record<VibeId, Vibe>> = {
     icon: "flame",
     ruleGroup: buildVibeRuleGroup(
       "hype",
-      [
-        "hip-hop",
-        "rap",
-        "trap",
-        "edm",
-        "dance",
-        "house",
-        "pop",
-        "rock",
-        "metal",
-        "punk",
-        "electronic",
-      ],
+      ["hip-hop", "dance", "edm", "house", "pop", "electronic", "funk", "disco", "electropop"],
       [
         {
           combinator: "and",
           conditions: [
             { field: "preference", operator: "equals", value: "liked" },
             { field: "playCount", operator: "gte", value: 3 },
+            { field: "durationSeconds", operator: "lte", value: 240 },
           ],
           groups: [],
         },
       ],
     ),
-    sortOrder: { field: "playCount", direction: "desc" },
+    sortOrder: { field: "addedAt", direction: "desc" },
     limit: 150,
   },
 };

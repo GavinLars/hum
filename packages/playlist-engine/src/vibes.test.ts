@@ -146,4 +146,151 @@ describe("BUILT_IN_VIBES SQL compilation and evaluation", () => {
     expect(focusMatches.map((track) => track.id)).toContain(ambientTrack.id);
     expect(focusMatches.map((track) => track.id)).not.toContain(multiVibeTrack.id);
   });
+
+  it("excludes holiday/Christmas genres from all Vibe fallbacks unless explicitly tagged, and keeps Gym vs Hype distinct", () => {
+    const { db, root, engine } = setupDb();
+    const now = "2026-06-01T12:00:00.000Z";
+
+    // Untagged Christmas Pop track — must NOT leak into any non-holiday Vibe fallback.
+    const christmasPop = db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "christmas-pop.opus",
+      contentHash: "hash-xmas-pop",
+      codec: "opus",
+      bitrateKbps: 160,
+      durationSeconds: 210,
+      sizeBytes: 3_000_000,
+      mtimeMs: 1_700_000_000_100,
+      metadata: {
+        title: "Jingle Bell Pop",
+        artist: "Winter Band",
+        album: "Holiday Classics",
+        albumArtist: "Winter Band",
+        trackNumber: 1,
+        year: 2020,
+        genres: ["Christmas Pop", "Pop", "Rock"],
+      },
+      preference: "liked",
+      tags: [],
+      playCount: 12,
+      addedAt: now,
+      updatedAt: now,
+      missing: false,
+    });
+
+    // Explicitly tagged Holiday track — explicit Vibe Tag MUST take priority!
+    const taggedHolidayTrack = db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "tagged-holiday.opus",
+      contentHash: "hash-tagged-holiday",
+      codec: "opus",
+      bitrateKbps: 160,
+      durationSeconds: 195,
+      sizeBytes: 3_000_000,
+      mtimeMs: 1_700_000_000_101,
+      metadata: {
+        title: "Sleigh Ride Metal",
+        artist: "North Pole Riff",
+        album: "Winter Shred",
+        albumArtist: "North Pole Riff",
+        trackNumber: 2,
+        year: 2024,
+        genres: ["Holiday", "Metal"],
+      },
+      preference: "neutral",
+      tags: ["gym"],
+      playCount: 0,
+      addedAt: now,
+      updatedAt: now,
+      missing: false,
+    });
+
+    // Gym-specific Metal track vs Hype-specific Dance/EDM track.
+    const metalTrack = db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "gym-metal.opus",
+      contentHash: "hash-gym-metal",
+      codec: "opus",
+      bitrateKbps: 160,
+      durationSeconds: 215,
+      sizeBytes: 3_000_000,
+      mtimeMs: 1_700_000_000_102,
+      metadata: {
+        title: "Iron PR",
+        artist: "Heavy Lift",
+        album: "PR Set",
+        albumArtist: "Heavy Lift",
+        trackNumber: 1,
+        year: 2023,
+        genres: ["Metal"],
+      },
+      preference: "neutral",
+      tags: [],
+      playCount: 1,
+      addedAt: now,
+      updatedAt: now,
+      missing: false,
+    });
+
+    const danceTrack = db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "hype-dance.opus",
+      contentHash: "hash-hype-dance",
+      codec: "opus",
+      bitrateKbps: 160,
+      durationSeconds: 190,
+      sizeBytes: 3_000_000,
+      mtimeMs: 1_700_000_000_103,
+      metadata: {
+        title: "Club Ignition",
+        artist: "Neon DJ",
+        album: "Afterparty",
+        albumArtist: "Neon DJ",
+        trackNumber: 1,
+        year: 2025,
+        genres: ["EDM", "Dance"],
+      },
+      preference: "neutral",
+      tags: [],
+      playCount: 1,
+      addedAt: now,
+      updatedAt: now,
+      missing: false,
+    });
+
+    // Untagged Christmas Pop must be excluded from ALL 7 Vibes.
+    for (const vibe of BUILT_IN_VIBES) {
+      const matches = engine.evaluate({
+        ruleGroup: vibe.ruleGroup,
+        sortOrder: vibe.sortOrder,
+        limit: vibe.limit,
+      });
+      expect(matches.map((t) => t.id)).not.toContain(christmasPop.id);
+    }
+
+    // Explicitly tagged Holiday track appears in Gym (tagged) and NOT in Hype (untagged).
+    const gymVibe = getBuiltInVibeById("gym");
+    const gymIds = engine
+      .evaluate({
+        ruleGroup: gymVibe.ruleGroup,
+        sortOrder: gymVibe.sortOrder,
+        limit: gymVibe.limit,
+      })
+      .map((t) => t.id);
+    expect(gymIds).toContain(taggedHolidayTrack.id);
+    expect(gymIds).toContain(metalTrack.id);
+    expect(gymIds).not.toContain(danceTrack.id);
+
+    const hypeVibe = getBuiltInVibeById("hype");
+    const hypeIds = engine
+      .evaluate({
+        ruleGroup: hypeVibe.ruleGroup,
+        sortOrder: hypeVibe.sortOrder,
+        limit: hypeVibe.limit,
+      })
+      .map((t) => t.id);
+    expect(hypeIds).toContain(danceTrack.id);
+    expect(hypeIds).not.toContain(metalTrack.id);
+    expect(hypeIds).not.toContain(taggedHolidayTrack.id);
+  });
 });

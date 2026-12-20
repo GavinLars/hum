@@ -1,6 +1,7 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import {
   GENERIC_GENRE_VALUES,
+  cleanTrackTitleForLookup,
   extractPrimaryArtist,
   hasOnlyGenericOrEmptyGenres,
 } from "@hum/domain";
@@ -28,7 +29,18 @@ export interface AlbumEnrichmentTarget {
   readonly album: string;
   readonly trackCount: number;
   readonly sampleTrackTitle: string | null;
+  readonly missingTrackNumberCount: number;
 }
+
+export interface AlbumTrackPosition {
+  readonly title: string;
+  readonly trackNumber: number;
+}
+
+const AlbumTrackPositionSchema: z.ZodType<AlbumTrackPosition> = z.strictObject({
+  title: NonEmptyStringSchema.max(500),
+  trackNumber: z.int().positive().max(9999),
+});
 
 export interface ApplyAlbumEnrichmentInput {
   readonly primaryArtist: string;
@@ -37,6 +49,7 @@ export interface ApplyAlbumEnrichmentInput {
   readonly genres: readonly string[];
   readonly overwrite: boolean;
   readonly includeMissing?: boolean | undefined;
+  readonly trackPositions?: readonly AlbumTrackPosition[] | undefined;
 }
 
 const ApplyAlbumEnrichmentInputSchema: z.ZodType<ApplyAlbumEnrichmentInput> = z.strictObject({
@@ -46,6 +59,7 @@ const ApplyAlbumEnrichmentInputSchema: z.ZodType<ApplyAlbumEnrichmentInput> = z.
   genres: z.array(NonEmptyStringSchema.max(100)).max(50),
   overwrite: z.boolean(),
   includeMissing: z.boolean().optional(),
+  trackPositions: z.array(AlbumTrackPositionSchema).max(500).optional(),
 });
 
 export interface ApplyAlbumEnrichmentResult {
@@ -63,6 +77,7 @@ const RawAlbumTargetRowSchema = z.strictObject({
   album: z.string().trim().min(1),
   track_count: z.int().positive(),
   sample_track_title: z.string().trim().min(1).nullable(),
+  missing_track_number_count: z.int().nonnegative(),
 });
 
 const ALBUM_TARGET_SELECT_EXPRESSIONS: Readonly<
@@ -72,20 +87,26 @@ const ALBUM_TARGET_SELECT_EXPRESSIONS: Readonly<
   album: "MIN(TRIM(t.album)) AS album",
   track_count: "COUNT(*) AS track_count",
   sample_track_title: "MIN(NULLIF(TRIM(t.title), '')) AS sample_track_title",
+  missing_track_number_count:
+    "SUM(CASE WHEN t.track_number IS NULL THEN 1 ELSE 0 END) AS missing_track_number_count",
 };
 
 const ALBUM_TARGET_SELECT_SQL = Object.values(ALBUM_TARGET_SELECT_EXPRESSIONS).join(", ");
 
 const RawMatchingTrackRowSchema = z.strictObject({
   id: z.string().min(1),
+  title: z.string(),
   year: z.int().min(1000).max(9999).nullable(),
+  track_number: z.int().positive().max(9999).nullable(),
 });
 
 const MATCHING_TRACK_SELECT_EXPRESSIONS: Readonly<
   Record<keyof typeof RawMatchingTrackRowSchema.shape, string>
 > = {
   id: "t.id AS id",
+  title: "t.title AS title",
   year: "t.year AS year",
+  track_number: "t.track_number AS track_number",
 };
 
 const MATCHING_TRACK_SELECT_SQL = Object.values(MATCHING_TRACK_SELECT_EXPRESSIONS).join(", ");
@@ -99,6 +120,33 @@ function parseOrThrow<T>(schema: z.ZodType<T>, input: unknown, context: string):
     );
   }
   return result.data;
+}
+
+function normalizeTitleForPositionMatch(title: string): string {
+  const cleaned = cleanTrackTitleForLookup(title);
+  return cleaned
+    .normalize("NFKD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLowerCase()
+    .replace(/['’`]/g, "")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+
+function buildTrackPositionsLookup(
+  positions: readonly AlbumTrackPosition[] | undefined,
+): ReadonlyMap<string, number> {
+  const map = new Map<string, number>();
+  if (!positions || positions.length === 0) {
+    return map;
+  }
+  for (const entry of positions) {
+    const key = normalizeTitleForPositionMatch(entry.title);
+    if (key.length > 0 && !map.has(key)) {
+      map.set(key, entry.trackNumber);
+    }
+  }
+  return map;
 }
 
 function genresDiffer(
@@ -144,7 +192,7 @@ export function createMetadataEnrichmentRepository(
       if (onlyUnenriched) {
         const genericPlaceholders = GENERIC_GENRE_VALUES.map(() => "?").join(", ");
         params.push(...GENERIC_GENRE_VALUES);
-        havingClause = `HAVING MAX(CASE WHEN t.year IS NULL OR NOT EXISTS (
+        havingClause = `HAVING MAX(CASE WHEN t.year IS NULL OR t.track_number IS NULL OR NOT EXISTS (
           SELECT 1
           FROM track_genres tg
           WHERE tg.track_id = t.id
@@ -171,6 +219,7 @@ export function createMetadataEnrichmentRepository(
           album: row.album,
           trackCount: row.track_count,
           sampleTrackTitle: row.sample_track_title,
+          missingTrackNumberCount: row.missing_track_number_count,
         };
       });
     },
@@ -185,8 +234,13 @@ export function createMetadataEnrichmentRepository(
       const primaryArtistKey = extractPrimaryArtist(parsed.primaryArtist) || parsed.primaryArtist;
       const albumKey = parsed.album.trim();
       const normalizedIncomingGenres = normalizeGenres(parsed.genres);
+      const trackPositionsLookup = buildTrackPositionsLookup(parsed.trackPositions);
 
-      if (parsed.year === null && normalizedIncomingGenres.length === 0) {
+      if (
+        parsed.year === null &&
+        normalizedIncomingGenres.length === 0 &&
+        trackPositionsLookup.size === 0
+      ) {
         return { matchedTracks: 0, updatedTracks: 0 };
       }
 
@@ -249,8 +303,13 @@ export function createMetadataEnrichmentRepository(
             (parsed.overwrite || hasOnlyGenericOrEmptyGenres(existingGenres));
           const shouldUpdateGenres =
             canUpdateGenres && genresDiffer(existingGenres, normalizedIncomingGenres);
+          const matchedTrackNumber =
+            track.track_number === null && trackPositionsLookup.size > 0
+              ? (trackPositionsLookup.get(normalizeTitleForPositionMatch(track.title)) ?? null)
+              : null;
+          const shouldUpdateTrackNumber = matchedTrackNumber !== null;
 
-          if (!shouldUpdateYear && !shouldUpdateGenres) {
+          if (!shouldUpdateYear && !shouldUpdateGenres && !shouldUpdateTrackNumber) {
             continue;
           }
 
@@ -259,6 +318,9 @@ export function createMetadataEnrichmentRepository(
           };
           if (shouldUpdateYear && parsed.year !== null) {
             updatePayload.year = parsed.year;
+          }
+          if (shouldUpdateTrackNumber && matchedTrackNumber !== null) {
+            updatePayload.trackNumber = matchedTrackNumber;
           }
 
           db.update(tracksTable).set(updatePayload).where(eq(tracksTable.id, track.id)).run();

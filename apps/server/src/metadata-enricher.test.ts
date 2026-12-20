@@ -988,4 +988,142 @@ describe("MusicBrainz metadata enricher & HTTP endpoints", () => {
     expect(emptyStatus.totalAlbums).toBe(0);
     expect(emptyStatus.processedAlbums).toBe(0);
   });
+
+  it("backfills missing trackNumbers from MusicBrainz release tracklists so albums sort in true track order", async () => {
+    const db = openTestDb();
+    const root = db.libraryRoots.create({
+      name: "Music",
+      path: "/music",
+      kind: "watched",
+    });
+
+    // Alphabetically "Back In Black" comes before "Hells Bells",
+    // but true album order is: 1. Hells Bells, 6. Back In Black.
+    const backInBlack = db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "acdc/back-in-black.opus",
+      contentHash: "hash-bib",
+      codec: "opus",
+      bitrateKbps: 160,
+      durationSeconds: 255,
+      sizeBytes: 3_000_000,
+      mtimeMs: 1000,
+      metadata: {
+        title: "Back In Black",
+        artist: "AC/DC",
+        album: "Back In Black",
+        albumArtist: "AC/DC",
+        trackNumber: null,
+        year: null,
+        genres: [],
+      },
+    });
+    const hellsBells = db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "acdc/hells-bells.opus",
+      contentHash: "hash-hb",
+      codec: "opus",
+      bitrateKbps: 160,
+      durationSeconds: 312,
+      sizeBytes: 3_500_000,
+      mtimeMs: 1001,
+      metadata: {
+        title: "Hells Bells",
+        artist: "AC/DC",
+        album: "Back In Black",
+        albumArtist: "AC/DC",
+        trackNumber: null,
+        year: null,
+        genres: [],
+      },
+    });
+    const shootToThrill = db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "acdc/shoot-to-thrill.opus",
+      contentHash: "hash-stt",
+      codec: "opus",
+      bitrateKbps: 160,
+      durationSeconds: 317,
+      sizeBytes: 3_600_000,
+      mtimeMs: 1002,
+      metadata: {
+        title: "Shoot to Thrill",
+        artist: "AC/DC",
+        album: "Back In Black",
+        albumArtist: "AC/DC",
+        trackNumber: 2, // Already populated -> must stay 2
+        year: null,
+        genres: [],
+      },
+    });
+
+    const requestedUrls: string[] = [];
+    const enricher = createMetadataEnricher({
+      db,
+      serverVersion: SERVER_VERSION,
+      minRequestIntervalMs: 0,
+      fetchImpl: async (input) => {
+        requestedUrls.push(input);
+        const parsedUrl = new URL(input);
+        if (parsedUrl.pathname.endsWith("/ws/2/release-group")) {
+          return jsonResponse({
+            "release-groups": [
+              {
+                id: "rg-back-in-black",
+                score: 100,
+                title: "Back in Black",
+                "primary-type": "Album",
+                "first-release-date": "1980-07-25",
+                tags: [{ name: "hard rock", count: 15 }],
+              },
+            ],
+          });
+        }
+        if (
+          parsedUrl.pathname.endsWith("/ws/2/release") &&
+          parsedUrl.searchParams.get("release-group") === "rg-back-in-black"
+        ) {
+          return jsonResponse({
+            releases: [
+              {
+                id: "rel-official-bib",
+                status: "Official",
+                media: [
+                  {
+                    position: 1,
+                    tracks: [
+                      { position: 1, title: "Hells Bells" },
+                      { position: 2, title: "Shoot to Thrill" },
+                      { position: 6, title: "Back in Black" },
+                    ],
+                  },
+                ],
+              },
+            ],
+          });
+        }
+        return jsonResponse({});
+      },
+    });
+
+    enricher.start();
+    await enricher.waitForIdle();
+
+    expect(requestedUrls).toHaveLength(2);
+    expect(db.tracks.getById(hellsBells.id)?.metadata.trackNumber).toBe(1);
+    expect(db.tracks.getById(shootToThrill.id)?.metadata.trackNumber).toBe(2);
+    expect(db.tracks.getById(backInBlack.id)?.metadata.trackNumber).toBe(6);
+
+    // Verify album track listing now returns true album track order instead of alphabetical order.
+    const albumTracks = db.tracks.list({
+      album: "Back In Black",
+      sortBy: "trackNumber",
+      sortDirection: "asc",
+    });
+    expect(albumTracks.items.map((track) => track.metadata.title)).toEqual([
+      "Hells Bells",
+      "Shoot to Thrill",
+      "Back In Black",
+    ]);
+  });
 });

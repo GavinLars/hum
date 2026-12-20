@@ -19,8 +19,103 @@ import {
   type AudioMetadataReader,
   LibraryIndexerError,
   createLibraryIndexer,
+  extractTrackNumberFromTags,
+  parseTrackNumberValue,
   readAudioMetadata,
 } from "./index.js";
+
+function buildOggPage(options: {
+  readonly headerType: number;
+  readonly granulePosition: bigint;
+  readonly serialNumber: number;
+  readonly pageSequenceNumber: number;
+  readonly payload: Buffer;
+}): Buffer {
+  const { headerType, granulePosition, serialNumber, pageSequenceNumber, payload } = options;
+  const segments: number[] = [];
+  let remaining = payload.length;
+  while (remaining >= 255) {
+    segments.push(255);
+    remaining -= 255;
+  }
+  segments.push(remaining);
+
+  const header = Buffer.alloc(27 + segments.length);
+  header.write("OggS", 0, "ascii");
+  header.writeUInt8(0, 4); // version
+  header.writeUInt8(headerType, 5);
+  header.writeBigInt64LE(granulePosition, 6);
+  header.writeUInt32LE(serialNumber, 14);
+  header.writeUInt32LE(pageSequenceNumber, 18);
+  header.writeUInt32LE(0, 22); // CRC placeholder (not validated by music-metadata)
+  header.writeUInt8(segments.length, 26);
+  for (let i = 0; i < segments.length; i += 1) {
+    header.writeUInt8(segments[i] ?? 0, 27 + i);
+  }
+  return Buffer.concat([header, payload]);
+}
+
+/**
+ * Generates a minimal, spec-valid Ogg/Opus file with Vorbis comments (`OpusTags`).
+ */
+function createOpusFixture(options: {
+  readonly comments: readonly string[];
+  readonly serialNumber?: number;
+}): Buffer {
+  const serialNumber = options.serialNumber ?? 0x12345678;
+
+  // Page 0: OpusHead (19 bytes)
+  const opusHead = Buffer.alloc(19);
+  opusHead.write("OpusHead", 0, "ascii");
+  opusHead.writeUInt8(1, 8); // version
+  opusHead.writeUInt8(2, 9); // channel count
+  opusHead.writeUInt16LE(312, 10); // pre-skip
+  opusHead.writeUInt32LE(48000, 12); // input sample rate
+  opusHead.writeInt16LE(0, 16); // output gain
+  opusHead.writeUInt8(0, 18); // mapping family
+
+  // Page 1: OpusTags (Vorbis comment packet)
+  const vendor = Buffer.from("hum-test", "utf8");
+  const commentBuffers = options.comments.map((comment) => {
+    const encoded = Buffer.from(comment, "utf8");
+    const len = Buffer.alloc(4);
+    len.writeUInt32LE(encoded.length, 0);
+    return Buffer.concat([len, encoded]);
+  });
+  const tagsHeader = Buffer.alloc(8 + 4 + vendor.length + 4);
+  tagsHeader.write("OpusTags", 0, "ascii");
+  tagsHeader.writeUInt32LE(vendor.length, 8);
+  vendor.copy(tagsHeader, 12);
+  tagsHeader.writeUInt32LE(commentBuffers.length, 12 + vendor.length);
+  const opusTags = Buffer.concat([tagsHeader, ...commentBuffers]);
+
+  // Page 2: EOS silent Opus frame (1 second = 48000 samples)
+  const audioPayload = Buffer.from([0xf8, 0xff, 0xfe]);
+
+  return Buffer.concat([
+    buildOggPage({
+      headerType: 0x02, // BOS
+      granulePosition: 0n,
+      serialNumber,
+      pageSequenceNumber: 0,
+      payload: opusHead,
+    }),
+    buildOggPage({
+      headerType: 0x00,
+      granulePosition: 0n,
+      serialNumber,
+      pageSequenceNumber: 1,
+      payload: opusTags,
+    }),
+    buildOggPage({
+      headerType: 0x04, // EOS
+      granulePosition: 48_312n,
+      serialNumber,
+      pageSequenceNumber: 2,
+      payload: audioPayload,
+    }),
+  ]);
+}
 
 /**
  * Generates a minimal, spec-valid PCM WAV file with optional RIFF INFO tags.
@@ -1035,5 +1130,94 @@ describe("@hum/library-indexer", () => {
         (err: unknown) => err instanceof LibraryIndexerError && err.code === "PATH_TRAVERSAL",
       );
     }
+  });
+
+  it("extracts TRACKNUMBER (including '03/12' strings) from .opus / Vorbis comments and backfills unchanged tracks missing trackNumber", async () => {
+    expect(parseTrackNumberValue(3)).toBe(3);
+    expect(parseTrackNumberValue("3")).toBe(3);
+    expect(parseTrackNumberValue("03/12")).toBe(3);
+    expect(parseTrackNumberValue(" 07 / 14 ")).toBe(7);
+    expect(parseTrackNumberValue("4 of 10")).toBe(4);
+    expect(parseTrackNumberValue({ no: 5 })).toBe(5);
+    expect(parseTrackNumberValue("0")).toBeNull();
+    expect(parseTrackNumberValue("0/12")).toBeNull();
+    expect(parseTrackNumberValue("abc")).toBeNull();
+    expect(parseTrackNumberValue(10000)).toBeNull();
+
+    expect(
+      extractTrackNumberFromTags({
+        common: {},
+        native: {
+          vorbis: [
+            { id: "TITLE", value: "Track Three" },
+            { id: "TRACKNUMBER", value: "03/12" },
+          ],
+        },
+      }),
+    ).toBe(3);
+
+    const root = db.libraryRoots.create({
+      name: "Opus Root",
+      path: watchedDir,
+      kind: "watched",
+    });
+
+    const opusTrack3Path = path.join(watchedDir, "track-03.opus");
+    const opusTrack10Path = path.join(watchedDir, "track-10.opus");
+    await writeFile(
+      opusTrack3Path,
+      createOpusFixture({
+        serialNumber: 0x11111111,
+        comments: [
+          "TITLE=Hells Bells",
+          "ARTIST=AC/DC",
+          "ALBUM=Back In Black",
+          "TRACKNUMBER=03/12",
+          "DATE=1980",
+          "GENRE=Hard Rock",
+        ],
+      }),
+    );
+    await writeFile(
+      opusTrack10Path,
+      createOpusFixture({
+        serialNumber: 0x22222222,
+        comments: [
+          "TITLE=Rock and Roll Ain't Noise Pollution",
+          "ARTIST=AC/DC",
+          "ALBUM=Back In Black",
+          "TRACKNUMBER=10",
+        ],
+      }),
+    );
+
+    const indexer = createLibraryIndexer({ store: db });
+    const firstScan = await indexer.scanRoot(root.id);
+    expect(firstScan.status).toBe("completed");
+    expect(firstScan.addedCount).toBe(2);
+    expect(firstScan.errorCount).toBe(0);
+
+    const track3 = db.tracks.getByLibraryRootAndPath(root.id, "track-03.opus");
+    const track10 = db.tracks.getByLibraryRootAndPath(root.id, "track-10.opus");
+    expect(track3?.metadata.trackNumber).toBe(3);
+    expect(track10?.metadata.trackNumber).toBe(10);
+
+    // Simulate a legacy row where trackNumber was previously null and verify one-time backfill restores it
+    // without touching existing non-null trackNumbers.
+    expect(track3).not.toBeNull();
+    if (track3) {
+      db.tracks.updateMetadata(track3.id, { trackNumber: null });
+    }
+    db.settings.set(`track_number_backfill_v1:${root.id}`, "0");
+
+    const backfillScan = await indexer.scanRoot(root.id);
+    expect(backfillScan.status).toBe("completed");
+    expect(backfillScan.updatedCount).toBe(1);
+    expect(db.tracks.getByLibraryRootAndPath(root.id, "track-03.opus")?.metadata.trackNumber).toBe(
+      3,
+    );
+    expect(db.tracks.getByLibraryRootAndPath(root.id, "track-10.opus")?.metadata.trackNumber).toBe(
+      10,
+    );
   });
 });

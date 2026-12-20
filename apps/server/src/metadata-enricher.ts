@@ -1,4 +1,4 @@
-import type { AlbumEnrichmentTarget, HumDatabase } from "@hum/db";
+import type { AlbumEnrichmentTarget, AlbumTrackPosition, HumDatabase } from "@hum/db";
 import {
   type MetadataEnrichmentState,
   type MetadataEnrichmentStatus,
@@ -8,15 +8,19 @@ import {
   cleanTrackTitleForLookup,
 } from "@hum/domain";
 import {
+  MusicBrainzReleaseBrowseResponseSchema,
+  MusicBrainzReleaseDetailResponseSchema,
   MusicBrainzReleaseGroupSearchResponseSchema,
   MusicBrainzReleaseSearchResponseSchema,
   RELEASE_GROUP_SEARCH_LIMIT,
   buildReleaseGroupQuery,
   buildReleaseQuery,
   computeBackoffDelayMs,
+  extractTrackPositionsFromRelease,
   parseRetryAfterMs,
   selectBestRelease,
   selectBestReleaseGroup,
+  selectBestReleaseTrackPositions,
 } from "./musicbrainz-client.js";
 
 export const DEFAULT_MUSICBRAINZ_BASE_URL = "https://musicbrainz.org";
@@ -70,6 +74,9 @@ type AlbumLookupOutcome =
       readonly kind: "found";
       readonly year: number | null;
       readonly genres: readonly string[];
+      readonly releaseGroupId?: string | null | undefined;
+      readonly releaseId?: string | null | undefined;
+      readonly trackPositions?: readonly AlbumTrackPosition[] | undefined;
     }
   | { readonly kind: "not_found" }
   | { readonly kind: "error" };
@@ -296,6 +303,7 @@ export function createMetadataEnricher(options: MetadataEnricherOptions): Metada
       kind: "found",
       year: selected.year,
       genres: selected.genres,
+      releaseGroupId: selected.releaseGroupId,
     };
   }
 
@@ -329,7 +337,48 @@ export function createMetadataEnricher(options: MetadataEnricherOptions): Metada
       kind: "found",
       year: selected.year,
       genres: selected.genres,
+      releaseId: selected.releaseId,
+      releaseGroupId: selected.releaseGroupId,
     };
+  }
+
+  async function lookupReleaseTrackPositions(
+    releaseId: string | null,
+    releaseGroupId: string | null,
+    batchSignal: AbortSignal,
+  ): Promise<readonly AlbumTrackPosition[]> {
+    if (releaseId !== null) {
+      const url = `${baseUrl}/ws/2/release/${encodeURIComponent(releaseId)}?inc=recordings&fmt=json`;
+      const fetched = await fetchJsonWithBackoff(url, batchSignal);
+      if (fetched.kind === "ok") {
+        const parsed = MusicBrainzReleaseDetailResponseSchema.safeParse(fetched.data);
+        if (parsed.success) {
+          const positions = extractTrackPositionsFromRelease(parsed.data);
+          if (positions.length > 0) {
+            return positions;
+          }
+        }
+      }
+    }
+
+    if (releaseGroupId !== null && !batchSignal.aborted) {
+      const params = new URLSearchParams({
+        "release-group": releaseGroupId,
+        inc: "recordings",
+        fmt: "json",
+        limit: String(RELEASE_GROUP_SEARCH_LIMIT),
+      });
+      const url = `${baseUrl}/ws/2/release?${params.toString()}`;
+      const fetched = await fetchJsonWithBackoff(url, batchSignal);
+      if (fetched.kind === "ok") {
+        const parsed = MusicBrainzReleaseBrowseResponseSchema.safeParse(fetched.data);
+        if (parsed.success) {
+          return selectBestReleaseTrackPositions(parsed.data.releases ?? []);
+        }
+      }
+    }
+
+    return [];
   }
 
   async function lookupAlbum(
@@ -342,31 +391,46 @@ export function createMetadataEnricher(options: MetadataEnricherOptions): Metada
       return { kind: "not_found" };
     }
 
-    const primaryOutcome = await lookupReleaseGroup(cleanedArtist, cleanedAlbum, batchSignal);
-    if (primaryOutcome.kind !== "not_found" || batchSignal.aborted) {
-      return primaryOutcome;
+    let outcome = await lookupReleaseGroup(cleanedArtist, cleanedAlbum, batchSignal);
+    if (outcome.kind === "not_found" && !batchSignal.aborted) {
+      outcome = await lookupReleaseFallback(cleanedArtist, cleanedAlbum, batchSignal);
     }
 
-    const releaseByAlbumOutcome = await lookupReleaseFallback(
-      cleanedArtist,
-      cleanedAlbum,
-      batchSignal,
-    );
-    if (releaseByAlbumOutcome.kind !== "not_found" || batchSignal.aborted) {
-      return releaseByAlbumOutcome;
-    }
-
-    if (target.trackCount === 1 && target.sampleTrackTitle !== null) {
+    if (
+      outcome.kind === "not_found" &&
+      !batchSignal.aborted &&
+      target.trackCount === 1 &&
+      target.sampleTrackTitle !== null
+    ) {
       const cleanedTrackTitle = cleanTrackTitleForLookup(target.sampleTrackTitle);
       if (
         cleanedTrackTitle.length > 0 &&
         cleanedTrackTitle.toLowerCase() !== cleanedAlbum.toLowerCase()
       ) {
-        return lookupReleaseFallback(cleanedArtist, cleanedTrackTitle, batchSignal);
+        outcome = await lookupReleaseFallback(cleanedArtist, cleanedTrackTitle, batchSignal);
       }
     }
 
-    return { kind: "not_found" };
+    if (
+      outcome.kind === "found" &&
+      target.missingTrackNumberCount > 0 &&
+      !batchSignal.aborted &&
+      ((outcome.releaseId ?? null) !== null || (outcome.releaseGroupId ?? null) !== null)
+    ) {
+      const trackPositions = await lookupReleaseTrackPositions(
+        outcome.releaseId ?? null,
+        outcome.releaseGroupId ?? null,
+        batchSignal,
+      );
+      if (trackPositions.length > 0) {
+        return {
+          ...outcome,
+          trackPositions,
+        };
+      }
+    }
+
+    return outcome;
   }
 
   function getStatus(): MetadataEnrichmentStatus {
@@ -443,6 +507,7 @@ export function createMetadataEnricher(options: MetadataEnricherOptions): Metada
               year: outcome.year,
               genres: outcome.genres,
               overwrite: shouldOverwrite,
+              trackPositions: outcome.trackPositions,
             });
             if (result.updatedTracks > 0) {
               updatedTracks += result.updatedTracks;

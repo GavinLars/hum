@@ -285,6 +285,7 @@ export {
 
 export {
   BUILT_IN_VIBES,
+  EXCLUDED_SEASONAL_GENRE_TERMS,
   type Vibe,
   type VibeIcon,
   VibeIconSchema,

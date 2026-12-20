@@ -1,3 +1,4 @@
+import type { AlbumTrackPosition } from "@hum/db";
 import {
   cleanAlbumTitleForLookup,
   cleanTrackTitleForLookup,
@@ -43,12 +44,37 @@ export const MusicBrainzReleaseSearchResponseSchema = z.object({
   releases: z.array(MusicBrainzReleaseSchema).optional(),
 });
 
+const MusicBrainzMediaTrackSchema = z.object({
+  position: z.number().optional(),
+  number: z.string().optional(),
+  title: z.string().optional(),
+  recording: z.object({ title: z.string().optional() }).optional(),
+});
+
+const MusicBrainzMediaSchema = z.object({
+  position: z.number().optional(),
+  tracks: z.array(MusicBrainzMediaTrackSchema).optional(),
+});
+
+export const MusicBrainzReleaseDetailResponseSchema = z.object({
+  id: z.string().optional(),
+  status: z.string().optional(),
+  media: z.array(MusicBrainzMediaSchema).optional(),
+});
+
+export const MusicBrainzReleaseBrowseResponseSchema = z.object({
+  releases: z.array(MusicBrainzReleaseDetailResponseSchema).optional(),
+});
+
 export type MusicBrainzReleaseGroup = z.infer<typeof MusicBrainzReleaseGroupSchema>;
 export type MusicBrainzRelease = z.infer<typeof MusicBrainzReleaseSchema>;
+export type MusicBrainzReleaseDetail = z.infer<typeof MusicBrainzReleaseDetailResponseSchema>;
 
 export interface MusicBrainzResolvedMetadata {
   readonly year: number | null;
   readonly genres: readonly string[];
+  readonly releaseGroupId?: string | null | undefined;
+  readonly releaseId?: string | null | undefined;
 }
 
 const PENALIZED_SECONDARY_TYPES = new Set([
@@ -201,7 +227,12 @@ export function selectBestReleaseGroup(
 
     if (rank > bestRank) {
       bestRank = rank;
-      bestResult = { year, genres };
+      const releaseGroupId = group.id?.trim();
+      bestResult = {
+        year,
+        genres,
+        releaseGroupId: releaseGroupId && releaseGroupId.length > 0 ? releaseGroupId : null,
+      };
     }
   }
 
@@ -243,9 +274,88 @@ export function selectBestRelease(
 
     if (rank > bestRank) {
       bestRank = rank;
-      bestResult = { year, genres };
+      const releaseId = release.id?.trim();
+      const releaseGroupId = group?.id?.trim();
+      bestResult = {
+        year,
+        genres,
+        releaseId: releaseId && releaseId.length > 0 ? releaseId : null,
+        releaseGroupId: releaseGroupId && releaseGroupId.length > 0 ? releaseGroupId : null,
+      };
     }
   }
 
   return bestResult;
+}
+
+/**
+ * Extracts ordered `{ title, trackNumber }` positions from a MusicBrainz release detail.
+ * For single-disc releases, preserves explicit `track.position` when valid (`1..9999`);
+ * for multi-disc releases, numbers tracks sequentially across discs so album sorting stays monotonic.
+ */
+export function extractTrackPositionsFromRelease(
+  release: MusicBrainzReleaseDetail,
+): readonly AlbumTrackPosition[] {
+  const mediaList = release.media ?? [];
+  if (mediaList.length === 0) {
+    return [];
+  }
+
+  const orderedMedia = [...mediaList].sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+  const isMultiDisc = orderedMedia.length > 1;
+  const positions: AlbumTrackPosition[] = [];
+  let sequentialIndex = 0;
+
+  for (const medium of orderedMedia) {
+    const orderedTracks = [...(medium.tracks ?? [])].sort(
+      (a, b) => (a.position ?? 0) - (b.position ?? 0),
+    );
+    for (const track of orderedTracks) {
+      sequentialIndex += 1;
+      const rawTitle = (track.title ?? track.recording?.title ?? "").trim();
+      if (rawTitle.length === 0) {
+        continue;
+      }
+      const rawPos = track.position;
+      const validPos =
+        typeof rawPos === "number" && Number.isInteger(rawPos) && rawPos >= 1 && rawPos <= 9999
+          ? rawPos
+          : null;
+      const trackNumber = isMultiDisc ? sequentialIndex : (validPos ?? sequentialIndex);
+      if (trackNumber >= 1 && trackNumber <= 9999) {
+        positions.push({
+          title: rawTitle.slice(0, 500),
+          trackNumber,
+        });
+      }
+    }
+  }
+
+  return positions;
+}
+
+/**
+ * Picks the best candidate release tracklist from a MusicBrainz browse response,
+ * preferring Official releases with complete track listings.
+ */
+export function selectBestReleaseTrackPositions(
+  releases: readonly MusicBrainzReleaseDetail[],
+): readonly AlbumTrackPosition[] {
+  let bestScore = -1;
+  let bestPositions: readonly AlbumTrackPosition[] = [];
+
+  for (const release of releases) {
+    const positions = extractTrackPositionsFromRelease(release);
+    if (positions.length === 0) {
+      continue;
+    }
+    const isOfficial = release.status?.trim().toLowerCase() === "official";
+    const score = (isOfficial ? 10_000 : 0) + positions.length;
+    if (score > bestScore) {
+      bestScore = score;
+      bestPositions = positions;
+    }
+  }
+
+  return bestPositions;
 }
