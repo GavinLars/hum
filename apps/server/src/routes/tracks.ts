@@ -32,6 +32,10 @@ export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRo
 
   routes.get("/tracks", (c) => {
     const query = parseQuery(c, ListTracksQuerySchema);
+    const onlyHiddenLive = query.onlyHiddenLive === true;
+    const hideLiveRecordings = onlyHiddenLive
+      ? false
+      : (query.hideLiveRecordings ?? db.settings.getHideLiveRecordings());
     if (query.q !== undefined && query.q.trim().length > 0) {
       const page = db.tracks.search({
         query: query.q,
@@ -40,6 +44,8 @@ export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRo
         preference: query.preference,
         libraryRootId: query.libraryRootId,
         includeMissing: query.includeMissing,
+        hideLiveRecordings,
+        onlyHiddenLive,
       });
       return c.json(page);
     }
@@ -56,12 +62,18 @@ export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRo
       album: query.album,
       libraryRootId: query.libraryRootId,
       includeMissing: query.includeMissing,
+      hideLiveRecordings,
+      onlyHiddenLive,
     });
     return c.json(page);
   });
 
   routes.get("/tracks/search", (c) => {
     const query = parseQuery(c, SearchTracksQuerySchema);
+    const onlyHiddenLive = query.onlyHiddenLive === true;
+    const hideLiveRecordings = onlyHiddenLive
+      ? false
+      : (query.hideLiveRecordings ?? db.settings.getHideLiveRecordings());
     const page = db.tracks.search({
       query: query.q,
       limit: query.limit,
@@ -69,6 +81,8 @@ export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRo
       preference: query.preference,
       libraryRootId: query.libraryRootId,
       includeMissing: query.includeMissing,
+      hideLiveRecordings,
+      onlyHiddenLive,
     });
     return c.json(page);
   });

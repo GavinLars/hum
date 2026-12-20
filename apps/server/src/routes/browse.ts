@@ -16,6 +16,7 @@ export function createBrowseRoutes({ db }: BrowseRoutesDeps): Hono {
 
   routes.get("/albums", (c) => {
     const query = parseQuery(c, ListAlbumsQuerySchema);
+    const hideLiveRecordings = query.hideLiveRecordings ?? db.settings.getHideLiveRecordings();
     const page = db.browse.listAlbums({
       query: query.q,
       artist: query.artist,
@@ -24,12 +25,14 @@ export function createBrowseRoutes({ db }: BrowseRoutesDeps): Hono {
       limit: query.limit,
       cursor: query.cursor,
       includeMissing: query.includeMissing,
+      hideLiveRecordings,
     });
     return c.json(page);
   });
 
   routes.get("/artists", (c) => {
     const query = parseQuery(c, ListArtistsQuerySchema);
+    const hideLiveRecordings = query.hideLiveRecordings ?? db.settings.getHideLiveRecordings();
     const page = db.browse.listArtists({
       query: query.q,
       sortBy: query.sortBy,
@@ -37,14 +40,17 @@ export function createBrowseRoutes({ db }: BrowseRoutesDeps): Hono {
       limit: query.limit,
       cursor: query.cursor,
       includeMissing: query.includeMissing,
+      hideLiveRecordings,
     });
     return c.json(page);
   });
 
   routes.get("/genres", (c) => {
     const query = parseQuery(c, ListGenresQuerySchema);
+    const hideLiveRecordings = query.hideLiveRecordings ?? db.settings.getHideLiveRecordings();
     const items = db.browse.listGenres({
       includeMissing: query.includeMissing,
+      hideLiveRecordings,
     });
     return c.json({ items });
   });

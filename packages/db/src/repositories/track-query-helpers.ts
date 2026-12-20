@@ -1,4 +1,4 @@
-import type { SQLInputValue } from "node:sqlite";
+import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import { ArtworkHashSchema, PreferenceSchema, type SortDirection, type Track } from "@hum/domain";
 import { asc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
@@ -280,6 +280,35 @@ export function buildKeysetWhereClause(cursor: ListCursorPayload): {
         params: [cursor.value, cursor.value, cursor.title, cursor.value, cursor.title, cursor.id],
       };
   }
+}
+
+/** SQL predicate that excludes unliked live recordings while always keeping `liked` live tracks. */
+export const EXCLUDE_UNLIKED_LIVE_SQL =
+  "(hum_is_live_recording(t.title, t.album) = 0 OR t.preference = 'liked')";
+
+/** SQL predicate matching only live recordings that are currently hidden (i.e. not `liked`). */
+export const ONLY_HIDDEN_LIVE_SQL =
+  "(hum_is_live_recording(t.title, t.album) = 1 AND t.preference != 'liked')";
+
+export interface LiveRecordingCounts {
+  readonly hiddenLiveTrackCount: number;
+  readonly likedLiveTrackCount: number;
+}
+
+export function queryLiveRecordingCounts(rawClient: DatabaseSync): LiveRecordingCounts {
+  const row = rawClient
+    .prepare(
+      `SELECT
+         COALESCE(SUM(CASE WHEN t.preference != 'liked' THEN 1 ELSE 0 END), 0) AS hidden_count,
+         COALESCE(SUM(CASE WHEN t.preference = 'liked' THEN 1 ELSE 0 END), 0) AS liked_count
+       FROM tracks t
+       WHERE t.missing = 0 AND hum_is_live_recording(t.title, t.album) = 1`,
+    )
+    .get();
+  return {
+    hiddenLiveTrackCount: typeof row?.hidden_count === "number" ? row.hidden_count : 0,
+    likedLiveTrackCount: typeof row?.liked_count === "number" ? row.liked_count : 0,
+  };
 }
 
 export function buildOrderBySql(sortBy: TrackListSortField, sortDirection: SortDirection): string {

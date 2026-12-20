@@ -3,6 +3,8 @@ import {
   type LibraryRoot,
   type LibraryRootKind,
   LibraryRootSchema,
+  type LibrarySettingsStatus,
+  LibrarySettingsStatusSchema,
   type Lyrics,
   type LyricsCandidate,
   LyricsCandidateSchema,
@@ -21,6 +23,7 @@ import {
   TrackSchema,
   type TranscodeFormat,
   TranscodeFormatSchema,
+  type UpdateLibrarySettingsInput,
 } from "@hum/domain";
 import { z } from "zod";
 import {
@@ -173,6 +176,8 @@ export interface ListTracksParams {
   readonly artist?: string | undefined;
   readonly album?: string | undefined;
   readonly libraryRootId?: string | undefined;
+  readonly hideLiveRecordings?: boolean | undefined;
+  readonly onlyHiddenLive?: boolean | undefined;
 }
 
 export interface TrackMetadataUpdate {
@@ -274,6 +279,8 @@ export interface HumApiClient
   deleteLibraryRoot(id: string): Promise<void>;
   listScanRuns(limit?: number, signal?: AbortSignal): Promise<readonly ScanRun[]>;
   triggerScan(libraryRootId?: string): Promise<readonly ScanRun[]>;
+  getLibrarySettings(signal?: AbortSignal): Promise<LibrarySettingsStatus>;
+  updateLibrarySettings(patch: UpdateLibrarySettingsInput): Promise<LibrarySettingsStatus>;
   uploadTrackFile(file: File, libraryRootId?: string): Promise<UploadTrackResult>;
   getTrackStreamUrl(trackId: string, options?: StreamUrlOptions): string;
   getArtworkUrl(artworkHash: string, options?: ArtworkUrlOptions): string;
@@ -351,6 +358,12 @@ export function buildListTracksQueryString(params: ListTracksParams = {}): strin
   }
   if (params.libraryRootId !== undefined && params.libraryRootId.trim().length > 0) {
     search.set("libraryRootId", params.libraryRootId.trim());
+  }
+  if (params.hideLiveRecordings !== undefined) {
+    search.set("hideLiveRecordings", String(params.hideLiveRecordings));
+  }
+  if (params.onlyHiddenLive !== undefined) {
+    search.set("onlyHiddenLive", String(params.onlyHiddenLive));
   }
   const query = search.toString();
   return query.length > 0 ? `?${query}` : "";
@@ -639,6 +652,21 @@ export function createHumApiClient(
         body: JSON.stringify(body),
       });
       return result.scanRuns;
+    },
+
+    getLibrarySettings(signal?: AbortSignal): Promise<LibrarySettingsStatus> {
+      return requestJson("/api/settings", LibrarySettingsStatusSchema, {
+        method: "GET",
+        ...(signal ? { signal } : {}),
+      });
+    },
+
+    updateLibrarySettings(patch: UpdateLibrarySettingsInput): Promise<LibrarySettingsStatus> {
+      return requestJson("/api/settings", LibrarySettingsStatusSchema, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
     },
 
     uploadTrackFile(file: File, libraryRootId?: string): Promise<UploadTrackResult> {

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  HIDE_LIVE_RECORDINGS_SETTING_KEY,
   type LibraryRoot,
   type LibraryRootKind,
   LibraryRootKindSchema,
@@ -497,33 +498,49 @@ export interface SettingsRepository {
   get(key: string): string | null;
   set(key: string, value: string): void;
   delete(key: string): boolean;
+  getHideLiveRecordings(): boolean;
+  setHideLiveRecordings(enabled: boolean): boolean;
 }
 
 export function createSettingsRepository(db: NodeSQLiteDatabase<HumSchema>): SettingsRepository {
-  return {
-    get(key: string): string | null {
-      const validKey = parseOrThrow(SettingKeySchema, key, "Invalid setting key");
-      const row = db.select().from(settingsTable).where(eq(settingsTable.key, validKey)).get();
-      return row ? row.value : null;
-    },
+  function getSetting(key: string): string | null {
+    const validKey = parseOrThrow(SettingKeySchema, key, "Invalid setting key");
+    const row = db.select().from(settingsTable).where(eq(settingsTable.key, validKey)).get();
+    return row ? row.value : null;
+  }
 
-    set(key: string, value: string): void {
-      const validKey = parseOrThrow(SettingKeySchema, key, "Invalid setting key");
-      const validValue = parseOrThrow(SettingValueSchema, value, "Invalid setting value");
-      const nowIso = new Date().toISOString();
-      db.insert(settingsTable)
-        .values({ key: validKey, value: validValue, updatedAt: nowIso })
-        .onConflictDoUpdate({
-          target: settingsTable.key,
-          set: { value: validValue, updatedAt: nowIso },
-        })
-        .run();
-    },
+  function setSetting(key: string, value: string): void {
+    const validKey = parseOrThrow(SettingKeySchema, key, "Invalid setting key");
+    const validValue = parseOrThrow(SettingValueSchema, value, "Invalid setting value");
+    const nowIso = new Date().toISOString();
+    db.insert(settingsTable)
+      .values({ key: validKey, value: validValue, updatedAt: nowIso })
+      .onConflictDoUpdate({
+        target: settingsTable.key,
+        set: { value: validValue, updatedAt: nowIso },
+      })
+      .run();
+  }
+
+  return {
+    get: getSetting,
+
+    set: setSetting,
 
     delete(key: string): boolean {
       const validKey = parseOrThrow(SettingKeySchema, key, "Invalid setting key");
       const res = db.delete(settingsTable).where(eq(settingsTable.key, validKey)).run();
       return res.changes > 0;
+    },
+
+    getHideLiveRecordings(): boolean {
+      return getSetting(HIDE_LIVE_RECORDINGS_SETTING_KEY) === "true";
+    },
+
+    setHideLiveRecordings(enabled: boolean): boolean {
+      const validEnabled = parseOrThrow(z.boolean(), enabled, "Invalid hideLiveRecordings flag");
+      setSetting(HIDE_LIVE_RECORDINGS_SETTING_KEY, validEnabled ? "true" : "false");
+      return validEnabled;
     },
   };
 }

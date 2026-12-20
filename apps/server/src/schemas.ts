@@ -21,6 +21,7 @@ import {
   TagNameSchema,
   TrackListSortFieldSchema,
   TranscodeFormatSchema,
+  UpdateLibrarySettingsInputSchema,
   UpdatePlaylistInputSchema,
 } from "@hum/domain";
 import { MAX_TRANSCODE_BITRATE_KBPS, MIN_TRANSCODE_BITRATE_KBPS } from "@hum/media-streamer";
@@ -73,6 +74,8 @@ export const ListTracksQuerySchema = z.strictObject({
   album: NonEmptyStringSchema.max(500).optional(),
   libraryRootId: NonEmptyStringSchema.optional(),
   includeMissing: QueryBooleanSchema.optional(),
+  hideLiveRecordings: QueryBooleanSchema.optional(),
+  onlyHiddenLive: QueryBooleanSchema.optional(),
 });
 
 export const ListAlbumsQuerySchema = z.strictObject({
@@ -83,6 +86,7 @@ export const ListAlbumsQuerySchema = z.strictObject({
   limit: createQueryIntSchema(1, MAX_PAGE_SIZE, "limit").optional(),
   cursor: z.string().min(1).optional(),
   includeMissing: QueryBooleanSchema.optional(),
+  hideLiveRecordings: QueryBooleanSchema.optional(),
 });
 
 export const ListArtistsQuerySchema = z.strictObject({
@@ -92,10 +96,12 @@ export const ListArtistsQuerySchema = z.strictObject({
   limit: createQueryIntSchema(1, MAX_PAGE_SIZE, "limit").optional(),
   cursor: z.string().min(1).optional(),
   includeMissing: QueryBooleanSchema.optional(),
+  hideLiveRecordings: QueryBooleanSchema.optional(),
 });
 
 export const ListGenresQuerySchema = z.strictObject({
   includeMissing: QueryBooleanSchema.optional(),
+  hideLiveRecordings: QueryBooleanSchema.optional(),
 });
 
 export const SearchTracksQuerySchema = z.strictObject({
@@ -105,7 +111,11 @@ export const SearchTracksQuerySchema = z.strictObject({
   preference: PreferenceSchema.optional(),
   libraryRootId: NonEmptyStringSchema.optional(),
   includeMissing: QueryBooleanSchema.optional(),
+  hideLiveRecordings: QueryBooleanSchema.optional(),
+  onlyHiddenLive: QueryBooleanSchema.optional(),
 });
+
+export const PatchLibrarySettingsBodySchema = UpdateLibrarySettingsInputSchema;
 
 export const PatchTrackMetadataBodySchema = z
   .strictObject({
@@ -159,6 +169,7 @@ export const UpdateSmartPlaylistBodySchema = z
 
 export const EvaluateSmartPlaylistQuerySchema = z.strictObject({
   includeMissing: QueryBooleanSchema.optional(),
+  hideLiveRecordings: QueryBooleanSchema.optional(),
 });
 
 export const PreviewSmartPlaylistBodySchema = z.strictObject({
@@ -166,6 +177,7 @@ export const PreviewSmartPlaylistBodySchema = z.strictObject({
   sortOrder: SortOrderSchema,
   limit: z.int().positive().max(MAX_SMART_PLAYLIST_LIMIT).nullable(),
   includeMissing: z.boolean().optional(),
+  hideLiveRecordings: z.boolean().optional(),
 });
 
 export const CreatePlaylistBodySchema = CreatePlaylistInputSchema;

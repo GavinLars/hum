@@ -1,6 +1,6 @@
 import { createRequire } from "node:module";
 import type { DatabaseSync, DatabaseSyncOptions, SQLInputValue } from "node:sqlite";
-import { extractPrimaryArtist } from "@hum/domain";
+import { extractPrimaryArtist, isLiveRecordingTrack } from "@hum/domain";
 import { z } from "zod";
 import { HumDatabaseError } from "./errors.js";
 import { type MigrationResult, runMigrations } from "./migrations.js";
@@ -159,6 +159,19 @@ export function openHumDatabase(options: OpenDatabaseOptions): HumDatabase {
         typeof artist === "string" ? artist : null,
         typeof albumArtist === "string" ? albumArtist : null,
       ),
+  );
+
+  // Register deterministic live-recording UDF backed by the canonical @hum/domain helper.
+  client.function(
+    "hum_is_live_recording",
+    { deterministic: true },
+    (title: SQLInputValue, album: SQLInputValue): number =>
+      isLiveRecordingTrack({
+        title: typeof title === "string" ? title : "",
+        album: typeof album === "string" ? album : null,
+      })
+        ? 1
+        : 0,
   );
 
   if (parsed.data.autoMigrate ?? true) {

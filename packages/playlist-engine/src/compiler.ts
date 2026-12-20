@@ -37,6 +37,8 @@ export interface SmartPlaylistQuerySpec {
 export interface CompileSmartPlaylistOptions {
   /** Include tracks marked missing = 1. Defaults to false. */
   readonly includeMissing?: boolean | undefined;
+  /** Exclude unliked live recordings while always keeping `liked` live tracks. Defaults to false. */
+  readonly hideLiveRecordings?: boolean | undefined;
 }
 
 const SmartPlaylistQuerySpecSchema: z.ZodType<SmartPlaylistQuerySpec> = z.strictObject({
@@ -47,6 +49,7 @@ const SmartPlaylistQuerySpecSchema: z.ZodType<SmartPlaylistQuerySpec> = z.strict
 
 const CompileSmartPlaylistOptionsSchema: z.ZodType<CompileSmartPlaylistOptions> = z.strictObject({
   includeMissing: z.boolean().optional(),
+  hideLiveRecordings: z.boolean().optional(),
 });
 
 const LIKE_ESCAPE_CHAR = "\\";
@@ -372,6 +375,11 @@ export function compileSmartPlaylistQuery(
   if (!ruleGroupTargetsDisliked(validatedSpec.ruleGroup)) {
     whereClauses.push("t.preference != ?");
     params.push("disliked");
+  }
+
+  if (validatedOptions.hideLiveRecordings === true) {
+    whereClauses.push("(hum_is_live_recording(t.title, t.album) = ? OR t.preference = ?)");
+    params.push(0, "liked");
   }
 
   const ruleGroupClause = compileRuleGroup(validatedSpec.ruleGroup, params);

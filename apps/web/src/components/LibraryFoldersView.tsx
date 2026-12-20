@@ -11,6 +11,7 @@ import {
   FolderOpen,
   FolderPlus,
   HardDrive,
+  MicOff,
   RefreshCw,
   Sparkles,
   Trash2,
@@ -22,6 +23,7 @@ import {
   getLatestScanRunForRoot,
   validateLibraryRootDraft,
 } from "../hooks/use-library-roots";
+import type { LibrarySettingsController } from "../hooks/use-library-settings";
 import { computeEnrichmentProgressPercent } from "../hooks/use-metadata-enrichment";
 import { formatTimestamp } from "./format";
 
@@ -33,6 +35,8 @@ const KIND_LABELS: Readonly<Record<LibraryRootKind, string>> = {
 export interface LibraryFoldersViewProps {
   readonly controller: LibraryRootsController;
   readonly isOnline: boolean;
+  readonly librarySettings?: LibrarySettingsController | undefined;
+  readonly onOpenHiddenLiveDrawer?: (() => void) | undefined;
 }
 
 function formatScanRunRoots(run: ScanRun, rootsById: ReadonlyMap<string, LibraryRoot>): string {
@@ -43,6 +47,8 @@ function formatScanRunRoots(run: ScanRun, rootsById: ReadonlyMap<string, Library
 export function LibraryFoldersView({
   controller,
   isOnline,
+  librarySettings,
+  onOpenHiddenLiveDrawer,
 }: LibraryFoldersViewProps): React.JSX.Element {
   const [nameInput, setNameInput] = useState("");
   const [pathInput, setPathInput] = useState("");
@@ -171,6 +177,84 @@ export function LibraryFoldersView({
             Dismiss
           </button>
         </div>
+      ) : null}
+
+      {librarySettings ? (
+        <section className="offline-section" aria-label="Live Recordings Filter">
+          <article className="folders-enrich-card">
+            <div className="folders-enrich-header">
+              <div className="folders-enrich-title-block">
+                <div className="offline-bundle-title-row">
+                  <h2>
+                    <MicOff size={15} className="folders-enrich-icon" />
+                    <span>Hide Live Recordings</span>
+                  </h2>
+                  <span
+                    className={`offline-pill ${
+                      librarySettings.hideLiveRecordings
+                        ? "offline-pill--ready"
+                        : "offline-pill--cached"
+                    }`}
+                  >
+                    {librarySettings.hideLiveRecordings ? "Active" : "Off"}
+                  </span>
+                </div>
+                <p className="folders-enrich-copy">
+                  {librarySettings.hideLiveRecordings
+                    ? `Hiding ${librarySettings.hiddenLiveTrackCount.toLocaleString()} live ${
+                        librarySettings.hiddenLiveTrackCount === 1 ? "track" : "tracks"
+                      } · Liked live tracks always stay visible${
+                        librarySettings.likedLiveTrackCount > 0
+                          ? ` (${librarySettings.likedLiveTrackCount.toLocaleString()} kept)`
+                          : ""
+                      }.`
+                    : `${librarySettings.hiddenLiveTrackCount.toLocaleString()} unliked live ${
+                        librarySettings.hiddenLiveTrackCount === 1 ? "track" : "tracks"
+                      } detected · Syncs across Desktop and iPhone; manual Playlists stay untouched.`}
+                </p>
+              </div>
+
+              <div className="folders-enrich-actions">
+                <label className="folders-enrich-toggle">
+                  <input
+                    type="checkbox"
+                    checked={librarySettings.hideLiveRecordings}
+                    disabled={!isOnline || librarySettings.isUpdating}
+                    onChange={(event) =>
+                      void librarySettings.setHideLiveRecordings(event.target.checked)
+                    }
+                  />
+                  <span>Hide Live Recordings</span>
+                </label>
+
+                {onOpenHiddenLiveDrawer ? (
+                  <button
+                    type="button"
+                    className="btn-secondary btn-xs"
+                    disabled={!isOnline}
+                    onClick={onOpenHiddenLiveDrawer}
+                  >
+                    <MicOff size={13} />
+                    <span>Review Hidden Live Tracks</span>
+                  </button>
+                ) : null}
+              </div>
+            </div>
+
+            {librarySettings.errorMessage ? (
+              <div className="error-banner" role="alert">
+                <span>{librarySettings.errorMessage}</span>
+                <button
+                  type="button"
+                  className="btn-ghost btn-xs"
+                  onClick={librarySettings.clearError}
+                >
+                  Dismiss
+                </button>
+              </div>
+            ) : null}
+          </article>
+        </section>
       ) : null}
 
       <section className="offline-section" aria-label="Enrich Years and Genres">

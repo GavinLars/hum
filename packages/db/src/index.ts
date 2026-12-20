@@ -63,6 +63,7 @@ export type {
   TagRepository,
   UpdateSmartPlaylistInput,
 } from "./repositories/other-repositories.js";
+export type { LiveRecordingCounts } from "./repositories/track-query-helpers.js";
 export {
   DEFAULT_PAGE_SIZE,
   type ListTracksInput,

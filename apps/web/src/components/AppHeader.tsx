@@ -11,9 +11,10 @@ import {
   TrackListSortFieldSchema,
   type Vibe,
 } from "@hum/domain";
-import { ArrowDownUp, Hash, RefreshCw, Search, Upload, WifiOff, X } from "lucide-react";
+import { ArrowDownUp, Hash, MicOff, RefreshCw, Search, Upload, WifiOff, X } from "lucide-react";
 import type { RefObject } from "react";
 import type { LibraryBrowseMode } from "../hooks/use-library-browse";
+import type { LibrarySettingsController } from "../hooks/use-library-settings";
 import type { SmartPlaylistBuilderMode } from "../hooks/use-smart-playlists";
 import type { NavigationSection } from "./Sidebar";
 
@@ -175,6 +176,8 @@ export interface AppHeaderProps {
   readonly onSyncPendingPreferences: () => void;
   readonly onSelectTag: (tagName: string | null) => void;
   readonly onDismissError: () => void;
+  readonly librarySettings?: LibrarySettingsController | undefined;
+  readonly onOpenHiddenLiveDrawer?: (() => void) | undefined;
 }
 
 export function AppHeader({
@@ -214,6 +217,8 @@ export function AppHeader({
   onSyncPendingPreferences,
   onSelectTag,
   onDismissError,
+  librarySettings,
+  onOpenHiddenLiveDrawer,
 }: AppHeaderProps): React.JSX.Element {
   const isAlbumsGrid = showLibraryBrowseSwitcher && libraryBrowseMode === "albums";
   const isArtistsGrid = showLibraryBrowseSwitcher && libraryBrowseMode === "artists";
@@ -388,10 +393,8 @@ export function AppHeader({
       {showLibraryBrowseSwitcher ? (
         <div
           className={`library-mode-bar ${isBrowseDetailOpen ? "library-mode-bar--hide-mobile" : ""}`}
-          role="tablist"
-          aria-label="Library view"
         >
-          <div className="segmented-control">
+          <div className="segmented-control" role="tablist" aria-label="Library view">
             {BROWSE_MODES.map((modeOption) => {
               const isSelected = libraryBrowseMode === modeOption;
               return (
@@ -408,6 +411,43 @@ export function AppHeader({
               );
             })}
           </div>
+
+          {librarySettings ? (
+            <div className="live-filter-bar">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={librarySettings.hideLiveRecordings}
+                className={`live-filter-pill ${
+                  librarySettings.hideLiveRecordings ? "live-filter-pill--active" : ""
+                }`}
+                disabled={!isOnline || librarySettings.isUpdating}
+                onClick={() =>
+                  void librarySettings.setHideLiveRecordings(!librarySettings.hideLiveRecordings)
+                }
+                title="Hide unliked live concert recordings across Library, Albums, Artists, Smart Playlists, and Vibes. Liked live tracks always stay visible."
+              >
+                <MicOff size={13} />
+                <span>Hide Live</span>
+                {librarySettings.hideLiveRecordings && librarySettings.hiddenLiveTrackCount > 0 ? (
+                  <span className="live-filter-count">
+                    {librarySettings.hiddenLiveTrackCount.toLocaleString()}
+                  </span>
+                ) : null}
+              </button>
+              {onOpenHiddenLiveDrawer &&
+              (librarySettings.hiddenLiveTrackCount > 0 || librarySettings.hideLiveRecordings) ? (
+                <button
+                  type="button"
+                  className="btn-ghost btn-xs live-review-trigger"
+                  disabled={!isOnline}
+                  onClick={onOpenHiddenLiveDrawer}
+                >
+                  Review
+                </button>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       ) : null}
 

@@ -11,6 +11,7 @@ import { lazy } from "react";
 import type { CreateSmartPlaylistInput } from "../api/client";
 import type { LibraryBrowseController } from "../hooks/use-library-browse";
 import type { LibraryRootsController } from "../hooks/use-library-roots";
+import type { LibrarySettingsController } from "../hooks/use-library-settings";
 import type { PaginatedTracksState } from "../hooks/use-paginated-tracks";
 import type { PlaylistsController } from "../hooks/use-playlists";
 import type { RecapController } from "../hooks/use-recap";
@@ -48,6 +49,8 @@ export interface MainSectionViewProps {
   readonly vibes: VibesController;
   readonly recap: RecapController;
   readonly libraryRoots: LibraryRootsController;
+  readonly librarySettings?: LibrarySettingsController | undefined;
+  readonly onOpenHiddenLiveDrawer?: (() => void) | undefined;
   readonly offline: OfflineBundlesController;
   readonly player: AudioPlayerController;
   readonly onShuffleTracks: (tracks: readonly Track[]) => void;
@@ -84,6 +87,8 @@ export function MainSectionView({
   vibes,
   recap,
   libraryRoots,
+  librarySettings,
+  onOpenHiddenLiveDrawer,
   offline,
   player,
   onShuffleTracks,
@@ -226,7 +231,12 @@ export function MainSectionView({
   if (activeSection === "library-roots") {
     return (
       <LazyViewBoundary resetKey="library-roots" label="Library Folders">
-        <LazyLibraryFoldersView controller={libraryRoots} isOnline={offline.isOnline} />
+        <LazyLibraryFoldersView
+          controller={libraryRoots}
+          isOnline={offline.isOnline}
+          librarySettings={librarySettings}
+          onOpenHiddenLiveDrawer={onOpenHiddenLiveDrawer}
+        />
       </LazyViewBoundary>
     );
   }

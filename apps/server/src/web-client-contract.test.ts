@@ -523,6 +523,40 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
     expect(retryMissedEnrich.enriched).toBe(0);
     expect(retryMissedEnrich.stillMissed).toBe(0);
 
+    // Library Settings (Hide Live Recordings) round-trip + filtering + liked override
+    const initialSettings = await client.getLibrarySettings();
+    expect(initialSettings.hideLiveRecordings).toBe(false);
+
+    await client.updateTrackMetadata(wavUpload.track.id, {
+      title: "Analysis Tone (Live at Red Rocks)",
+      album: "Live At Red Rocks",
+    });
+
+    const settingsEnabled = await client.updateLibrarySettings({ hideLiveRecordings: true });
+    expect(settingsEnabled.hideLiveRecordings).toBe(true);
+    expect(settingsEnabled.hiddenLiveTrackCount).toBe(1);
+    expect(settingsEnabled.likedLiveTrackCount).toBe(0);
+
+    // Hidden live track is excluded from listTracks, albums, and smart playlist preview
+    const visibleTracks = await client.listTracks();
+    expect(visibleTracks.items.some((t) => t.id === wavUpload.track.id)).toBe(false);
+    const hiddenOnly = await client.listTracks({ onlyHiddenLive: true });
+    expect(hiddenOnly.items.map((t) => t.id)).toEqual([wavUpload.track.id]);
+    const filteredAlbums = await client.listAlbums();
+    expect(filteredAlbums.items.some((a) => a.album === "Live At Red Rocks")).toBe(false);
+
+    // Liking the live track immediately keeps it visible even while hideLiveRecordings is true
+    await client.setTrackPreference(wavUpload.track.id, "liked");
+    const settingsAfterLike = await client.getLibrarySettings();
+    expect(settingsAfterLike.hiddenLiveTrackCount).toBe(0);
+    expect(settingsAfterLike.likedLiveTrackCount).toBe(1);
+    const visibleAfterLike = await client.listTracks();
+    expect(visibleAfterLike.items.some((t) => t.id === wavUpload.track.id)).toBe(true);
+
+    // Reset setting to false
+    const settingsReset = await client.updateLibrarySettings({ hideLiveRecordings: false });
+    expect(settingsReset.hideLiveRecordings).toBe(false);
+
     // Logout
     const loggedOut = await client.logout();
     expect(loggedOut).toEqual({ authEnabled: true, authenticated: false });

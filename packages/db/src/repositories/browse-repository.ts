@@ -15,6 +15,7 @@ import {
 import { z } from "zod";
 import { decodeBrowseCursor, encodeBrowseCursor } from "../cursor.js";
 import { HumDatabaseError } from "../errors.js";
+import { EXCLUDE_UNLIKED_LIVE_SQL } from "./track-query-helpers.js";
 import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from "./track-repository.js";
 
 const NonEmptyStringSchema = z.string().trim().min(1);
@@ -32,6 +33,7 @@ const ListAlbumsInputSchema: z.ZodType<ListAlbumsInput> = z.strictObject({
   limit: PageLimitSchema.optional(),
   cursor: z.string().min(1).optional(),
   includeMissing: z.boolean().optional(),
+  hideLiveRecordings: z.boolean().optional(),
 });
 
 export interface ListAlbumsInput {
@@ -42,6 +44,7 @@ export interface ListAlbumsInput {
   readonly limit?: number | undefined;
   readonly cursor?: string | undefined;
   readonly includeMissing?: boolean | undefined;
+  readonly hideLiveRecordings?: boolean | undefined;
 }
 
 export interface AlbumPage {
@@ -57,6 +60,7 @@ const ListArtistsInputSchema: z.ZodType<ListArtistsInput> = z.strictObject({
   limit: PageLimitSchema.optional(),
   cursor: z.string().min(1).optional(),
   includeMissing: z.boolean().optional(),
+  hideLiveRecordings: z.boolean().optional(),
 });
 
 export interface ListArtistsInput {
@@ -66,6 +70,7 @@ export interface ListArtistsInput {
   readonly limit?: number | undefined;
   readonly cursor?: string | undefined;
   readonly includeMissing?: boolean | undefined;
+  readonly hideLiveRecordings?: boolean | undefined;
 }
 
 export interface ArtistPage {
@@ -76,10 +81,12 @@ export interface ArtistPage {
 
 const ListGenresInputSchema: z.ZodType<ListGenresInput> = z.strictObject({
   includeMissing: z.boolean().optional(),
+  hideLiveRecordings: z.boolean().optional(),
 });
 
 export interface ListGenresInput {
   readonly includeMissing?: boolean | undefined;
+  readonly hideLiveRecordings?: boolean | undefined;
 }
 
 export interface BrowseRepository {
@@ -222,6 +229,9 @@ export function createBrowseRepository(rawClient: DatabaseSync): BrowseRepositor
       if (!includeMissing) {
         whereClauses.push("t.missing = 0");
       }
+      if (parsed.hideLiveRecordings === true) {
+        whereClauses.push(EXCLUDE_UNLIKED_LIVE_SQL);
+      }
       if (artistFilter !== null) {
         whereClauses.push("hum_primary_artist(t.artist, t.album_artist) = ? COLLATE NOCASE");
         params.push(extractPrimaryArtist(artistFilter) || artistFilter);
@@ -320,6 +330,9 @@ export function createBrowseRepository(rawClient: DatabaseSync): BrowseRepositor
       if (!includeMissing) {
         whereClauses.push("t.missing = 0");
       }
+      if (parsed.hideLiveRecordings === true) {
+        whereClauses.push(EXCLUDE_UNLIKED_LIVE_SQL);
+      }
       if (normalizedQuery.length > 0) {
         whereClauses.push(
           "LOWER(hum_primary_artist(t.artist, t.album_artist)) LIKE LOWER(?) ESCAPE '\\'",
@@ -387,7 +400,14 @@ export function createBrowseRepository(rawClient: DatabaseSync): BrowseRepositor
     listGenres(input: ListGenresInput = {}): readonly GenreSummary[] {
       const parsed = parseOrThrow(ListGenresInputSchema, input, "Invalid Genre list query");
       const includeMissing = parsed.includeMissing ?? false;
-      const whereSql = includeMissing ? "" : "WHERE t.missing = 0";
+      const whereClauses: string[] = [];
+      if (!includeMissing) {
+        whereClauses.push("t.missing = 0");
+      }
+      if (parsed.hideLiveRecordings === true) {
+        whereClauses.push(EXCLUDE_UNLIKED_LIVE_SQL);
+      }
+      const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(" AND ")}` : "";
 
       const rawRows = rawClient
         .prepare(

@@ -9,22 +9,19 @@ import type {
 } from "@hum/domain";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type CreateSmartPlaylistInput, defaultApiClient } from "./api/client";
-import { AddToPlaylistModal } from "./components/AddToPlaylistModal";
 import {
   AppHeader,
   computeHeaderTrackCount,
   computeSectionHeading,
   isLibraryTrackSection,
 } from "./components/AppHeader";
+import { AppOverlays } from "./components/AppOverlays";
 import { AuthGate } from "./components/AuthGate";
 import { MainSectionView } from "./components/MainSectionView";
 import { MobileTabBar } from "./components/MobileTabBar";
 import { OfflineLocalShell } from "./components/OfflineLocalShell";
 import { PlaybackChrome } from "./components/PlaybackChrome";
-import { PlaylistEditorModal } from "./components/PlaylistEditorModal";
 import { type NavigationSection, Sidebar } from "./components/Sidebar";
-import { TrackMetadataDrawer } from "./components/TrackMetadataDrawer";
-import { UploadDropzone } from "./components/UploadDropzone";
 import { useAppNavigation } from "./hooks/use-app-navigation";
 import { useAuthBootstrap } from "./hooks/use-auth-bootstrap";
 import { useDebouncedValue } from "./hooks/use-debounced-value";
@@ -33,6 +30,7 @@ import { useFileUploads } from "./hooks/use-file-uploads";
 import { useGlobalShortcuts } from "./hooks/use-global-shortcuts";
 import { useLibraryBrowse } from "./hooks/use-library-browse";
 import { useLibraryRoots } from "./hooks/use-library-roots";
+import { useLibrarySettings } from "./hooks/use-library-settings";
 import { usePaginatedTracks } from "./hooks/use-paginated-tracks";
 import { usePlaylistModals } from "./hooks/use-playlist-modals";
 import { usePlaylists } from "./hooks/use-playlists";
@@ -55,6 +53,7 @@ export function App(): React.JSX.Element {
   const [mobileSheetExpanded, setMobileSheetExpanded] = useState(false);
   const [desktopLyricsOpen, setDesktopLyricsOpen] = useState(false);
   const [eqOpen, setEqOpen] = useState(false);
+  const [hiddenLiveDrawerOpen, setHiddenLiveDrawerOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const mainContentRef = useRef<HTMLElement | null>(null);
@@ -168,12 +167,28 @@ export function App(): React.JSX.Element {
   const syncBrowseTrack = libraryBrowse.syncTrack;
   const refreshBrowse = libraryBrowse.refresh;
 
+  const refreshLibrarySettingsRef = useRef<() => void>(() => undefined);
+  const hideLiveRecordingsRef = useRef(false);
+
   const handleLibraryChanged = useCallback((): void => {
     refreshPaginatedTracks();
     refreshTags();
     refreshBrowse();
     triggerSmartPlaylistRefreshRef.current();
+    refreshLibrarySettingsRef.current();
   }, [refreshBrowse, refreshPaginatedTracks, refreshTags]);
+
+  const librarySettings = useLibrarySettings({
+    isAuthenticated,
+    isOnline: offline.isOnline,
+    onSettingsChanged: () => {
+      refreshPaginatedTracks();
+      refreshBrowse();
+      triggerSmartPlaylistRefreshRef.current();
+    },
+  });
+  refreshLibrarySettingsRef.current = librarySettings.refresh;
+  hideLiveRecordingsRef.current = librarySettings.hideLiveRecordings;
 
   const libraryRoots = useLibraryRoots({
     isAuthenticated,
@@ -258,7 +273,12 @@ export function App(): React.JSX.Element {
 
   const triggerDynamicPlaylistsRefresh = useCallback((): void => {
     triggerSmartPlaylistRefreshRef.current();
-  }, []);
+    refreshLibrarySettingsRef.current();
+    if (hideLiveRecordingsRef.current) {
+      refreshPaginatedTracks();
+      refreshBrowse();
+    }
+  }, [refreshBrowse, refreshPaginatedTracks]);
 
   const {
     handlePreferenceChange,
@@ -347,6 +367,13 @@ export function App(): React.JSX.Element {
       }
     },
     [deleteManualPlaylist],
+  );
+
+  const handleLikeAndKeepLiveTrack = useCallback(
+    (track: Track): void => {
+      handlePreferenceChange(track, "liked");
+    },
+    [handlePreferenceChange],
   );
 
   const handleSelectTagFromTrack = useCallback((tagName: string): void => {
@@ -573,6 +600,8 @@ export function App(): React.JSX.Element {
           onOpenOfflineBundles={() => setActiveSection("offline")}
           onSyncPendingPreferences={() => void offline.syncPendingPreferences()}
           onSelectTag={setSelectedTag}
+          librarySettings={librarySettings}
+          onOpenHiddenLiveDrawer={() => setHiddenLiveDrawerOpen(true)}
           onDismissError={() => {
             setActionError(null);
             paginatedTracks.refresh();
@@ -592,6 +621,8 @@ export function App(): React.JSX.Element {
           vibes={vibes}
           recap={recap}
           libraryRoots={libraryRoots}
+          librarySettings={librarySettings}
+          onOpenHiddenLiveDrawer={() => setHiddenLiveDrawerOpen(true)}
           offline={offline}
           player={player}
           onShuffleTracks={handleShuffleTracks}
@@ -644,39 +675,24 @@ export function App(): React.JSX.Element {
         onClearTag={() => setSelectedTag(null)}
       />
 
-      <TrackMetadataDrawer
-        track={editingTrack}
-        onClose={() => setEditingTrack(null)}
+      <AppOverlays
+        editingTrack={editingTrack}
+        hiddenLiveDrawerOpen={hiddenLiveDrawerOpen}
+        isOnline={offline.isOnline}
+        activeTrackId={player.currentTrack?.id ?? null}
+        librarySettings={librarySettings}
+        manualPlaylists={manualPlaylists}
+        playlistModals={playlistModals}
+        uploads={uploads}
+        onCloseMetadataDrawer={() => setEditingTrack(null)}
+        onCloseHiddenLiveDrawer={() => setHiddenLiveDrawerOpen(false)}
         onSaveMetadata={handleSaveMetadata}
         onAttachTag={handleAttachTag}
         onDetachTag={handleDetachTag}
         onToggleVibe={handleToggleVibe}
         onPreferenceChange={handlePreferenceChange}
-      />
-
-      <AddToPlaylistModal
-        track={playlistModals.addingTrack}
-        playlists={manualPlaylists.playlists}
-        isOnline={offline.isOnline}
-        onClose={playlistModals.closeAddToPlaylist}
-        onAddTrack={manualPlaylists.addTracksToPlaylist}
-        onCreatePlaylist={(input) => manualPlaylists.createPlaylist(input)}
-      />
-
-      <PlaylistEditorModal
-        open={playlistModals.editorOpen}
-        editingPlaylist={playlistModals.editingPlaylist}
-        snapshotSeed={playlistModals.snapshotSeed}
-        isOnline={offline.isOnline}
-        onClose={playlistModals.closeEditor}
-        onCreate={playlistModals.handleCreate}
-        onUpdate={playlistModals.handleUpdate}
-      />
-
-      <UploadDropzone
-        isDragging={uploads.isDraggingFiles}
-        uploads={uploads.uploads}
-        onDismissUploads={uploads.dismissUploads}
+        onLikeAndKeepLiveTrack={handleLikeAndKeepLiveTrack}
+        onPlayTrack={(track, contextTracks) => player.playTrackFromList(track, contextTracks)}
       />
     </div>
   );

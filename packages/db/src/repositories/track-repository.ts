@@ -33,6 +33,9 @@ import {
   tracksTable,
 } from "../schema.js";
 import {
+  EXCLUDE_UNLIKED_LIVE_SQL,
+  type LiveRecordingCounts,
+  ONLY_HIDDEN_LIVE_SQL,
   RawSearchTrackRowSchema,
   RawTrackRowSchema,
   TRACK_SELECT_COLUMNS,
@@ -43,6 +46,7 @@ import {
   defaultSortDirection,
   hydrateTrackRows,
   normalizeGenres,
+  queryLiveRecordingCounts,
   rawRowToTrackRow,
 } from "./track-query-helpers.js";
 
@@ -129,6 +133,8 @@ const ListTracksInputSchema: z.ZodType<ListTracksInput> = z.strictObject({
   album: NonEmptyStringSchema.max(500).optional(),
   libraryRootId: NonEmptyStringSchema.optional(),
   includeMissing: z.boolean().optional(),
+  hideLiveRecordings: z.boolean().optional(),
+  onlyHiddenLive: z.boolean().optional(),
 });
 
 export interface ListTracksInput {
@@ -143,6 +149,8 @@ export interface ListTracksInput {
   readonly album?: string | undefined;
   readonly libraryRootId?: string | undefined;
   readonly includeMissing?: boolean | undefined;
+  readonly hideLiveRecordings?: boolean | undefined;
+  readonly onlyHiddenLive?: boolean | undefined;
 }
 
 const SearchTracksInputSchema: z.ZodType<SearchTracksInput> = z.strictObject({
@@ -152,6 +160,8 @@ const SearchTracksInputSchema: z.ZodType<SearchTracksInput> = z.strictObject({
   preference: PreferenceSchema.optional(),
   libraryRootId: NonEmptyStringSchema.optional(),
   includeMissing: z.boolean().optional(),
+  hideLiveRecordings: z.boolean().optional(),
+  onlyHiddenLive: z.boolean().optional(),
 });
 
 export interface SearchTracksInput {
@@ -161,6 +171,8 @@ export interface SearchTracksInput {
   readonly preference?: Preference | undefined;
   readonly libraryRootId?: string | undefined;
   readonly includeMissing?: boolean | undefined;
+  readonly hideLiveRecordings?: boolean | undefined;
+  readonly onlyHiddenLive?: boolean | undefined;
 }
 
 export interface TrackPage {
@@ -184,6 +196,7 @@ export interface TrackRepository {
   incrementPlayCount(trackId: string): Track | null;
   setMissing(trackId: string, missing: boolean): Track | null;
   setArtworkHash(trackId: string, artworkHash: string | null): Track | null;
+  getLiveRecordingCounts(): LiveRecordingCounts;
 }
 
 function parseOrThrow<T>(schema: z.ZodType<T>, input: unknown, context: string): T {
@@ -445,6 +458,11 @@ export function createTrackRepository(
         filterClauses.push("t.library_root_id = ?");
         filterParams.push(parsed.libraryRootId);
       }
+      if (parsed.onlyHiddenLive === true) {
+        filterClauses.push(ONLY_HIDDEN_LIVE_SQL);
+      } else if (parsed.hideLiveRecordings === true) {
+        filterClauses.push(EXCLUDE_UNLIKED_LIVE_SQL);
+      }
       if (parsed.artist !== undefined) {
         filterClauses.push("hum_primary_artist(t.artist, t.album_artist) = ? COLLATE NOCASE");
         filterParams.push(extractPrimaryArtist(parsed.artist) || parsed.artist);
@@ -464,6 +482,11 @@ export function createTrackRepository(
           "EXISTS (SELECT 1 FROM track_genres tg WHERE tg.track_id = t.id AND tg.genre_normalized = ?)",
         );
         filterParams.push(parsed.genre.toLowerCase());
+      }
+      if (parsed.onlyHiddenLive === true) {
+        filterClauses.push(ONLY_HIDDEN_LIVE_SQL);
+      } else if (parsed.hideLiveRecordings === true) {
+        filterClauses.push(EXCLUDE_UNLIKED_LIVE_SQL);
       }
 
       const baseWhereSql = filterClauses.length > 0 ? `WHERE ${filterClauses.join(" AND ")}` : "";
@@ -539,6 +562,11 @@ export function createTrackRepository(
       if (parsed.libraryRootId !== undefined) {
         filterClauses.push("t.library_root_id = ?");
         filterParams.push(parsed.libraryRootId);
+      }
+      if (parsed.onlyHiddenLive === true) {
+        filterClauses.push(ONLY_HIDDEN_LIVE_SQL);
+      } else if (parsed.hideLiveRecordings === true) {
+        filterClauses.push(EXCLUDE_UNLIKED_LIVE_SQL);
       }
 
       const baseWhereSql = `WHERE ${filterClauses.join(" AND ")}`;
@@ -783,6 +811,10 @@ export function createTrackRepository(
         return null;
       }
       return getById(validId);
+    },
+
+    getLiveRecordingCounts(): LiveRecordingCounts {
+      return queryLiveRecordingCounts(rawClient);
     },
   };
 }

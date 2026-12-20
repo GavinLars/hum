@@ -125,6 +125,19 @@ export {
 } from "./eq.js";
 
 export {
+  HIDE_LIVE_RECORDINGS_SETTING_KEY,
+  type LibrarySettings,
+  LibrarySettingsSchema,
+  type LibrarySettingsStatus,
+  LibrarySettingsStatusSchema,
+  type LiveRecordingTarget,
+  type UpdateLibrarySettingsInput,
+  UpdateLibrarySettingsInputSchema,
+  isLiveRecordingTrack,
+  shouldHideLiveRecordingTrack,
+} from "./live-recording.js";
+
+export {
   type Lyrics,
   LyricsSchema,
   type LyricsSource,
