@@ -13,22 +13,11 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type HumApiClient, defaultApiClient } from "../api/client";
 import { readDeviceEqPreferences, writeDeviceEqPreferences } from "../player/eq-storage";
-import { type WebAudioEqEngine, createWebAudioEqEngine } from "../player/web-audio-eq";
+import { type WebAudioEqEngine, createWebAudioEqEngine, isIosWebKit } from "../player/web-audio-eq";
 import { useTrackAudioAnalysis } from "./use-track-audio-analysis";
 
 const FALLBACK_TIMESTAMP = "2026-01-01T00:00:00.000Z";
 const SAVE_DEBOUNCE_MS = 200;
-
-function isIosWebKit(): boolean {
-  if (typeof navigator === "undefined") {
-    return false;
-  }
-  const ua = navigator.userAgent ?? "";
-  if (/\b(iPhone|iPad|iPod)\b/i.test(ua)) {
-    return true;
-  }
-  return navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1;
-}
 
 function createFallbackProfiles(): readonly ListeningProfile[] {
   return BUILT_IN_LISTENING_PROFILES.map((seed) => ({

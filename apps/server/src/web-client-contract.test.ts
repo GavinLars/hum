@@ -142,7 +142,20 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
       return response;
     };
 
-    const client = createHumApiClient({ fetchImpl });
+    const rawClient = createHumApiClient({ fetchImpl });
+    const exercisedClientMethods = new Set<string>();
+    const client = new Proxy(rawClient, {
+      get(target, prop, receiver) {
+        const value: unknown = Reflect.get(target, prop, receiver);
+        if (typeof prop === "string" && typeof value === "function") {
+          return (...args: unknown[]): unknown => {
+            exercisedClientMethods.add(prop);
+            return Reflect.apply(value, target, args);
+          };
+        }
+        return value;
+      },
+    });
 
     // Auth status + login
     const initialAuth = await client.getAuthStatus();
@@ -195,6 +208,35 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
       expect(page.totalCount).toBe(1);
       expect(page.items[0]?.id).toBe(uploaded.track.id);
     }
+
+    // Browse Albums, Artists, and Genres endpoints (Tickets 016, 021, 022)
+    const albumsPage = await client.listAlbums({
+      sortBy: "album",
+      sortDirection: "asc",
+      limit: 25,
+    });
+    expect(albumsPage.totalCount).toBe(1);
+    expect(albumsPage.items[0]?.album).toBe("Contract Album");
+
+    const artistsPage = await client.listArtists({
+      sortBy: "artist",
+      sortDirection: "asc",
+      limit: 25,
+    });
+    expect(artistsPage.totalCount).toBe(1);
+    expect(artistsPage.items[0]?.artist).toBe("Contract Artist");
+
+    const genresBeforeEnrich = await client.listGenres();
+    expect(genresBeforeEnrich).toEqual([{ genre: "ambient", trackCount: 1 }]);
+
+    // Canonical URL builders
+    expect(client.getTrackStreamUrl(uploaded.track.id, { profile: "transcoded" })).toBe(
+      `/api/tracks/${encodeURIComponent(uploaded.track.id)}/stream?profile=transcoded`,
+    );
+    const sampleHash = "a".repeat(64);
+    expect(client.getArtworkUrl(sampleHash, { square: true })).toBe(
+      `/api/artwork/${sampleHash}?square=1`,
+    );
 
     // Preference + metadata + tags + play count
     const liked = await client.setTrackPreference(uploaded.track.id, "liked");
@@ -383,5 +425,12 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
     // Logout
     const loggedOut = await client.logout();
     expect(loggedOut).toEqual({ authEnabled: true, authenticated: false });
+
+    // Guardrail: every method on HumApiClient MUST be covered against the real Hono server.
+    const allClientMethods = Object.keys(rawClient)
+      .filter((key) => typeof Reflect.get(rawClient, key) === "function")
+      .sort();
+    const unexercised = allClientMethods.filter((method) => !exercisedClientMethods.has(method));
+    expect(unexercised).toEqual([]);
   });
 });

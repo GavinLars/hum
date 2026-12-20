@@ -1,8 +1,9 @@
 import { createRequire } from "node:module";
 import type { DatabaseSync, DatabaseSyncOptions } from "node:sqlite";
+import { BUILT_IN_LISTENING_PROFILES } from "@hum/domain";
 import { SQLiteSyncDialect, getTableConfig } from "drizzle-orm/sqlite-core";
 import { describe, expect, it } from "vitest";
-import { runMigrations } from "./migrations.js";
+import { HUM_MIGRATIONS, runMigrations } from "./migrations.js";
 import { humSchema } from "./schema.js";
 
 type NodeSqliteModule = {
@@ -142,6 +143,83 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
       }
     } finally {
       client.close();
+    }
+  });
+
+  it("keeps migration IDs unique, ordered, idempotent, and seeds identical built-in ListeningProfiles on both fresh and upgraded legacy DBs", () => {
+    const ids = HUM_MIGRATIONS.map((m) => m.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect([...ids].sort()).toEqual(ids);
+
+    const expectedBuiltIns = BUILT_IN_LISTENING_PROFILES.map((seed) => ({
+      id: seed.id,
+      name: seed.name,
+    })).sort((a, b) => a.id.localeCompare(b.id));
+
+    // 1. Fresh DB migration + idempotency
+    const freshClient = openInMemorySqlite();
+    try {
+      const firstRun = runMigrations(freshClient);
+      expect(firstRun.appliedIds).toEqual(ids);
+      const secondRun = runMigrations(freshClient);
+      expect(secondRun.appliedIds).toEqual([]);
+      expect(secondRun.totalApplied).toBe(ids.length);
+
+      const freshProfiles = freshClient
+        .prepare("SELECT id, name FROM listening_profiles WHERE is_built_in = 1 ORDER BY id ASC")
+        .all()
+        .map((row) => ({
+          id: readStringField(row, "id"),
+          name: readStringField(row, "name"),
+        }));
+      expect(freshProfiles).toEqual(expectedBuiltIns);
+    } finally {
+      freshClient.close();
+    }
+
+    // 2. Upgraded legacy DB (simulating an existing DB that stopped at 0005 with the original 5 profiles)
+    const legacyClient = openInMemorySqlite();
+    try {
+      legacyClient.exec(`
+        CREATE TABLE IF NOT EXISTS __hum_migrations (
+          id TEXT PRIMARY KEY NOT NULL,
+          applied_at TEXT NOT NULL
+        );
+      `);
+      const insertMig = legacyClient.prepare(
+        "INSERT INTO __hum_migrations (id, applied_at) VALUES (?, ?)",
+      );
+      for (const migration of HUM_MIGRATIONS) {
+        if (migration.id > "0005_equalizer") {
+          break;
+        }
+        if (migration.apply) {
+          migration.apply(legacyClient);
+        } else {
+          legacyClient.exec(migration.sql);
+        }
+        insertMig.run(migration.id, "2026-01-01T00:00:00.000Z");
+      }
+
+      // Revert built-in profiles to the pre-Ticket-020 5-profile state ("Headphones", no AirPods / Phone Speaker).
+      legacyClient.exec(`
+        DELETE FROM listening_profiles WHERE id IN ('builtin-airpods', 'builtin-phone-speaker');
+        UPDATE listening_profiles SET name = 'Headphones' WHERE id = 'builtin-headphones';
+      `);
+
+      const upgradeRun = runMigrations(legacyClient);
+      expect(upgradeRun.appliedIds.length).toBeGreaterThan(0);
+
+      const upgradedProfiles = legacyClient
+        .prepare("SELECT id, name FROM listening_profiles WHERE is_built_in = 1 ORDER BY id ASC")
+        .all()
+        .map((row) => ({
+          id: readStringField(row, "id"),
+          name: readStringField(row, "name"),
+        }));
+      expect(upgradedProfiles).toEqual(expectedBuiltIns);
+    } finally {
+      legacyClient.close();
     }
   });
 });

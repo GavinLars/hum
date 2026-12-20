@@ -39,9 +39,39 @@ export interface AudioContextLike {
   close(): Promise<void>;
 }
 
+export interface NavigatorLike {
+  readonly userAgent?: string | undefined;
+  readonly platform?: string | undefined;
+  readonly maxTouchPoints?: number | undefined;
+}
+
+/**
+ * Returns true on iOS / iPadOS WebKit where attaching `AudioContext` /
+ * `createMediaElementSource` to `<audio>` causes background/lock-screen audio
+ * to be suspended and go silent.
+ */
+export function isIosWebKit(nav?: NavigatorLike | null): boolean {
+  const target: NavigatorLike | undefined =
+    nav === undefined
+      ? typeof navigator !== "undefined"
+        ? navigator
+        : undefined
+      : (nav ?? undefined);
+  if (!target) {
+    return false;
+  }
+  const ua = target.userAgent ?? "";
+  if (/\b(iPhone|iPad|iPod)\b/i.test(ua)) {
+    return true;
+  }
+  return target.platform === "MacIntel" && (target.maxTouchPoints ?? 0) > 1;
+}
+
 export interface WebAudioEqEngineOptions {
   /** Optional AudioContext factory override for unit tests. */
   readonly createAudioContext?: (() => AudioContextLike) | undefined;
+  /** Optional iOS WebKit detector override for unit tests. Defaults to `isIosWebKit`. */
+  readonly isIosWebKit?: (() => boolean) | undefined;
 }
 
 export interface WebAudioEqEngine {
@@ -91,13 +121,16 @@ function createBrowserAudioContext(): AudioContextLike | null {
 /**
  * Lazy Web Audio API 5-band BiquadFilterNode + GainNode equalizer engine.
  *
- * iOS Safari background playback invariant:
- * `AudioContext` and `createMediaElementSource` are NEVER created while EQ stays bypassed,
- * preserving pure native `<audio>` behavior until the user explicitly turns EQ on.
- * Once attached in the current session, toggling Bypass switches cleanly between
- * `source -> preamp -> 5-band filters -> destination` and unity `source -> destination`.
+ * iOS WebKit background playback invariant:
+ * - On iOS/iPadOS WebKit (`isIosWebKit() === true`), `AudioContext` and
+ *   `createMediaElementSource` are NEVER created—even when EQ is enabled—so
+ *   pure native `<audio>` keeps playing seamlessly on app switch and screen lock.
+ * - On desktop/other browsers, `AudioContext` is lazily created only once EQ is enabled.
+ *   Once attached in the current session, toggling Bypass switches cleanly between
+ *   `source -> preamp -> 5-band filters -> destination` and unity `source -> destination`.
  */
 export function createWebAudioEqEngine(options: WebAudioEqEngineOptions = {}): WebAudioEqEngine {
+  const checkIosWebKit = options.isIosWebKit ?? (() => isIosWebKit());
   let enabled = false;
   let currentSettings: EqSettings = FLAT_EQ_SETTINGS;
   let graph: AttachedGraph | null = null;
@@ -215,6 +248,10 @@ export function createWebAudioEqEngine(options: WebAudioEqEngineOptions = {}): W
     },
 
     setEnabled(nextEnabled: boolean, getAudioElement: () => HTMLMediaElement): void {
+      if (checkIosWebKit()) {
+        enabled = false;
+        return;
+      }
       enabled = nextEnabled;
       if (!nextEnabled) {
         if (graph?.routedThroughEq) {

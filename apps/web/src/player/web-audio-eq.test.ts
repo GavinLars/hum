@@ -7,6 +7,7 @@ import {
   type BiquadFilterNodeLike,
   type GainNodeLike,
   createWebAudioEqEngine,
+  isIosWebKit,
 } from "./web-audio-eq.js";
 
 interface MockNode extends AudioNodeLike {
@@ -215,5 +216,64 @@ describe("@hum/web WebAudioEqEngine", () => {
     expect(audio.listenerCount()).toBe(0);
     expect(fake.closeSpy).toHaveBeenCalledTimes(1);
     expect(engine.isAttached()).toBe(false);
+  });
+
+  it("never creates an AudioContext or calls getAudioElement on iOS WebKit even when enabled", () => {
+    const factorySpy = vi.fn(() => createFakeAudioContext().context);
+    const getAudioSpy = vi.fn(() => createFakeAudioElement());
+    const engine = createWebAudioEqEngine({
+      createAudioContext: factorySpy,
+      isIosWebKit: () => true,
+    });
+
+    engine.applySettings({
+      bands: { hz60: 3, hz230: 0, hz910: 0, hz3600: 1, hz14000: 2 },
+      preampDb: -1,
+    });
+    engine.setEnabled(true, getAudioSpy);
+
+    expect(engine.isAttached()).toBe(false);
+    expect(engine.isEnabled()).toBe(false);
+    expect(factorySpy).not.toHaveBeenCalled();
+    expect(getAudioSpy).not.toHaveBeenCalled();
+  });
+
+  it("detects iPhone, iPad, iPod, and iPadOS desktop-UA WebKit without false positives on desktop", () => {
+    expect(
+      isIosWebKit({
+        userAgent:
+          "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1",
+        platform: "iPhone",
+        maxTouchPoints: 5,
+      }),
+    ).toBe(true);
+
+    expect(
+      isIosWebKit({
+        userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15",
+        platform: "MacIntel",
+        maxTouchPoints: 5,
+      }),
+    ).toBe(true);
+
+    expect(
+      isIosWebKit({
+        userAgent:
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
+        platform: "Win32",
+        maxTouchPoints: 0,
+      }),
+    ).toBe(false);
+
+    expect(
+      isIosWebKit({
+        userAgent:
+          "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_7) AppleWebKit/605.1.15 Safari/605.1.15",
+        platform: "MacIntel",
+        maxTouchPoints: 0,
+      }),
+    ).toBe(false);
+
+    expect(isIosWebKit(null)).toBe(false);
   });
 });

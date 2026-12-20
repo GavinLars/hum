@@ -12,6 +12,14 @@ const DEFAULT_MAX_FILE_LINES = 700;
 const LEGACY_LINE_LIMITS = new Map([["packages/db/src/repositories/track-repository.ts", 870]]);
 
 const RAW_SQL_STRICT_PREFIXES = ["packages/db/src/", "packages/playlist-engine/src/"];
+const ALLOWED_WEB_AUDIO_FILE = "apps/web/src/player/web-audio-eq.ts";
+const FORBIDDEN_WEB_AUDIO_IDENTIFIERS = new Set([
+  "AudioContext",
+  "webkitAudioContext",
+  "createMediaElementSource",
+]);
+const FORBIDDEN_MEDIA_SESSION_ACTIONS = new Set(["seekbackward", "seekforward"]);
+const WEB_INDEX_HTML_PATH = "apps/web/index.html";
 
 /**
  * Forbidden domain synonyms from docs/glossary.md ("Do NOT use").
@@ -243,6 +251,81 @@ function checkGlossaryTerms(relPosixPath, sourceFile, errors) {
   visit(sourceFile);
 }
 
+function checkIosPwaAudioInvariants(relPosixPath, sourceFile, errors) {
+  if (!relPosixPath.startsWith("apps/web/src/")) {
+    return;
+  }
+
+  function visit(node) {
+    // 1. iOS WebKit Web Audio containment: only web-audio-eq.ts (which guards isIosWebKit()) may touch AudioContext.
+    if (relPosixPath !== ALLOWED_WEB_AUDIO_FILE && ts.isIdentifier(node)) {
+      if (FORBIDDEN_WEB_AUDIO_IDENTIFIERS.has(node.text)) {
+        const line = getLine(sourceFile, node);
+        errors.push(
+          `${relPosixPath}:${line}: forbidden direct Web Audio API identifier "${node.text}" outside ${ALLOWED_WEB_AUDIO_FILE} (attaching AudioContext on iOS WebKit silences background playback)`,
+        );
+      }
+    }
+
+    // 2. iOS Lock Screen controls: never register seekbackward/seekforward on MediaSession.
+    if (
+      ts.isStringLiteral(node) &&
+      FORBIDDEN_MEDIA_SESSION_ACTIONS.has(node.text) &&
+      node.parent &&
+      ts.isCallExpression(node.parent)
+    ) {
+      const callee = node.parent.expression;
+      const calleeName = ts.isPropertyAccessExpression(callee)
+        ? callee.name.text
+        : ts.isIdentifier(callee)
+          ? callee.text
+          : null;
+      if (calleeName === "setActionHandler" || calleeName === "register") {
+        const line = getLine(sourceFile, node);
+        errors.push(
+          `${relPosixPath}:${line}: forbidden MediaSession action "${node.text}" (causes iOS Lock Screen to replace track skip buttons with +/-10s seek)`,
+        );
+      }
+    }
+
+    ts.forEachChild(node, visit);
+  }
+
+  visit(sourceFile);
+}
+
+async function checkIosViewportHtml(errors) {
+  let html;
+  try {
+    html = await readFile(WEB_INDEX_HTML_PATH, "utf8");
+  } catch {
+    errors.push(`${WEB_INDEX_HTML_PATH}: missing web entry HTML`);
+    return;
+  }
+
+  const viewportMatch =
+    /<meta\b[^>]*name=["']viewport["'][^>]*content=["']([^"']+)["'][^>]*>/i.exec(html);
+  const contentFirstMatch =
+    /<meta\b[^>]*content=["']([^"']+)["'][^>]*name=["']viewport["'][^>]*>/i.exec(html);
+  const viewportContent = viewportMatch?.[1] ?? contentFirstMatch?.[1] ?? "";
+
+  for (const token of ["viewport-fit=cover", "maximum-scale=1.0", "user-scalable=no"]) {
+    if (!viewportContent.includes(token)) {
+      errors.push(
+        `${WEB_INDEX_HTML_PATH}: viewport meta must include "${token}" to prevent iOS Safari auto-zoom and Dynamic Island overlap`,
+      );
+    }
+  }
+
+  if (
+    !/<meta\b[^>]*name=["']apple-mobile-web-app-capable["'][^>]*content=["']yes["']/i.test(html)
+  ) {
+    errors.push(
+      `${WEB_INDEX_HTML_PATH}: missing apple-mobile-web-app-capable="yes" meta tag for iOS Home Screen PWA`,
+    );
+  }
+}
+
 async function main() {
   const errors = [];
   let checkedCount = 0;
@@ -272,6 +355,7 @@ async function main() {
         if (!isTestFile(relPosixPath)) {
           checkStrictSqlProjection(relPosixPath, sourceFile, errors);
           checkGlossaryTerms(relPosixPath, sourceFile, errors);
+          checkIosPwaAudioInvariants(relPosixPath, sourceFile, errors);
 
           const lineCount = content.split(/\r?\n/).length;
           const maxLines = LEGACY_LINE_LIMITS.get(relPosixPath) ?? DEFAULT_MAX_FILE_LINES;
@@ -285,6 +369,8 @@ async function main() {
     }
   }
 
+  await checkIosViewportHtml(errors);
+
   if (errors.length > 0) {
     console.error("Architecture guardrail violations detected:");
     for (const err of errors) {
@@ -295,7 +381,7 @@ async function main() {
   }
 
   console.log(
-    `arch:check passed (${checkedCount} files: no deep imports, no raw SELECT *, canonical glossary terms, within file-size ceilings).`,
+    `arch:check passed (${checkedCount} files: no deep imports, no raw SELECT *, canonical glossary terms, iOS PWA audio/viewport guards, within file-size ceilings).`,
   );
 }
 
