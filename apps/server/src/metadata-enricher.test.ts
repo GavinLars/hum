@@ -481,7 +481,10 @@ describe("MusicBrainz metadata enricher & HTTP endpoints", () => {
         });
       }
 
-      if (query.includes("Unknown Album")) {
+      if (query.includes("Unknown Album") || query.includes("Track 1")) {
+        if (input.includes("/ws/2/release?")) {
+          return jsonResponse({ releases: [] });
+        }
         return jsonResponse({
           "release-groups": [
             {
@@ -532,11 +535,413 @@ describe("MusicBrainz metadata enricher & HTTP endpoints", () => {
     expect(finalStatus.state).toBe("completed");
     expect(finalStatus.totalAlbums).toBe(3);
     expect(finalStatus.processedAlbums).toBe(3);
+    expect(finalStatus.attempted).toBe(3);
+    expect(finalStatus.enriched).toBe(1);
+    expect(finalStatus.stillMissed).toBe(2);
     expect(finalStatus.updatedTracks).toBe(1);
     expect(finalStatus.skippedAlbums).toBe(1);
     expect(finalStatus.failedAlbums).toBe(1);
-    // 1 initial 503 + 1 retry + 1 not_found + 1 500 = 4 HTTP calls total (no duplicate batch).
-    expect(totalCalls).toBe(4);
+    // 1 initial 503 + 1 retry + 1 release-group not_found + 2 release fallbacks (album + single track) + 1 HTTP 500 = 6 HTTP calls total (no duplicate batch).
+    expect(totalCalls).toBe(6);
+  });
+
+  it("retries 429, 503, and transient network errors with jittered exponential backoff and Retry-After up to bounded maxRetries", async () => {
+    const db = openTestDb();
+    const root = db.libraryRoots.create({
+      name: "Music",
+      path: "/music",
+      kind: "watched",
+    });
+
+    db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "recovering/01.mp3",
+      contentHash: "hash-rec-1",
+      codec: "mp3",
+      bitrateKbps: 320,
+      durationSeconds: 200,
+      sizeBytes: 1000,
+      mtimeMs: 100,
+      metadata: {
+        title: "Track A",
+        artist: "Alpha Band",
+        album: "Recovering Album",
+        albumArtist: "Alpha Band",
+        trackNumber: 1,
+        year: 2024,
+        genres: ["Music"],
+      },
+    });
+    db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "exhausted/01.mp3",
+      contentHash: "hash-exh-1",
+      codec: "mp3",
+      bitrateKbps: 320,
+      durationSeconds: 200,
+      sizeBytes: 1000,
+      mtimeMs: 100,
+      metadata: {
+        title: "Track B",
+        artist: "Beta Band",
+        album: "Always Throttled",
+        albumArtist: "Beta Band",
+        trackNumber: 1,
+        year: 2024,
+        genres: ["Music"],
+      },
+    });
+
+    let virtualClockMs = 50_000;
+    const sleepDurations: number[] = [];
+    const requestTimestamps: number[] = [];
+    let alphaCalls = 0;
+    let betaCalls = 0;
+
+    const enricher = createMetadataEnricher({
+      db,
+      serverVersion: SERVER_VERSION,
+      minRequestIntervalMs: 1100,
+      maxRetries: 3,
+      baseBackoffMs: 1500,
+      maxBackoffMs: 30_000,
+      random: () => 0.4, // +10% jitter (0.4 * 0.25 = 0.1)
+      nowMs: () => virtualClockMs,
+      sleep: async (ms) => {
+        sleepDurations.push(ms);
+        virtualClockMs += ms;
+      },
+      fetchImpl: async (input) => {
+        requestTimestamps.push(virtualClockMs);
+        virtualClockMs += 20;
+        const query = new URL(input).searchParams.get("query") ?? "";
+
+        if (query.includes("Recovering Album")) {
+          alphaCalls += 1;
+          if (alphaCalls === 1) {
+            return new Response("Too Many Requests", {
+              status: 429,
+              headers: { "Retry-After": "4" },
+            });
+          }
+          if (alphaCalls === 2) {
+            return new Response("Service Unavailable", { status: 503 });
+          }
+          if (alphaCalls === 3) {
+            throw new TypeError("fetch failed: ECONNRESET");
+          }
+          return jsonResponse({
+            "release-groups": [
+              {
+                score: 100,
+                title: "Recovering Album",
+                "primary-type": "Album",
+                "first-release-date": "2001-05-01",
+                tags: [{ name: "rock", count: 9 }],
+              },
+            ],
+          });
+        }
+
+        betaCalls += 1;
+        return new Response("Rate limit exceeded", { status: 503 });
+      },
+    });
+
+    enricher.start();
+    await enricher.waitForIdle();
+
+    const status = enricher.getStatus();
+    expect(status.state).toBe("completed");
+    expect(status.attempted).toBe(2);
+    expect(status.enriched).toBe(1);
+    expect(status.stillMissed).toBe(1);
+    expect(status.failedAlbums).toBe(1);
+    expect(status.updatedTracks).toBe(1);
+
+    // Alpha succeeded on attempt 4 (initial + 3 retries); Beta stopped at maxRetries + 1 = 4 calls.
+    expect(alphaCalls).toBe(4);
+    expect(betaCalls).toBe(4);
+
+    // Verify Retry-After (4000ms) and jittered exponential backoff (3300ms, 6600ms) were honored.
+    expect(sleepDurations).toContain(4000);
+    expect(sleepDurations).toContain(3300); // 1500 * 2^1 * 1.1 = 3300
+    expect(sleepDurations).toContain(6600); // 1500 * 2^2 * 1.1 = 6600
+
+    // Every consecutive request respected >= 1,100ms minimum spacing.
+    for (let i = 1; i < requestTimestamps.length; i += 1) {
+      const prev = requestTimestamps[i - 1] ?? 0;
+      const curr = requestTimestamps[i] ?? 0;
+      expect(curr - prev).toBeGreaterThanOrEqual(1100);
+    }
+  });
+
+  it("normalizes noise suffixes and falls back to /ws/2/release lookup when release-group returns zero hits while preserving original TrackMetadata", async () => {
+    const db = openTestDb();
+    const root = db.libraryRoots.create({
+      name: "Music",
+      path: "/music",
+      kind: "watched",
+    });
+
+    const editionTrack = db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "lp/01.mp3",
+      contentHash: "hash-edition",
+      codec: "mp3",
+      bitrateKbps: 320,
+      durationSeconds: 200,
+      sizeBytes: 1000,
+      mtimeMs: 100,
+      metadata: {
+        title: "Numb (Official Video)",
+        artist: "Linkin Park - Topic",
+        album: "Meteora (Remastered 2011) [Explicit]",
+        albumArtist: "Linkin Park - Topic",
+        trackNumber: 1,
+        year: 2023,
+        genres: ["Music"],
+      },
+    });
+
+    const singleTrack = db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "single/01.mp3",
+      contentHash: "hash-single",
+      codec: "mp3",
+      bitrateKbps: 320,
+      durationSeconds: 195,
+      sizeBytes: 1000,
+      mtimeMs: 100,
+      metadata: {
+        title: "Sunflower (feat. Swae Lee) [Explicit]",
+        artist: "Post Malone (feat. Swae Lee)",
+        album: "Spider-Man Playlist Rip (Bonus Track Version)",
+        albumArtist: null,
+        trackNumber: 1,
+        year: 2024,
+        genres: ["Music"],
+      },
+    });
+
+    const requestedUrls: string[] = [];
+    const enricher = createMetadataEnricher({
+      db,
+      serverVersion: SERVER_VERSION,
+      minRequestIntervalMs: 0,
+      sleep: async () => undefined,
+      fetchImpl: async (input) => {
+        requestedUrls.push(input);
+        const parsed = new URL(input);
+        const query = parsed.searchParams.get("query") ?? "";
+
+        // Meteora: release-group returns 0 hits -> fallback to /ws/2/release by cleaned album title succeeds.
+        if (
+          parsed.pathname === "/ws/2/release" &&
+          query.includes('release:"Meteora"') &&
+          query.includes('artist:"Linkin Park"')
+        ) {
+          return jsonResponse({
+            releases: [
+              {
+                score: 96,
+                title: "Meteora",
+                date: "2003-03-25",
+                "release-group": {
+                  title: "Meteora",
+                  "primary-type": "Album",
+                  "first-release-date": "2003-03-25",
+                  tags: [{ name: "nu metal", count: 14 }],
+                },
+              },
+            ],
+          });
+        }
+
+        // Single: release-group and album release return 0 hits -> fallback to /ws/2/release by cleaned track title succeeds.
+        if (
+          parsed.pathname === "/ws/2/release" &&
+          query.includes('release:"Sunflower"') &&
+          query.includes('artist:"Post Malone"')
+        ) {
+          return jsonResponse({
+            releases: [
+              {
+                score: 95,
+                title: "Sunflower",
+                date: "2018-10-18",
+                "release-group": {
+                  title: "Sunflower",
+                  "primary-type": "Single",
+                  "first-release-date": "2018-10-18",
+                  tags: [{ name: "hip-hop", count: 10 }],
+                },
+              },
+            ],
+          });
+        }
+
+        return jsonResponse(
+          parsed.pathname === "/ws/2/release" ? { releases: [] } : { "release-groups": [] },
+        );
+      },
+    });
+
+    enricher.start();
+    await enricher.waitForIdle();
+
+    const status = enricher.getStatus();
+    expect(status.attempted).toBe(2);
+    expect(status.enriched).toBe(2);
+    expect(status.stillMissed).toBe(0);
+    expect(status.updatedTracks).toBe(2);
+
+    // Original album/artist/title strings in SQLite must remain untouched.
+    const refreshedEdition = db.tracks.getById(editionTrack.id);
+    expect(refreshedEdition?.metadata.album).toBe("Meteora (Remastered 2011) [Explicit]");
+    expect(refreshedEdition?.metadata.artist).toBe("Linkin Park - Topic");
+    expect(refreshedEdition?.metadata.year).toBe(2003);
+    expect(refreshedEdition?.metadata.genres).toEqual(["Metal"]);
+
+    const refreshedSingle = db.tracks.getById(singleTrack.id);
+    expect(refreshedSingle?.metadata.title).toBe("Sunflower (feat. Swae Lee) [Explicit]");
+    expect(refreshedSingle?.metadata.album).toBe("Spider-Man Playlist Rip (Bonus Track Version)");
+    expect(refreshedSingle?.metadata.year).toBe(2018);
+    expect(refreshedSingle?.metadata.genres).toEqual(["Hip-Hop"]);
+
+    expect(requestedUrls.some((url) => url.includes("/ws/2/release?"))).toBe(true);
+  });
+
+  it("supports retryMissed=true to query only previously missed/un-enriched albums and report { attempted, enriched, stillMissed }", async () => {
+    const db = openTestDb();
+    const root = db.libraryRoots.create({
+      name: "Music",
+      path: "/music",
+      kind: "watched",
+    });
+
+    // Already enriched -> must NOT be queried in retryMissed mode.
+    db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "done/01.mp3",
+      contentHash: "hash-done",
+      codec: "mp3",
+      bitrateKbps: 320,
+      durationSeconds: 200,
+      sizeBytes: 1000,
+      mtimeMs: 100,
+      metadata: {
+        title: "Back In Black",
+        artist: "AC/DC",
+        album: "Back In Black",
+        albumArtist: "AC/DC",
+        trackNumber: 1,
+        year: 1980,
+        genres: ["Hard Rock"],
+      },
+    });
+
+    // Missed #1: generic genre -> will be enriched on retry.
+    const missedTrack1 = db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "missed1/01.mp3",
+      contentHash: "hash-missed-1",
+      codec: "mp3",
+      bitrateKbps: 320,
+      durationSeconds: 210,
+      sizeBytes: 1000,
+      mtimeMs: 100,
+      metadata: {
+        title: "Them Bones",
+        artist: "Alice In Chains",
+        album: "Dirt (Deluxe Edition)",
+        albumArtist: "Alice In Chains",
+        trackNumber: 1,
+        year: 2017,
+        genres: ["Music"],
+      },
+    });
+
+    // Missed #2: generic genre -> still not found on retry.
+    db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "missed2/01.mp3",
+      contentHash: "hash-missed-2",
+      codec: "mp3",
+      bitrateKbps: 320,
+      durationSeconds: 180,
+      sizeBytes: 1000,
+      mtimeMs: 100,
+      metadata: {
+        title: "Obscure Demo",
+        artist: "Unknown Garage Band",
+        album: "Basement Tape",
+        albumArtist: "Unknown Garage Band",
+        trackNumber: 1,
+        year: 2024,
+        genres: ["Music"],
+      },
+    });
+
+    const queriedStrings: string[] = [];
+    const { app, metadataEnricher } = createServerApp({
+      db,
+      musicBrainzMinIntervalMs: 0,
+      musicBrainzSleep: async () => undefined,
+      musicBrainzFetch: async (input) => {
+        const parsed = new URL(input);
+        const query = parsed.searchParams.get("query") ?? "";
+        queriedStrings.push(query);
+
+        if (
+          parsed.pathname === "/ws/2/release-group" &&
+          query.includes('releasegroup:"Dirt"') &&
+          query.includes('artist:"Alice In Chains"')
+        ) {
+          return jsonResponse({
+            "release-groups": [
+              {
+                score: 100,
+                title: "Dirt",
+                "primary-type": "Album",
+                "first-release-date": "1992-09-29",
+                tags: [{ name: "grunge", count: 18 }],
+              },
+            ],
+          });
+        }
+
+        return jsonResponse(
+          parsed.pathname === "/ws/2/release" ? { releases: [] } : { "release-groups": [] },
+        );
+      },
+    });
+
+    const res = await app.request("/api/metadata/enrich", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ retryMissed: true }),
+    });
+    expect(res.status).toBe(202);
+    await metadataEnricher.waitForIdle();
+
+    const finalStatus = MetadataEnrichmentStatusSchema.parse(
+      ((await (await app.request("/api/metadata/enrich/status")).json()) as { status: unknown })
+        .status,
+    );
+
+    expect(finalStatus.state).toBe("completed");
+    expect(finalStatus.retryMissed).toBe(true);
+    expect(finalStatus.totalAlbums).toBe(2);
+    expect(finalStatus.attempted).toBe(2);
+    expect(finalStatus.enriched).toBe(1);
+    expect(finalStatus.stillMissed).toBe(1);
+    expect(finalStatus.updatedTracks).toBe(1);
+
+    // Already-enriched album (AC/DC - Back In Black) must NEVER be queried.
+    expect(queriedStrings.some((q) => q.includes("Back In Black"))).toBe(false);
+    expect(db.tracks.getById(missedTrack1.id)?.metadata.year).toBe(1992);
+    expect(db.tracks.getById(missedTrack1.id)?.metadata.genres).toEqual(["Grunge"]);
   });
 
   it("completes immediately with HTTP 200 on an empty library and enforces auth & body validation", async () => {

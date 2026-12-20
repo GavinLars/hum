@@ -510,7 +510,18 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
     expect(completedEnrich.state).toBe("completed");
     expect(completedEnrich.totalAlbums).toBe(1);
     expect(completedEnrich.processedAlbums).toBe(1);
+    expect(completedEnrich.attempted).toBe(1);
+    expect(completedEnrich.enriched).toBe(1);
+    expect(completedEnrich.stillMissed).toBe(0);
     expect(completedEnrich.updatedTracks).toBe(2);
+    expect(completedEnrich.retryMissed).toBe(false);
+
+    const retryMissedEnrich = await client.startMetadataEnrichment({ retryMissed: true });
+    expect(retryMissedEnrich.state).toBe("completed");
+    expect(retryMissedEnrich.retryMissed).toBe(true);
+    expect(retryMissedEnrich.attempted).toBe(0);
+    expect(retryMissedEnrich.enriched).toBe(0);
+    expect(retryMissedEnrich.stillMissed).toBe(0);
 
     // Logout
     const loggedOut = await client.logout();

@@ -1,0 +1,251 @@
+import {
+  cleanAlbumTitleForLookup,
+  cleanTrackTitleForLookup,
+  normalizeMusicBrainzTags,
+  parseReleaseYear,
+} from "@hum/domain";
+import { z } from "zod";
+
+export const MIN_ACCEPTABLE_MATCH_SCORE = 70;
+export const MAX_RETRY_AFTER_MS = 30_000;
+export const BACKOFF_JITTER_RATIO = 0.25;
+export const RELEASE_GROUP_SEARCH_LIMIT = 5;
+
+const MusicBrainzTagSchema = z.object({
+  name: z.string(),
+  count: z.number().optional(),
+});
+
+const MusicBrainzReleaseGroupSchema = z.object({
+  id: z.string().optional(),
+  score: z.number().optional(),
+  title: z.string().optional(),
+  "primary-type": z.string().nullable().optional(),
+  "secondary-types": z.array(z.string()).optional(),
+  "first-release-date": z.string().nullable().optional(),
+  tags: z.array(MusicBrainzTagSchema).optional(),
+});
+
+export const MusicBrainzReleaseGroupSearchResponseSchema = z.object({
+  "release-groups": z.array(MusicBrainzReleaseGroupSchema).optional(),
+});
+
+const MusicBrainzReleaseSchema = z.object({
+  id: z.string().optional(),
+  score: z.number().optional(),
+  title: z.string().optional(),
+  date: z.string().nullable().optional(),
+  "release-group": MusicBrainzReleaseGroupSchema.optional(),
+  tags: z.array(MusicBrainzTagSchema).optional(),
+});
+
+export const MusicBrainzReleaseSearchResponseSchema = z.object({
+  releases: z.array(MusicBrainzReleaseSchema).optional(),
+});
+
+export type MusicBrainzReleaseGroup = z.infer<typeof MusicBrainzReleaseGroupSchema>;
+export type MusicBrainzRelease = z.infer<typeof MusicBrainzReleaseSchema>;
+
+export interface MusicBrainzResolvedMetadata {
+  readonly year: number | null;
+  readonly genres: readonly string[];
+}
+
+const PENALIZED_SECONDARY_TYPES = new Set([
+  "compilation",
+  "live",
+  "remix",
+  "dj-mix",
+  "mixtape/street",
+]);
+
+function escapeLucenePhrase(value: string): string {
+  return value
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/\\/g, "\\\\")
+    .replace(/"/g, '\\"')
+    .trim();
+}
+
+export function buildReleaseGroupQuery(cleanedArtist: string, cleanedAlbum: string): string {
+  return `releasegroup:"${escapeLucenePhrase(cleanedAlbum)}" AND artist:"${escapeLucenePhrase(cleanedArtist)}"`;
+}
+
+export function buildReleaseQuery(cleanedArtist: string, cleanedTitle: string): string {
+  return `release:"${escapeLucenePhrase(cleanedTitle)}" AND artist:"${escapeLucenePhrase(cleanedArtist)}"`;
+}
+
+export function parseRetryAfterMs(
+  headerValue: string | null,
+  nowTimestampMs: number,
+): number | null {
+  if (!headerValue) {
+    return null;
+  }
+  const trimmed = headerValue.trim();
+  if (trimmed.length === 0) {
+    return null;
+  }
+  if (/^\d+$/.test(trimmed)) {
+    const seconds = Number.parseInt(trimmed, 10);
+    if (Number.isFinite(seconds) && seconds > 0) {
+      return Math.min(MAX_RETRY_AFTER_MS, seconds * 1000);
+    }
+    return null;
+  }
+  const parsedDateMs = Date.parse(trimmed);
+  if (Number.isFinite(parsedDateMs)) {
+    const deltaMs = parsedDateMs - nowTimestampMs;
+    if (deltaMs > 0) {
+      return Math.min(MAX_RETRY_AFTER_MS, Math.ceil(deltaMs));
+    }
+  }
+  return null;
+}
+
+export interface BackoffDelayInput {
+  readonly retryIndex: number;
+  readonly baseBackoffMs: number;
+  readonly maxBackoffMs: number;
+  readonly minRequestIntervalMs: number;
+  readonly retryAfterMs: number | null;
+  readonly randomValue: number;
+}
+
+export function computeBackoffDelayMs(input: BackoffDelayInput): number {
+  const exponentialMs = Math.min(input.maxBackoffMs, input.baseBackoffMs * 2 ** input.retryIndex);
+  const clampedRandom = Number.isFinite(input.randomValue)
+    ? Math.min(1, Math.max(0, input.randomValue))
+    : 0;
+  const jitteredMs = Math.min(
+    input.maxBackoffMs,
+    Math.round(exponentialMs * (1 + clampedRandom * BACKOFF_JITTER_RATIO)),
+  );
+  const floorMs = Math.max(input.minRequestIntervalMs, jitteredMs);
+  if (input.retryAfterMs !== null) {
+    return Math.min(
+      Math.max(input.maxBackoffMs, MAX_RETRY_AFTER_MS),
+      Math.max(floorMs, input.retryAfterMs),
+    );
+  }
+  return floorMs;
+}
+
+function scoreReleaseMetadata(params: {
+  readonly mbScore: number;
+  readonly primaryType: string;
+  readonly secondaryTypes: readonly string[];
+  readonly year: number | null;
+  readonly genres: readonly string[];
+  readonly candidateTitle: string;
+  readonly normalizedExpected: string;
+}): number {
+  let rank = params.mbScore;
+  if (params.primaryType === "album") {
+    rank += 8;
+  } else if (params.primaryType === "ep") {
+    rank += 3;
+  } else if (params.primaryType === "single") {
+    rank += 2;
+  }
+
+  if (
+    params.secondaryTypes.some((type) => PENALIZED_SECONDARY_TYPES.has(type.trim().toLowerCase()))
+  ) {
+    rank -= 10;
+  }
+
+  if (params.year !== null) {
+    rank += 5;
+  }
+  if (params.genres.length > 0) {
+    rank += 3;
+  }
+  if (params.candidateTitle.length > 0 && params.candidateTitle === params.normalizedExpected) {
+    rank += 4;
+  }
+
+  return rank;
+}
+
+export function selectBestReleaseGroup(
+  releaseGroups: readonly MusicBrainzReleaseGroup[],
+  expectedAlbumTitle: string,
+): MusicBrainzResolvedMetadata | null {
+  const normalizedExpected = cleanAlbumTitleForLookup(expectedAlbumTitle).trim().toLowerCase();
+
+  let bestRank = Number.NEGATIVE_INFINITY;
+  let bestResult: MusicBrainzResolvedMetadata | null = null;
+
+  for (const group of releaseGroups) {
+    const mbScore = group.score ?? 100;
+    if (!Number.isFinite(mbScore) || mbScore < MIN_ACCEPTABLE_MATCH_SCORE) {
+      continue;
+    }
+
+    const year = parseReleaseYear(group["first-release-date"]);
+    const genres = normalizeMusicBrainzTags(group.tags ?? []);
+    if (year === null && genres.length === 0) {
+      continue;
+    }
+
+    const rank = scoreReleaseMetadata({
+      mbScore,
+      primaryType: group["primary-type"]?.trim().toLowerCase() ?? "",
+      secondaryTypes: group["secondary-types"] ?? [],
+      year,
+      genres,
+      candidateTitle: group.title?.trim().toLowerCase() ?? "",
+      normalizedExpected,
+    });
+
+    if (rank > bestRank) {
+      bestRank = rank;
+      bestResult = { year, genres };
+    }
+  }
+
+  return bestResult;
+}
+
+export function selectBestRelease(
+  releases: readonly MusicBrainzRelease[],
+  expectedTitle: string,
+): MusicBrainzResolvedMetadata | null {
+  const normalizedExpected = cleanTrackTitleForLookup(expectedTitle).trim().toLowerCase();
+
+  let bestRank = Number.NEGATIVE_INFINITY;
+  let bestResult: MusicBrainzResolvedMetadata | null = null;
+
+  for (const release of releases) {
+    const mbScore = release.score ?? 100;
+    if (!Number.isFinite(mbScore) || mbScore < MIN_ACCEPTABLE_MATCH_SCORE) {
+      continue;
+    }
+
+    const group = release["release-group"];
+    const year = parseReleaseYear(group?.["first-release-date"]) ?? parseReleaseYear(release.date);
+    const combinedTags = [...(group?.tags ?? []), ...(release.tags ?? [])];
+    const genres = normalizeMusicBrainzTags(combinedTags);
+    if (year === null && genres.length === 0) {
+      continue;
+    }
+
+    const rank = scoreReleaseMetadata({
+      mbScore,
+      primaryType: group?.["primary-type"]?.trim().toLowerCase() ?? "",
+      secondaryTypes: group?.["secondary-types"] ?? [],
+      year,
+      genres,
+      candidateTitle: (release.title ?? group?.title ?? "").trim().toLowerCase(),
+      normalizedExpected,
+    });
+
+    if (rank > bestRank) {
+      bestRank = rank;
+      bestResult = { year, genres };
+    }
+  }
+
+  return bestResult;
+}

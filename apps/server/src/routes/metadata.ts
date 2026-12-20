@@ -13,6 +13,7 @@ export function createMetadataRoutes({ metadataEnricher }: MetadataRoutesDeps): 
     const body = await parseOptionalJsonBody(c, StartMetadataEnrichmentBodySchema, {});
     const status = metadataEnricher.start({
       overwrite: body.overwrite,
+      retryMissed: body.retryMissed,
     });
     return c.json({ status }, status.state === "running" ? 202 : 200);
   });

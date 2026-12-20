@@ -219,6 +219,21 @@ export function LibraryFoldersView({
 
               <button
                 type="button"
+                className="btn-secondary btn-xs"
+                disabled={!isOnline || isEnrichmentRunning || controller.enrichment.isStarting}
+                onClick={() =>
+                  void controller.enrichment.start({
+                    overwrite: overwriteGenres,
+                    retryMissed: true,
+                  })
+                }
+              >
+                <RefreshCw size={13} className={isEnrichmentRunning ? "icon-spin" : ""} />
+                <span>Retry Missed</span>
+              </button>
+
+              <button
+                type="button"
                 className="btn-primary btn-xs"
                 disabled={!isOnline || isEnrichmentRunning || controller.enrichment.isStarting}
                 onClick={() =>
@@ -276,8 +291,14 @@ export function LibraryFoldersView({
 
               <div className="folders-scan-counts">
                 <span className="folders-count-chip">
+                  <strong>{enrichmentStatus.enriched}</strong> enriched
+                </span>
+                <span className="folders-count-chip">
                   <strong>{enrichmentStatus.updatedTracks}</strong>{" "}
                   {enrichmentStatus.updatedTracks === 1 ? "track" : "tracks"} updated
+                </span>
+                <span className="folders-count-chip">
+                  <strong>{enrichmentStatus.stillMissed}</strong> still missed
                 </span>
                 <span className="folders-count-chip">
                   <strong>{enrichmentStatus.skippedAlbums}</strong> skipped

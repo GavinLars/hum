@@ -1,5 +1,9 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
-import { extractPrimaryArtist, hasOnlyGenericOrEmptyGenres } from "@hum/domain";
+import {
+  GENERIC_GENRE_VALUES,
+  extractPrimaryArtist,
+  hasOnlyGenericOrEmptyGenres,
+} from "@hum/domain";
 import { asc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { HumDatabaseError } from "../errors.js";
@@ -11,16 +15,19 @@ const NonEmptyStringSchema = z.string().trim().min(1);
 
 export interface ListAlbumTargetsInput {
   readonly includeMissing?: boolean | undefined;
+  readonly onlyUnenriched?: boolean | undefined;
 }
 
 const ListAlbumTargetsInputSchema: z.ZodType<ListAlbumTargetsInput> = z.strictObject({
   includeMissing: z.boolean().optional(),
+  onlyUnenriched: z.boolean().optional(),
 });
 
 export interface AlbumEnrichmentTarget {
   readonly primaryArtist: string;
   readonly album: string;
   readonly trackCount: number;
+  readonly sampleTrackTitle: string | null;
 }
 
 export interface ApplyAlbumEnrichmentInput {
@@ -55,6 +62,7 @@ const RawAlbumTargetRowSchema = z.strictObject({
   primary_artist: z.string().trim().min(1),
   album: z.string().trim().min(1),
   track_count: z.int().positive(),
+  sample_track_title: z.string().trim().min(1).nullable(),
 });
 
 const ALBUM_TARGET_SELECT_EXPRESSIONS: Readonly<
@@ -63,6 +71,7 @@ const ALBUM_TARGET_SELECT_EXPRESSIONS: Readonly<
   primary_artist: "MIN(hum_primary_artist(t.artist, t.album_artist)) AS primary_artist",
   album: "MIN(TRIM(t.album)) AS album",
   track_count: "COUNT(*) AS track_count",
+  sample_track_title: "MIN(NULLIF(TRIM(t.title), '')) AS sample_track_title",
 };
 
 const ALBUM_TARGET_SELECT_SQL = Object.values(ALBUM_TARGET_SELECT_EXPRESSIONS).join(", ");
@@ -119,6 +128,7 @@ export function createMetadataEnrichmentRepository(
         "Invalid AlbumEnrichmentTarget query",
       );
       const includeMissing = parsed.includeMissing ?? false;
+      const onlyUnenriched = parsed.onlyUnenriched ?? false;
 
       const whereClauses: string[] = [
         "t.album IS NOT NULL",
@@ -129,15 +139,30 @@ export function createMetadataEnrichmentRepository(
         whereClauses.push("t.missing = 0");
       }
 
+      const params: SQLInputValue[] = [];
+      let havingClause = "";
+      if (onlyUnenriched) {
+        const genericPlaceholders = GENERIC_GENRE_VALUES.map(() => "?").join(", ");
+        params.push(...GENERIC_GENRE_VALUES);
+        havingClause = `HAVING MAX(CASE WHEN t.year IS NULL OR NOT EXISTS (
+          SELECT 1
+          FROM track_genres tg
+          WHERE tg.track_id = t.id
+            AND TRIM(tg.genre_normalized) != ''
+            AND tg.genre_normalized NOT IN (${genericPlaceholders})
+        ) THEN 1 ELSE 0 END) = 1`;
+      }
+
       const rawRows = rawClient
         .prepare(
           `SELECT ${ALBUM_TARGET_SELECT_SQL}
            FROM tracks t
            WHERE ${whereClauses.join(" AND ")}
            GROUP BY hum_primary_artist(t.artist, t.album_artist) COLLATE NOCASE, TRIM(t.album) COLLATE NOCASE
+           ${havingClause}
            ORDER BY primary_artist COLLATE NOCASE ASC, album COLLATE NOCASE ASC`,
         )
-        .all();
+        .all(...params);
 
       return rawRows.map((raw) => {
         const row = parseOrThrow(RawAlbumTargetRowSchema, raw, "Corrupt AlbumEnrichmentTarget row");
@@ -145,6 +170,7 @@ export function createMetadataEnrichmentRepository(
           primaryArtist: row.primary_artist,
           album: row.album,
           trackCount: row.track_count,
+          sampleTrackTitle: row.sample_track_title,
         };
       });
     },

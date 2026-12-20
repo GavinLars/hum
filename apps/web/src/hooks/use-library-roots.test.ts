@@ -105,7 +105,11 @@ describe("use-library-roots helpers", () => {
       updatedTracks: 0,
       skippedAlbums: 0,
       failedAlbums: 0,
+      attempted: 0,
+      enriched: 0,
+      stillMissed: 0,
       overwrite: false,
+      retryMissed: false,
       startedAt: null,
       finishedAt: null,
     };

@@ -1,22 +1,33 @@
-import type { HumDatabase } from "@hum/db";
+import type { AlbumEnrichmentTarget, HumDatabase } from "@hum/db";
 import {
   type MetadataEnrichmentState,
   type MetadataEnrichmentStatus,
   MetadataEnrichmentStatusSchema,
   cleanAlbumTitleForLookup,
-  normalizeMusicBrainzTags,
-  parseReleaseYear,
+  cleanArtistForLookup,
+  cleanTrackTitleForLookup,
 } from "@hum/domain";
-import { z } from "zod";
+import {
+  MusicBrainzReleaseGroupSearchResponseSchema,
+  MusicBrainzReleaseSearchResponseSchema,
+  RELEASE_GROUP_SEARCH_LIMIT,
+  buildReleaseGroupQuery,
+  buildReleaseQuery,
+  computeBackoffDelayMs,
+  parseRetryAfterMs,
+  selectBestRelease,
+  selectBestReleaseGroup,
+} from "./musicbrainz-client.js";
 
 export const DEFAULT_MUSICBRAINZ_BASE_URL = "https://musicbrainz.org";
 export const DEFAULT_MUSICBRAINZ_MIN_INTERVAL_MS = 1100;
 export const DEFAULT_MUSICBRAINZ_TIMEOUT_MS = 10_000;
+export const DEFAULT_MUSICBRAINZ_MAX_RETRIES = 3;
+export const DEFAULT_MUSICBRAINZ_BASE_BACKOFF_MS = 1500;
+export const DEFAULT_MUSICBRAINZ_MAX_BACKOFF_MS = 30_000;
 export const MUSICBRAINZ_USER_AGENT_PRODUCT = "hum-music-server";
 
-const MIN_ACCEPTABLE_MATCH_SCORE = 70;
-const MAX_RETRY_AFTER_MS = 10_000;
-const RELEASE_GROUP_SEARCH_LIMIT = 5;
+const MAX_CONFIGURED_RETRIES = 10;
 
 export type MetadataEnricherFetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 export type MetadataEnricherSleepFn = (ms: number, signal?: AbortSignal) => Promise<void>;
@@ -30,13 +41,21 @@ export interface MetadataEnricherOptions {
   readonly minRequestIntervalMs?: number | undefined;
   /** Per-request HTTP timeout in ms. Defaults to 10000ms. */
   readonly timeoutMs?: number | undefined;
+  /** Maximum retries on 429/503/transient network errors. Defaults to 3. */
+  readonly maxRetries?: number | undefined;
+  /** Base exponential backoff delay in ms. Defaults to 1500ms. */
+  readonly baseBackoffMs?: number | undefined;
+  /** Upper bound for exponential backoff and Retry-After delays in ms. Defaults to 30000ms. */
+  readonly maxBackoffMs?: number | undefined;
   readonly sleep?: MetadataEnricherSleepFn | undefined;
   readonly nowMs?: (() => number) | undefined;
   readonly nowIso?: (() => string) | undefined;
+  readonly random?: (() => number) | undefined;
 }
 
 export interface StartMetadataEnrichmentOptions {
   readonly overwrite?: boolean | undefined;
+  readonly retryMissed?: boolean | undefined;
 }
 
 export interface MetadataEnricher {
@@ -45,27 +64,6 @@ export interface MetadataEnricher {
   waitForIdle(): Promise<void>;
   stop(): void;
 }
-
-const MusicBrainzTagSchema = z.object({
-  name: z.string(),
-  count: z.number().optional(),
-});
-
-const MusicBrainzReleaseGroupSchema = z.object({
-  id: z.string().optional(),
-  score: z.number().optional(),
-  title: z.string().optional(),
-  "primary-type": z.string().nullable().optional(),
-  "secondary-types": z.array(z.string()).optional(),
-  "first-release-date": z.string().nullable().optional(),
-  tags: z.array(MusicBrainzTagSchema).optional(),
-});
-
-const MusicBrainzReleaseGroupSearchResponseSchema = z.object({
-  "release-groups": z.array(MusicBrainzReleaseGroupSchema).optional(),
-});
-
-type MusicBrainzReleaseGroup = z.infer<typeof MusicBrainzReleaseGroupSchema>;
 
 type AlbumLookupOutcome =
   | {
@@ -76,13 +74,10 @@ type AlbumLookupOutcome =
   | { readonly kind: "not_found" }
   | { readonly kind: "error" };
 
-const PENALIZED_SECONDARY_TYPES = new Set([
-  "compilation",
-  "live",
-  "remix",
-  "dj-mix",
-  "mixtape/street",
-]);
+type JsonFetchOutcome =
+  | { readonly kind: "ok"; readonly data: unknown }
+  | { readonly kind: "not_found" }
+  | { readonly kind: "error" };
 
 function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
   if (ms <= 0 || signal?.aborted) {
@@ -101,95 +96,10 @@ function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-function escapeLucenePhrase(value: string): string {
-  return value
-    .replace(/[\r\n\t]+/g, " ")
-    .replace(/\\/g, "\\\\")
-    .replace(/"/g, '\\"')
-    .trim();
-}
-
-function buildReleaseGroupQuery(primaryArtist: string, album: string): string {
-  const cleanedAlbum = cleanAlbumTitleForLookup(album);
-  return `releasegroup:"${escapeLucenePhrase(cleanedAlbum)}" AND artist:"${escapeLucenePhrase(primaryArtist)}"`;
-}
-
-function parseRetryAfterMs(headerValue: string | null, fallbackMs: number): number {
-  if (!headerValue) {
-    return fallbackMs;
-  }
-  const trimmed = headerValue.trim();
-  if (/^\d+$/.test(trimmed)) {
-    const seconds = Number.parseInt(trimmed, 10);
-    if (Number.isFinite(seconds) && seconds > 0) {
-      return Math.min(MAX_RETRY_AFTER_MS, Math.max(fallbackMs, seconds * 1000));
-    }
-  }
-  return fallbackMs;
-}
-
-function selectBestReleaseGroup(
-  releaseGroups: readonly MusicBrainzReleaseGroup[],
-  expectedAlbumTitle: string,
-): { readonly year: number | null; readonly genres: readonly string[] } | null {
-  const normalizedExpected = cleanAlbumTitleForLookup(expectedAlbumTitle).trim().toLowerCase();
-
-  let bestRank = Number.NEGATIVE_INFINITY;
-  let bestResult: { readonly year: number | null; readonly genres: readonly string[] } | null =
-    null;
-
-  for (const group of releaseGroups) {
-    const mbScore = group.score ?? 100;
-    if (!Number.isFinite(mbScore) || mbScore < MIN_ACCEPTABLE_MATCH_SCORE) {
-      continue;
-    }
-
-    const year = parseReleaseYear(group["first-release-date"]);
-    const genres = normalizeMusicBrainzTags(group.tags ?? []);
-    if (year === null && genres.length === 0) {
-      continue;
-    }
-
-    let rank = mbScore;
-    const primaryType = group["primary-type"]?.trim().toLowerCase() ?? "";
-    if (primaryType === "album") {
-      rank += 8;
-    } else if (primaryType === "ep") {
-      rank += 3;
-    } else if (primaryType === "single") {
-      rank += 2;
-    }
-
-    const secondaryTypes = group["secondary-types"] ?? [];
-    if (secondaryTypes.some((type) => PENALIZED_SECONDARY_TYPES.has(type.trim().toLowerCase()))) {
-      rank -= 10;
-    }
-
-    if (year !== null) {
-      rank += 5;
-    }
-    if (genres.length > 0) {
-      rank += 3;
-    }
-
-    const candidateTitle = group.title?.trim().toLowerCase() ?? "";
-    if (candidateTitle.length > 0 && candidateTitle === normalizedExpected) {
-      rank += 4;
-    }
-
-    if (rank > bestRank) {
-      bestRank = rank;
-      bestResult = { year, genres };
-    }
-  }
-
-  return bestResult;
-}
-
 /**
- * Polite, rate-limited (1 req / 1,100ms) MusicBrainz `release-group` lookup service
- * that resolves original first-release years and normalized canonical genres for each
- * unique `(primaryArtist, album)` pair and updates SQLite non-destructively.
+ * Polite, rate-limited (1 req / 1,100ms) MusicBrainz `release-group` + `release` fallback lookup
+ * service with jittered exponential backoff and retry-missed filtering that resolves original
+ * release years and normalized canonical genres and updates SQLite non-destructively.
  */
 export function createMetadataEnricher(options: MetadataEnricherOptions): MetadataEnricher {
   const { db, serverVersion } = options;
@@ -201,9 +111,22 @@ export function createMetadataEnricher(options: MetadataEnricherOptions): Metada
     Math.trunc(options.minRequestIntervalMs ?? DEFAULT_MUSICBRAINZ_MIN_INTERVAL_MS),
   );
   const timeoutMs = Math.max(100, Math.trunc(options.timeoutMs ?? DEFAULT_MUSICBRAINZ_TIMEOUT_MS));
+  const maxRetries = Math.min(
+    MAX_CONFIGURED_RETRIES,
+    Math.max(0, Math.trunc(options.maxRetries ?? DEFAULT_MUSICBRAINZ_MAX_RETRIES)),
+  );
+  const baseBackoffMs = Math.max(
+    0,
+    Math.trunc(options.baseBackoffMs ?? DEFAULT_MUSICBRAINZ_BASE_BACKOFF_MS),
+  );
+  const maxBackoffMs = Math.max(
+    baseBackoffMs,
+    Math.trunc(options.maxBackoffMs ?? DEFAULT_MUSICBRAINZ_MAX_BACKOFF_MS),
+  );
   const sleepFn: MetadataEnricherSleepFn = options.sleep ?? defaultSleep;
   const nowMs = options.nowMs ?? (() => Date.now());
   const nowIso = options.nowIso ?? (() => new Date().toISOString());
+  const randomFn = options.random ?? (() => Math.random());
   const userAgent = `${MUSICBRAINZ_USER_AGENT_PRODUCT}/${serverVersion}`;
 
   let state: MetadataEnrichmentState = "idle";
@@ -212,7 +135,11 @@ export function createMetadataEnricher(options: MetadataEnricherOptions): Metada
   let updatedTracks = 0;
   let skippedAlbums = 0;
   let failedAlbums = 0;
+  let attempted = 0;
+  let enriched = 0;
+  let stillMissed = 0;
   let overwrite = false;
+  let retryMissed = false;
   let startedAt: string | null = null;
   let finishedAt: string | null = null;
 
@@ -233,7 +160,7 @@ export function createMetadataEnricher(options: MetadataEnricherOptions): Metada
     }
   }
 
-  async function fetchReleaseGroupOnce(url: string, batchSignal: AbortSignal): Promise<Response> {
+  async function fetchOnce(url: string, batchSignal: AbortSignal): Promise<Response> {
     const requestController = new AbortController();
     const onBatchAbort = (): void => {
       requestController.abort();
@@ -263,20 +190,13 @@ export function createMetadataEnricher(options: MetadataEnricherOptions): Metada
     }
   }
 
-  async function lookupAlbum(
-    primaryArtist: string,
-    album: string,
+  async function fetchJsonWithBackoff(
+    url: string,
     batchSignal: AbortSignal,
-  ): Promise<AlbumLookupOutcome> {
-    const query = buildReleaseGroupQuery(primaryArtist, album);
-    const params = new URLSearchParams({
-      query,
-      fmt: "json",
-      limit: String(RELEASE_GROUP_SEARCH_LIMIT),
-    });
-    const url = `${baseUrl}/ws/2/release-group?${params.toString()}`;
+  ): Promise<JsonFetchOutcome> {
+    const totalAttempts = maxRetries + 1;
 
-    for (let attempt = 0; attempt < 2; attempt += 1) {
+    for (let attempt = 0; attempt < totalAttempts; attempt += 1) {
       if (batchSignal.aborted) {
         return { kind: "error" };
       }
@@ -288,17 +208,37 @@ export function createMetadataEnricher(options: MetadataEnricherOptions): Metada
 
       let response: Response;
       try {
-        response = await fetchReleaseGroupOnce(url, batchSignal);
+        response = await fetchOnce(url, batchSignal);
       } catch {
-        return { kind: "error" };
+        if (batchSignal.aborted || attempt >= maxRetries) {
+          return { kind: "error" };
+        }
+        const retryDelayMs = computeBackoffDelayMs({
+          retryIndex: attempt,
+          baseBackoffMs,
+          maxBackoffMs,
+          minRequestIntervalMs,
+          retryAfterMs: null,
+          randomValue: randomFn(),
+        });
+        await sleepFn(retryDelayMs, batchSignal);
+        continue;
       }
 
-      if ((response.status === 429 || response.status === 503) && attempt === 0) {
-        const retryDelayMs = parseRetryAfterMs(
-          response.headers.get("retry-after"),
-          Math.max(minRequestIntervalMs, 1100),
-        );
+      if (response.status === 429 || response.status === 503) {
+        const retryAfterMs = parseRetryAfterMs(response.headers.get("retry-after"), nowMs());
         await response.body?.cancel().catch(() => undefined);
+        if (attempt >= maxRetries) {
+          return { kind: "error" };
+        }
+        const retryDelayMs = computeBackoffDelayMs({
+          retryIndex: attempt,
+          baseBackoffMs,
+          maxBackoffMs,
+          minRequestIntervalMs,
+          retryAfterMs,
+          randomValue: randomFn(),
+        });
         await sleepFn(retryDelayMs, batchSignal);
         continue;
       }
@@ -320,24 +260,113 @@ export function createMetadataEnricher(options: MetadataEnricherOptions): Metada
         return { kind: "error" };
       }
 
-      const parsed = MusicBrainzReleaseGroupSearchResponseSchema.safeParse(rawJson);
-      if (!parsed.success) {
-        return { kind: "error" };
-      }
-
-      const selected = selectBestReleaseGroup(parsed.data["release-groups"] ?? [], album);
-      if (selected === null) {
-        return { kind: "not_found" };
-      }
-
-      return {
-        kind: "found",
-        year: selected.year,
-        genres: selected.genres,
-      };
+      return { kind: "ok", data: rawJson };
     }
 
     return { kind: "error" };
+  }
+
+  async function lookupReleaseGroup(
+    cleanedArtist: string,
+    cleanedAlbum: string,
+    batchSignal: AbortSignal,
+  ): Promise<AlbumLookupOutcome> {
+    const params = new URLSearchParams({
+      query: buildReleaseGroupQuery(cleanedArtist, cleanedAlbum),
+      fmt: "json",
+      limit: String(RELEASE_GROUP_SEARCH_LIMIT),
+    });
+    const url = `${baseUrl}/ws/2/release-group?${params.toString()}`;
+    const fetched = await fetchJsonWithBackoff(url, batchSignal);
+    if (fetched.kind !== "ok") {
+      return fetched;
+    }
+
+    const parsed = MusicBrainzReleaseGroupSearchResponseSchema.safeParse(fetched.data);
+    if (!parsed.success) {
+      return { kind: "error" };
+    }
+
+    const selected = selectBestReleaseGroup(parsed.data["release-groups"] ?? [], cleanedAlbum);
+    if (selected === null) {
+      return { kind: "not_found" };
+    }
+
+    return {
+      kind: "found",
+      year: selected.year,
+      genres: selected.genres,
+    };
+  }
+
+  async function lookupReleaseFallback(
+    cleanedArtist: string,
+    cleanedTitle: string,
+    batchSignal: AbortSignal,
+  ): Promise<AlbumLookupOutcome> {
+    const params = new URLSearchParams({
+      query: buildReleaseQuery(cleanedArtist, cleanedTitle),
+      fmt: "json",
+      limit: String(RELEASE_GROUP_SEARCH_LIMIT),
+    });
+    const url = `${baseUrl}/ws/2/release?${params.toString()}`;
+    const fetched = await fetchJsonWithBackoff(url, batchSignal);
+    if (fetched.kind !== "ok") {
+      return fetched;
+    }
+
+    const parsed = MusicBrainzReleaseSearchResponseSchema.safeParse(fetched.data);
+    if (!parsed.success) {
+      return { kind: "error" };
+    }
+
+    const selected = selectBestRelease(parsed.data.releases ?? [], cleanedTitle);
+    if (selected === null) {
+      return { kind: "not_found" };
+    }
+
+    return {
+      kind: "found",
+      year: selected.year,
+      genres: selected.genres,
+    };
+  }
+
+  async function lookupAlbum(
+    target: AlbumEnrichmentTarget,
+    batchSignal: AbortSignal,
+  ): Promise<AlbumLookupOutcome> {
+    const cleanedArtist = cleanArtistForLookup(target.primaryArtist);
+    const cleanedAlbum = cleanAlbumTitleForLookup(target.album);
+    if (cleanedArtist.length === 0 || cleanedAlbum.length === 0) {
+      return { kind: "not_found" };
+    }
+
+    const primaryOutcome = await lookupReleaseGroup(cleanedArtist, cleanedAlbum, batchSignal);
+    if (primaryOutcome.kind !== "not_found" || batchSignal.aborted) {
+      return primaryOutcome;
+    }
+
+    const releaseByAlbumOutcome = await lookupReleaseFallback(
+      cleanedArtist,
+      cleanedAlbum,
+      batchSignal,
+    );
+    if (releaseByAlbumOutcome.kind !== "not_found" || batchSignal.aborted) {
+      return releaseByAlbumOutcome;
+    }
+
+    if (target.trackCount === 1 && target.sampleTrackTitle !== null) {
+      const cleanedTrackTitle = cleanTrackTitleForLookup(target.sampleTrackTitle);
+      if (
+        cleanedTrackTitle.length > 0 &&
+        cleanedTrackTitle.toLowerCase() !== cleanedAlbum.toLowerCase()
+      ) {
+        return lookupReleaseFallback(cleanedArtist, cleanedTrackTitle, batchSignal);
+      }
+    }
+
+    return { kind: "not_found" };
   }
 
   function getStatus(): MetadataEnrichmentStatus {
@@ -348,7 +377,11 @@ export function createMetadataEnricher(options: MetadataEnricherOptions): Metada
       updatedTracks,
       skippedAlbums,
       failedAlbums,
+      attempted,
+      enriched,
+      stillMissed,
       overwrite,
+      retryMissed,
       startedAt,
       finishedAt,
     });
@@ -359,8 +392,11 @@ export function createMetadataEnricher(options: MetadataEnricherOptions): Metada
       return getStatus();
     }
 
-    const targets = db.metadataEnrichment.listAlbumTargets();
     const shouldOverwrite = startOptions?.overwrite === true;
+    const shouldRetryMissed = startOptions?.retryMissed === true;
+    const targets = db.metadataEnrichment.listAlbumTargets({
+      onlyUnenriched: shouldRetryMissed,
+    });
     const now = nowIso();
 
     totalAlbums = targets.length;
@@ -368,7 +404,11 @@ export function createMetadataEnricher(options: MetadataEnricherOptions): Metada
     updatedTracks = 0;
     skippedAlbums = 0;
     failedAlbums = 0;
+    attempted = 0;
+    enriched = 0;
+    stillMissed = 0;
     overwrite = shouldOverwrite;
+    retryMissed = shouldRetryMissed;
     startedAt = now;
 
     if (targets.length === 0) {
@@ -389,11 +429,7 @@ export function createMetadataEnricher(options: MetadataEnricherOptions): Metada
           break;
         }
 
-        const outcome = await lookupAlbum(
-          target.primaryArtist,
-          target.album,
-          batchAbortController.signal,
-        );
+        const outcome = await lookupAlbum(target, batchAbortController.signal);
 
         if (batchAbortController.signal.aborted) {
           break;
@@ -410,18 +446,26 @@ export function createMetadataEnricher(options: MetadataEnricherOptions): Metada
             });
             if (result.updatedTracks > 0) {
               updatedTracks += result.updatedTracks;
+              enriched += 1;
             } else {
               skippedAlbums += 1;
+              if (shouldRetryMissed) {
+                stillMissed += 1;
+              }
             }
           } catch {
             failedAlbums += 1;
+            stillMissed += 1;
           }
         } else if (outcome.kind === "not_found") {
           skippedAlbums += 1;
+          stillMissed += 1;
         } else {
           failedAlbums += 1;
+          stillMissed += 1;
         }
 
+        attempted += 1;
         processedAlbums += 1;
       }
     })()

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { extractPrimaryArtist } from "./artist.js";
 
 const IsoDateTimeSchema = z.iso.datetime({ offset: true });
 
@@ -12,7 +13,11 @@ export interface MetadataEnrichmentStatus {
   readonly updatedTracks: number;
   readonly skippedAlbums: number;
   readonly failedAlbums: number;
+  readonly attempted: number;
+  readonly enriched: number;
+  readonly stillMissed: number;
   readonly overwrite: boolean;
+  readonly retryMissed: boolean;
   readonly startedAt: string | null;
   readonly finishedAt: string | null;
 }
@@ -24,7 +29,11 @@ export const MetadataEnrichmentStatusSchema: z.ZodType<MetadataEnrichmentStatus>
   updatedTracks: z.int().nonnegative(),
   skippedAlbums: z.int().nonnegative(),
   failedAlbums: z.int().nonnegative(),
+  attempted: z.int().nonnegative(),
+  enriched: z.int().nonnegative(),
+  stillMissed: z.int().nonnegative(),
   overwrite: z.boolean(),
+  retryMissed: z.boolean(),
   startedAt: IsoDateTimeSchema.nullable(),
   finishedAt: IsoDateTimeSchema.nullable(),
 });
@@ -65,18 +74,42 @@ export function parseReleaseYear(rawDate: string | null | undefined): number | n
 }
 
 /**
- * Strips common remaster/edition/explicit suffixes in parentheses or brackets from an album title
- * before querying MusicBrainz `release-group` so original studio releases match accurately.
+ * Strips common remaster/edition/explicit/featured-artist suffixes in parentheses, brackets, or
+ * trailing dash segments from an album or track title before querying MusicBrainz so original
+ * studio releases match accurately while keeping SQLite `TrackMetadata` untouched.
  */
-const ALBUM_EDITION_SUFFIX_PATTERN =
-  /\s*[([]\s*(?:(?:\d{4}\s+)?remaster(?:ed)?|deluxe(?:\s+edition)?|super\s+deluxe(?:\s+edition)?|expanded(?:\s+edition)?|special\s+edition|anniversary(?:\s+edition)?|\d+(?:st|nd|rd|th)\s+anniversary(?:\s+edition)?|bonus\s+track(?:s)?(?:\s+version|\s+edition)?|collector'?s\s+edition|legacy\s+edition|explicit|clean|standard\s+edition|reissue)\s*[)\]]\s*$/i;
+const EDITION_NOISE_CORE =
+  "(?:(?:\\d{4}\\s+)?remaster(?:ed)?(?:\\s+\\d{4})?(?:\\s+(?:version|edition))?|(?:super\\s+|digital\\s+|complete\\s+)?deluxe(?:\\s+(?:edition|version))?|expanded(?:\\s+(?:edition|version))?|(?:special|standard|collector'?s|legacy|platinum|tour|international|target\\s+exclusive|apple\\s+music)\\s+(?:edition|version)|(?:\\d+(?:st|nd|rd|th)\\s+)?anniversary(?:\\s+(?:edition|version))?|bonus\\s+track(?:s)?(?:\\s+(?:version|edition))?|(?:explicit|clean)(?:\\s+(?:version|edition))?|reissue|single|ep|(?:disc|cd)\\s*\\d+|official\\s+(?:audio|video|music\\s+video|lyric\\s+video))";
 
-export function cleanAlbumTitleForLookup(album: string): string {
-  const original = album.trim();
+const PAREN_EDITION_SUFFIX_PATTERN = new RegExp(
+  `\\s*[([]\\s*(?:${EDITION_NOISE_CORE}|(?:feat\\.?|ft\\.?|featuring|with)\\s+[^)\\]]+)\\s*[)\\]]\\s*$`,
+  "i",
+);
+
+const DASH_EDITION_SUFFIX_PATTERN = new RegExp(`\\s+[-–—]\\s+${EDITION_NOISE_CORE}\\s*$`, "i");
+
+const BARE_FEAT_SUFFIX_PATTERN = /\s+(?:feat\.?|ft\.?|featuring)\s+.+$/i;
+
+const TRACK_PAREN_NOISE_SUFFIX_PATTERN =
+  /\s*[([]\s*(?:radio\s+edit|single\s+version|album\s+version|original\s+mix|mono|stereo|live|acoustic|audio|video|lyric\s+video)\s*[)\]]\s*$/i;
+
+const TRACK_DASH_NOISE_SUFFIX_PATTERN =
+  /\s+[-–—]\s+(?:radio\s+edit|single\s+version|album\s+version|original\s+mix|mono|stereo|live|acoustic)\s*$/i;
+
+const ARTIST_CHANNEL_NOISE_SUFFIX_PATTERN = /(?:\s+[-–—]\s+topic|\s*[([]\s*official\s*[)\]])\s*$/i;
+
+function stripTrailingPatterns(input: string, patterns: readonly RegExp[]): string {
+  const original = input.trim().replace(/\s+/g, " ");
   let current = original;
   while (current.length > 0) {
-    const next = current.replace(ALBUM_EDITION_SUFFIX_PATTERN, "").trim();
-    if (next === current || next.length === 0) {
+    let next = current;
+    for (const pattern of patterns) {
+      const candidate = next.replace(pattern, "").trim();
+      if (candidate.length > 0) {
+        next = candidate;
+      }
+    }
+    if (next === current) {
       break;
     }
     current = next;
@@ -84,7 +117,47 @@ export function cleanAlbumTitleForLookup(album: string): string {
   return current.length > 0 ? current : original;
 }
 
-const GENERIC_GENRE_NAMES = new Set(["music", "unknown", "unknown genre"]);
+export function cleanAlbumTitleForLookup(album: string): string {
+  return stripTrailingPatterns(album, [
+    PAREN_EDITION_SUFFIX_PATTERN,
+    DASH_EDITION_SUFFIX_PATTERN,
+    BARE_FEAT_SUFFIX_PATTERN,
+  ]);
+}
+
+/**
+ * Strips common edition, explicit, radio-edit, and featured-artist noise suffixes from a Track
+ * title before querying MusicBrainz release fallback lookups.
+ */
+export function cleanTrackTitleForLookup(title: string): string {
+  return stripTrailingPatterns(title, [
+    PAREN_EDITION_SUFFIX_PATTERN,
+    TRACK_PAREN_NOISE_SUFFIX_PATTERN,
+    DASH_EDITION_SUFFIX_PATTERN,
+    TRACK_DASH_NOISE_SUFFIX_PATTERN,
+    BARE_FEAT_SUFFIX_PATTERN,
+  ]);
+}
+
+/**
+ * Normalizes an artist name for MusicBrainz lookup by removing channel noise (e.g. ` - Topic`)
+ * and featured/collaborator suffixes while preserving canonical comma-containing artist names.
+ */
+export function cleanArtistForLookup(artist: string): string {
+  const original = artist.trim().replace(/\s+/g, " ");
+  if (original.length === 0) {
+    return "";
+  }
+  const withoutChannelNoise = stripTrailingPatterns(original, [
+    ARTIST_CHANNEL_NOISE_SUFFIX_PATTERN,
+  ]);
+  const primary = extractPrimaryArtist(withoutChannelNoise);
+  const cleaned = (primary.length > 0 ? primary : withoutChannelNoise).replace(/\s+/g, " ").trim();
+  return cleaned.length > 0 ? cleaned : original;
+}
+
+export const GENERIC_GENRE_VALUES = ["music", "unknown", "unknown genre"] as const;
+const GENERIC_GENRE_NAMES = new Set<string>(GENERIC_GENRE_VALUES);
 
 /**
  * Returns true if a single genre string is empty or a generic placeholder such as `"Music"`.

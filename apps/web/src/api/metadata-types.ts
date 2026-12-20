@@ -7,6 +7,7 @@ export const MetadataEnrichmentStatusEnvelopeSchema = z.strictObject({
 
 export interface StartMetadataEnrichmentRequestOptions {
   readonly overwrite?: boolean | undefined;
+  readonly retryMissed?: boolean | undefined;
 }
 
 export interface MetadataApiClientMethods {
@@ -23,7 +24,14 @@ export function createMetadataApiMethods(requestJson: RequestJsonFn): MetadataAp
     async startMetadataEnrichment(
       options?: StartMetadataEnrichmentRequestOptions,
     ): Promise<MetadataEnrichmentStatus> {
-      const hasBody = options?.overwrite !== undefined;
+      const payload: { overwrite?: boolean; retryMissed?: boolean } = {};
+      if (options?.overwrite !== undefined) {
+        payload.overwrite = options.overwrite;
+      }
+      if (options?.retryMissed !== undefined) {
+        payload.retryMissed = options.retryMissed;
+      }
+      const hasBody = Object.keys(payload).length > 0;
       const result = await requestJson(
         "/api/metadata/enrich",
         MetadataEnrichmentStatusEnvelopeSchema,
@@ -32,7 +40,7 @@ export function createMetadataApiMethods(requestJson: RequestJsonFn): MetadataAp
           ...(hasBody
             ? {
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ overwrite: options.overwrite }),
+                body: JSON.stringify(payload),
               }
             : {}),
         },

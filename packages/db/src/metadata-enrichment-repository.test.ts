@@ -110,7 +110,145 @@ describe("MetadataEnrichmentRepository", () => {
       primaryArtist: "AC/DC",
       album: "Back In Black",
       trackCount: 2,
+      sampleTrackTitle: "Back In Black",
     });
+  });
+
+  it("filters to only un-enriched/missed albums when onlyUnenriched=true without returning already enriched albums", () => {
+    const db = openTestDb();
+    const root = db.libraryRoots.create({
+      name: "Music",
+      path: "/music",
+      kind: "watched",
+    });
+
+    // Already enriched: has year + real genre.
+    db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "enriched/01.mp3",
+      contentHash: "hash-enriched-1",
+      codec: "mp3",
+      bitrateKbps: 320,
+      durationSeconds: 200,
+      sizeBytes: 1000,
+      mtimeMs: 100,
+      metadata: {
+        title: "Back In Black",
+        artist: "AC/DC",
+        album: "Back In Black",
+        albumArtist: "AC/DC",
+        trackNumber: 1,
+        year: 1980,
+        genres: ["Hard Rock"],
+      },
+    });
+
+    // Missed: has only generic "Music" genre.
+    db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "missed-genre/01.mp3",
+      contentHash: "hash-missed-genre",
+      codec: "mp3",
+      bitrateKbps: 320,
+      durationSeconds: 210,
+      sizeBytes: 1000,
+      mtimeMs: 100,
+      metadata: {
+        title: "Dirt",
+        artist: "Alice In Chains",
+        album: "Dirt",
+        albumArtist: "Alice In Chains",
+        trackNumber: 1,
+        year: 2017,
+        genres: ["Music"],
+      },
+    });
+
+    // Missed: has real genre but missing year.
+    db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "missed-year/01.mp3",
+      contentHash: "hash-missed-year",
+      codec: "mp3",
+      bitrateKbps: 320,
+      durationSeconds: 190,
+      sizeBytes: 1000,
+      mtimeMs: 100,
+      metadata: {
+        title: "Paranoid",
+        artist: "Black Sabbath",
+        album: "Paranoid",
+        albumArtist: "Black Sabbath",
+        trackNumber: 1,
+        year: null,
+        genres: ["Metal"],
+      },
+    });
+
+    // Partially enriched album (1 enriched track + 1 empty-genre track) -> still included with full trackCount=2.
+    db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "partial/01.mp3",
+      contentHash: "hash-partial-1",
+      codec: "mp3",
+      bitrateKbps: 320,
+      durationSeconds: 200,
+      sizeBytes: 1000,
+      mtimeMs: 100,
+      metadata: {
+        title: "Track One",
+        artist: "Coldplay",
+        album: "Parachutes",
+        albumArtist: "Coldplay",
+        trackNumber: 1,
+        year: 2000,
+        genres: ["Alternative"],
+      },
+    });
+    db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "partial/02.mp3",
+      contentHash: "hash-partial-2",
+      codec: "mp3",
+      bitrateKbps: 320,
+      durationSeconds: 205,
+      sizeBytes: 1000,
+      mtimeMs: 100,
+      metadata: {
+        title: "Track Two",
+        artist: "Coldplay",
+        album: "Parachutes",
+        albumArtist: "Coldplay",
+        trackNumber: 2,
+        year: 2000,
+        genres: [],
+      },
+    });
+
+    const allTargets = db.metadataEnrichment.listAlbumTargets();
+    expect(allTargets).toHaveLength(4);
+
+    const missedTargets = db.metadataEnrichment.listAlbumTargets({ onlyUnenriched: true });
+    expect(missedTargets).toEqual([
+      {
+        primaryArtist: "Alice In Chains",
+        album: "Dirt",
+        trackCount: 1,
+        sampleTrackTitle: "Dirt",
+      },
+      {
+        primaryArtist: "Black Sabbath",
+        album: "Paranoid",
+        trackCount: 1,
+        sampleTrackTitle: "Paranoid",
+      },
+      {
+        primaryArtist: "Coldplay",
+        album: "Parachutes",
+        trackCount: 2,
+        sampleTrackTitle: "Track One",
+      },
+    ]);
   });
 
   it("updates year and replaces only generic/empty genres unless overwrite is true, preserving tags and preference", () => {

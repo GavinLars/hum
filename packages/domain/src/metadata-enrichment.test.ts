@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   MetadataEnrichmentStatusSchema,
   cleanAlbumTitleForLookup,
+  cleanArtistForLookup,
+  cleanTrackTitleForLookup,
   hasOnlyGenericOrEmptyGenres,
   isGenericGenre,
   normalizeMusicBrainzGenre,
@@ -32,8 +34,9 @@ describe("metadata-enrichment domain helpers", () => {
   });
 
   describe("cleanAlbumTitleForLookup", () => {
-    it("strips remaster, deluxe, bonus, and explicit edition suffixes", () => {
+    it("strips remaster, deluxe, bonus, explicit, featured, and dash edition suffixes", () => {
       expect(cleanAlbumTitleForLookup("Back In Black (2003 Remaster)")).toBe("Back In Black");
+      expect(cleanAlbumTitleForLookup("Nevermind (Remastered 2011)")).toBe("Nevermind");
       expect(cleanAlbumTitleForLookup("Appetite For Destruction (Super Deluxe Edition)")).toBe(
         "Appetite For Destruction",
       );
@@ -42,6 +45,12 @@ describe("metadata-enrichment domain helpers", () => {
       expect(cleanAlbumTitleForLookup("Nevermind (30th Anniversary Edition) [Explicit]")).toBe(
         "Nevermind",
       );
+      expect(cleanAlbumTitleForLookup("Future Nostalgia - Deluxe Edition")).toBe(
+        "Future Nostalgia",
+      );
+      expect(cleanAlbumTitleForLookup("Paranoid - Remastered 2012")).toBe("Paranoid");
+      expect(cleanAlbumTitleForLookup("Sicko Mode (feat. Drake) [Explicit]")).toBe("Sicko Mode");
+      expect(cleanAlbumTitleForLookup("The Wall (Disc 1)")).toBe("The Wall");
     });
 
     it("preserves meaningful album titles without edition suffixes", () => {
@@ -50,6 +59,34 @@ describe("metadata-enrichment domain helpers", () => {
         "(What's the Story) Morning Glory?",
       );
       expect(cleanAlbumTitleForLookup("(Remastered)")).toBe("(Remastered)");
+    });
+  });
+
+  describe("cleanTrackTitleForLookup", () => {
+    it("strips featured artists, radio edits, official video tags, and remaster suffixes", () => {
+      expect(cleanTrackTitleForLookup("Sunflower (feat. Swae Lee) [Explicit]")).toBe("Sunflower");
+      expect(cleanTrackTitleForLookup("Smells Like Teen Spirit - Remastered 2011")).toBe(
+        "Smells Like Teen Spirit",
+      );
+      expect(cleanTrackTitleForLookup("Blinding Lights (Official Audio) - Radio Edit")).toBe(
+        "Blinding Lights",
+      );
+      expect(cleanTrackTitleForLookup("Bohemian Rhapsody (2011 Remaster)")).toBe(
+        "Bohemian Rhapsody",
+      );
+      expect(cleanTrackTitleForLookup("(Explicit)")).toBe("(Explicit)");
+    });
+  });
+
+  describe("cleanArtistForLookup", () => {
+    it("strips YouTube Topic/Official suffixes and collaborator credits while preserving comma artists", () => {
+      expect(cleanArtistForLookup("Linkin Park - Topic")).toBe("Linkin Park");
+      expect(cleanArtistForLookup("Dua Lipa (feat. DaBaby)")).toBe("Dua Lipa");
+      expect(cleanArtistForLookup("AC/DC [Official]")).toBe("AC/DC");
+      expect(cleanArtistForLookup("Tyler, The Creator feat. Frank Ocean")).toBe(
+        "Tyler, The Creator",
+      );
+      expect(cleanArtistForLookup("   ")).toBe("");
     });
   });
 
@@ -120,11 +157,19 @@ describe("metadata-enrichment domain helpers", () => {
         updatedTracks: 310,
         skippedAlbums: 5,
         failedAlbums: 1,
+        attempted: 42,
+        enriched: 36,
+        stillMissed: 6,
         overwrite: false,
+        retryMissed: true,
         startedAt: "2026-12-18T12:00:00.000Z",
         finishedAt: null,
       });
       expect(parsed.totalAlbums).toBe(197);
+      expect(parsed.attempted).toBe(42);
+      expect(parsed.enriched).toBe(36);
+      expect(parsed.stillMissed).toBe(6);
+      expect(parsed.retryMissed).toBe(true);
     });
   });
 });

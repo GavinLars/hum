@@ -159,12 +159,15 @@ export {
 
 export {
   DEFAULT_MAX_ENRICHED_GENRES,
+  GENERIC_GENRE_VALUES,
   type MetadataEnrichmentState,
   MetadataEnrichmentStateSchema,
   type MetadataEnrichmentStatus,
   MetadataEnrichmentStatusSchema,
   type MusicBrainzTagInput,
   cleanAlbumTitleForLookup,
+  cleanArtistForLookup,
+  cleanTrackTitleForLookup,
   hasOnlyGenericOrEmptyGenres,
   isGenericGenre,
   normalizeMusicBrainzGenre,
