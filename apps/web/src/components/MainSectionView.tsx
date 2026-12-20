@@ -60,6 +60,7 @@ export interface MainSectionViewProps {
   readonly onSaveQueueAsManual: (tracks: readonly Track[]) => void;
   readonly showQuickAccess?: boolean | undefined;
   readonly onQuickAccess?: ((target: QuickAccessTarget) => void) | undefined;
+  readonly offlineResetNonce?: number | undefined;
 }
 
 export function MainSectionView({
@@ -91,6 +92,7 @@ export function MainSectionView({
   onSaveQueueAsManual,
   showQuickAccess,
   onQuickAccess,
+  offlineResetNonce,
 }: MainSectionViewProps): React.JSX.Element {
   const activeTrackId = player.currentTrack?.id ?? null;
 
@@ -231,6 +233,7 @@ export function MainSectionView({
         onPlayTrackNext={player.playTrackNext}
         onEnqueueTrack={player.enqueueTrack}
         onAddToPlaylist={onAddToPlaylist}
+        resetNonce={offlineResetNonce}
       />
     );
   }

@@ -236,9 +236,7 @@ export function Sidebar({
                   className={`nav-item nav-item--tag ${isSelected ? "nav-item--active" : ""}`}
                   onClick={() => {
                     onSelectTag(null);
-                    onSelectSmartPlaylist(null);
                     onSelectPlaylist(playlist.id);
-                    onSelectSection("smart-playlists");
                   }}
                 >
                   <ListMusic size={13} />
@@ -296,9 +294,7 @@ export function Sidebar({
                   className={`nav-item nav-item--tag ${isSelected ? "nav-item--active" : ""}`}
                   onClick={() => {
                     onSelectTag(null);
-                    onSelectPlaylist(null);
                     onSelectSmartPlaylist(playlist.id);
-                    onSelectSection("smart-playlists");
                   }}
                 >
                   <Sparkles size={13} />

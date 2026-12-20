@@ -47,6 +47,7 @@ export interface OfflineBundlesViewProps {
   readonly onPlayTrackNext: (track: Track) => void;
   readonly onEnqueueTrack: (track: Track) => void;
   readonly onAddToPlaylist?: ((track: Track) => void) | undefined;
+  readonly resetNonce?: number | undefined;
 }
 
 export function OfflineBundlesView({
@@ -63,11 +64,18 @@ export function OfflineBundlesView({
   onPlayTrackNext,
   onEnqueueTrack,
   onAddToPlaylist,
+  resetNonce = 0,
 }: OfflineBundlesViewProps): React.JSX.Element {
   const [selectedBundleId, setSelectedBundleId] = useState<string | null>(null);
   const [selectedTracks, setSelectedTracks] = useState<readonly Track[]>([]);
   const [loadingBundleTracks, setLoadingBundleTracks] = useState(false);
   const [quality, setQuality] = useState<OfflineDownloadQuality>("mobile-compact");
+
+  useEffect(() => {
+    if (resetNonce > 0) {
+      setSelectedBundleId(null);
+    }
+  }, [resetNonce]);
 
   const selectedBundle = offline.bundles.find((bundle) => bundle.id === selectedBundleId) ?? null;
   const selectedBundleUpdatedAt = selectedBundle?.updatedAt ?? null;

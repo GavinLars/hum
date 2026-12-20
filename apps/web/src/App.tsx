@@ -22,10 +22,10 @@ import { MobileTabBar } from "./components/MobileTabBar";
 import { OfflineLocalShell } from "./components/OfflineLocalShell";
 import { PlaybackChrome } from "./components/PlaybackChrome";
 import { PlaylistEditorModal } from "./components/PlaylistEditorModal";
-import type { QuickAccessTarget } from "./components/QuickAccessHub";
 import { type NavigationSection, Sidebar } from "./components/Sidebar";
 import { TrackMetadataDrawer } from "./components/TrackMetadataDrawer";
 import { UploadDropzone } from "./components/UploadDropzone";
+import { useAppNavigation } from "./hooks/use-app-navigation";
 import { useAuthBootstrap } from "./hooks/use-auth-bootstrap";
 import { useDebouncedValue } from "./hooks/use-debounced-value";
 import { useEqualizer } from "./hooks/use-equalizer";
@@ -57,6 +57,7 @@ export function App(): React.JSX.Element {
   const [eqOpen, setEqOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
+  const mainContentRef = useRef<HTMLElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const syncTrackRef = useRef<(updated: Track) => void>(() => undefined);
   const clearPlayerQueueRef = useRef<() => void>(() => undefined);
@@ -303,6 +304,23 @@ export function App(): React.JSX.Element {
   const selectSmartPlaylist = smartPlaylists.selectPlaylist;
   const selectVibe = vibes.selectVibe;
 
+  const {
+    offlineResetNonce,
+    handleSelectSection,
+    handleSelectSidebarPlaylist,
+    handleSelectSidebarSmartPlaylist,
+    handleQuickAccess,
+  } = useAppNavigation({
+    mainContentRef,
+    setActiveSection,
+    setSelectedTag,
+    closeSmartPlaylistBuilder: smartPlaylists.closeBuilder,
+    resetLibraryBrowseToRoot: libraryBrowse.resetToRoot,
+    selectManualPlaylist,
+    selectSmartPlaylist,
+    selectVibe,
+  });
+
   const handlePlaylistCreated = useCallback(
     (created: PlaylistSummary): void => {
       selectSmartPlaylist(null);
@@ -500,19 +518,10 @@ export function App(): React.JSX.Element {
         pendingPreferenceCount={offline.pendingPreferences.length}
         isOnline={offline.isOnline}
         authEnabled={authState.authEnabled}
-        onSelectSection={(section) => {
-          smartPlaylists.closeBuilder();
-          setActiveSection(section);
-        }}
+        onSelectSection={handleSelectSection}
         onSelectTag={setSelectedTag}
-        onSelectPlaylist={(id) => {
-          vibes.selectVibe(null);
-          manualPlaylists.selectPlaylist(id);
-        }}
-        onSelectSmartPlaylist={(id) => {
-          vibes.selectVibe(null);
-          smartPlaylists.selectPlaylist(id);
-        }}
+        onSelectPlaylist={handleSelectSidebarPlaylist}
+        onSelectSmartPlaylist={handleSelectSidebarSmartPlaylist}
         onCreatePlaylist={playlistModals.openCreate}
         onCreateSmartPlaylist={() => {
           setSelectedTag(null);
@@ -525,7 +534,7 @@ export function App(): React.JSX.Element {
         onLogout={auth.logout}
       />
 
-      <main className="main-content">
+      <main ref={mainContentRef} className="main-content">
         <AppHeader
           activeSection={activeSection}
           sectionHeading={sectionHeading}
@@ -599,22 +608,8 @@ export function App(): React.JSX.Element {
           onSaveVibeAsManual={playlistModals.openSaveVibe}
           onSaveQueueAsManual={playlistModals.openSaveQueue}
           showQuickAccess={debouncedSearch.trim().length === 0}
-          onQuickAccess={(target: QuickAccessTarget) => {
-            setSelectedTag(null);
-            smartPlaylists.closeBuilder();
-            smartPlaylists.selectPlaylist(null);
-            if (target.kind === "liked") {
-              setActiveSection("liked");
-            } else if (target.kind === "vibe") {
-              manualPlaylists.selectPlaylist(null);
-              vibes.selectVibe(target.vibeId);
-              setActiveSection("smart-playlists");
-            } else {
-              vibes.selectVibe(null);
-              manualPlaylists.selectPlaylist(target.playlistId);
-              setActiveSection("smart-playlists");
-            }
-          }}
+          offlineResetNonce={offlineResetNonce}
+          onQuickAccess={handleQuickAccess}
         />
       </main>
 
@@ -644,15 +639,7 @@ export function App(): React.JSX.Element {
         activeSection={activeSection}
         offlineBundleCount={offline.bundles.length}
         isOnline={offline.isOnline}
-        onSelectSection={(section) => {
-          smartPlaylists.closeBuilder();
-          if (section === "smart-playlists") {
-            manualPlaylists.selectPlaylist(null);
-            smartPlaylists.selectPlaylist(null);
-            vibes.selectVibe(null);
-          }
-          setActiveSection(section);
-        }}
+        onSelectSection={handleSelectSection}
         onClearTag={() => setSelectedTag(null)}
       />
 

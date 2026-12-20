@@ -62,6 +62,7 @@ export interface LibraryBrowseController {
   openArtist(artist: ArtistSummary): void;
   openArtistByName(artistName: string): void;
   closeDetail(): void;
+  resetToRoot(): void;
   syncTrack(updated: Track): void;
   refresh(): void;
 }
@@ -174,6 +175,11 @@ export function useLibraryBrowse({
     setSelectedAlbum(null);
     setSelectedArtist(null);
   }, [selectedAlbum]);
+
+  const resetToRoot = useCallback((): void => {
+    setSelectedAlbum(null);
+    setSelectedArtist(null);
+  }, []);
 
   const syncTrack = useCallback((updated: Track): void => {
     dispatchDetail({ type: "syncTrack", track: updated });
@@ -500,6 +506,7 @@ export function useLibraryBrowse({
       openArtist,
       openArtistByName,
       closeDetail,
+      resetToRoot,
       syncTrack,
       refresh,
     }),
@@ -532,6 +539,7 @@ export function useLibraryBrowse({
       openArtist,
       openArtistByName,
       refresh,
+      resetToRoot,
       selectedAlbum,
       selectedArtist,
       setAlbumSortBy,
