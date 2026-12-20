@@ -1,7 +1,7 @@
 # Spec 005: `hum` v5 — Post-Trip Roadmap (Playback Stability, Manual & Vibe Playlists, Desktop Expanded Player, Lyrics Polish, Revertible UI Overhaul)
 
-- **Status**: Approved (grilled via `grill-with-docs`)
-- **Last Completed Ticket**: Ticket 025 (`a3dbe54`)
+- **Status**: Complete (Tickets `026`–`040` merged on `main`, last commit `46672c9`; pre-redesign rollback tag `v5-pre-redesign` preserved)
+- **Last Completed Ticket**: Ticket 040 (`46672c9`)
 - **Glossary Updates**: Minted `Playlist` (manual, duplicate-free, ordered) and `Vibe` (7 curated presets wrapped inside `SmartPlaylist`s, supporting multiple vibes per `Track` via `Tag`s).
 
 ## Grilled Decisions & Scope
@@ -60,3 +60,9 @@
 | [032](../tickets/032-lyrics-accuracy-and-word-sync.md) | Lyrics Accuracy, Fix-Lyrics Picker & Word-by-Word Sync | Two-way · Neon Medium |
 | [033](../tickets/033-musicbrainz-retry-pass.md) | MusicBrainz Retry Pass (Backoff & Title Normalization) | Two-way · Neon Medium |
 | [034](../tickets/034-ui-redesign-preview-and-overhaul.md) | 3-Style UI Preview (Apple / Spotify / Hybrid) & `feat/ui-redesign` | Two-way (branch-isolated) · Neon Medium |
+| [035](../tickets/035-expanded-player-toggles-and-tab-home.md) | Expanded Player Independent Toggles & Active-Tab Home Nav | Two-way · Neon Medium |
+| [036](../tickets/036-word-lyrics-sync-tuning.md) | Snappier Word-by-Word Lyrics Sync & ±0.25s Offset Nudge | Two-way · Neon Medium |
+| [037](../tickets/037-hide-live-recordings-toggle.md) | Global "Hide Live Recordings" Toggle (With `liked` Override) | Two-way · Neon Medium |
+| [038](../tickets/038-ui-redesign-audit-polish.md) | Pre-Merge UI Polish (Unanimous 3-Model Audit Fixes) | Two-way · Neon Medium |
+| [039](../tickets/039-recap-math-vibe-fallbacks-and-track-order.md) | Recap Play-Count Math, Vibe Fallbacks & Album Track Order | Two-way · Neon Medium |
+| [040](../tickets/040-local-ai-forced-lyrics-alignment.md) | One-Time Local AI Forced Lyrics Alignment CLI (`scripts/lyrics/`) | Two-way · Neon Medium |

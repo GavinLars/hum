@@ -37,5 +37,10 @@
 - **Model/Effort Defaults in Antigravity**:
   - `Gemini 4 Neon (Medium)` for standard UI/feature tickets
   - `Gemini 4 Neon (High)` for one-way doors (DB migrations, FFmpeg/security, iOS audio lifecycle, architecture audits, and batch retros)
-- **Safe Experimentation**: For major UI redesigns, tag the current stable commit on `main` and work on a dedicated branch (`feat/ui-redesign`) so reverting to `main` takes 5 seconds if the redesign doesn't feel right.
+- **Safe Experimentation**: For major UI redesigns, tag the current stable commit on `main` and work on a dedicated branch (`feat/ui-redesign`) so reverting to `main` takes 5 seconds if the redesign doesn't feel right. *(The v5 Hybrid UI redesign is merged on `main`; rollback tag `v5-pre-redesign` remains available.)*
 - **Bug Tracking**: Keep a running list of bugs noticed during daily use in `docs/bugs.md` (or bring them to the planning chat).
+
+## 4. Current Milestone State (v5 Complete — Ticket 040)
+
+- **Shipped in v5 (`Tickets 026–040`)**: iOS synchronous `ended` playback handoff + silent-stall watchdog + Diagnostics Playback Log; Batch Retro (`019–025`); Manual `Playlist`s (duplicate-free, drag-reorder, mosaic/gradient/custom covers, offline download); 7 built-in `Vibe`s inside Smart Playlists with multi-vibe tagging; Hybrid Apple Music/Spotify UI redesign (audited by Claude, Codex & Antigravity) with Quick-Access Hub, mobile `•••` track action sheet, in-sheet mobile Queue, and Desktop Expanded Now Playing (independent Lyrics & Queue toggles); LRCLIB candidate ranking + Fix Lyrics picker + 60fps word-by-word sync + ±0.25s offset nudge; Global **"Hide Live Recordings"** toggle (with `liked` override); Recap math & `.opus` track-number fixes; MusicBrainz retry pass; and isolated one-time local AI forced lyrics aligner (`scripts/lyrics/align-lyrics.py` in gitignored `.venv-lyrics/`).
+- **Next Recommended Housekeeping**: Batch Retro across Tickets `028–040` whenever ready; backlog item: Explicit/Clean "Family Mode" toggle.
