@@ -1,6 +1,9 @@
 # Dependencies
 node_modules/
 .pnpm-store/
+.venv-lyrics/
+__pycache__/
+*.pyc
 
 # Build outputs
 dist/

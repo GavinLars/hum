@@ -1,0 +1,7 @@
+# Isolated Python dependencies for local AI forced lyrics alignment (Ticket 040).
+# Installed into .venv-lyrics/ via scripts/lyrics/setup-aligner.ps1.
+# Note: torch is installed explicitly by setup-aligner.ps1 (CUDA wheel if an NVIDIA GPU is detected,
+# otherwise CPU wheel) before installing this requirements file.
+stable-ts>=2.17.0
+faster-whisper>=1.1.0
+numpy>=1.26.0

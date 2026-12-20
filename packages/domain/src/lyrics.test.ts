@@ -181,6 +181,54 @@ describe("@hum/domain parseLrc", () => {
     expect(parsed.lines[0]?.startTimeMs).toBe(5000);
     expect(parsed.lines[0]?.text).toBe("Valid line with <00:99.00>bad inline tag");
   });
+
+  it("round-trips forced-aligned enhanced LRC format with preserved anchors and monotonic word timings", () => {
+    const enhancedFromAligner = [
+      "[ar:AC/DC]",
+      "[00:10.00] <00:10.12>Back <00:10.48>in <00:10.75>black<00:11.40>",
+      "[00:13.50] <00:13.60>I <00:13.80>hit <00:14.12>the <00:14.35>sack<00:15.00>",
+    ].join("\n");
+
+    const parsed = parseLrc(enhancedFromAligner);
+    expect(parsed.hasWordTimings).toBe(true);
+    expect(parsed.lines).toHaveLength(2);
+    expect(parsed.lines[0]).toEqual({
+      startTimeMs: 10000,
+      endTimeMs: 11400,
+      text: "Back in black",
+      words: [
+        { startTimeMs: 10120, endTimeMs: 10480, text: "Back " },
+        { startTimeMs: 10480, endTimeMs: 10750, text: "in " },
+        { startTimeMs: 10750, endTimeMs: 11400, text: "black" },
+      ],
+    });
+    expect(parsed.lines[1]).toEqual({
+      startTimeMs: 13500,
+      endTimeMs: 15000,
+      text: "I hit the sack",
+      words: [
+        { startTimeMs: 13600, endTimeMs: 13800, text: "I " },
+        { startTimeMs: 13800, endTimeMs: 14120, text: "hit " },
+        { startTimeMs: 14120, endTimeMs: 14350, text: "the " },
+        { startTimeMs: 14350, endTimeMs: 15000, text: "sack" },
+      ],
+    });
+
+    // Verify monotonic line and word timestamps across the entire parsed output.
+    let prevLineStart = -1;
+    for (const line of parsed.lines) {
+      expect(line.startTimeMs).toBeGreaterThanOrEqual(prevLineStart);
+      prevLineStart = line.startTimeMs;
+      let prevWordStart = line.startTimeMs;
+      for (const word of line.words ?? []) {
+        expect(word.startTimeMs).toBeGreaterThanOrEqual(prevWordStart);
+        if (word.endTimeMs !== null) {
+          expect(word.endTimeMs).toBeGreaterThanOrEqual(word.startTimeMs);
+        }
+        prevWordStart = word.startTimeMs;
+      }
+    }
+  });
 });
 
 describe("@hum/domain LyricsSchema & timing helpers", () => {
