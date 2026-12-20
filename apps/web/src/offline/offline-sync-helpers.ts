@@ -2,6 +2,21 @@ import type { Track } from "@hum/domain";
 import { HumApiError } from "../api/client";
 import type { OfflineMetadataStore } from "./offline-store";
 
+export interface AlbumBundleTarget {
+  readonly album: string;
+  readonly artist: string | null;
+}
+
+export function formatAlbumBundleName(albumSummary: AlbumBundleTarget): string {
+  const albumTitle = albumSummary.album.trim() || "Unknown Album";
+  const artistName = albumSummary.artist?.trim() ?? "";
+  const combined =
+    artistName && artistName.toLowerCase() !== "unknown artist"
+      ? `${albumTitle} — ${artistName}`
+      : albumTitle;
+  return combined.length > 200 ? `${combined.slice(0, 199)}…` : combined;
+}
+
 export function isQuotaExceededError(err: unknown): boolean {
   if (err instanceof DOMException) {
     return err.name === "QuotaExceededError" || err.name === "NS_ERROR_DOM_QUOTA_REACHED";

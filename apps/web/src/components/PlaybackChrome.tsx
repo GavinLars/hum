@@ -23,6 +23,7 @@ export interface PlaybackChromeProps {
   readonly onCloseEq: () => void;
   readonly onPreferenceChange: (track: Track, nextPreference: Preference) => void;
   readonly onEditMetadata: (track: Track) => void;
+  readonly onAddToPlaylist?: ((track: Track) => void) | undefined;
   readonly onOpenQueue: () => void;
 }
 
@@ -48,6 +49,7 @@ export function PlaybackChrome({
   onCloseEq,
   onPreferenceChange,
   onEditMetadata,
+  onAddToPlaylist,
   onOpenQueue,
 }: PlaybackChromeProps): React.JSX.Element {
   return (
@@ -62,6 +64,7 @@ export function PlaybackChrome({
         onToggleEq={onToggleEq}
         onPreferenceChange={onPreferenceChange}
         onEditMetadata={onEditMetadata}
+        onAddToPlaylist={onAddToPlaylist}
         onOpenQueue={onOpenQueue}
       />
 
@@ -80,6 +83,7 @@ export function PlaybackChrome({
         onExpandedChange={onMobileSheetExpandedChange}
         onPreferenceChange={onPreferenceChange}
         onEditMetadata={onEditMetadata}
+        onAddToPlaylist={onAddToPlaylist}
         onOpenQueue={onOpenQueue}
         eqEnabled={eq.enabled}
         eqProfileName={eq.activeProfile.name}

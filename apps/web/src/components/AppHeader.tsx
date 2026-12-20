@@ -3,6 +3,7 @@ import {
   AlbumListSortFieldSchema,
   type ArtistListSortField,
   ArtistListSortFieldSchema,
+  type PlaylistSummary,
   type SmartPlaylist,
   type SortDirection,
   type Tag,
@@ -52,6 +53,7 @@ export function isLibraryTrackSection(section: NavigationSection): boolean {
 export interface SectionHeadingContext {
   readonly activeSection: NavigationSection;
   readonly selectedTag: string | null;
+  readonly selectedPlaylist?: PlaylistSummary | null | undefined;
   readonly selectedSmartPlaylist: SmartPlaylist | null;
   readonly smartPlaylistBuilderMode: SmartPlaylistBuilderMode;
 }
@@ -70,7 +72,13 @@ export function computeSectionHeading(ctx: SectionHeadingContext): string {
       if (ctx.smartPlaylistBuilderMode === "create") {
         return "New Smart Playlist";
       }
-      return ctx.selectedSmartPlaylist ? ctx.selectedSmartPlaylist.name : "Smart Playlists";
+      if (ctx.selectedSmartPlaylist) {
+        return ctx.selectedSmartPlaylist.name;
+      }
+      if (ctx.selectedPlaylist) {
+        return ctx.selectedPlaylist.name;
+      }
+      return "Playlists";
     case "liked":
       return "Liked Tracks";
     case "disliked":

@@ -46,3 +46,13 @@ export function getBundleIdForAlbum(artist: string, album: string): string {
 export function isAlbumBundleId(bundleId: string): boolean {
   return bundleId.startsWith(ALBUM_BUNDLE_ID_PREFIX);
 }
+
+const PLAYLIST_BUNDLE_ID_PREFIX = "playlist:";
+
+export function getBundleIdForPlaylist(playlistId: string): string {
+  return `${PLAYLIST_BUNDLE_ID_PREFIX}${playlistId}`;
+}
+
+export function isPlaylistBundleId(bundleId: string): boolean {
+  return bundleId.startsWith(PLAYLIST_BUNDLE_ID_PREFIX);
+}

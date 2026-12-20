@@ -1,6 +1,7 @@
 import {
   type Lyrics,
   type OfflineBundle,
+  type PlaylistSummary,
   type Preference,
   type SmartPlaylist,
   type StreamProfile,
@@ -13,6 +14,7 @@ import {
   type OfflineAudioCacheAdapter,
   type StoragePersistenceAdapter,
   type StoragePersistenceInfo,
+  cacheArtworkVariantsIfMissing,
   createBrowserArtworkCacheAdapter,
   createBrowserAudioCacheAdapter,
   createBrowserStoragePersistenceAdapter,
@@ -27,7 +29,9 @@ import {
   createMemoryOfflineStore,
 } from "./offline-store";
 import {
+  type AlbumBundleTarget,
   flushPendingQueue,
+  formatAlbumBundleName,
   isQuotaExceededError,
   updateCachedTrackSnapshot,
 } from "./offline-sync-helpers";
@@ -40,16 +44,19 @@ import {
   OFFLINE_ARTWORK_CACHE_NAME,
   OFFLINE_AUDIO_CACHE_NAME,
   getBundleIdForAlbum,
+  getBundleIdForPlaylist,
   getBundleIdForSmartPlaylist,
   getCanonicalArtworkCacheKey,
   getCanonicalSquareArtworkCacheKey,
   getCanonicalTrackCacheKey,
   isAlbumBundleId,
+  isPlaylistBundleId,
 } from "./sw-constants";
 
 export {
   OFFLINE_ARTWORK_CACHE_NAME,
   OFFLINE_AUDIO_CACHE_NAME,
+  type AlbumBundleTarget,
   type OfflineAudioCacheAdapter,
   type StoragePersistenceAdapter,
   type StoragePersistenceInfo,
@@ -58,11 +65,13 @@ export {
   createBrowserStoragePersistenceAdapter,
   createMemoryAudioCacheAdapter,
   getBundleIdForAlbum,
+  getBundleIdForPlaylist,
   getBundleIdForSmartPlaylist,
   getCanonicalArtworkCacheKey,
   getCanonicalSquareArtworkCacheKey,
   getCanonicalTrackCacheKey,
   isAlbumBundleId,
+  isPlaylistBundleId,
 };
 
 export interface OfflineBundleDownloadProgress {
@@ -82,11 +91,6 @@ export interface DownloadOfflineBundleOptions {
 }
 
 export type DownloadSmartPlaylistOptions = DownloadOfflineBundleOptions;
-
-export interface AlbumBundleTarget {
-  readonly album: string;
-  readonly artist: string | null;
-}
 
 export interface PreferenceSyncResult {
   readonly syncedTracks: readonly Track[];
@@ -125,6 +129,10 @@ export interface OfflineBundleManager {
   downloadSmartPlaylist(
     playlist: SmartPlaylist,
     options?: DownloadSmartPlaylistOptions,
+  ): Promise<OfflineBundle>;
+  downloadPlaylist(
+    playlist: PlaylistSummary,
+    options?: DownloadOfflineBundleOptions,
   ): Promise<OfflineBundle>;
   downloadAlbumBundle(
     albumSummary: AlbumBundleTarget,
@@ -225,63 +233,11 @@ export function createOfflineBundleManager(
     }
   }
 
-  async function cacheArtworkVariantIfMissing(
-    artworkCacheKey: string,
-    artworkUrl: string,
-    signal: AbortSignal | undefined,
-  ): Promise<void> {
-    const existing = await artworkCache.match(artworkCacheKey);
-    if (existing) {
-      return;
-    }
-
-    const response = await fetchFn(artworkUrl, {
-      method: "GET",
-      credentials: "same-origin",
-      ...(signal ? { signal } : {}),
-    });
-    if (!response.ok) {
-      return;
-    }
-
-    const artworkBytes = await response.arrayBuffer();
-    const contentType = response.headers.get("Content-Type") ?? "image/jpeg";
-    const cacheResponse = new Response(artworkBytes, {
-      status: 200,
-      headers: new Headers({
-        "Content-Type": contentType,
-        "Content-Length": String(artworkBytes.byteLength),
-        "Cache-Control": "public, max-age=31536000, immutable",
-        "X-Hum-Offline-Cached": "1",
-      }),
-    });
-    await artworkCache.put(artworkCacheKey, cacheResponse);
-  }
-
   async function cacheArtworkIfMissing(
     artworkHash: string,
     signal: AbortSignal | undefined,
   ): Promise<void> {
-    await cacheArtworkVariantIfMissing(
-      getCanonicalArtworkCacheKey(artworkHash),
-      apiClient.getArtworkUrl(artworkHash),
-      signal,
-    );
-    await cacheArtworkVariantIfMissing(
-      getCanonicalSquareArtworkCacheKey(artworkHash),
-      apiClient.getArtworkUrl(artworkHash, { square: true }),
-      signal,
-    );
-  }
-
-  function formatAlbumBundleName(albumSummary: AlbumBundleTarget): string {
-    const albumTitle = albumSummary.album.trim() || "Unknown Album";
-    const artistName = albumSummary.artist?.trim() ?? "";
-    const combined =
-      artistName && artistName.toLowerCase() !== "unknown artist"
-        ? `${albumTitle} — ${artistName}`
-        : albumTitle;
-    return combined.length > 200 ? `${combined.slice(0, 199)}…` : combined;
+    await cacheArtworkVariantsIfMissing(artworkCache, apiClient, fetchFn, artworkHash, signal);
   }
 
   async function downloadTracksIntoBundle(params: {
@@ -568,6 +524,25 @@ export function createOfflineBundleManager(
         bundleName: playlist.name,
         smartPlaylistId: playlist.id,
         tracks: evaluated.items,
+        downloadOptions,
+      });
+    },
+
+    async downloadPlaylist(
+      playlist: PlaylistSummary,
+      downloadOptions: DownloadOfflineBundleOptions = {},
+    ): Promise<OfflineBundle> {
+      const detail = await apiClient.getPlaylist(playlist.id, downloadOptions.signal);
+      if (detail.playlist.coverStyle === "custom" && detail.playlist.coverImageHash) {
+        await cacheArtworkIfMissing(detail.playlist.coverImageHash, downloadOptions.signal).catch(
+          () => undefined,
+        );
+      }
+      return downloadTracksIntoBundle({
+        bundleId: getBundleIdForPlaylist(playlist.id),
+        bundleName: detail.playlist.name,
+        smartPlaylistId: null,
+        tracks: detail.items,
         downloadOptions,
       });
     },

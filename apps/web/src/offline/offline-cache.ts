@@ -1,4 +1,10 @@
-import { OFFLINE_ARTWORK_CACHE_NAME, OFFLINE_AUDIO_CACHE_NAME } from "./sw-constants";
+import type { FetchLike, HumApiClient } from "../api/client";
+import {
+  OFFLINE_ARTWORK_CACHE_NAME,
+  OFFLINE_AUDIO_CACHE_NAME,
+  getCanonicalArtworkCacheKey,
+  getCanonicalSquareArtworkCacheKey,
+} from "./sw-constants";
 
 export interface OfflineAudioCacheAdapter {
   put(cacheKey: string, response: Response): Promise<void>;
@@ -150,4 +156,62 @@ export function createBrowserStoragePersistenceAdapter(): StoragePersistenceAdap
     getInfo: () => readInfo(false),
     requestPersist: () => readInfo(true),
   };
+}
+
+async function cacheArtworkVariantIfMissing(
+  artworkCache: OfflineAudioCacheAdapter,
+  fetchFn: FetchLike,
+  artworkCacheKey: string,
+  artworkUrl: string,
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  const existing = await artworkCache.match(artworkCacheKey);
+  if (existing) {
+    return;
+  }
+
+  const response = await fetchFn(artworkUrl, {
+    method: "GET",
+    credentials: "same-origin",
+    ...(signal ? { signal } : {}),
+  });
+  if (!response.ok) {
+    return;
+  }
+
+  const artworkBytes = await response.arrayBuffer();
+  const contentType = response.headers.get("Content-Type") ?? "image/jpeg";
+  const cacheResponse = new Response(artworkBytes, {
+    status: 200,
+    headers: new Headers({
+      "Content-Type": contentType,
+      "Content-Length": String(artworkBytes.byteLength),
+      "Cache-Control": "public, max-age=31536000, immutable",
+      "X-Hum-Offline-Cached": "1",
+    }),
+  });
+  await artworkCache.put(artworkCacheKey, cacheResponse);
+}
+
+export async function cacheArtworkVariantsIfMissing(
+  artworkCache: OfflineAudioCacheAdapter,
+  apiClient: HumApiClient,
+  fetchFn: FetchLike,
+  artworkHash: string,
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  await cacheArtworkVariantIfMissing(
+    artworkCache,
+    fetchFn,
+    getCanonicalArtworkCacheKey(artworkHash),
+    apiClient.getArtworkUrl(artworkHash),
+    signal,
+  );
+  await cacheArtworkVariantIfMissing(
+    artworkCache,
+    fetchFn,
+    getCanonicalSquareArtworkCacheKey(artworkHash),
+    apiClient.getArtworkUrl(artworkHash, { square: true }),
+    signal,
+  );
 }

@@ -1,12 +1,23 @@
-import type { SmartPlaylist, Track } from "@hum/domain";
+import type { PlaylistSummary, SmartPlaylist, Track } from "@hum/domain";
 import { describe, expect, it } from "vitest";
 import { computeSectionHeading, isLibraryTrackSection } from "../components/AppHeader.js";
+import {
+  PLAYLIST_COVER_PRESET_LIST,
+  getPlaylistMonogram,
+} from "../components/playlist-cover-presets.js";
 import {
   createUploadBatch,
   markUploadItemDone,
   markUploadItemError,
   prependUploadBatch,
 } from "./use-file-uploads.js";
+import {
+  EMPTY_MANUAL_PLAYLIST_TRACKS,
+  classifyAddTrackOutcome,
+  reorderTracksInList,
+  syncTrackInManualPlaylistState,
+  upsertPlaylistInList,
+} from "./use-playlists.js";
 import {
   EMPTY_SMART_PLAYLIST_TRACKS,
   syncTrackInPlaylistTracksState,
@@ -153,5 +164,96 @@ describe("AppHeader pure helpers", () => {
         smartPlaylistBuilderMode: "closed",
       }),
     ).toBe("#ambient");
+
+    expect(
+      computeSectionHeading({
+        activeSection: "smart-playlists",
+        selectedTag: null,
+        selectedPlaylist: null,
+        selectedSmartPlaylist: null,
+        smartPlaylistBuilderMode: "closed",
+      }),
+    ).toBe("Playlists");
+
+    const manualPlaylist: PlaylistSummary = {
+      id: "pl-1",
+      name: "Night Drive",
+      description: "",
+      coverStyle: "mosaic",
+      coverPreset: null,
+      coverImageHash: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      trackCount: 3,
+      totalDurationSeconds: 540,
+      mosaicArtworkHashes: [],
+    };
+    expect(
+      computeSectionHeading({
+        activeSection: "smart-playlists",
+        selectedTag: null,
+        selectedPlaylist: manualPlaylist,
+        selectedSmartPlaylist: null,
+        smartPlaylistBuilderMode: "closed",
+      }),
+    ).toBe("Night Drive");
+  });
+});
+
+describe("usePlaylists & cover preset pure helpers", () => {
+  it("classifies added vs duplicate-add UI feedback cleanly without duplicates", () => {
+    expect(classifyAddTrackOutcome({ addedCount: 1, skippedDuplicateIds: [] }, "trk-1")).toEqual({
+      status: "added",
+      message: "Added",
+    });
+
+    expect(
+      classifyAddTrackOutcome({ addedCount: 0, skippedDuplicateIds: ["trk-1"] }, "trk-1"),
+    ).toEqual({ status: "duplicate", message: "Already in playlist" });
+  });
+
+  it("upserts manual playlists, reorders tracks, and syncs updated track state", () => {
+    const p1: PlaylistSummary = {
+      id: "pl-1",
+      name: "Focus",
+      description: "",
+      coverStyle: "mosaic",
+      coverPreset: null,
+      coverImageHash: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      trackCount: 2,
+      totalDurationSeconds: 360,
+      mosaicArtworkHashes: [],
+    };
+    const p2: PlaylistSummary = { ...p1, id: "pl-2", name: "Gym" };
+    const p1Updated: PlaylistSummary = { ...p1, name: "Deep Focus" };
+
+    expect(upsertPlaylistInList([p1, p2], p1Updated).map((p) => p.name)).toEqual([
+      "Deep Focus",
+      "Gym",
+    ]);
+
+    const t1 = makeTrack({ id: "t1" });
+    const t2 = makeTrack({ id: "t2" });
+    const t3 = makeTrack({ id: "t3" });
+
+    expect(reorderTracksInList([t1, t2, t3], 0, 2).map((t) => t.id)).toEqual(["t2", "t3", "t1"]);
+    expect(reorderTracksInList([t1, t2], 1, 1).map((t) => t.id)).toEqual(["t1", "t2"]);
+
+    const state = { ...EMPTY_MANUAL_PLAYLIST_TRACKS, tracks: [t1, t2] };
+    expect(syncTrackInManualPlaylistState(state, makeTrack({ id: "t99" }))).toBe(state);
+    const updated = { ...t2, preference: "liked" as const };
+    expect(syncTrackInManualPlaylistState(state, updated).tracks.map((t) => t.preference)).toEqual([
+      "neutral",
+      "liked",
+    ]);
+  });
+
+  it("exposes all 8 curated gradient presets and computes readable monograms", () => {
+    expect(PLAYLIST_COVER_PRESET_LIST).toHaveLength(8);
+    expect(getPlaylistMonogram("Late Night Drive")).toBe("LN");
+    expect(getPlaylistMonogram("Focus")).toBe("FO");
+    expect(getPlaylistMonogram("   ")).toBe("PL");
   });
 });

@@ -1,4 +1,4 @@
-import type { SmartPlaylist, Tag } from "@hum/domain";
+import type { PlaylistSummary, SmartPlaylist, Tag } from "@hum/domain";
 import {
   BarChart3,
   CloudDownload,
@@ -29,8 +29,10 @@ export type NavigationSection =
 export interface SidebarProps {
   readonly activeSection: NavigationSection;
   readonly selectedTag: string | null;
+  readonly selectedPlaylistId: string | null;
   readonly selectedSmartPlaylistId: string | null;
   readonly tags: readonly Tag[];
+  readonly playlists: readonly PlaylistSummary[];
   readonly smartPlaylists: readonly SmartPlaylist[];
   readonly libraryRootCount: number;
   readonly queueCount: number;
@@ -40,7 +42,9 @@ export interface SidebarProps {
   readonly authEnabled: boolean;
   readonly onSelectSection: (section: NavigationSection) => void;
   readonly onSelectTag: (tagName: string | null) => void;
+  readonly onSelectPlaylist: (playlistId: string | null) => void;
   readonly onSelectSmartPlaylist: (playlistId: string | null) => void;
+  readonly onCreatePlaylist: () => void;
   readonly onCreateSmartPlaylist: () => void;
   readonly onTriggerUpload: () => void;
   readonly onLogout: () => void;
@@ -49,8 +53,10 @@ export interface SidebarProps {
 export function Sidebar({
   activeSection,
   selectedTag,
+  selectedPlaylistId,
   selectedSmartPlaylistId,
   tags,
+  playlists,
   smartPlaylists,
   libraryRootCount,
   queueCount,
@@ -60,7 +66,9 @@ export function Sidebar({
   authEnabled,
   onSelectSection,
   onSelectTag,
+  onSelectPlaylist,
   onSelectSmartPlaylist,
+  onCreatePlaylist,
   onCreateSmartPlaylist,
   onTriggerUpload,
   onLogout,
@@ -187,6 +195,67 @@ export function Sidebar({
             className="sidebar-group-link"
             onClick={() => {
               onSelectTag(null);
+              onSelectPlaylist(null);
+              onSelectSmartPlaylist(null);
+              onSelectSection("smart-playlists");
+            }}
+          >
+            My Playlists
+          </button>
+          <button
+            type="button"
+            className="icon-btn sidebar-add-btn"
+            title="New Playlist"
+            aria-label="New Playlist"
+            disabled={!isOnline}
+            onClick={onCreatePlaylist}
+          >
+            <Plus size={14} />
+          </button>
+        </div>
+
+        <div className="sidebar-tags">
+          {playlists.length === 0 ? (
+            <button
+              type="button"
+              className="nav-item nav-item--tag nav-item--subtle"
+              disabled={!isOnline}
+              onClick={onCreatePlaylist}
+            >
+              <ListMusic size={13} />
+              <span>Create Playlist</span>
+            </button>
+          ) : (
+            playlists.map((playlist) => {
+              const isSelected =
+                activeSection === "smart-playlists" && selectedPlaylistId === playlist.id;
+              return (
+                <button
+                  key={playlist.id}
+                  type="button"
+                  className={`nav-item nav-item--tag ${isSelected ? "nav-item--active" : ""}`}
+                  onClick={() => {
+                    onSelectTag(null);
+                    onSelectSmartPlaylist(null);
+                    onSelectPlaylist(playlist.id);
+                    onSelectSection("smart-playlists");
+                  }}
+                >
+                  <ListMusic size={13} />
+                  <span className="nav-item-label">{playlist.name}</span>
+                </button>
+              );
+            })
+          )}
+        </div>
+
+        <div className="sidebar-group-header sidebar-group-label--spaced">
+          <button
+            type="button"
+            className="sidebar-group-link"
+            onClick={() => {
+              onSelectTag(null);
+              onSelectPlaylist(null);
               onSelectSmartPlaylist(null);
               onSelectSection("smart-playlists");
             }}
@@ -227,6 +296,7 @@ export function Sidebar({
                   className={`nav-item nav-item--tag ${isSelected ? "nav-item--active" : ""}`}
                   onClick={() => {
                     onSelectTag(null);
+                    onSelectPlaylist(null);
                     onSelectSmartPlaylist(playlist.id);
                     onSelectSection("smart-playlists");
                   }}

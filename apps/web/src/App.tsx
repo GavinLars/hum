@@ -1,4 +1,5 @@
 import type {
+  PlaylistSummary,
   Preference,
   SmartPlaylist,
   SortDirection,
@@ -13,12 +14,14 @@ import {
   type TrackMetadataUpdate,
   defaultApiClient,
 } from "./api/client";
+import { AddToPlaylistModal } from "./components/AddToPlaylistModal";
 import { AppHeader, computeSectionHeading, isLibraryTrackSection } from "./components/AppHeader";
 import { AuthGate } from "./components/AuthGate";
 import { MainSectionView } from "./components/MainSectionView";
 import { MobileTabBar } from "./components/MobileTabBar";
 import { OfflineLocalShell } from "./components/OfflineLocalShell";
 import { PlaybackChrome } from "./components/PlaybackChrome";
+import { PlaylistEditorModal } from "./components/PlaylistEditorModal";
 import { type NavigationSection, Sidebar } from "./components/Sidebar";
 import { TrackMetadataDrawer } from "./components/TrackMetadataDrawer";
 import { UploadDropzone } from "./components/UploadDropzone";
@@ -30,6 +33,8 @@ import { useGlobalShortcuts } from "./hooks/use-global-shortcuts";
 import { useLibraryBrowse } from "./hooks/use-library-browse";
 import { useLibraryRoots } from "./hooks/use-library-roots";
 import { usePaginatedTracks } from "./hooks/use-paginated-tracks";
+import { usePlaylistModals } from "./hooks/use-playlist-modals";
+import { usePlaylists } from "./hooks/use-playlists";
 import { useRecap } from "./hooks/use-recap";
 import { useSmartPlaylists } from "./hooks/use-smart-playlists";
 import type { OfflineDownloadQuality } from "./offline/profile-selection";
@@ -101,6 +106,14 @@ export function App(): React.JSX.Element {
     refreshTags();
   }, [refreshTags]);
 
+  const manualPlaylists = usePlaylists({
+    isAuthenticated,
+    isOnline: offline.isOnline,
+    isActiveSection: activeSection === "smart-playlists",
+    getBundleForPlaylist: offline.getBundleForPlaylist,
+    getBundleTracks: offline.getBundleTracks,
+  });
+
   const smartPlaylists = useSmartPlaylists({
     isAuthenticated,
     isOnline: offline.isOnline,
@@ -129,6 +142,7 @@ export function App(): React.JSX.Element {
   const replacePaginatedTrack = paginatedTracks.replaceTrack;
   const prependPaginatedTrack = paginatedTracks.prependTrack;
   const refreshPaginatedTracks = paginatedTracks.refresh;
+  const syncManualPlaylistTrack = manualPlaylists.syncTrack;
   const syncSmartPlaylistTrack = smartPlaylists.syncTrack;
 
   const showLibraryBrowseSwitcher = activeSection === "library" && selectedTag === null;
@@ -156,11 +170,12 @@ export function App(): React.JSX.Element {
   const handleTrackPlayed = useCallback(
     (updated: Track): void => {
       replacePaginatedTrack(updated);
+      syncManualPlaylistTrack(updated);
       syncSmartPlaylistTrack(updated);
       syncBrowseTrack(updated);
       syncRecapTrackRef.current(updated);
     },
-    [replacePaginatedTrack, syncBrowseTrack, syncSmartPlaylistTrack],
+    [replacePaginatedTrack, syncBrowseTrack, syncManualPlaylistTrack, syncSmartPlaylistTrack],
   );
 
   const player = useAudioPlayer(defaultApiClient, {
@@ -188,6 +203,7 @@ export function App(): React.JSX.Element {
   const syncPlayerTrack = player.syncTrack;
   const syncOfflineCachedTrack = offline.syncCachedTrack;
   const queueOfflinePreference = offline.queuePreference;
+  const downloadOfflinePlaylist = offline.downloadPlaylist;
   const downloadOfflineSmartPlaylist = offline.downloadSmartPlaylist;
   const isOnline = offline.isOnline;
 
@@ -195,6 +211,7 @@ export function App(): React.JSX.Element {
     (updated: Track): void => {
       replacePaginatedTrack(updated);
       syncPlayerTrack(updated);
+      syncManualPlaylistTrack(updated);
       syncSmartPlaylistTrack(updated);
       syncBrowseTrack(updated);
       syncRecapTrackRef.current(updated);
@@ -204,6 +221,7 @@ export function App(): React.JSX.Element {
     [
       replacePaginatedTrack,
       syncBrowseTrack,
+      syncManualPlaylistTrack,
       syncOfflineCachedTrack,
       syncPlayerTrack,
       syncSmartPlaylistTrack,
@@ -300,6 +318,44 @@ export function App(): React.JSX.Element {
     [downloadOfflineSmartPlaylist],
   );
 
+  const deleteManualPlaylist = manualPlaylists.deletePlaylist;
+  const selectManualPlaylist = manualPlaylists.selectPlaylist;
+  const selectSmartPlaylist = smartPlaylists.selectPlaylist;
+
+  const handlePlaylistCreated = useCallback(
+    (created: PlaylistSummary): void => {
+      selectSmartPlaylist(null);
+      selectManualPlaylist(created.id);
+      setActiveSection("smart-playlists");
+    },
+    [selectManualPlaylist, selectSmartPlaylist],
+  );
+
+  const playlistModals = usePlaylistModals({
+    createPlaylist: manualPlaylists.createPlaylist,
+    updatePlaylist: manualPlaylists.updatePlaylist,
+    onPlaylistCreated: handlePlaylistCreated,
+  });
+
+  const handleDeleteManualPlaylist = useCallback(
+    async (playlist: PlaylistSummary): Promise<void> => {
+      setActionError(null);
+      try {
+        await deleteManualPlaylist(playlist);
+      } catch (err: unknown) {
+        setActionError(err instanceof Error ? err.message : "Failed to delete Playlist");
+      }
+    },
+    [deleteManualPlaylist],
+  );
+
+  const handleDownloadManualPlaylistOffline = useCallback(
+    async (playlist: PlaylistSummary, quality: OfflineDownloadQuality): Promise<void> => {
+      await downloadOfflinePlaylist(playlist, quality);
+    },
+    [downloadOfflinePlaylist],
+  );
+
   const handleSelectTagFromTrack = useCallback((tagName: string): void => {
     setSelectedTag(tagName);
     setActiveSection("tags");
@@ -391,6 +447,7 @@ export function App(): React.JSX.Element {
   const sectionHeading = computeSectionHeading({
     activeSection,
     selectedTag,
+    selectedPlaylist: manualPlaylists.selectedPlaylist,
     selectedSmartPlaylist: smartPlaylists.selectedPlaylist,
     smartPlaylistBuilderMode: smartPlaylists.builderMode,
   });
@@ -414,7 +471,11 @@ export function App(): React.JSX.Element {
             smartPlaylists.selectedPlaylist &&
             smartPlaylists.builderMode === "closed"
           ? smartPlaylists.tracksState.tracks.length
-          : null;
+          : activeSection === "smart-playlists" &&
+              manualPlaylists.selectedPlaylist &&
+              smartPlaylists.builderMode === "closed"
+            ? manualPlaylists.tracksState.tracks.length
+            : null;
 
   const browseError =
     showBrowseView && offline.isOnline
@@ -452,8 +513,10 @@ export function App(): React.JSX.Element {
       <Sidebar
         activeSection={activeSection}
         selectedTag={selectedTag}
+        selectedPlaylistId={manualPlaylists.selectedPlaylistId}
         selectedSmartPlaylistId={smartPlaylists.selectedPlaylistId}
         tags={tags}
+        playlists={manualPlaylists.playlists}
         smartPlaylists={smartPlaylists.smartPlaylists}
         libraryRootCount={libraryRoots.libraryRoots.length}
         queueCount={player.queue.trackIds.length}
@@ -466,9 +529,12 @@ export function App(): React.JSX.Element {
           setActiveSection(section);
         }}
         onSelectTag={setSelectedTag}
+        onSelectPlaylist={manualPlaylists.selectPlaylist}
         onSelectSmartPlaylist={smartPlaylists.selectPlaylist}
+        onCreatePlaylist={playlistModals.openCreate}
         onCreateSmartPlaylist={() => {
           setSelectedTag(null);
+          manualPlaylists.selectPlaylist(null);
           smartPlaylists.openCreate();
           setActiveSection("smart-playlists");
         }}
@@ -529,6 +595,7 @@ export function App(): React.JSX.Element {
           tags={tags}
           paginatedTracks={paginatedTracks}
           libraryBrowse={libraryBrowse}
+          manualPlaylists={manualPlaylists}
           smartPlaylists={smartPlaylists}
           recap={recap}
           libraryRoots={libraryRoots}
@@ -538,9 +605,16 @@ export function App(): React.JSX.Element {
           onPreferenceChange={handlePreferenceChange}
           onSelectTagFromTrack={handleSelectTagFromTrack}
           onEditMetadata={setEditingTrack}
+          onAddToPlaylist={playlistModals.openAddToPlaylist}
+          onOpenCreateManualPlaylist={playlistModals.openCreate}
+          onOpenEditManualPlaylist={playlistModals.openEdit}
+          onDeleteManualPlaylist={handleDeleteManualPlaylist}
+          onDownloadManualPlaylistOffline={handleDownloadManualPlaylistOffline}
           onSaveSmartPlaylist={handleSaveSmartPlaylist}
           onDeleteSmartPlaylist={handleDeleteSmartPlaylist}
           onDownloadSmartPlaylistOffline={handleDownloadSmartPlaylistOffline}
+          onSaveSmartPlaylistAsManual={playlistModals.openSaveSmartPlaylist}
+          onSaveQueueAsManual={playlistModals.openSaveQueue}
         />
       </main>
 
@@ -561,6 +635,7 @@ export function App(): React.JSX.Element {
         onCloseEq={() => setEqOpen(false)}
         onPreferenceChange={handlePreferenceChange}
         onEditMetadata={setEditingTrack}
+        onAddToPlaylist={playlistModals.openAddToPlaylist}
         onOpenQueue={() => setActiveSection("queue")}
       />
 
@@ -570,6 +645,10 @@ export function App(): React.JSX.Element {
         isOnline={offline.isOnline}
         onSelectSection={(section) => {
           smartPlaylists.closeBuilder();
+          if (section === "smart-playlists") {
+            manualPlaylists.selectPlaylist(null);
+            smartPlaylists.selectPlaylist(null);
+          }
           setActiveSection(section);
         }}
         onClearTag={() => setSelectedTag(null)}
@@ -582,6 +661,25 @@ export function App(): React.JSX.Element {
         onAttachTag={handleAttachTag}
         onDetachTag={handleDetachTag}
         onPreferenceChange={handlePreferenceChange}
+      />
+
+      <AddToPlaylistModal
+        track={playlistModals.addingTrack}
+        playlists={manualPlaylists.playlists}
+        isOnline={offline.isOnline}
+        onClose={playlistModals.closeAddToPlaylist}
+        onAddTrack={manualPlaylists.addTracksToPlaylist}
+        onCreatePlaylist={(input) => manualPlaylists.createPlaylist(input)}
+      />
+
+      <PlaylistEditorModal
+        open={playlistModals.editorOpen}
+        editingPlaylist={playlistModals.editingPlaylist}
+        snapshotSeed={playlistModals.snapshotSeed}
+        isOnline={offline.isOnline}
+        onClose={playlistModals.closeEditor}
+        onCreate={playlistModals.handleCreate}
+        onUpdate={playlistModals.handleUpdate}
       />
 
       <UploadDropzone

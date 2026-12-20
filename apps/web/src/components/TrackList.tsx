@@ -1,6 +1,6 @@
 import type { Preference, Track } from "@hum/domain";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ListPlus, ListStart, Pause, Play, SlidersHorizontal } from "lucide-react";
+import { FolderPlus, ListPlus, ListStart, Pause, Play, SlidersHorizontal } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { PreferenceButtons } from "./PreferenceButtons";
 import { TrackArtwork } from "./TrackArtwork";
@@ -21,6 +21,7 @@ export interface TrackListProps {
   readonly onEditMetadata: (track: Track) => void;
   readonly onPlayTrackNext: (track: Track) => void;
   readonly onEnqueueTrack: (track: Track) => void;
+  readonly onAddToPlaylist?: ((track: Track) => void) | undefined;
   readonly onLoadMore: () => void;
 }
 
@@ -41,6 +42,7 @@ export function TrackList({
   onEditMetadata,
   onPlayTrackNext,
   onEnqueueTrack,
+  onAddToPlaylist,
   onLoadMore,
 }: TrackListProps): React.JSX.Element {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -254,6 +256,20 @@ export function TrackList({
                   >
                     <ListPlus size={15} />
                   </button>
+                  {onAddToPlaylist ? (
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      title="Add to Playlist"
+                      aria-label={`Add ${track.metadata.title} to playlist`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onAddToPlaylist(track);
+                      }}
+                    >
+                      <FolderPlus size={14} />
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     className="icon-btn"

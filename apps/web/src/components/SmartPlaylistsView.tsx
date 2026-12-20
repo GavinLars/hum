@@ -11,6 +11,7 @@ import {
   ArrowLeft,
   CheckCircle2,
   CloudDownload,
+  CopyPlus,
   Pencil,
   Play,
   Plus,
@@ -57,6 +58,9 @@ export interface SmartPlaylistsViewProps {
     playlist: SmartPlaylist,
     quality: OfflineDownloadQuality,
   ) => Promise<void>;
+  readonly onSaveAsManualPlaylist?:
+    | ((playlist: SmartPlaylist, tracks: readonly Track[]) => void)
+    | undefined;
   readonly onDeleteOfflineBundle: (bundleId: string) => Promise<void>;
   readonly onPlayTrack: (track: Track, contextTracks: readonly Track[]) => void;
   readonly onTogglePlayPause: () => void;
@@ -65,6 +69,7 @@ export interface SmartPlaylistsViewProps {
   readonly onEditMetadata: (track: Track) => void;
   readonly onPlayTrackNext: (track: Track) => void;
   readonly onEnqueueTrack: (track: Track) => void;
+  readonly onAddToPlaylist?: ((track: Track) => void) | undefined;
 }
 
 export function SmartPlaylistsView({
@@ -88,6 +93,7 @@ export function SmartPlaylistsView({
   onSavePlaylist,
   onDeletePlaylist,
   onDownloadOffline,
+  onSaveAsManualPlaylist,
   onDeleteOfflineBundle,
   onPlayTrack,
   onTogglePlayPause,
@@ -96,6 +102,7 @@ export function SmartPlaylistsView({
   onEditMetadata,
   onPlayTrackNext,
   onEnqueueTrack,
+  onAddToPlaylist,
 }: SmartPlaylistsViewProps): React.JSX.Element {
   const [downloadQuality, setDownloadQuality] = useState<OfflineDownloadQuality>("mobile-compact");
 
@@ -243,6 +250,10 @@ export function SmartPlaylistsView({
               <ArrowLeft size={14} />
               <span>All Playlists</span>
             </button>
+            <span className="playlist-kind-badge playlist-kind-badge--smart">
+              <Sparkles size={12} />
+              Smart Playlist
+            </span>
             {isUsingOfflineCache ? (
               <span className="offline-pill offline-pill--cached">
                 <WifiOff size={12} />
@@ -331,6 +342,18 @@ export function SmartPlaylistsView({
             </button>
           ) : null}
 
+          {onSaveAsManualPlaylist ? (
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={!isOnline || tracks.length === 0}
+              onClick={() => onSaveAsManualPlaylist(selectedPlaylist, tracks)}
+            >
+              <CopyPlus size={14} />
+              <span>Save as Playlist</span>
+            </button>
+          ) : null}
+
           <button
             type="button"
             className="btn-secondary"
@@ -390,6 +413,7 @@ export function SmartPlaylistsView({
         onEditMetadata={onEditMetadata}
         onPlayTrackNext={onPlayTrackNext}
         onEnqueueTrack={onEnqueueTrack}
+        onAddToPlaylist={onAddToPlaylist}
         onLoadMore={() => undefined}
       />
     </div>

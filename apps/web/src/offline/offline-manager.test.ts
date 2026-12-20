@@ -1,4 +1,10 @@
-import { type Preference, PreferenceSchema, type SmartPlaylist, type Track } from "@hum/domain";
+import {
+  type PlaylistSummary,
+  type Preference,
+  PreferenceSchema,
+  type SmartPlaylist,
+  type Track,
+} from "@hum/domain";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { type FetchLike, createHumApiClient } from "../api/client.js";
@@ -8,10 +14,12 @@ import {
   createMemoryAudioCacheAdapter,
   createOfflineBundleManager,
   getBundleIdForAlbum,
+  getBundleIdForPlaylist,
   getCanonicalArtworkCacheKey,
   getCanonicalSquareArtworkCacheKey,
   getCanonicalTrackCacheKey,
   isAlbumBundleId,
+  isPlaylistBundleId,
 } from "./offline-manager.js";
 import { createMemoryOfflineStore } from "./offline-store.js";
 
@@ -721,5 +729,109 @@ describe("OfflineBundleManager", () => {
     expect((await manager.getBundleTracks(playlistBundle.id)).map((t) => t.id)).toEqual([
       "trk-alb-2",
     ]);
+  });
+
+  it("downloads, lists, and deletes a manual Playlist OfflineBundle using playlist:<id>", async () => {
+    const coverHash = "b".repeat(64);
+    const track1 = makeTrack("trk-pl-1", {
+      codec: "opus",
+      bitrateKbps: 160,
+      relativePath: "music/trk-pl-1.opus",
+    });
+    const track2 = makeTrack("trk-pl-2", {
+      codec: "mp3",
+      bitrateKbps: 192,
+      relativePath: "music/trk-pl-2.mp3",
+    });
+
+    const manualPlaylist: PlaylistSummary = {
+      id: "pl-roadtrip",
+      name: "Road Trip",
+      description: "Windows down",
+      coverStyle: "custom",
+      coverPreset: null,
+      coverImageHash: coverHash,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      trackCount: 2,
+      totalDurationSeconds: 360,
+      mosaicArtworkHashes: [],
+    };
+
+    expect(getBundleIdForPlaylist(manualPlaylist.id)).toBe("playlist:pl-roadtrip");
+    expect(isPlaylistBundleId("playlist:pl-roadtrip")).toBe(true);
+    expect(isPlaylistBundleId("album:artist::album")).toBe(false);
+
+    const apiFetch: FetchLike = async (input) => {
+      if (input.endsWith("/api/playlists/pl-roadtrip")) {
+        return new Response(
+          JSON.stringify({
+            playlist: manualPlaylist,
+            items: [track1, track2],
+            totalCount: 2,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("Not Found", { status: 404 });
+    };
+
+    const mediaFetch: FetchLike = async (input) => {
+      if (input.includes(`/api/artwork/${coverHash}`)) {
+        return new Response(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]), {
+          status: 200,
+          headers: { "Content-Type": "image/jpeg" },
+        });
+      }
+      if (input.includes("trk-pl-1")) {
+        return new Response(new Uint8Array(2048), {
+          status: 200,
+          headers: {
+            "Content-Type": "audio/mp4",
+            "X-Hum-Stream-Profile": "transcoded",
+          },
+        });
+      }
+      return new Response(new Uint8Array(1024), {
+        status: 200,
+        headers: {
+          "Content-Type": "audio/mpeg",
+          "X-Hum-Stream-Profile": "direct",
+        },
+      });
+    };
+
+    const store = createMemoryOfflineStore();
+    const audioCache = createMemoryAudioCacheAdapter();
+    const artworkCache = createMemoryAudioCacheAdapter();
+    const manager = createOfflineBundleManager({
+      apiClient: createHumApiClient({ fetchImpl: apiFetch }),
+      store,
+      audioCache,
+      artworkCache,
+      fetchImpl: mediaFetch,
+    });
+
+    const bundle = await manager.downloadPlaylist(manualPlaylist);
+    expect(bundle.id).toBe("playlist:pl-roadtrip");
+    expect(bundle.name).toBe("Road Trip");
+    expect(bundle.smartPlaylistId).toBeNull();
+    expect(bundle.status).toBe("ready");
+    expect(bundle.streamProfile).toBe("transcoded");
+    expect(bundle.cachedTrackIds).toEqual(["trk-pl-1", "trk-pl-2"]);
+    expect(bundle.totalBytes).toBe(3072);
+
+    const listed = await manager.listBundles();
+    expect(listed.map((b) => b.id)).toEqual(["playlist:pl-roadtrip"]);
+
+    const cachedTracks = await manager.getBundleTracks(bundle.id);
+    expect(cachedTracks.map((t) => t.id)).toEqual(["trk-pl-1", "trk-pl-2"]);
+    expect(await manager.getCachedAudioResponse("trk-pl-1")).not.toBeNull();
+    expect(await manager.getCachedArtworkResponse(coverHash)).not.toBeNull();
+
+    await manager.deleteBundle(bundle.id);
+    expect(await manager.listBundles()).toEqual([]);
+    expect(await manager.getCachedAudioResponse("trk-pl-1")).toBeNull();
+    expect(await manager.getCachedAudioResponse("trk-pl-2")).toBeNull();
   });
 });

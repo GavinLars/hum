@@ -1,4 +1,5 @@
-import { GripVertical, ListStart, Pause, Play, Trash2, X } from "lucide-react";
+import type { Track } from "@hum/domain";
+import { CopyPlus, GripVertical, ListStart, Pause, Play, Trash2, X } from "lucide-react";
 import { type PointerEvent, useEffect, useRef, useState } from "react";
 import { computeDragAutoScrollDelta } from "../player/drag-auto-scroll";
 import type { AudioPlayerController } from "../player/use-audio-player";
@@ -6,6 +7,8 @@ import { formatDuration } from "./format";
 
 export interface QueuePanelProps {
   readonly player: AudioPlayerController;
+  readonly isOnline?: boolean | undefined;
+  readonly onSaveAsPlaylist?: ((tracks: readonly Track[]) => void) | undefined;
 }
 
 interface DragReorderState {
@@ -42,7 +45,11 @@ function findDropIndex(listElement: HTMLUListElement | null, clientY: number): n
   return bestIndex;
 }
 
-export function QueuePanel({ player }: QueuePanelProps): React.JSX.Element {
+export function QueuePanel({
+  player,
+  isOnline = true,
+  onSaveAsPlaylist,
+}: QueuePanelProps): React.JSX.Element {
   const { queuedTracks, queue, isPlaying } = player;
   const listRef = useRef<HTMLUListElement | null>(null);
   const pointerYRef = useRef<number | null>(null);
@@ -155,16 +162,29 @@ export function QueuePanel({ player }: QueuePanelProps): React.JSX.Element {
           {queuedTracks.length} {queuedTracks.length === 1 ? "track" : "tracks"} ·{" "}
           {queue.shuffled ? "Shuffled" : "In order"} · Repeat: {queue.repeatMode}
         </span>
-        <button
-          type="button"
-          className="btn-ghost"
-          disabled={!hasOtherTracksToClear}
-          title="Remove all other tracks while keeping the current track playing"
-          onClick={player.clearQueue}
-        >
-          <Trash2 size={14} />
-          <span>Clear Queue</span>
-        </button>
+        <div className="queue-panel-actions">
+          {onSaveAsPlaylist ? (
+            <button
+              type="button"
+              className="btn-secondary btn-xs"
+              disabled={!isOnline || queuedTracks.length === 0}
+              onClick={() => onSaveAsPlaylist(queuedTracks)}
+            >
+              <CopyPlus size={14} />
+              <span>Save as Playlist</span>
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="btn-ghost"
+            disabled={!hasOtherTracksToClear}
+            title="Remove all other tracks while keeping the current track playing"
+            onClick={player.clearQueue}
+          >
+            <Trash2 size={14} />
+            <span>Clear Queue</span>
+          </button>
+        </div>
       </div>
 
       <ul

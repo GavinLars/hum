@@ -3,13 +3,9 @@ import {
   ArrowLeft,
   CheckCircle2,
   CloudDownload,
-  ListPlus,
-  ListStart,
-  Pause,
   Play,
   RefreshCw,
   Shuffle,
-  SlidersHorizontal,
   Trash2,
 } from "lucide-react";
 import type { LibraryBrowseController } from "../hooks/use-library-browse";
@@ -19,9 +15,9 @@ import {
   getBundleIdForAlbum,
 } from "../offline/offline-manager";
 import type { OfflineDownloadQuality } from "../offline/profile-selection";
-import { PreferenceButtons } from "./PreferenceButtons";
+import { BrowseDetailTrackList } from "./BrowseDetailTrackList";
 import { TrackArtwork } from "./TrackArtwork";
-import { formatDuration, formatFileSize } from "./format";
+import { formatFileSize } from "./format";
 
 export interface LibraryBrowseViewProps {
   readonly browse: LibraryBrowseController;
@@ -43,6 +39,7 @@ export interface LibraryBrowseViewProps {
   readonly onEditMetadata: (track: Track) => void;
   readonly onPlayTrackNext: (track: Track) => void;
   readonly onEnqueueTrack: (track: Track) => void;
+  readonly onAddToPlaylist?: ((track: Track) => void) | undefined;
 }
 
 function formatTotalDuration(seconds: number): string {
@@ -116,161 +113,6 @@ function ArtistCard({
   );
 }
 
-function DetailTrackList({
-  tracks,
-  showTrackNumbers,
-  showAlbumColumn,
-  activeTrackId,
-  isPlaying,
-  onPlayTrack,
-  onTogglePlayPause,
-  onPreferenceChange,
-  onEditMetadata,
-  onPlayTrackNext,
-  onEnqueueTrack,
-}: {
-  readonly tracks: readonly Track[];
-  readonly showTrackNumbers: boolean;
-  readonly showAlbumColumn: boolean;
-  readonly activeTrackId: string | null;
-  readonly isPlaying: boolean;
-  readonly onPlayTrack: (track: Track, contextTracks: readonly Track[]) => void;
-  readonly onTogglePlayPause: () => void;
-  readonly onPreferenceChange: (track: Track, next: Preference) => void;
-  readonly onEditMetadata: (track: Track) => void;
-  readonly onPlayTrackNext: (track: Track) => void;
-  readonly onEnqueueTrack: (track: Track) => void;
-}): React.JSX.Element {
-  return (
-    <ul className="browse-detail-tracks" aria-label={`Tracks (${tracks.length})`}>
-      {tracks.map((track, index) => {
-        const isCurrent = track.id === activeTrackId;
-        const isCurrentlyPlaying = isCurrent && isPlaying;
-        const isDisliked = track.preference === "disliked";
-        const displayNumber = track.metadata.trackNumber ?? index + 1;
-
-        const activate = (): void => {
-          if (isCurrent) {
-            onTogglePlayPause();
-          } else {
-            onPlayTrack(track, tracks);
-          }
-        };
-
-        return (
-          <li
-            key={track.id}
-            data-track-id={track.id}
-            className={`browse-track-row ${isCurrent ? "browse-track-row--active" : ""} ${isDisliked ? "browse-track-row--disliked" : ""}`}
-            onClick={activate}
-            onKeyDown={(event) => {
-              if (
-                event.target === event.currentTarget &&
-                (event.key === "Enter" || event.key === " ")
-              ) {
-                event.preventDefault();
-                activate();
-              }
-            }}
-          >
-            <button
-              type="button"
-              className={`browse-track-num-btn ${isCurrent ? "browse-track-num-btn--active" : ""}`}
-              aria-label={
-                isCurrentlyPlaying
-                  ? `Pause ${track.metadata.title}`
-                  : `Play ${track.metadata.title}`
-              }
-              onClick={(event) => {
-                event.stopPropagation();
-                activate();
-              }}
-            >
-              {isCurrentlyPlaying ? (
-                <Pause size={14} fill="currentColor" />
-              ) : isCurrent ? (
-                <Play size={14} fill="currentColor" />
-              ) : showTrackNumbers ? (
-                <span className="browse-track-num">{displayNumber}</span>
-              ) : (
-                <Play size={14} fill="currentColor" />
-              )}
-            </button>
-
-            {!showTrackNumbers ? (
-              <TrackArtwork
-                artworkHash={track.artworkHash}
-                title={track.metadata.title}
-                variant="row"
-                isPlaying={isCurrentlyPlaying}
-              />
-            ) : null}
-
-            <div className="browse-track-main">
-              <span className="browse-track-title">{track.metadata.title}</span>
-              <span className="browse-track-sub">
-                {showAlbumColumn
-                  ? (track.metadata.album ?? track.metadata.artist ?? "Single")
-                  : (track.metadata.artist ?? "Unknown Artist")}
-              </span>
-            </div>
-
-            <div className="browse-track-pref">
-              <PreferenceButtons
-                preference={track.preference}
-                size="sm"
-                trackTitle={track.metadata.title}
-                onChange={(next) => onPreferenceChange(track, next)}
-              />
-            </div>
-
-            <span className="browse-track-duration">{formatDuration(track.durationSeconds)}</span>
-
-            <div className="browse-track-actions">
-              <button
-                type="button"
-                className="icon-btn"
-                title="Play Next"
-                aria-label={`Play ${track.metadata.title} next`}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onPlayTrackNext(track);
-                }}
-              >
-                <ListStart size={15} />
-              </button>
-              <button
-                type="button"
-                className="icon-btn"
-                title="Add to Queue"
-                aria-label={`Add ${track.metadata.title} to queue`}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onEnqueueTrack(track);
-                }}
-              >
-                <ListPlus size={15} />
-              </button>
-              <button
-                type="button"
-                className="icon-btn"
-                title="Edit TrackMetadata & Tags"
-                aria-label={`Edit metadata for ${track.metadata.title}`}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onEditMetadata(track);
-                }}
-              >
-                <SlidersHorizontal size={14} />
-              </button>
-            </div>
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
 export function LibraryBrowseView({
   browse,
   activeTrackId,
@@ -287,6 +129,7 @@ export function LibraryBrowseView({
   onEditMetadata,
   onPlayTrackNext,
   onEnqueueTrack,
+  onAddToPlaylist,
 }: LibraryBrowseViewProps): React.JSX.Element {
   // Album Detail View
   if (browse.selectedAlbum !== null) {
@@ -459,7 +302,7 @@ export function LibraryBrowseView({
               <p className="empty-title">No tracks found in this album</p>
             </div>
           ) : (
-            <DetailTrackList
+            <BrowseDetailTrackList
               tracks={tracks}
               showTrackNumbers
               showAlbumColumn={false}
@@ -471,6 +314,7 @@ export function LibraryBrowseView({
               onEditMetadata={onEditMetadata}
               onPlayTrackNext={onPlayTrackNext}
               onEnqueueTrack={onEnqueueTrack}
+              onAddToPlaylist={onAddToPlaylist}
             />
           )}
         </div>
@@ -579,7 +423,7 @@ export function LibraryBrowseView({
                 {tracks.length === 0 ? (
                   <p className="empty-subtitle">No tracks found for this artist.</p>
                 ) : (
-                  <DetailTrackList
+                  <BrowseDetailTrackList
                     tracks={tracks}
                     showTrackNumbers={false}
                     showAlbumColumn
@@ -591,6 +435,7 @@ export function LibraryBrowseView({
                     onEditMetadata={onEditMetadata}
                     onPlayTrackNext={onPlayTrackNext}
                     onEnqueueTrack={onEnqueueTrack}
+                    onAddToPlaylist={onAddToPlaylist}
                   />
                 )}
               </div>

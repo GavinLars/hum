@@ -1,9 +1,10 @@
-import type { Preference, SmartPlaylist, Tag, Track } from "@hum/domain";
+import type { PlaylistSummary, Preference, SmartPlaylist, Tag, Track } from "@hum/domain";
 import { lazy } from "react";
 import type { CreateSmartPlaylistInput } from "../api/client";
 import type { LibraryBrowseController } from "../hooks/use-library-browse";
 import type { LibraryRootsController } from "../hooks/use-library-roots";
 import type { PaginatedTracksState } from "../hooks/use-paginated-tracks";
+import type { PlaylistsController } from "../hooks/use-playlists";
 import type { RecapController } from "../hooks/use-recap";
 import type { SmartPlaylistsController } from "../hooks/use-smart-playlists";
 import type { OfflineDownloadQuality } from "../offline/profile-selection";
@@ -22,8 +23,8 @@ const LazyLibraryFoldersView = lazy(() =>
   import("./LibraryFoldersView").then((m) => ({ default: m.LibraryFoldersView })),
 );
 const LazyRecapView = lazy(() => import("./RecapView").then((m) => ({ default: m.RecapView })));
-const LazySmartPlaylistsView = lazy(() =>
-  import("./SmartPlaylistsView").then((m) => ({ default: m.SmartPlaylistsView })),
+const LazyPlaylistsView = lazy(() =>
+  import("./PlaylistsView").then((m) => ({ default: m.PlaylistsView })),
 );
 
 export interface MainSectionViewProps {
@@ -33,6 +34,7 @@ export interface MainSectionViewProps {
   readonly tags: readonly Tag[];
   readonly paginatedTracks: PaginatedTracksState;
   readonly libraryBrowse: LibraryBrowseController;
+  readonly manualPlaylists: PlaylistsController;
   readonly smartPlaylists: SmartPlaylistsController;
   readonly recap: RecapController;
   readonly libraryRoots: LibraryRootsController;
@@ -42,6 +44,14 @@ export interface MainSectionViewProps {
   readonly onPreferenceChange: (track: Track, nextPreference: Preference) => void;
   readonly onSelectTagFromTrack: (tagName: string) => void;
   readonly onEditMetadata: (track: Track) => void;
+  readonly onAddToPlaylist: (track: Track) => void;
+  readonly onOpenCreateManualPlaylist: () => void;
+  readonly onOpenEditManualPlaylist: (playlist: PlaylistSummary) => void;
+  readonly onDeleteManualPlaylist: (playlist: PlaylistSummary) => Promise<void>;
+  readonly onDownloadManualPlaylistOffline: (
+    playlist: PlaylistSummary,
+    quality: OfflineDownloadQuality,
+  ) => Promise<void>;
   readonly onSaveSmartPlaylist: (
     input: CreateSmartPlaylistInput,
     existingId: string | null,
@@ -51,6 +61,8 @@ export interface MainSectionViewProps {
     playlist: SmartPlaylist,
     quality: OfflineDownloadQuality,
   ) => Promise<void>;
+  readonly onSaveSmartPlaylistAsManual: (playlist: SmartPlaylist, tracks: readonly Track[]) => void;
+  readonly onSaveQueueAsManual: (tracks: readonly Track[]) => void;
 }
 
 export function MainSectionView({
@@ -60,6 +72,7 @@ export function MainSectionView({
   tags,
   paginatedTracks,
   libraryBrowse,
+  manualPlaylists,
   smartPlaylists,
   recap,
   libraryRoots,
@@ -69,9 +82,16 @@ export function MainSectionView({
   onPreferenceChange,
   onSelectTagFromTrack,
   onEditMetadata,
+  onAddToPlaylist,
+  onOpenCreateManualPlaylist,
+  onOpenEditManualPlaylist,
+  onDeleteManualPlaylist,
+  onDownloadManualPlaylistOffline,
   onSaveSmartPlaylist,
   onDeleteSmartPlaylist,
   onDownloadSmartPlaylistOffline,
+  onSaveSmartPlaylistAsManual,
+  onSaveQueueAsManual,
 }: MainSectionViewProps): React.JSX.Element {
   const activeTrackId = player.currentTrack?.id ?? null;
 
@@ -94,6 +114,7 @@ export function MainSectionView({
           onEditMetadata={onEditMetadata}
           onPlayTrackNext={player.playTrackNext}
           onEnqueueTrack={player.enqueueTrack}
+          onAddToPlaylist={onAddToPlaylist}
         />
       </LazyViewBoundary>
     );
@@ -116,6 +137,7 @@ export function MainSectionView({
         onEditMetadata={onEditMetadata}
         onPlayTrackNext={player.playTrackNext}
         onEnqueueTrack={player.enqueueTrack}
+        onAddToPlaylist={onAddToPlaylist}
         onLoadMore={paginatedTracks.loadMore}
       />
     );
@@ -123,36 +145,35 @@ export function MainSectionView({
 
   if (activeSection === "smart-playlists") {
     return (
-      <LazyViewBoundary resetKey="smart-playlists" label="Smart Playlists">
-        <LazySmartPlaylistsView
-          smartPlaylists={smartPlaylists.smartPlaylists}
-          selectedPlaylist={smartPlaylists.selectedPlaylist}
-          tracks={smartPlaylists.tracksState.tracks}
-          isLoadingTracks={smartPlaylists.tracksState.isLoading}
-          isUsingOfflineCache={smartPlaylists.tracksState.isUsingOfflineCache}
-          tracksError={smartPlaylists.tracksState.errorMessage}
-          builderMode={smartPlaylists.builderMode}
+      <LazyViewBoundary resetKey="playlists" label="Playlists">
+        <LazyPlaylistsView
+          manualPlaylists={manualPlaylists}
+          smartPlaylists={smartPlaylists}
           tags={tags}
           isOnline={offline.isOnline}
           activeTrackId={activeTrackId}
           isPlaying={player.isPlaying}
           activeDownload={offline.activeDownload}
+          getBundleForPlaylist={offline.getBundleForPlaylist}
           getBundleForSmartPlaylist={offline.getBundleForSmartPlaylist}
-          onSelectPlaylist={smartPlaylists.selectPlaylist}
-          onOpenCreate={smartPlaylists.openCreate}
-          onOpenEdit={smartPlaylists.openEdit}
-          onCloseBuilder={smartPlaylists.closeBuilder}
-          onSavePlaylist={onSaveSmartPlaylist}
-          onDeletePlaylist={onDeleteSmartPlaylist}
-          onDownloadOffline={onDownloadSmartPlaylistOffline}
+          onOpenCreateManual={onOpenCreateManualPlaylist}
+          onOpenEditManual={onOpenEditManualPlaylist}
+          onDeleteManualPlaylist={onDeleteManualPlaylist}
+          onDownloadManualPlaylistOffline={onDownloadManualPlaylistOffline}
+          onSaveSmartPlaylist={onSaveSmartPlaylist}
+          onDeleteSmartPlaylist={onDeleteSmartPlaylist}
+          onDownloadSmartPlaylistOffline={onDownloadSmartPlaylistOffline}
+          onSaveSmartPlaylistAsManual={onSaveSmartPlaylistAsManual}
           onDeleteOfflineBundle={offline.deleteBundle}
           onPlayTrack={(track, contextTracks) => player.playTrackFromList(track, contextTracks)}
+          onShuffleTracks={onShuffleTracks}
           onTogglePlayPause={player.togglePlayPause}
           onPreferenceChange={onPreferenceChange}
           onSelectTag={onSelectTagFromTrack}
           onEditMetadata={onEditMetadata}
           onPlayTrackNext={player.playTrackNext}
           onEnqueueTrack={player.enqueueTrack}
+          onAddToPlaylist={onAddToPlaylist}
         />
       </LazyViewBoundary>
     );
@@ -185,6 +206,7 @@ export function MainSectionView({
     return (
       <OfflineBundlesView
         offline={offline}
+        playlists={manualPlaylists.playlists}
         smartPlaylists={smartPlaylists.smartPlaylists}
         activeTrackId={activeTrackId}
         isPlaying={player.isPlaying}
@@ -195,9 +217,16 @@ export function MainSectionView({
         onEditMetadata={onEditMetadata}
         onPlayTrackNext={player.playTrackNext}
         onEnqueueTrack={player.enqueueTrack}
+        onAddToPlaylist={onAddToPlaylist}
       />
     );
   }
 
-  return <QueuePanel player={player} />;
+  return (
+    <QueuePanel
+      player={player}
+      isOnline={offline.isOnline}
+      onSaveAsPlaylist={onSaveQueueAsManual}
+    />
+  );
 }

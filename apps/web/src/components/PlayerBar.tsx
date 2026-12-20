@@ -1,6 +1,7 @@
 import type { Preference, Track } from "@hum/domain";
 import {
   AudioLines,
+  FolderPlus,
   ListMusic,
   Loader2,
   MessageSquareQuote,
@@ -33,6 +34,7 @@ export interface PlayerBarProps {
   readonly onToggleEq: () => void;
   readonly onPreferenceChange: (track: Track, next: Preference) => void;
   readonly onEditMetadata: (track: Track) => void;
+  readonly onAddToPlaylist?: ((track: Track) => void) | undefined;
   readonly onOpenQueue: () => void;
 }
 
@@ -46,6 +48,7 @@ export function PlayerBar({
   onToggleEq,
   onPreferenceChange,
   onEditMetadata,
+  onAddToPlaylist,
   onOpenQueue,
 }: PlayerBarProps): React.JSX.Element {
   const { currentTrack, isPlaying, isBuffering, currentTime, duration, volume, muted, queue } =
@@ -81,6 +84,17 @@ export function PlayerBar({
               trackTitle={currentTrack.metadata.title}
               onChange={(next) => onPreferenceChange(currentTrack, next)}
             />
+            {onAddToPlaylist ? (
+              <button
+                type="button"
+                className="icon-btn"
+                title="Add to Playlist"
+                aria-label="Add current track to playlist"
+                onClick={() => onAddToPlaylist(currentTrack)}
+              >
+                <FolderPlus size={15} />
+              </button>
+            ) : null}
             <button
               type="button"
               className="icon-btn"

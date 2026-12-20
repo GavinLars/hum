@@ -1,4 +1,11 @@
-import type { Lyrics, OfflineBundle, Preference, SmartPlaylist, Track } from "@hum/domain";
+import type {
+  Lyrics,
+  OfflineBundle,
+  PlaylistSummary,
+  Preference,
+  SmartPlaylist,
+  Track,
+} from "@hum/domain";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type HumApiClient, defaultApiClient } from "../api/client";
 import {
@@ -9,6 +16,7 @@ import {
   type StoragePersistenceInfo,
   createOfflineBundleManager,
   getBundleIdForAlbum,
+  getBundleIdForPlaylist,
 } from "./offline-manager";
 import type { PendingPlayEvent, PendingPreferenceMutation } from "./offline-store";
 import type { OfflineDownloadQuality } from "./profile-selection";
@@ -31,6 +39,10 @@ export interface OfflineBundlesController {
     playlist: SmartPlaylist,
     quality?: OfflineDownloadQuality,
   ): Promise<OfflineBundle | null>;
+  downloadPlaylist(
+    playlist: PlaylistSummary,
+    quality?: OfflineDownloadQuality,
+  ): Promise<OfflineBundle | null>;
   downloadAlbumBundle(
     albumSummary: AlbumBundleTarget,
     tracks: readonly Track[],
@@ -39,6 +51,7 @@ export interface OfflineBundlesController {
   deleteBundle(bundleId: string): Promise<void>;
   getBundleTracks(bundleId: string): Promise<readonly Track[]>;
   getBundleForSmartPlaylist(smartPlaylistId: string): OfflineBundle | null;
+  getBundleForPlaylist(playlistId: string): OfflineBundle | null;
   getBundleForAlbum(artist: string, album: string): OfflineBundle | null;
   queuePreference(trackId: string, preference: Preference): Promise<void>;
   queuePlayEvent(input: PendingPlayEventInput): Promise<void>;
@@ -244,6 +257,33 @@ export function useOfflineBundles(options: {
     [getManager, refreshState],
   );
 
+  const downloadPlaylist = useCallback(
+    async (
+      playlist: PlaylistSummary,
+      quality: OfflineDownloadQuality = "mobile-compact",
+    ): Promise<OfflineBundle | null> => {
+      setErrorMessage(null);
+      const manager = getManager();
+      try {
+        const result = await manager.downloadPlaylist(playlist, {
+          quality,
+          onProgress: (progress) => {
+            setActiveDownload(progress);
+          },
+        });
+        await refreshState();
+        return result;
+      } catch (err: unknown) {
+        setErrorMessage(err instanceof Error ? err.message : "Failed to download Playlist Offline");
+        await refreshState();
+        return null;
+      } finally {
+        setActiveDownload(null);
+      }
+    },
+    [getManager, refreshState],
+  );
+
   const downloadAlbumBundle = useCallback(
     async (
       albumSummary: AlbumBundleTarget,
@@ -295,6 +335,14 @@ export function useOfflineBundles(options: {
   const getBundleForSmartPlaylist = useCallback(
     (smartPlaylistId: string): OfflineBundle | null => {
       return bundles.find((bundle) => bundle.smartPlaylistId === smartPlaylistId) ?? null;
+    },
+    [bundles],
+  );
+
+  const getBundleForPlaylist = useCallback(
+    (playlistId: string): OfflineBundle | null => {
+      const targetId = getBundleIdForPlaylist(playlistId);
+      return bundles.find((bundle) => bundle.id === targetId) ?? null;
     },
     [bundles],
   );
@@ -390,10 +438,12 @@ export function useOfflineBundles(options: {
       errorMessage,
       totalCachedBytes,
       downloadSmartPlaylist,
+      downloadPlaylist,
       downloadAlbumBundle,
       deleteBundle,
       getBundleTracks,
       getBundleForSmartPlaylist,
+      getBundleForPlaylist,
       getBundleForAlbum,
       queuePreference,
       queuePlayEvent,
@@ -412,9 +462,11 @@ export function useOfflineBundles(options: {
       clearError,
       deleteBundle,
       downloadAlbumBundle,
+      downloadPlaylist,
       downloadSmartPlaylist,
       errorMessage,
       getBundleForAlbum,
+      getBundleForPlaylist,
       getBundleForSmartPlaylist,
       getBundleTracks,
       getCachedLyrics,

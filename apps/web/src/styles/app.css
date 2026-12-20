@@ -471,7 +471,7 @@ button:disabled {
 
 .track-list-header {
   display: grid;
-  grid-template-columns: 40px minmax(180px, 2fr) minmax(110px, 1.1fr) minmax(110px, 1fr) 72px 52px 72px;
+  grid-template-columns: 40px minmax(180px, 2fr) minmax(110px, 1.1fr) minmax(110px, 1fr) 72px 52px 136px;
   align-items: center;
   gap: 10px;
   padding: 9px 24px;
@@ -504,7 +504,7 @@ button:disabled {
   left: 0;
   width: 100%;
   display: grid;
-  grid-template-columns: 40px minmax(180px, 2fr) minmax(110px, 1.1fr) minmax(110px, 1fr) 72px 52px 72px;
+  grid-template-columns: 40px minmax(180px, 2fr) minmax(110px, 1.1fr) minmax(110px, 1fr) 72px 52px 136px;
   align-items: center;
   gap: 10px;
   padding: 0 24px;
@@ -5993,5 +5993,772 @@ button:disabled {
 
   .recap-album-card {
     padding: 10px;
+  }
+}
+
+/* ==========================================================================
+   Manual Playlists, Unified Playlists View, Cover Picker & Modals (Ticket 029)
+   ========================================================================== */
+
+.playlists-overview {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+.playlists-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.playlists-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.playlists-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.playlists-section-header {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.playlists-section-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.playlists-section-title h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+}
+
+.playlists-section-sub {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.playlist-kind-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.playlist-kind-badge--manual {
+  background: rgba(226, 179, 107, 0.16);
+  color: var(--accent-strong);
+  border: 1px solid rgba(226, 179, 107, 0.34);
+}
+
+.playlist-kind-badge--smart {
+  background: rgba(139, 92, 246, 0.16);
+  color: #c4b5fd;
+  border: 1px solid rgba(167, 139, 250, 0.32);
+}
+
+.playlists-empty-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px 22px;
+  border-radius: var(--radius-md);
+  border: 1px dashed var(--border-strong);
+  background: rgba(255, 255, 255, 0.02);
+  flex-wrap: wrap;
+}
+
+.playlists-empty-card .empty-title {
+  margin: 0 0 4px;
+  font-size: 14.5px;
+}
+
+.playlists-empty-card .empty-subtitle {
+  margin: 0;
+  max-width: 520px;
+}
+
+.manual-playlist-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 16px;
+}
+
+.manual-playlist-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  overflow: hidden;
+  transition: border-color 140ms ease, transform 140ms ease, background 140ms ease;
+}
+
+.manual-playlist-card:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-surface-elevated);
+  transform: translateY(-1px);
+}
+
+.manual-playlist-card-main {
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  padding: 12px 12px 10px;
+  gap: 10px;
+  width: 100%;
+}
+
+.manual-playlist-cover-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.manual-playlist-cover-badge {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  background: rgba(9, 9, 11, 0.78);
+  color: var(--accent-strong);
+  border: 1px solid rgba(226, 179, 107, 0.32);
+  backdrop-filter: blur(8px);
+}
+
+.manual-playlist-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.manual-playlist-card-title {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 650;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.manual-playlist-card-desc {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.manual-playlist-card .sp-card-actions {
+  padding: 0 12px 12px;
+}
+
+/* Playlist Cover Renderer */
+.playlist-cover {
+  width: 100%;
+  height: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--bg-surface-elevated);
+  position: relative;
+  flex-shrink: 0;
+}
+
+.playlist-cover--mini {
+  width: 42px;
+  height: 42px;
+  border-radius: 7px;
+}
+
+.playlist-cover--hero {
+  width: 100%;
+  height: 100%;
+  border-radius: var(--radius-md);
+}
+
+.playlist-cover--preview {
+  width: 148px;
+  height: 148px;
+  border-radius: var(--radius-md);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.42);
+}
+
+.playlist-cover-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.playlist-cover--mosaic {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  grid-template-rows: repeat(2, 1fr);
+  gap: 1px;
+  background: rgba(9, 9, 11, 0.85);
+}
+
+.playlist-cover-tile {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.playlist-cover--default {
+  background: radial-gradient(circle at 24% 20%, rgba(226, 179, 107, 0.34), transparent 56%),
+    linear-gradient(135deg, #27272a 0%, #18181b 56%, #09090b 100%);
+  color: var(--accent-strong);
+}
+
+.playlist-cover-gradient-inner {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px;
+}
+
+.playlist-cover-monogram {
+  font-size: 28px;
+  font-weight: 750;
+  letter-spacing: -0.04em;
+  line-height: 1;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
+}
+
+.playlist-cover--mini .playlist-cover-monogram {
+  font-size: 12px;
+}
+
+.playlist-cover--mini .playlist-cover-gradient-inner {
+  gap: 2px;
+  padding: 4px;
+}
+
+.playlist-back-btn {
+  align-self: flex-start;
+}
+
+.playlist-hero-desc {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--text-secondary);
+  max-width: 640px;
+  line-height: 1.45;
+}
+
+.browse-track-row.playlist-track-row,
+.browse-track-row.playlist-track-row:has(.track-artwork--row) {
+  grid-template-columns: 28px 34px 40px minmax(0, 1fr) auto 52px auto;
+}
+
+.playlist-track-actions {
+  gap: 2px;
+}
+
+.playlist-move-btn {
+  opacity: 0.72;
+}
+
+.playlist-move-btn:hover:not(:disabled) {
+  opacity: 1;
+}
+
+.queue-panel-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sheet-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Playlist Editor & Add-to-Playlist Modals */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(5, 5, 8, 0.72);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.modal-backdrop-btn {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  border: none;
+  cursor: default;
+}
+
+.playlist-modal {
+  position: relative;
+  z-index: 1;
+  margin: 0;
+  padding: 0;
+  width: min(560px, 100%);
+  max-height: min(88dvh, 760px);
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+  overflow: hidden;
+}
+
+.playlist-modal--picker {
+  width: min(460px, 100%);
+}
+
+.playlist-modal-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.playlist-modal-header h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.playlist-editor-form {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 18px 20px 20px;
+  overflow-y: auto;
+}
+
+.playlist-editor-top {
+  display: flex;
+  gap: 18px;
+  align-items: flex-start;
+}
+
+.playlist-editor-preview {
+  flex-shrink: 0;
+}
+
+.playlist-editor-fields {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.playlist-desc-input {
+  resize: vertical;
+  min-height: 60px;
+  line-height: 1.4;
+}
+
+.playlist-snapshot-note {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--accent-strong);
+}
+
+.cover-picker-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cover-picker-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.cover-style-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.cover-style-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 9px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.025);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
+}
+
+.cover-style-tab--active {
+  border-color: var(--accent);
+  background: var(--accent-dim);
+  color: var(--accent-strong);
+}
+
+.cover-picker-hint {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.cover-preset-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.cover-preset-swatch {
+  position: relative;
+  height: 58px;
+  border-radius: var(--radius-sm);
+  border: 2px solid transparent;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-start;
+  padding: 7px 8px;
+  overflow: hidden;
+  transition: transform 120ms ease, border-color 120ms ease;
+}
+
+.cover-preset-swatch:hover {
+  transform: translateY(-1px);
+}
+
+.cover-preset-swatch--active {
+  border-color: #ffffff;
+  box-shadow: 0 0 0 2px rgba(226, 179, 107, 0.65);
+}
+
+.cover-preset-check {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: rgba(9, 9, 11, 0.72);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cover-preset-name {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #ffffff;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.65);
+}
+
+.cover-upload-box {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 14px;
+  border-radius: var(--radius-sm);
+  border: 1px dashed var(--border-strong);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.playlist-modal-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding-top: 6px;
+}
+
+/* Add to Playlist Picker */
+.picker-track-preview {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.picker-track-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.picker-track-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.picker-track-artist {
+  font-size: 12px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.picker-inline-create {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 20px 6px;
+}
+
+.picker-inline-create .text-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.picker-new-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 20px 4px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px dashed var(--border-strong);
+  color: var(--accent-strong);
+  font-size: 13px;
+  font-weight: 550;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.picker-new-btn:hover:not(:disabled) {
+  background: var(--accent-dim);
+  border-color: var(--accent);
+}
+
+.picker-search-box {
+  margin: 10px 20px 4px;
+  width: auto;
+}
+
+.picker-list {
+  list-style: none;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px 16px;
+  overflow-y: auto;
+  max-height: 360px;
+}
+
+.picker-list-item {
+  list-style: none;
+}
+
+.picker-empty {
+  padding: 18px 12px;
+  text-align: center;
+}
+
+.picker-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  text-align: left;
+  transition: background 120ms ease;
+}
+
+.picker-row:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.picker-row--added {
+  background: rgba(74, 222, 128, 0.08);
+}
+
+.picker-row--duplicate {
+  background: rgba(226, 179, 107, 0.08);
+}
+
+.picker-row-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.picker-row-title {
+  font-size: 13.5px;
+  font-weight: 550;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.picker-row-sub {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.picker-row-status {
+  flex-shrink: 0;
+}
+
+.picker-row-plus {
+  color: var(--text-secondary);
+}
+
+.picker-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-secondary);
+}
+
+.picker-badge--added {
+  background: rgba(74, 222, 128, 0.16);
+  color: var(--ok);
+}
+
+.picker-badge--duplicate {
+  background: rgba(226, 179, 107, 0.16);
+  color: var(--accent-strong);
+}
+
+@media (max-width: 767px) {
+  .playlists-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .playlists-toolbar-actions {
+    width: 100%;
+  }
+
+  .playlists-toolbar-actions > button {
+    flex: 1;
+    justify-content: center;
+  }
+
+  .manual-playlist-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .manual-playlist-card-main {
+    padding: 9px 9px 6px;
+  }
+
+  .manual-playlist-card .sp-card-actions {
+    padding: 0 9px 9px;
+  }
+
+  .browse-track-row.playlist-track-row,
+  .browse-track-row.playlist-track-row:has(.track-artwork--row) {
+    grid-template-columns: 24px 28px 36px minmax(0, 1fr) auto;
+    gap: 8px;
+  }
+
+  .playlist-track-row .browse-track-pref,
+  .playlist-track-row .browse-track-duration {
+    display: none;
+  }
+
+  .modal-backdrop {
+    padding: 0;
+    align-items: flex-end;
+  }
+
+  .playlist-modal {
+    width: 100%;
+    max-height: 100dvh;
+    height: 100dvh;
+    border-radius: 0;
+    border: none;
+  }
+
+  .playlist-modal-header {
+    padding-top: calc(env(safe-area-inset-top, 0px) + 14px);
+  }
+
+  .playlist-editor-top {
+    flex-direction: column;
+    align-items: center;
+  }
+
+  .playlist-editor-fields {
+    width: 100%;
+  }
+
+  .playlist-modal input,
+  .playlist-modal textarea,
+  .playlist-modal select {
+    font-size: 16px;
+  }
+
+  .cover-preset-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

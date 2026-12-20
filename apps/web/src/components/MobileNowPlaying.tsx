@@ -2,6 +2,7 @@ import type { Lyrics, Preference, Track } from "@hum/domain";
 import {
   AudioLines,
   ChevronDown,
+  FolderPlus,
   ListMusic,
   Loader2,
   MessageSquareQuote,
@@ -31,6 +32,7 @@ export interface MobileNowPlayingProps {
   readonly onExpandedChange: (expanded: boolean) => void;
   readonly onPreferenceChange: (track: Track, next: Preference) => void;
   readonly onEditMetadata: (track: Track) => void;
+  readonly onAddToPlaylist?: ((track: Track) => void) | undefined;
   readonly onOpenQueue: () => void;
   readonly eqEnabled: boolean;
   readonly eqProfileName: string;
@@ -46,6 +48,7 @@ export function MobileNowPlaying({
   onExpandedChange,
   onPreferenceChange,
   onEditMetadata,
+  onAddToPlaylist,
   onOpenQueue,
   eqEnabled,
   eqProfileName,
@@ -175,17 +178,32 @@ export function MobileNowPlaying({
                   <ChevronDown size={24} />
                 </button>
                 <div className="sheet-header-label">{showLyrics ? "Lyrics" : "Now Playing"}</div>
-                <button
-                  type="button"
-                  className="icon-btn sheet-icon-btn"
-                  onClick={() => {
-                    onExpandedChange(false);
-                    onEditMetadata(currentTrack);
-                  }}
-                  aria-label="Edit Track Metadata"
-                >
-                  <SlidersHorizontal size={19} />
-                </button>
+                <div className="sheet-header-actions">
+                  {onAddToPlaylist ? (
+                    <button
+                      type="button"
+                      className="icon-btn sheet-icon-btn"
+                      onClick={() => {
+                        onExpandedChange(false);
+                        onAddToPlaylist(currentTrack);
+                      }}
+                      aria-label="Add Track to Playlist"
+                    >
+                      <FolderPlus size={19} />
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="icon-btn sheet-icon-btn"
+                    onClick={() => {
+                      onExpandedChange(false);
+                      onEditMetadata(currentTrack);
+                    }}
+                    aria-label="Edit Track Metadata"
+                  >
+                    <SlidersHorizontal size={19} />
+                  </button>
+                </div>
               </div>
             </div>
 

@@ -2,6 +2,7 @@ import {
   type OfflineBundle,
   type OfflineDownloadQuality,
   OfflineDownloadQualitySchema,
+  type PlaylistSummary,
   type Preference,
   type SmartPlaylist,
   type Track,
@@ -12,6 +13,7 @@ import {
   CloudDownload,
   Disc3,
   HardDrive,
+  ListMusic,
   Play,
   RefreshCw,
   ShieldCheck,
@@ -19,7 +21,11 @@ import {
   WifiOff,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { isAlbumBundleId } from "../offline/offline-manager";
+import {
+  getBundleIdForPlaylist,
+  isAlbumBundleId,
+  isPlaylistBundleId,
+} from "../offline/offline-manager";
 import type { OfflineBundlesController } from "../offline/use-offline-bundles";
 import { PlaybackDebugLogPanel } from "./PlaybackDebugLogPanel";
 import { TrackList } from "./TrackList";
@@ -27,6 +33,7 @@ import { formatFileSize } from "./format";
 
 export interface OfflineBundlesViewProps {
   readonly offline: OfflineBundlesController;
+  readonly playlists?: readonly PlaylistSummary[] | undefined;
   readonly smartPlaylists: readonly SmartPlaylist[];
   readonly activeTrackId: string | null;
   readonly isPlaying: boolean;
@@ -37,10 +44,12 @@ export interface OfflineBundlesViewProps {
   readonly onEditMetadata: (track: Track) => void;
   readonly onPlayTrackNext: (track: Track) => void;
   readonly onEnqueueTrack: (track: Track) => void;
+  readonly onAddToPlaylist?: ((track: Track) => void) | undefined;
 }
 
 export function OfflineBundlesView({
   offline,
+  playlists = [],
   smartPlaylists,
   activeTrackId,
   isPlaying,
@@ -51,6 +60,7 @@ export function OfflineBundlesView({
   onEditMetadata,
   onPlayTrackNext,
   onEnqueueTrack,
+  onAddToPlaylist,
 }: OfflineBundlesViewProps): React.JSX.Element {
   const [selectedBundleId, setSelectedBundleId] = useState<string | null>(null);
   const [selectedTracks, setSelectedTracks] = useState<readonly Track[]>([]);
@@ -93,6 +103,9 @@ export function OfflineBundlesView({
     }
   };
 
+  const uncachedManualPlaylists = playlists.filter(
+    (playlist) => playlist.trackCount > 0 && !offline.getBundleForPlaylist(playlist.id),
+  );
   const uncachedPlaylists = smartPlaylists.filter(
     (playlist) => !offline.getBundleForSmartPlaylist(playlist.id),
   );
@@ -120,6 +133,11 @@ export function OfflineBundlesView({
                 <span className="offline-pill offline-pill--cached">
                   <Disc3 size={12} />
                   Album
+                </span>
+              ) : isPlaylistBundleId(selectedBundle.id) ? (
+                <span className="offline-pill offline-pill--cached">
+                  <ListMusic size={12} />
+                  Playlist
                 </span>
               ) : null}
               <span className="offline-pill">
@@ -180,6 +198,7 @@ export function OfflineBundlesView({
           onEditMetadata={onEditMetadata}
           onPlayTrackNext={onPlayTrackNext}
           onEnqueueTrack={onEnqueueTrack}
+          onAddToPlaylist={onAddToPlaylist}
           onLoadMore={() => undefined}
         />
       </div>
@@ -316,6 +335,10 @@ export function OfflineBundlesView({
                 ? (smartPlaylists.find((p) => p.id === bundle.smartPlaylistId) ?? null)
                 : null;
               const isAlbumBundle = isAlbumBundleId(bundle.id);
+              const isManualPlaylistBundle = isPlaylistBundleId(bundle.id);
+              const linkedManualPlaylist = isManualPlaylistBundle
+                ? (playlists.find((p) => getBundleIdForPlaylist(p.id) === bundle.id) ?? null)
+                : null;
               return (
                 <article key={bundle.id} className="offline-bundle-card">
                   <div className="offline-bundle-info">
@@ -325,6 +348,11 @@ export function OfflineBundlesView({
                         <span className="offline-pill offline-pill--cached">
                           <Disc3 size={12} />
                           Album
+                        </span>
+                      ) : isManualPlaylistBundle ? (
+                        <span className="offline-pill offline-pill--cached">
+                          <ListMusic size={12} />
+                          Playlist
                         </span>
                       ) : null}
                       <span
@@ -378,6 +406,17 @@ export function OfflineBundlesView({
                       >
                         <RefreshCw size={14} />
                       </button>
+                    ) : linkedManualPlaylist && offline.isOnline ? (
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        title="Re-sync Offline Bundle"
+                        aria-label={`Re-sync ${bundle.name}`}
+                        disabled={offline.activeDownload !== null}
+                        onClick={() => void offline.downloadPlaylist(linkedManualPlaylist, quality)}
+                      >
+                        <RefreshCw size={14} />
+                      </button>
                     ) : null}
                     <button
                       type="button"
@@ -397,10 +436,10 @@ export function OfflineBundlesView({
         )}
       </section>
 
-      {offline.isOnline && uncachedPlaylists.length > 0 ? (
+      {offline.isOnline && (uncachedManualPlaylists.length > 0 || uncachedPlaylists.length > 0) ? (
         <section className="offline-section">
           <div className="offline-section-header">
-            <h2>Available Smart Playlists</h2>
+            <h2>Available Playlists</h2>
             <select
               className="rule-control sp-quality-select"
               aria-label="Download profile for new Offline Bundles"
@@ -417,12 +456,42 @@ export function OfflineBundlesView({
             </select>
           </div>
           <div className="offline-bundle-list">
+            {uncachedManualPlaylists.map((playlist) => (
+              <article key={`manual-${playlist.id}`} className="offline-bundle-card">
+                <div className="offline-bundle-info">
+                  <div className="offline-bundle-title-row">
+                    <h3>{playlist.name}</h3>
+                    <span className="offline-pill offline-pill--cached">
+                      <ListMusic size={12} />
+                      Manual
+                    </span>
+                  </div>
+                  <div className="offline-bundle-meta">
+                    <span>
+                      {playlist.trackCount} {playlist.trackCount === 1 ? "track" : "tracks"} · Not
+                      cached on this device
+                    </span>
+                  </div>
+                </div>
+                <div className="offline-bundle-actions">
+                  <button
+                    type="button"
+                    className="btn-secondary btn-xs"
+                    disabled={offline.activeDownload !== null}
+                    onClick={() => void offline.downloadPlaylist(playlist, quality)}
+                  >
+                    <CloudDownload size={13} />
+                    <span>Download for Offline</span>
+                  </button>
+                </div>
+              </article>
+            ))}
             {uncachedPlaylists.map((playlist) => (
               <article key={playlist.id} className="offline-bundle-card">
                 <div className="offline-bundle-info">
                   <h3>{playlist.name}</h3>
                   <div className="offline-bundle-meta">
-                    <span>Not cached on this device</span>
+                    <span>Smart Playlist · Not cached on this device</span>
                   </div>
                 </div>
                 <div className="offline-bundle-actions">
