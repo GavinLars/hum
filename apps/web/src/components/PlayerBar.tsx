@@ -4,6 +4,7 @@ import {
   FolderPlus,
   ListMusic,
   Loader2,
+  Maximize2,
   MessageSquareQuote,
   Pause,
   Play,
@@ -39,6 +40,8 @@ export interface PlayerBarProps {
   readonly onEditMetadata: (track: Track) => void;
   readonly onAddToPlaylist?: ((track: Track) => void) | undefined;
   readonly onOpenQueue: () => void;
+  readonly expandedPlayerOpen: boolean;
+  readonly onToggleExpandedPlayer: () => void;
 }
 
 export function PlayerBar({
@@ -55,6 +58,8 @@ export function PlayerBar({
   onEditMetadata,
   onAddToPlaylist,
   onOpenQueue,
+  expandedPlayerOpen,
+  onToggleExpandedPlayer,
 }: PlayerBarProps): React.JSX.Element {
   const { currentTrack, isPlaying, isBuffering, currentTime, duration, volume, muted, queue } =
     player;
@@ -69,12 +74,28 @@ export function PlayerBar({
       <div className="player-bar-track">
         {currentTrack ? (
           <>
-            <TrackArtwork
-              artworkHash={currentTrack.artworkHash}
-              title={currentTrack.metadata.title}
-              variant="bar"
-              isPlaying={isPlaying}
-            />
+            <button
+              type="button"
+              className="player-bar-art-btn"
+              onClick={onToggleExpandedPlayer}
+              aria-label={
+                expandedPlayerOpen
+                  ? "Collapse Now Playing"
+                  : `Expand Now Playing for ${currentTrack.metadata.title}`
+              }
+              aria-pressed={expandedPlayerOpen}
+              title={expandedPlayerOpen ? "Collapse Now Playing" : "Expand Now Playing"}
+            >
+              <TrackArtwork
+                artworkHash={currentTrack.artworkHash}
+                title={currentTrack.metadata.title}
+                variant="bar"
+                isPlaying={isPlaying}
+              />
+              <span className="player-bar-art-expand-hint" aria-hidden="true">
+                <Maximize2 size={13} />
+              </span>
+            </button>
             <div className="player-bar-meta">
               <div className="player-bar-title" title={currentTrack.metadata.title}>
                 {currentTrack.metadata.title}
@@ -261,6 +282,18 @@ export function PlayerBar({
           style={volumeStyle}
           onChange={(event) => player.setVolume(Number(event.target.value))}
         />
+
+        <button
+          type="button"
+          className={`icon-btn ${expandedPlayerOpen && currentTrack ? "icon-btn--accent" : ""}`}
+          onClick={onToggleExpandedPlayer}
+          disabled={!currentTrack}
+          aria-label={expandedPlayerOpen ? "Collapse Now Playing" : "Expand Now Playing"}
+          aria-pressed={expandedPlayerOpen && currentTrack !== null}
+          title={expandedPlayerOpen ? "Collapse Now Playing" : "Expand Now Playing"}
+        >
+          <Maximize2 size={15} />
+        </button>
       </div>
     </footer>
   );

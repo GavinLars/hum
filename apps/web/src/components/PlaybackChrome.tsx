@@ -1,6 +1,8 @@
 import type { Lyrics, Preference, Track, VibeId } from "@hum/domain";
+import { useCallback, useEffect, useState } from "react";
 import type { EqualizerController } from "../hooks/use-equalizer";
 import type { AudioPlayerController } from "../player/use-audio-player";
+import { DesktopExpandedPlayer } from "./DesktopExpandedPlayer";
 import { DesktopLyricsPanel } from "./DesktopLyricsPanel";
 import { EqualizerDrawer } from "./EqualizerDrawer";
 import { MobileNowPlaying } from "./MobileNowPlaying";
@@ -54,6 +56,29 @@ export function PlaybackChrome({
   onAddToPlaylist,
   onOpenQueue,
 }: PlaybackChromeProps): React.JSX.Element {
+  const [desktopExpandedOpen, setDesktopExpandedOpen] = useState(false);
+  const hasCurrentTrack = player.currentTrack !== null;
+
+  useEffect(() => {
+    if (!hasCurrentTrack) {
+      setDesktopExpandedOpen(false);
+    }
+  }, [hasCurrentTrack]);
+
+  const handleToggleDesktopExpanded = useCallback((): void => {
+    if (!hasCurrentTrack) {
+      return;
+    }
+    if (!desktopExpandedOpen && desktopLyricsOpen) {
+      onCloseDesktopLyrics();
+    }
+    setDesktopExpandedOpen((prev) => !prev);
+  }, [desktopExpandedOpen, desktopLyricsOpen, hasCurrentTrack, onCloseDesktopLyrics]);
+
+  const handleCloseDesktopExpanded = useCallback((): void => {
+    setDesktopExpandedOpen(false);
+  }, []);
+
   return (
     <>
       <PlayerBar
@@ -70,6 +95,25 @@ export function PlaybackChrome({
         onEditMetadata={onEditMetadata}
         onAddToPlaylist={onAddToPlaylist}
         onOpenQueue={onOpenQueue}
+        expandedPlayerOpen={desktopExpandedOpen}
+        onToggleExpandedPlayer={handleToggleDesktopExpanded}
+      />
+
+      <DesktopExpandedPlayer
+        open={desktopExpandedOpen}
+        player={player}
+        eqOpen={eqOpen}
+        eqEnabled={eq.enabled}
+        eqProfileName={eq.activeProfile.name}
+        isOnline={isOnline}
+        isAuthenticated={isAuthenticated}
+        getCachedLyrics={getCachedLyrics}
+        onClose={handleCloseDesktopExpanded}
+        onToggleEq={onToggleEq}
+        onPreferenceChange={onPreferenceChange}
+        onToggleVibe={onToggleVibe}
+        onEditMetadata={onEditMetadata}
+        onAddToPlaylist={onAddToPlaylist}
       />
 
       <DesktopLyricsPanel
