@@ -270,4 +270,118 @@ describe("HumApiClient", () => {
       },
     ]);
   });
+
+  it("validates manual Playlist endpoints, FormData cover upload, and 400/404 error responses", async () => {
+    const coverHash = "c".repeat(64);
+    const samplePlaylist = {
+      id: "pl/1",
+      name: "Late Night",
+      description: "Ambient cuts",
+      coverStyle: "mosaic" as const,
+      coverPreset: null,
+      coverImageHash: null,
+      createdAt: "2026-12-20T00:00:00.000Z",
+      updatedAt: "2026-12-20T00:00:00.000Z",
+      trackCount: 1,
+      totalDurationSeconds: 245,
+      mosaicArtworkHashes: [],
+    };
+    const calls: Array<{ url: string; method: string }> = [];
+
+    const fetchImpl: FetchLike = async (input, init) => {
+      const method = init?.method ?? "GET";
+      calls.push({ url: input, method });
+
+      if (input === "/api/playlists" && method === "GET") {
+        return jsonResponse({ items: [samplePlaylist] });
+      }
+      if (input === "/api/playlists" && method === "POST") {
+        return jsonResponse({ playlist: samplePlaylist }, 201);
+      }
+      if (input === "/api/playlists/pl%2F1" && method === "GET") {
+        return jsonResponse({ playlist: samplePlaylist, items: [SAMPLE_TRACK], totalCount: 1 });
+      }
+      if (input === "/api/playlists/pl%2F1" && method === "PATCH") {
+        return jsonResponse({ playlist: { ...samplePlaylist, name: "Renamed" } });
+      }
+      if (input === "/api/playlists/pl%2F1/tracks" && method === "POST") {
+        return jsonResponse({
+          addedCount: 1,
+          skippedDuplicateIds: ["trk-0"],
+          playlist: samplePlaylist,
+        });
+      }
+      if (input === "/api/playlists/pl%2F1/tracks/trk%2F1" && method === "DELETE") {
+        return jsonResponse({ playlist: { ...samplePlaylist, trackCount: 0 } });
+      }
+      if (input === "/api/playlists/pl%2F1/tracks/order" && method === "PUT") {
+        return jsonResponse({ playlist: samplePlaylist, items: [SAMPLE_TRACK], totalCount: 1 });
+      }
+      if (input === "/api/playlists/pl%2F1/cover" && method === "POST") {
+        expect(init?.body).toBeInstanceOf(FormData);
+        return jsonResponse({
+          playlist: { ...samplePlaylist, coverStyle: "custom", coverImageHash: coverHash },
+        });
+      }
+      if (input === "/api/playlists/pl%2F1" && method === "DELETE") {
+        return new Response(null, { status: 204 });
+      }
+      if (input === "/api/playlists/missing" && method === "GET") {
+        return jsonResponse(
+          { error: { code: "NOT_FOUND", message: 'Playlist "missing" not found' } },
+          404,
+        );
+      }
+      if (input === "/api/playlists/invalid" && method === "PATCH") {
+        return jsonResponse(
+          { error: { code: "VALIDATION_ERROR", message: "Invalid request body" } },
+          400,
+        );
+      }
+      return jsonResponse({ playlist: { id: "malformed" } });
+    };
+
+    const client = createHumApiClient({ fetchImpl });
+
+    expect(await client.listPlaylists()).toEqual([samplePlaylist]);
+    expect(await client.createPlaylist({ name: "Late Night" })).toEqual(samplePlaylist);
+    expect((await client.getPlaylist("pl/1")).totalCount).toBe(1);
+    expect((await client.updatePlaylist("pl/1", { name: "Renamed" })).name).toBe("Renamed");
+    expect(await client.addPlaylistTracks("pl/1", ["trk-1", "trk-0"])).toMatchObject({
+      addedCount: 1,
+      skippedDuplicateIds: ["trk-0"],
+    });
+    expect((await client.removePlaylistTrack("pl/1", "trk/1")).trackCount).toBe(0);
+    expect((await client.reorderPlaylistTracks("pl/1", ["trk-1"])).items).toHaveLength(1);
+    const covered = await client.uploadPlaylistCover(
+      "pl/1",
+      new File([new Uint8Array([1, 2, 3])], "cover.png", { type: "image/png" }),
+    );
+    expect(covered.coverStyle).toBe("custom");
+    expect(covered.coverImageHash).toBe(coverHash);
+    await client.deletePlaylist("pl/1");
+
+    await expect(client.getPlaylist("missing")).rejects.toEqual(
+      new HumApiError(404, "NOT_FOUND", 'Playlist "missing" not found'),
+    );
+    await expect(client.updatePlaylist("invalid", {})).rejects.toEqual(
+      new HumApiError(400, "VALIDATION_ERROR", "Invalid request body"),
+    );
+    await expect(client.getPlaylist("bad-payload")).rejects.toMatchObject({
+      name: "HumApiError",
+      code: "INVALID_RESPONSE",
+    });
+
+    expect(calls.slice(0, 9)).toEqual([
+      { url: "/api/playlists", method: "GET" },
+      { url: "/api/playlists", method: "POST" },
+      { url: "/api/playlists/pl%2F1", method: "GET" },
+      { url: "/api/playlists/pl%2F1", method: "PATCH" },
+      { url: "/api/playlists/pl%2F1/tracks", method: "POST" },
+      { url: "/api/playlists/pl%2F1/tracks/trk%2F1", method: "DELETE" },
+      { url: "/api/playlists/pl%2F1/tracks/order", method: "PUT" },
+      { url: "/api/playlists/pl%2F1/cover", method: "POST" },
+      { url: "/api/playlists/pl%2F1", method: "DELETE" },
+    ]);
+  });
 });

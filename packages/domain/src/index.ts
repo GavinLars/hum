@@ -165,6 +165,31 @@ export {
 } from "./path-validation.js";
 
 export {
+  type AddPlaylistTracksInput,
+  AddPlaylistTracksInputSchema,
+  type AddPlaylistTracksResult,
+  AddPlaylistTracksResultSchema,
+  type CreatePlaylistInput,
+  CreatePlaylistInputSchema,
+  MAX_PLAYLIST_DESCRIPTION_LENGTH,
+  MAX_PLAYLIST_MOSAIC_ARTWORK_HASHES,
+  MAX_PLAYLIST_NAME_LENGTH,
+  MAX_PLAYLIST_TRACK_BATCH,
+  type Playlist,
+  type PlaylistCoverPreset,
+  PlaylistCoverPresetSchema,
+  type PlaylistCoverStyle,
+  PlaylistCoverStyleSchema,
+  PlaylistSchema,
+  type PlaylistSummary,
+  PlaylistSummarySchema,
+  type ReorderPlaylistTracksInput,
+  ReorderPlaylistTracksInputSchema,
+  type UpdatePlaylistInput,
+  UpdatePlaylistInputSchema,
+} from "./playlist.js";
+
+export {
   type DateOperator,
   DateOperatorSchema,
   type GenreOperator,

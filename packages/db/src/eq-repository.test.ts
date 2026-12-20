@@ -320,7 +320,7 @@ describe("@hum/db EqRepository", () => {
       insertRow.run("custom-studio", "My Studio Monitors", 0, 1, -0.5, 0, 2, 1.5, -1, ts, ts);
 
       const migrationResult = runMigrations(legacyClient);
-      expect(migrationResult.appliedIds).toEqual(["0008_seed_mobile_eq_profiles"]);
+      expect(migrationResult.appliedIds).toContain("0008_seed_mobile_eq_profiles");
 
       const rows = legacyClient
         .prepare("SELECT id, name, is_built_in, hz_60 FROM listening_profiles ORDER BY id ASC")

@@ -218,6 +218,16 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
           name: readStringField(row, "name"),
         }));
       expect(upgradedProfiles).toEqual(expectedBuiltIns);
+
+      const upgradedPlaylistTables = legacyClient
+        .prepare(
+          `SELECT name FROM sqlite_master
+           WHERE type = 'table' AND name IN ('playlists', 'playlist_tracks')
+           ORDER BY name ASC`,
+        )
+        .all()
+        .map((row) => readStringField(row, "name"));
+      expect(upgradedPlaylistTables).toEqual(["playlist_tracks", "playlists"]);
     } finally {
       legacyClient.close();
     }

@@ -1,7 +1,10 @@
+import os from "node:os";
+import path from "node:path";
 import type { HumDatabase } from "@hum/db";
 import {
   type AudioMetadataReader,
   type LibraryIndexer,
+  createArtworkCache,
   createLibraryIndexer,
 } from "@hum/library-indexer";
 import { type MediaStreamer, createMediaStreamer } from "@hum/media-streamer";
@@ -31,6 +34,7 @@ import { createBrowseRoutes } from "./routes/browse.js";
 import { createEqRoutes } from "./routes/eq.js";
 import { createLibraryRoutes } from "./routes/library.js";
 import { createMetadataRoutes } from "./routes/metadata.js";
+import { createPlaylistRoutes } from "./routes/playlists.js";
 import { createSmartPlaylistRoutes } from "./routes/smart-playlists.js";
 import { createStatsRoutes } from "./routes/stats.js";
 import { createTagRoutes } from "./routes/tags.js";
@@ -96,6 +100,11 @@ export interface HumServerApp {
 export function createServerApp(options: CreateServerAppOptions): HumServerApp {
   const db = options.db;
   const auth = createPassphraseAuth(options.auth);
+  const artworkCacheDir = options.artworkCacheDir ?? path.join(os.tmpdir(), "hum-artwork-cache");
+  const artworkCache = createArtworkCache({
+    cacheDir: artworkCacheDir,
+    maxArtworkBytes: options.maxArtworkBytes,
+  });
   const indexer =
     options.indexer ??
     createLibraryIndexer({
@@ -108,7 +117,7 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
       },
       readMetadata: options.readMetadata,
       maxUploadBytes: options.maxUploadBytes,
-      artworkCacheDir: options.artworkCacheDir,
+      artworkCacheDir,
       maxArtworkBytes: options.maxArtworkBytes,
     });
   const playlistEngine =
@@ -178,6 +187,7 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
   protectedApi.route("/", createStatsRoutes({ db }));
   protectedApi.route("/", createTrackRoutes({ db, mediaStreamer, lyricsResolver }));
   protectedApi.route("/", createTagRoutes({ db }));
+  protectedApi.route("/", createPlaylistRoutes({ db, artworkCache }));
   protectedApi.route("/", createSmartPlaylistRoutes({ db, playlistEngine }));
 
   app.route("/api", protectedApi);

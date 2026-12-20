@@ -98,6 +98,37 @@ CREATE TABLE IF NOT EXISTS track_audio_analysis (
 );
 `;
 
+const MANUAL_PLAYLISTS_MIGRATION_SQL = `
+CREATE TABLE IF NOT EXISTS playlists (
+  id TEXT PRIMARY KEY NOT NULL,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  cover_style TEXT NOT NULL DEFAULT 'mosaic' CHECK (cover_style IN ('mosaic', 'gradient', 'custom')),
+  cover_preset TEXT CHECK (
+    cover_preset IS NULL
+    OR cover_preset IN ('sunset', 'ocean', 'midnight', 'emerald', 'rose', 'amber', 'violet', 'slate')
+  ),
+  cover_image_hash TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  CHECK (cover_style != 'gradient' OR cover_preset IS NOT NULL),
+  CHECK (cover_style != 'custom' OR cover_image_hash IS NOT NULL)
+);
+
+CREATE TABLE IF NOT EXISTS playlist_tracks (
+  playlist_id TEXT NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+  track_id TEXT NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL CHECK (position >= 0),
+  added_at TEXT NOT NULL,
+  PRIMARY KEY (playlist_id, track_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_playlist_tracks_playlist_position
+  ON playlist_tracks(playlist_id, position);
+CREATE INDEX IF NOT EXISTS idx_playlist_tracks_track_id
+  ON playlist_tracks(track_id);
+`;
+
 function seedBuiltInListeningProfiles(client: DatabaseSync, now: string): void {
   const insertProfile = client.prepare(`
     INSERT OR IGNORE INTO listening_profiles (
@@ -343,6 +374,12 @@ END;
       }
       seedBuiltInListeningProfiles(client, now);
     },
+  },
+  {
+    id: "0009_manual_playlists",
+    description:
+      "Create playlists and playlist_tracks tables for ordered, duplicate-free manual Playlists",
+    sql: MANUAL_PLAYLISTS_MIGRATION_SQL,
   },
 ];
 

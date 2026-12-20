@@ -41,6 +41,12 @@ export type {
   MetadataEnrichmentRepository,
 } from "./repositories/metadata-enrichment-repository.js";
 export type {
+  AddPlaylistTracksOutcome,
+  PlaylistDetail,
+  PlaylistRepository,
+  RemovePlaylistTrackResult,
+} from "./repositories/playlist-repository.js";
+export type {
   GetRecapInput,
   RecordPlayEventResult,
   StatsRepository,

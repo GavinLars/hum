@@ -33,6 +33,7 @@ import {
 } from "./browse-types.js";
 import { type EqApiClientMethods, createEqApiMethods } from "./eq-types.js";
 import { type MetadataApiClientMethods, createMetadataApiMethods } from "./metadata-types.js";
+import { type PlaylistApiClientMethods, createPlaylistApiMethods } from "./playlist-types.js";
 import {
   type SmartPlaylistApiClientMethods,
   createSmartPlaylistApiMethods,
@@ -45,6 +46,10 @@ export type {
   UpsertTrackEqOverrideInput,
 } from "./eq-types.js";
 export type { StartMetadataEnrichmentRequestOptions } from "./metadata-types.js";
+export type {
+  AddPlaylistTracksResponse,
+  PlaylistDetailResponse,
+} from "./playlist-types.js";
 export type {
   CreateSmartPlaylistInput,
   PreviewSmartPlaylistInput,
@@ -225,6 +230,7 @@ export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
 export interface HumApiClient
   extends EqApiClientMethods,
     MetadataApiClientMethods,
+    PlaylistApiClientMethods,
     SmartPlaylistApiClientMethods,
     StatsApiClientMethods {
   getAuthStatus(signal?: AbortSignal): Promise<AuthStatusResponse>;
@@ -382,6 +388,7 @@ export function createHumApiClient(
   return {
     ...createEqApiMethods(requestJson, requestVoid),
     ...createMetadataApiMethods(requestJson),
+    ...createPlaylistApiMethods(requestJson, requestVoid),
     ...createSmartPlaylistApiMethods(requestJson, requestVoid),
     ...createStatsApiMethods(requestJson),
     getAuthStatus(signal?: AbortSignal): Promise<AuthStatusResponse> {

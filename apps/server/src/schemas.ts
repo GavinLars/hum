@@ -1,7 +1,9 @@
 import { MAX_PAGE_SIZE } from "@hum/db";
 import {
+  AddPlaylistTracksInputSchema,
   AlbumListSortFieldSchema,
   ArtistListSortFieldSchema,
+  CreatePlaylistInputSchema,
   EqBandsSchema,
   EqGainDbSchema,
   LibraryRootKindSchema,
@@ -10,6 +12,7 @@ import {
   PreferenceSchema,
   RecapRangeSchema,
   RecordPlayEventInputSchema,
+  ReorderPlaylistTracksInputSchema,
   RuleGroupSchema,
   SortDirectionSchema,
   SortOrderSchema,
@@ -17,6 +20,7 @@ import {
   TagNameSchema,
   TrackListSortFieldSchema,
   TranscodeFormatSchema,
+  UpdatePlaylistInputSchema,
 } from "@hum/domain";
 import { MAX_TRANSCODE_BITRATE_KBPS, MIN_TRANSCODE_BITRATE_KBPS } from "@hum/media-streamer";
 import type { Context } from "hono";
@@ -152,6 +156,11 @@ export const PreviewSmartPlaylistBodySchema = z.strictObject({
   limit: z.int().positive().max(MAX_SMART_PLAYLIST_LIMIT).nullable(),
   includeMissing: z.boolean().optional(),
 });
+
+export const CreatePlaylistBodySchema = CreatePlaylistInputSchema;
+export const UpdatePlaylistBodySchema = UpdatePlaylistInputSchema;
+export const AddPlaylistTracksBodySchema = AddPlaylistTracksInputSchema;
+export const ReorderPlaylistTracksBodySchema = ReorderPlaylistTracksInputSchema;
 
 export const StreamTrackQuerySchema = z.strictObject({
   profile: StreamProfileSchema.optional(),

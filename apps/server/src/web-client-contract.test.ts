@@ -87,8 +87,10 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
   it("round-trips auth, uploads, track listing, metadata, tags, preferences, and play counts against the real server", async () => {
     const db = openTestDb();
     const uploadsDir = await makeTempDir("hum-contract-uploads-");
+    const artworkCacheDir = await makeTempDir("hum-contract-artwork-");
     const { app, audioAnalysisRunner, metadataEnricher } = createServerApp({
       db,
+      artworkCacheDir,
       readMetadata: createStubMetadataReader(),
       auth: { passphrase: "contract-secret-passphrase" },
       lrclibFetch: async () =>
@@ -345,6 +347,62 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
 
     await client.deleteSmartPlaylist(createdPlaylist.id);
     expect(await client.listSmartPlaylists()).toEqual([]);
+
+    // Manual Playlist CRUD + duplicate-free track add/remove/reorder + custom cover upload
+    const manualPlaylist = await client.createPlaylist({
+      name: "Contract Manual Playlist",
+      description: "Saved from contract test",
+      coverStyle: "gradient",
+      coverPreset: "ocean",
+      trackIds: [uploaded.track.id],
+    });
+    expect(manualPlaylist.name).toBe("Contract Manual Playlist");
+    expect(manualPlaylist.trackCount).toBe(1);
+
+    const manualPlaylists = await client.listPlaylists();
+    expect(manualPlaylists.map((p) => p.id)).toEqual([manualPlaylist.id]);
+
+    const manualDetail = await client.getPlaylist(manualPlaylist.id);
+    expect(manualDetail.totalCount).toBe(1);
+    expect(manualDetail.items[0]?.id).toBe(uploaded.track.id);
+
+    const updatedManual = await client.updatePlaylist(manualPlaylist.id, {
+      name: "Contract Manual Playlist Renamed",
+      coverStyle: "mosaic",
+    });
+    expect(updatedManual.name).toBe("Contract Manual Playlist Renamed");
+
+    const addDupes = await client.addPlaylistTracks(manualPlaylist.id, [uploaded.track.id]);
+    expect(addDupes.addedCount).toBe(0);
+    expect(addDupes.skippedDuplicateIds).toEqual([uploaded.track.id]);
+
+    const reorderedManual = await client.reorderPlaylistTracks(manualPlaylist.id, [
+      uploaded.track.id,
+    ]);
+    expect(reorderedManual.items.map((t) => t.id)).toEqual([uploaded.track.id]);
+
+    const tinyPng = new Uint8Array([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+      0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f,
+      0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00,
+      0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49,
+      0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ]);
+    const coveredManual = await client.uploadPlaylistCover(
+      manualPlaylist.id,
+      new File([tinyPng], "cover.png", { type: "image/png" }),
+    );
+    expect(coveredManual.coverStyle).toBe("custom");
+    expect(coveredManual.coverImageHash).toMatch(/^[0-9a-f]{64}$/);
+
+    const afterManualRemove = await client.removePlaylistTrack(
+      manualPlaylist.id,
+      uploaded.track.id,
+    );
+    expect(afterManualRemove.trackCount).toBe(0);
+
+    await client.deletePlaylist(manualPlaylist.id);
+    expect(await client.listPlaylists()).toEqual([]);
 
     // Equalizer ListeningProfiles + TrackEqOverride round-trip
     const eqProfiles = await client.listListeningProfiles();

@@ -28,6 +28,10 @@ import {
   createSmartPlaylistRepository,
   createTagRepository,
 } from "./repositories/other-repositories.js";
+import {
+  type PlaylistRepository,
+  createPlaylistRepository,
+} from "./repositories/playlist-repository.js";
 import { type StatsRepository, createStatsRepository } from "./repositories/stats-repository.js";
 import { type TrackRepository, createTrackRepository } from "./repositories/track-repository.js";
 import { humSchema } from "./schema.js";
@@ -62,6 +66,7 @@ export interface HumDatabase {
   readonly libraryRoots: LibraryRootRepository;
   readonly tags: TagRepository;
   readonly smartPlaylists: SmartPlaylistRepository;
+  readonly playlists: PlaylistRepository;
   readonly scanRuns: ScanRunRepository;
   readonly settings: SettingsRepository;
   readonly artwork: ArtworkRepository;
@@ -170,6 +175,7 @@ export function openHumDatabase(options: OpenDatabaseOptions): HumDatabase {
     libraryRoots: createLibraryRootRepository(db),
     tags: createTagRepository(db),
     smartPlaylists: createSmartPlaylistRepository(db),
+    playlists: createPlaylistRepository(db, client),
     scanRuns: createScanRunRepository(db),
     settings: createSettingsRepository(db),
     artwork: createArtworkRepository(db),

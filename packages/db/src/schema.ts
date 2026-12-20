@@ -3,6 +3,8 @@ import type {
   LibraryRootKind,
   LyricsSource,
   LyricsStatus,
+  PlaylistCoverPreset,
+  PlaylistCoverStyle,
   Preference,
   ScanRunStatus,
   SortDirection,
@@ -358,6 +360,58 @@ export const playEventsTable = sqliteTable(
   ],
 );
 
+export const playlistsTable = sqliteTable(
+  "playlists",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    description: text("description").notNull().default(""),
+    coverStyle: text("cover_style").$type<PlaylistCoverStyle>().notNull().default("mosaic"),
+    coverPreset: text("cover_preset").$type<PlaylistCoverPreset>(),
+    coverImageHash: text("cover_image_hash"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    check(
+      "chk_playlists_cover_style",
+      sql`${table.coverStyle} IN ('mosaic', 'gradient', 'custom')`,
+    ),
+    check(
+      "chk_playlists_cover_preset",
+      sql`${table.coverPreset} IS NULL OR ${table.coverPreset} IN ('sunset', 'ocean', 'midnight', 'emerald', 'rose', 'amber', 'violet', 'slate')`,
+    ),
+    check(
+      "chk_playlists_gradient_preset",
+      sql`${table.coverStyle} != 'gradient' OR ${table.coverPreset} IS NOT NULL`,
+    ),
+    check(
+      "chk_playlists_custom_image",
+      sql`${table.coverStyle} != 'custom' OR ${table.coverImageHash} IS NOT NULL`,
+    ),
+  ],
+);
+
+export const playlistTracksTable = sqliteTable(
+  "playlist_tracks",
+  {
+    playlistId: text("playlist_id")
+      .notNull()
+      .references(() => playlistsTable.id, { onDelete: "cascade" }),
+    trackId: text("track_id")
+      .notNull()
+      .references(() => tracksTable.id, { onDelete: "cascade" }),
+    position: integer("position").notNull(),
+    addedAt: text("added_at").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.playlistId, table.trackId] }),
+    index("idx_playlist_tracks_playlist_position").on(table.playlistId, table.position),
+    index("idx_playlist_tracks_track_id").on(table.trackId),
+    check("chk_playlist_tracks_position", sql`${table.position} >= 0`),
+  ],
+);
+
 export const humSchema = {
   libraryRootsTable,
   tracksTable,
@@ -365,6 +419,8 @@ export const humSchema = {
   tagsTable,
   trackTagsTable,
   smartPlaylistsTable,
+  playlistsTable,
+  playlistTracksTable,
   scanRunsTable,
   settingsTable,
   artworkTable,

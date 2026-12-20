@@ -1,8 +1,18 @@
 import type { SQLInputValue } from "node:sqlite";
-import { ArtworkHashSchema, PreferenceSchema, type SortDirection } from "@hum/domain";
+import { ArtworkHashSchema, PreferenceSchema, type SortDirection, type Track } from "@hum/domain";
+import { asc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { type ListCursorPayload, type TrackListSortField, encodeListCursor } from "../cursor.js";
-import type { tracksTable } from "../schema.js";
+import type { NodeSQLiteDatabase } from "../node-sqlite-driver.js";
+import {
+  type HumSchema,
+  tagsTable,
+  trackGenresTable,
+  trackTagsTable,
+  type tracksTable,
+} from "../schema.js";
+
+const SQLITE_IN_CHUNK_SIZE = 500;
 
 export type TrackRow = typeof tracksTable.$inferSelect;
 
@@ -65,6 +75,91 @@ export function rawRowToTrackRow(raw: z.infer<typeof RawTrackRowSchema>): TrackR
     updatedAt: raw.updated_at,
     missing: raw.missing === 1,
   };
+}
+
+export function hydrateTrackRows(
+  db: NodeSQLiteDatabase<HumSchema>,
+  rows: readonly TrackRow[],
+): readonly Track[] {
+  if (rows.length === 0) {
+    return [];
+  }
+
+  const trackIds = rows.map((row) => row.id);
+  const genresByTrack = new Map<string, string[]>();
+  const tagsByTrack = new Map<string, string[]>();
+
+  for (let start = 0; start < trackIds.length; start += SQLITE_IN_CHUNK_SIZE) {
+    const chunk = trackIds.slice(start, start + SQLITE_IN_CHUNK_SIZE);
+
+    const genreRows = db
+      .select({
+        trackId: trackGenresTable.trackId,
+        genre: trackGenresTable.genre,
+        position: trackGenresTable.position,
+      })
+      .from(trackGenresTable)
+      .where(inArray(trackGenresTable.trackId, chunk))
+      .orderBy(asc(trackGenresTable.position), asc(trackGenresTable.genre))
+      .all();
+
+    for (const row of genreRows) {
+      const list = genresByTrack.get(row.trackId);
+      if (list) {
+        list.push(row.genre);
+      } else {
+        genresByTrack.set(row.trackId, [row.genre]);
+      }
+    }
+
+    const tagRows = db
+      .select({
+        trackId: trackTagsTable.trackId,
+        tagName: tagsTable.name,
+      })
+      .from(trackTagsTable)
+      .innerJoin(tagsTable, eq(trackTagsTable.tagId, tagsTable.id))
+      .where(inArray(trackTagsTable.trackId, chunk))
+      .orderBy(asc(tagsTable.name))
+      .all();
+
+    for (const row of tagRows) {
+      const list = tagsByTrack.get(row.trackId);
+      if (list) {
+        list.push(row.tagName);
+      } else {
+        tagsByTrack.set(row.trackId, [row.tagName]);
+      }
+    }
+  }
+
+  return rows.map((row) => ({
+    id: row.id,
+    libraryRootId: row.libraryRootId,
+    relativePath: row.relativePath,
+    contentHash: row.contentHash,
+    artworkHash: row.artworkHash,
+    codec: row.codec,
+    bitrateKbps: row.bitrateKbps,
+    durationSeconds: row.durationSeconds,
+    sizeBytes: row.sizeBytes,
+    mtimeMs: row.mtimeMs,
+    metadata: {
+      title: row.title,
+      artist: row.artist,
+      album: row.album,
+      albumArtist: row.albumArtist,
+      trackNumber: row.trackNumber,
+      year: row.year,
+      genres: genresByTrack.get(row.id) ?? [],
+    },
+    preference: row.preference,
+    tags: tagsByTrack.get(row.id) ?? [],
+    playCount: row.playCount,
+    addedAt: row.addedAt,
+    updatedAt: row.updatedAt,
+    missing: row.missing,
+  }));
 }
 
 export function normalizeGenres(

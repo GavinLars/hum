@@ -13,7 +13,7 @@ import {
   TrackMetadataSchema,
   extractPrimaryArtist,
 } from "@hum/domain";
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   type TrackListSortField,
@@ -41,6 +41,7 @@ import {
   buildListCursorFromRow,
   buildOrderBySql,
   defaultSortDirection,
+  hydrateTrackRows,
   normalizeGenres,
   rawRowToTrackRow,
 } from "./track-query-helpers.js";
@@ -201,80 +202,7 @@ export function createTrackRepository(
   rawClient: DatabaseSync,
 ): TrackRepository {
   function hydrateRows(rows: readonly TrackRow[]): readonly Track[] {
-    if (rows.length === 0) {
-      return [];
-    }
-
-    const trackIds = rows.map((row) => row.id);
-    const genreRows = db
-      .select({
-        trackId: trackGenresTable.trackId,
-        genre: trackGenresTable.genre,
-        position: trackGenresTable.position,
-      })
-      .from(trackGenresTable)
-      .where(inArray(trackGenresTable.trackId, trackIds))
-      .orderBy(asc(trackGenresTable.position), asc(trackGenresTable.genre))
-      .all();
-
-    const tagRows = db
-      .select({
-        trackId: trackTagsTable.trackId,
-        tagName: tagsTable.name,
-      })
-      .from(trackTagsTable)
-      .innerJoin(tagsTable, eq(trackTagsTable.tagId, tagsTable.id))
-      .where(inArray(trackTagsTable.trackId, trackIds))
-      .orderBy(asc(tagsTable.name))
-      .all();
-
-    const genresByTrack = new Map<string, string[]>();
-    for (const row of genreRows) {
-      const list = genresByTrack.get(row.trackId);
-      if (list) {
-        list.push(row.genre);
-      } else {
-        genresByTrack.set(row.trackId, [row.genre]);
-      }
-    }
-
-    const tagsByTrack = new Map<string, string[]>();
-    for (const row of tagRows) {
-      const list = tagsByTrack.get(row.trackId);
-      if (list) {
-        list.push(row.tagName);
-      } else {
-        tagsByTrack.set(row.trackId, [row.tagName]);
-      }
-    }
-
-    return rows.map((row) => ({
-      id: row.id,
-      libraryRootId: row.libraryRootId,
-      relativePath: row.relativePath,
-      contentHash: row.contentHash,
-      artworkHash: row.artworkHash,
-      codec: row.codec,
-      bitrateKbps: row.bitrateKbps,
-      durationSeconds: row.durationSeconds,
-      sizeBytes: row.sizeBytes,
-      mtimeMs: row.mtimeMs,
-      metadata: {
-        title: row.title,
-        artist: row.artist,
-        album: row.album,
-        albumArtist: row.albumArtist,
-        trackNumber: row.trackNumber,
-        year: row.year,
-        genres: genresByTrack.get(row.id) ?? [],
-      },
-      preference: row.preference,
-      tags: tagsByTrack.get(row.id) ?? [],
-      playCount: row.playCount,
-      addedAt: row.addedAt,
-      updatedAt: row.updatedAt,
-      missing: row.missing,
-    }));
+    return hydrateTrackRows(db, rows);
   }
 
   function ensureTagRow(tagName: string, nowIso: string): string {
