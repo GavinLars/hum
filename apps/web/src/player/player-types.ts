@@ -32,6 +32,7 @@ export interface AudioPlayerController {
   stopAndClearQueue(): void;
   syncTrack(updated: Track): void;
   getAudioElement(): HTMLAudioElement;
+  getCurrentAudioTime(): number;
 }
 
 export interface UseAudioPlayerOptions {

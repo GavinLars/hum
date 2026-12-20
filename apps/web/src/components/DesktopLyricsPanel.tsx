@@ -109,6 +109,7 @@ export function DesktopLyricsPanel({
         <SyncedLyricsView
           state={lyricsState}
           currentTime={currentTime}
+          getCurrentAudioTime={player.getCurrentAudioTime}
           isPlaying={isPlaying}
           onSeekTo={seekTo}
           variant="desktop"

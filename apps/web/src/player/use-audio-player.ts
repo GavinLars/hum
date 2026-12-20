@@ -154,6 +154,14 @@ export function useAudioPlayer(
     return audioRef.current;
   }, []);
 
+  const getCurrentAudioTime = useCallback((): number => {
+    const audio = audioRef.current;
+    if (audio && Number.isFinite(audio.currentTime)) {
+      return audio.currentTime;
+    }
+    return lastKnownTimeRef.current;
+  }, []);
+
   const startPlayback = useCallback((audio: AudioElementLike): void => {
     const expectedNonce = loadNonceRef.current;
     const playPromise = audio.play();
@@ -643,6 +651,7 @@ export function useAudioPlayer(
       stopAndClearQueue,
       syncTrack,
       getAudioElement: getOrCreateAudio,
+      getCurrentAudioTime,
     }),
     [
       clearQueue,
@@ -651,6 +660,7 @@ export function useAudioPlayer(
       duration,
       enqueueTrack,
       errorMessage,
+      getCurrentAudioTime,
       getOrCreateAudio,
       isBuffering,
       isPlaying,

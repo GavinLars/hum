@@ -10,6 +10,15 @@ import {
 import { Loader2, MessageSquareQuote, SlidersHorizontal, WifiOff } from "lucide-react";
 import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type TrackLyricsState, notifyTrackLyricsUpdated } from "../hooks/use-track-lyrics";
+import {
+  LYRICS_SYNC_OFFSET_STEP_MS,
+  MAX_LYRICS_SYNC_OFFSET_MS,
+  MIN_LYRICS_SYNC_OFFSET_MS,
+  clampLyricsSyncOffsetMs,
+  formatLyricsSyncOffset,
+  readTrackLyricsSyncOffsetMs,
+  writeTrackLyricsSyncOffsetMs,
+} from "../player/lyrics-sync-offset";
 import { FixLyricsModal } from "./FixLyricsModal";
 
 type WordProgressStyle = CSSProperties & { "--word-progress": string };
@@ -19,6 +28,7 @@ const MANUAL_SCROLL_HOLD_MS = 3500;
 export interface SyncedLyricsViewProps {
   readonly state: TrackLyricsState;
   readonly currentTime: number;
+  readonly getCurrentAudioTime?: (() => number) | undefined;
   readonly isPlaying: boolean;
   readonly onSeekTo: (seconds: number) => void;
   readonly variant: "mobile" | "desktop";
@@ -48,8 +58,10 @@ function prefersReducedMotion(): boolean {
 }
 
 interface SyncedLyricsLinesProps {
+  readonly trackId: string;
   readonly lines: readonly SyncedLyricLine[];
   readonly currentTime: number;
+  readonly getCurrentAudioTime?: (() => number) | undefined;
   readonly isPlaying: boolean;
   readonly onSeekTo: (seconds: number) => void;
   readonly footerLabel: string;
@@ -57,14 +69,24 @@ interface SyncedLyricsLinesProps {
 }
 
 function SyncedLyricsLines({
+  trackId,
   lines,
   currentTime,
+  getCurrentAudioTime,
   isPlaying,
   onSeekTo,
   footerLabel,
   onOpenFixLyrics,
 }: SyncedLyricsLinesProps): React.JSX.Element {
-  const [displayTimeMs, setDisplayTimeMs] = useState<number>(() => Math.round(currentTime * 1000));
+  const [displayTimeMs, setDisplayTimeMs] = useState<number>(() => {
+    const initialSeconds = getCurrentAudioTime ? getCurrentAudioTime() : currentTime;
+    return Math.round((Number.isFinite(initialSeconds) ? initialSeconds : currentTime) * 1000);
+  });
+  const [syncOffsetMs, setSyncOffsetMs] = useState<number>(() =>
+    readTrackLyricsSyncOffsetMs(trackId),
+  );
+  const getCurrentAudioTimeRef = useRef(getCurrentAudioTime);
+  getCurrentAudioTimeRef.current = getCurrentAudioTime;
   const anchorRef = useRef<{ readonly baseTimeMs: number; readonly perfNow: number }>({
     baseTimeMs: Math.round(currentTime * 1000),
     perfNow: typeof performance !== "undefined" ? performance.now() : 0,
@@ -82,9 +104,14 @@ function SyncedLyricsLines({
     [lines],
   );
 
-  // Anchor display clock to the player's authoritative currentTime updates.
+  // Anchor display clock to the player's authoritative currentTime updates (e.g., paused seeks).
   useEffect(() => {
-    const nextBaseMs = Math.round(currentTime * 1000);
+    const liveSeconds = getCurrentAudioTimeRef.current
+      ? getCurrentAudioTimeRef.current()
+      : currentTime;
+    const nextBaseMs = Math.round(
+      (Number.isFinite(liveSeconds) ? liveSeconds : currentTime) * 1000,
+    );
     anchorRef.current = {
       baseTimeMs: nextBaseMs,
       perfNow: typeof performance !== "undefined" ? performance.now() : 0,
@@ -92,16 +119,24 @@ function SyncedLyricsLines({
     setDisplayTimeMs(nextBaseMs);
   }, [currentTime]);
 
-  // Smooth 60fps clock interpolation for word-by-word karaoke fill across all synced tracks while playing.
+  // Smooth 60fps clock polling directly from audio.currentTime while playing (with interpolation fallback).
   useEffect(() => {
     if (!isPlaying || lines.length === 0 || prefersReducedMotion()) {
       return;
     }
     let rafId = 0;
     const tick = (now: number): void => {
-      const elapsed = Math.max(0, now - anchorRef.current.perfNow);
-      // Cap extrapolation to 400ms between timeupdate ticks to avoid overshoot on stall.
-      setDisplayTimeMs(anchorRef.current.baseTimeMs + Math.min(elapsed, 400));
+      const liveGetter = getCurrentAudioTimeRef.current;
+      if (liveGetter) {
+        const liveSeconds = liveGetter();
+        if (Number.isFinite(liveSeconds)) {
+          setDisplayTimeMs(Math.round(liveSeconds * 1000));
+        }
+      } else {
+        const elapsed = Math.max(0, now - anchorRef.current.perfNow);
+        // Cap extrapolation to 400ms between timeupdate ticks to avoid overshoot on stall.
+        setDisplayTimeMs(anchorRef.current.baseTimeMs + Math.min(elapsed, 400));
+      }
       rafId = window.requestAnimationFrame(tick);
     };
     rafId = window.requestAnimationFrame(tick);
@@ -110,7 +145,22 @@ function SyncedLyricsLines({
     };
   }, [isPlaying, lines.length]);
 
-  const activeLineIndex = findActiveLyricLineIndex(lines, displayTimeMs);
+  const effectiveTimeMs = Math.max(0, displayTimeMs + syncOffsetMs);
+  const activeLineIndex = findActiveLyricLineIndex(lines, effectiveTimeMs);
+
+  const handleAdjustOffset = useCallback(
+    (deltaMs: number): void => {
+      const next = clampLyricsSyncOffsetMs(syncOffsetMs + deltaMs);
+      setSyncOffsetMs(next);
+      writeTrackLyricsSyncOffsetMs(trackId, next);
+    },
+    [syncOffsetMs, trackId],
+  );
+
+  const handleResetOffset = useCallback((): void => {
+    setSyncOffsetMs(0);
+    writeTrackLyricsSyncOffsetMs(trackId, 0);
+  }, [trackId]);
 
   const markManualScroll = useCallback((): void => {
     manualScrollUntilRef.current = Date.now() + MANUAL_SCROLL_HOLD_MS;
@@ -186,7 +236,7 @@ function SyncedLyricsLines({
                 <span className="lyrics-line-words">
                   {lineWords.map((word, wordIndex) => {
                     const progress = isActive
-                      ? computeLyricWordProgress(word, displayTimeMs)
+                      ? computeLyricWordProgress(word, effectiveTimeMs)
                       : isPast
                         ? 1
                         : 0;
@@ -212,12 +262,50 @@ function SyncedLyricsLines({
         })}
         <div className="lyrics-source-footer">
           <span>{footerLabel}</span>
-          {onOpenFixLyrics ? (
-            <button type="button" className="lyrics-fix-btn" onClick={onOpenFixLyrics}>
-              <SlidersHorizontal size={12} />
-              <span>Fix Lyrics</span>
-            </button>
-          ) : null}
+          <div className="lyrics-footer-actions">
+            <fieldset className="lyrics-offset-control" aria-label="Lyrics sync offset">
+              <button
+                type="button"
+                className="lyrics-offset-btn"
+                onClick={() => handleAdjustOffset(-LYRICS_SYNC_OFFSET_STEP_MS)}
+                disabled={syncOffsetMs <= MIN_LYRICS_SYNC_OFFSET_MS}
+                aria-label="Delay lyrics by 0.25 seconds"
+                title="Delay lyrics (-0.25s)"
+              >
+                -0.25s
+              </button>
+              <button
+                type="button"
+                className={`lyrics-offset-value ${syncOffsetMs !== 0 ? "lyrics-offset-value--active" : ""}`}
+                onClick={handleResetOffset}
+                disabled={syncOffsetMs === 0}
+                aria-label={
+                  syncOffsetMs === 0
+                    ? "Lyrics sync offset 0.0s"
+                    : `Reset lyrics sync offset from ${formatLyricsSyncOffset(syncOffsetMs)} to 0.0s`
+                }
+                title={syncOffsetMs === 0 ? "Sync offset" : "Click to reset sync offset to 0.0s"}
+              >
+                {formatLyricsSyncOffset(syncOffsetMs)}
+              </button>
+              <button
+                type="button"
+                className="lyrics-offset-btn"
+                onClick={() => handleAdjustOffset(LYRICS_SYNC_OFFSET_STEP_MS)}
+                disabled={syncOffsetMs >= MAX_LYRICS_SYNC_OFFSET_MS}
+                aria-label="Advance lyrics by 0.25 seconds"
+                title="Advance lyrics (+0.25s)"
+              >
+                +0.25s
+              </button>
+            </fieldset>
+            {onOpenFixLyrics ? (
+              <button type="button" className="lyrics-fix-btn" onClick={onOpenFixLyrics}>
+                <SlidersHorizontal size={12} />
+                <span>Fix Lyrics</span>
+              </button>
+            ) : null}
+          </div>
         </div>
       </div>
     </div>
@@ -227,6 +315,7 @@ function SyncedLyricsLines({
 export function SyncedLyricsView({
   state,
   currentTime,
+  getCurrentAudioTime,
   isPlaying,
   onSeekTo,
   variant,
@@ -347,8 +436,10 @@ export function SyncedLyricsView({
       <div className={containerClass}>
         <SyncedLyricsLines
           key={`${lyrics.trackId}-${lyrics.fetchedAt}`}
+          trackId={lyrics.trackId}
           lines={lyrics.syncedLines}
           currentTime={currentTime}
+          getCurrentAudioTime={getCurrentAudioTime}
           isPlaying={isPlaying}
           onSeekTo={onSeekTo}
           footerLabel={footerLabel}

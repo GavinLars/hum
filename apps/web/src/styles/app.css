@@ -4254,12 +4254,72 @@ button:disabled {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   flex-wrap: wrap;
   font-size: 11.5px;
   font-weight: 500;
   letter-spacing: 0.03em;
   color: rgba(244, 244, 245, 0.5);
+}
+
+.lyrics-footer-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.lyrics-offset-control {
+  margin: 0;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  overflow: hidden;
+}
+
+.lyrics-offset-btn,
+.lyrics-offset-value {
+  border: none;
+  background: transparent;
+  color: rgba(244, 244, 245, 0.72);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+  padding: 4px 8px;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.lyrics-offset-value {
+  min-width: 44px;
+  text-align: center;
+  border-left: 1px solid rgba(255, 255, 255, 0.1);
+  border-right: 1px solid rgba(255, 255, 255, 0.1);
+  color: rgba(244, 244, 245, 0.6);
+}
+
+.lyrics-offset-value--active {
+  color: #ffffff;
+  background: rgba(250, 45, 72, 0.22);
+}
+
+.lyrics-offset-btn:hover:not(:disabled),
+.lyrics-offset-btn:focus-visible,
+.lyrics-offset-value:hover:not(:disabled),
+.lyrics-offset-value:focus-visible {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  outline: none;
+}
+
+.lyrics-offset-btn:disabled,
+.lyrics-offset-value:disabled {
+  cursor: default;
+  opacity: 0.55;
 }
 
 .lyrics-fix-btn {

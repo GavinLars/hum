@@ -308,7 +308,10 @@ describe("@hum/domain synthesizeLineWordTimings", () => {
     expect(words.map((w) => w.text).join("")).toBe(line.text);
     expect(words.length).toBe(4);
     expect(words[0]?.startTimeMs).toBe(10000);
-    expect(words[words.length - 1]?.endTimeMs).toBe(14000);
+    // Finishes before the trailing breath pause (<= 82% of the 4s inter-line gap).
+    const lastEndMs = words[words.length - 1]?.endTimeMs ?? 0;
+    expect(lastEndMs).toBeGreaterThan(12000);
+    expect(lastEndMs).toBeLessThanOrEqual(13280);
 
     for (let i = 0; i < words.length; i += 1) {
       const current = words[i];
@@ -327,6 +330,22 @@ describe("@hum/domain synthesizeLineWordTimings", () => {
     expect(longPunctuatedDuration).toBeGreaterThan(shortWordDuration * 2);
   });
 
+  it("finishes short lines followed by an 8-second gap within natural vocal pacing", () => {
+    const line = {
+      startTimeMs: 12000,
+      endTimeMs: 20000, // 8-second gap before next line
+      text: "Hold on tight",
+      words: null,
+    };
+
+    const words = synthesizeLineWordTimings(line);
+    expect(words.map((w) => w.text).join("")).toBe(line.text);
+    expect(words[0]?.startTimeMs).toBe(12000);
+    const lastEnd = words[words.length - 1]?.endTimeMs ?? 0;
+    expect(lastEnd - line.startTimeMs).toBeGreaterThanOrEqual(900);
+    expect(lastEnd - line.startTimeMs).toBeLessThan(2500);
+  });
+
   it("caps long instrumental gaps so words never stretch across 30 seconds of silence", () => {
     const line = {
       startTimeMs: 20000,
@@ -339,8 +358,8 @@ describe("@hum/domain synthesizeLineWordTimings", () => {
     expect(words.map((w) => w.text).join("")).toBe(line.text);
     expect(words[0]?.startTimeMs).toBe(20000);
     const lastEnd = words[words.length - 1]?.endTimeMs ?? 0;
-    expect(lastEnd).toBeGreaterThan(21500);
-    expect(lastEnd).toBeLessThan(28000);
+    expect(lastEnd).toBeGreaterThan(21000);
+    expect(lastEnd).toBeLessThan(23000);
   });
 
   it("synthesizes a sensible natural duration for the final line with null endTimeMs", () => {

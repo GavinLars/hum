@@ -595,8 +595,8 @@ function estimateWordSpokenWeight(token: string): number {
 
 /**
  * Returns native enhanced LRC word timings when present, or synthesizes monotonic,
- * syllable- and punctuation-weighted word timings covering `[line.startTimeMs, lineEndMs]`
- * while capping long instrumental gaps so the last word never stretches across silence.
+ * syllable- and punctuation-weighted word timings tuned to realistic vocal pacing
+ * so words finish before trailing breath or instrumental pauses.
  */
 export function synthesizeLineWordTimings(
   line: SyncedLyricLine,
@@ -648,17 +648,25 @@ export function synthesizeLineWordTimings(
         ? nextLineStartMs
         : null;
 
-  // Natural ceiling prevents stretching a short phrase across a 30-second instrumental break.
-  const naturalMaxDurationMs = Math.min(
-    10_500,
-    Math.max(1_800, Math.round(totalWeight * 460 + 850)),
+  // Tight vocal-pacing ceiling (~260–340ms/word baseline + syllable weight) so words finish
+  // when the singer finishes rather than dragging across trailing breath/instrumental pauses.
+  const maxActiveDurationMs = Math.min(
+    7_500,
+    Math.max(850, Math.round(totalWeight * 200 + tokens.length * 120 + 220)),
   );
-  const fallbackDurationMs = Math.min(7_500, Math.max(1_600, Math.round(totalWeight * 340 + 600)));
+  const fallbackDurationMs = Math.min(
+    6_500,
+    Math.max(900, Math.round(totalWeight * 180 + tokens.length * 110 + 180)),
+  );
 
-  const effectiveDurationMs =
-    rawEndMs !== null
-      ? Math.min(Math.max(0, rawEndMs - line.startTimeMs), naturalMaxDurationMs)
-      : fallbackDurationMs;
+  let effectiveDurationMs: number;
+  if (rawEndMs !== null) {
+    const gapMs = Math.max(0, rawEndMs - line.startTimeMs);
+    const activeGapCapMs = Math.round(gapMs * 0.82);
+    effectiveDurationMs = Math.min(activeGapCapMs, maxActiveDurationMs);
+  } else {
+    effectiveDurationMs = fallbackDurationMs;
+  }
 
   const lineEndMs = line.startTimeMs + effectiveDurationMs;
   const synthesized: SyncedLyricWord[] = [];
