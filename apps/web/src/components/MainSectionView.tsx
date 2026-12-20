@@ -13,6 +13,7 @@ import type { AudioPlayerController } from "../player/use-audio-player";
 import { LazyViewBoundary } from "./LazyViewBoundary";
 import { OfflineBundlesView } from "./OfflineBundlesView";
 import { QueuePanel } from "./QueuePanel";
+import type { QuickAccessTarget } from "./QuickAccessHub";
 import type { NavigationSection } from "./Sidebar";
 import { TrackList } from "./TrackList";
 
@@ -57,6 +58,8 @@ export interface MainSectionViewProps {
   readonly onSaveSmartPlaylistAsManual: (playlist: SmartPlaylist, tracks: readonly Track[]) => void;
   readonly onSaveVibeAsManual: (vibe: Vibe, tracks: readonly Track[]) => void;
   readonly onSaveQueueAsManual: (tracks: readonly Track[]) => void;
+  readonly showQuickAccess?: boolean | undefined;
+  readonly onQuickAccess?: ((target: QuickAccessTarget) => void) | undefined;
 }
 
 export function MainSectionView({
@@ -86,6 +89,8 @@ export function MainSectionView({
   onSaveSmartPlaylistAsManual,
   onSaveVibeAsManual,
   onSaveQueueAsManual,
+  showQuickAccess,
+  onQuickAccess,
 }: MainSectionViewProps): React.JSX.Element {
   const activeTrackId = player.currentTrack?.id ?? null;
 
@@ -109,6 +114,10 @@ export function MainSectionView({
           onPlayTrackNext={player.playTrackNext}
           onEnqueueTrack={player.enqueueTrack}
           onAddToPlaylist={onAddToPlaylist}
+          quickAccessPlaylists={manualPlaylists.playlists}
+          getBundleForVibe={offline.getBundleForVibe}
+          onQuickAccess={onQuickAccess}
+          showQuickAccess={showQuickAccess}
         />
       </LazyViewBoundary>
     );

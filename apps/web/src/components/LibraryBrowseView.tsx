@@ -1,4 +1,12 @@
-import type { AlbumSummary, ArtistSummary, OfflineBundle, Preference, Track } from "@hum/domain";
+import type {
+  AlbumSummary,
+  ArtistSummary,
+  OfflineBundle,
+  PlaylistSummary,
+  Preference,
+  Track,
+  VibeId,
+} from "@hum/domain";
 import {
   ArrowLeft,
   CheckCircle2,
@@ -16,6 +24,7 @@ import {
 } from "../offline/offline-manager";
 import type { OfflineDownloadQuality } from "../offline/profile-selection";
 import { BrowseDetailTrackList } from "./BrowseDetailTrackList";
+import { QuickAccessHub, type QuickAccessTarget } from "./QuickAccessHub";
 import { TrackArtwork } from "./TrackArtwork";
 import { formatFileSize } from "./format";
 
@@ -40,6 +49,10 @@ export interface LibraryBrowseViewProps {
   readonly onPlayTrackNext: (track: Track) => void;
   readonly onEnqueueTrack: (track: Track) => void;
   readonly onAddToPlaylist?: ((track: Track) => void) | undefined;
+  readonly quickAccessPlaylists?: readonly PlaylistSummary[] | undefined;
+  readonly getBundleForVibe?: ((vibeId: VibeId) => OfflineBundle | null) | undefined;
+  readonly onQuickAccess?: ((target: QuickAccessTarget) => void) | undefined;
+  readonly showQuickAccess?: boolean | undefined;
 }
 
 function formatTotalDuration(seconds: number): string {
@@ -130,6 +143,10 @@ export function LibraryBrowseView({
   onPlayTrackNext,
   onEnqueueTrack,
   onAddToPlaylist,
+  quickAccessPlaylists,
+  getBundleForVibe,
+  onQuickAccess,
+  showQuickAccess = false,
 }: LibraryBrowseViewProps): React.JSX.Element {
   // Album Detail View
   if (browse.selectedAlbum !== null) {
@@ -470,6 +487,13 @@ export function LibraryBrowseView({
 
     return (
       <section className="browse-scroll" aria-label="Albums">
+        {showQuickAccess && onQuickAccess && getBundleForVibe ? (
+          <QuickAccessHub
+            playlists={quickAccessPlaylists ?? []}
+            getBundleForVibe={getBundleForVibe}
+            onSelectTarget={onQuickAccess}
+          />
+        ) : null}
         <div className="browse-grid browse-grid--albums">
           {browse.albums.map((album) => (
             <AlbumCard

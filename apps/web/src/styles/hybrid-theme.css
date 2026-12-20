@@ -1,0 +1,385 @@
+/* ==========================================================================
+   hum — Hybrid UI Direction (Ticket 034 · feat/ui-redesign)
+   Apple Music's clean typography, luminous frosted Now Playing, and generous
+   album artwork paired with Spotify's fast quick-access hub and effortless
+   playlist/vibe density.
+   ========================================================================== */
+
+:root {
+  --bg-canvas: #090a0f;
+  --bg-surface: rgba(17, 19, 27, 0.84);
+  --bg-surface-elevated: rgba(24, 27, 38, 0.88);
+  --bg-hover: rgba(255, 255, 255, 0.06);
+  --bg-active: rgba(255, 77, 109, 0.14);
+  --border-subtle: rgba(255, 255, 255, 0.085);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --text-primary: #f6f7fb;
+  --text-secondary: rgba(235, 239, 250, 0.68);
+  --text-muted: rgba(235, 239, 250, 0.44);
+  --accent: #ff4d6d;
+  --accent-strong: #ff6b86;
+  --accent-dim: rgba(255, 77, 109, 0.16);
+  --like-color: #ff6b86;
+  --radius-sm: 10px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter",
+    "Segoe UI", Roboto, sans-serif;
+}
+
+/* Ambient Luminous Backdrop */
+.ambient-backdrop {
+  background: radial-gradient(ellipse 80% 48% at 16% -6%, rgba(255, 77, 109, 0.14), transparent 68%),
+    radial-gradient(ellipse 68% 52% at 86% 96%, rgba(124, 58, 237, 0.14), transparent 72%);
+  opacity: 0.92;
+}
+
+.app-shell--playing .ambient-backdrop {
+  background: radial-gradient(ellipse 84% 52% at 18% -4%, rgba(255, 77, 109, 0.19), transparent 68%),
+    radial-gradient(ellipse 72% 54% at 85% 94%, rgba(124, 58, 237, 0.18), transparent 72%);
+  opacity: 1;
+}
+
+/* Frosted Sidebar */
+.sidebar {
+  background: rgba(13, 15, 22, 0.82);
+  backdrop-filter: blur(24px) saturate(160%);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  border-right: 1px solid var(--border-subtle);
+}
+
+.brand-mark {
+  background: linear-gradient(135deg, #ff4d6d 0%, #8b5cf6 100%);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 4px 14px rgba(255, 77, 109, 0.28);
+}
+
+.brand-mark span {
+  background: #ffffff;
+}
+
+.brand-name {
+  font-weight: 700;
+  letter-spacing: -0.03em;
+}
+
+.nav-item {
+  border-radius: 10px;
+  transition: background 150ms ease, color 150ms ease;
+}
+
+.nav-item--active {
+  background: var(--accent-dim);
+  color: var(--accent-strong);
+  font-weight: 600;
+}
+
+.btn-upload {
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid var(--border-subtle);
+}
+
+.btn-upload:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: var(--border-strong);
+}
+
+/* Top Bar, Editorial Headings & Pill Controls */
+.top-bar {
+  background: linear-gradient(180deg, rgba(13, 15, 22, 0.78) 0%, rgba(13, 15, 22, 0.46) 100%);
+  backdrop-filter: blur(22px) saturate(150%);
+  -webkit-backdrop-filter: blur(22px) saturate(150%);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.top-bar-heading h1 {
+  font-weight: 700;
+  letter-spacing: -0.028em;
+}
+
+.search-box {
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.065);
+  border: 1px solid var(--border-subtle);
+  transition: border-color 150ms ease, background 150ms ease;
+}
+
+.search-box:focus-within {
+  border-color: var(--accent);
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.segmented-control {
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border-subtle);
+  padding: 3px;
+}
+
+.segmented-tab {
+  border-radius: 999px;
+  font-weight: 600;
+}
+
+.segmented-tab--active {
+  background: var(--accent);
+  color: #ffffff;
+  box-shadow: 0 2px 10px rgba(255, 77, 109, 0.32);
+}
+
+/* Quick-Access Hub (Hybrid Signature: Spotify speed + Apple glass) */
+.quick-access-hub {
+  margin-bottom: 22px;
+}
+
+.quick-access-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.quick-access-tile {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-right: 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border-subtle);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  overflow: hidden;
+  text-align: left;
+  transition: background 160ms ease, border-color 160ms ease, transform 160ms ease;
+}
+
+.quick-access-tile:hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: var(--border-strong);
+  transform: translateY(-1px);
+}
+
+.quick-access-art {
+  width: 50px;
+  height: 50px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+}
+
+.quick-access-art--liked {
+  background: linear-gradient(135deg, #ff4d6d 0%, #7c3aed 100%);
+}
+
+.quick-access-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.quick-access-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.quick-access-sub {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.quick-access-offline {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #6ee7b7;
+  font-weight: 600;
+}
+
+/* Generous Album & Artist Browse Cards */
+.browse-grid--albums {
+  gap: 18px;
+}
+
+.browse-card {
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.038);
+  border: 1px solid var(--border-subtle);
+  padding: 11px;
+  transition: background 180ms ease, border-color 180ms ease, transform 180ms ease, box-shadow 180ms
+    ease;
+}
+
+.browse-card:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: var(--border-strong);
+  transform: translateY(-2px);
+  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.35);
+}
+
+.browse-card-art {
+  border-radius: 10px;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.42);
+}
+
+.browse-card-title {
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+/* Scannable Track Rows */
+.track-row,
+.browse-track-row {
+  border-radius: 10px;
+  transition: background 140ms ease;
+}
+
+.track-row--active,
+.browse-track-row--active {
+  background: var(--accent-dim);
+}
+
+.track-row--active .track-title,
+.browse-track-row--active .track-title {
+  color: var(--accent-strong);
+}
+
+/* Unified Playlists + 7 Vibes */
+.vibe-card {
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.34);
+  transition: transform 180ms ease, box-shadow 180ms ease, filter 180ms ease;
+}
+
+.vibe-card:hover {
+  transform: translateY(-2px);
+  filter: brightness(1.06);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.46);
+}
+
+.vibe-card-offline-badge {
+  background: rgba(16, 185, 129, 0.28);
+  border: 1px solid rgba(110, 231, 183, 0.45);
+  color: #d1fae5;
+}
+
+.manual-playlist-card,
+.sp-card {
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-subtle);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  transition: background 160ms ease, border-color 160ms ease, transform 160ms ease;
+}
+
+.manual-playlist-card:hover,
+.sp-card:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: var(--border-strong);
+  transform: translateY(-2px);
+}
+
+.manual-playlist-cover-badge {
+  background: rgba(9, 10, 15, 0.78);
+  color: var(--accent-strong);
+  border-color: rgba(255, 77, 109, 0.35);
+}
+
+/* Desktop Frosted Player Bar */
+.player-bar {
+  background: rgba(15, 17, 24, 0.86);
+  backdrop-filter: blur(28px) saturate(170%);
+  -webkit-backdrop-filter: blur(28px) saturate(170%);
+  border-top: 1px solid var(--border-subtle);
+}
+
+/* Desktop Expanded Now Playing (Luminous Frosted Stage) */
+.desktop-expanded-player {
+  background: #090a0f;
+}
+
+.desktop-expanded-ambient-scrim {
+  background: radial-gradient(circle at 22% 24%, rgba(255, 77, 109, 0.16), transparent 56%),
+    radial-gradient(circle at 80% 78%, rgba(124, 58, 237, 0.18), transparent 60%),
+    linear-gradient(160deg, rgba(13, 15, 24, 0.62) 0%, rgba(9, 10, 15, 0.88) 100%);
+}
+
+.desktop-expanded-artwork-wrap .track-artwork--sheet {
+  border-radius: 16px;
+  box-shadow: 0 28px 64px rgba(0, 0, 0, 0.6);
+}
+
+.desktop-expanded-title {
+  letter-spacing: -0.025em;
+}
+
+.desktop-expanded-panel {
+  border-radius: 18px;
+  background: rgba(15, 17, 26, 0.48);
+  backdrop-filter: blur(24px) saturate(150%);
+  -webkit-backdrop-filter: blur(24px) saturate(150%);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+}
+
+.desktop-expanded-lyrics-panel .lyrics-line--active {
+  color: #ffffff;
+  text-shadow: 0 2px 20px rgba(255, 255, 255, 0.28);
+}
+
+/* Responsive Mobile / iPhone PWA Polish (Preserves all safe-area & 16px guardrails) */
+@media (max-width: 840px) {
+  .quick-access-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .quick-access-art {
+    width: 44px;
+    height: 44px;
+  }
+
+  .quick-access-title {
+    font-size: 12.5px;
+  }
+
+  .quick-access-sub {
+    font-size: 11px;
+  }
+
+  .mobile-mini-player {
+    border-radius: 15px;
+    background: rgba(22, 25, 36, 0.86);
+    backdrop-filter: blur(26px) saturate(180%);
+    -webkit-backdrop-filter: blur(26px) saturate(180%);
+    border: 1px solid var(--border-strong);
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.52);
+  }
+
+  .mobile-tab-bar {
+    background: rgba(13, 15, 22, 0.88);
+    backdrop-filter: blur(26px) saturate(180%);
+    -webkit-backdrop-filter: blur(26px) saturate(180%);
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  .mobile-tab--active {
+    color: var(--accent-strong);
+  }
+
+  .now-playing-sheet {
+    background: #090a0f;
+  }
+}

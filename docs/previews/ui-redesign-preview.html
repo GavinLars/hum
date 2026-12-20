@@ -1,0 +1,2977 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>hum — UI Redesign Interactive Preview (Phase A)</title>
+  <style>
+    /* =====================================================================
+       RESET & STUDIO SHELL TOKENS
+       ===================================================================== */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --shell-bg: #07080b;
+      --shell-surface: rgba(18, 20, 27, 0.88);
+      --shell-border: rgba(255, 255, 255, 0.09);
+      --shell-text: #f4f6fb;
+      --shell-muted: #949ba8;
+      --ambient-r: 236;
+      --ambient-g: 72;
+      --ambient-b: 153;
+      --ambient-hex: #ec4899;
+      --ambient-hex-2: #6366f1;
+    }
+
+    html, body {
+      min-height: 100%;
+      background:
+        radial-gradient(ellipse 80% 50% at 50% -10%, rgba(var(--ambient-r), var(--ambient-g), var(--ambient-b), 0.16), transparent 65%),
+        var(--shell-bg);
+      color: var(--shell-text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", Inter, Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      transition: background 0.6s ease;
+    }
+
+    button, input {
+      font: inherit;
+      color: inherit;
+      background: none;
+      border: none;
+      outline: none;
+    }
+    button { cursor: pointer; }
+    button:focus-visible, input:focus-visible {
+      outline: 2px solid var(--accent, #fa2d48);
+      outline-offset: 2px;
+    }
+
+    /* Custom subtle scrollbars */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.14); border-radius: 99px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.26); }
+
+    /* =====================================================================
+       PREVIEW STUDIO TOP BAR
+       ===================================================================== */
+    .studio-bar {
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 20px;
+      background: rgba(9, 10, 14, 0.86);
+      backdrop-filter: blur(20px) saturate(160%);
+      -webkit-backdrop-filter: blur(20px) saturate(160%);
+      border-bottom: 1px solid var(--shell-border);
+    }
+
+    .studio-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .studio-logo {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      background: linear-gradient(135deg, #fa2d48, #8b5cf6);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 2.5px;
+      box-shadow: 0 4px 14px rgba(250, 45, 72, 0.35);
+    }
+    .studio-logo span {
+      width: 3px;
+      background: #fff;
+      border-radius: 99px;
+      display: block;
+    }
+    .studio-logo span:nth-child(1) { height: 9px; }
+    .studio-logo span:nth-child(2) { height: 15px; }
+    .studio-logo span:nth-child(3) { height: 11px; }
+
+    .studio-title {
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+    .studio-sub {
+      font-size: 11px;
+      color: var(--shell-muted);
+    }
+
+    .studio-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .seg-group {
+      display: inline-flex;
+      align-items: center;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 10px;
+      padding: 3px;
+      gap: 2px;
+    }
+    .seg-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 11px;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 600;
+      color: #a1a8b8;
+      transition: all 0.18s ease;
+      white-space: nowrap;
+    }
+    .seg-btn:hover { color: #fff; background: rgba(255,255,255,0.05); }
+    .seg-btn.active {
+      color: #fff;
+      background: rgba(255, 255, 255, 0.13);
+      box-shadow: 0 1px 4px rgba(0,0,0,0.35);
+    }
+    .seg-btn[data-theme-btn="apple"].active { background: linear-gradient(135deg, #fa2d48, #d91c48); }
+    .seg-btn[data-theme-btn="spotify"].active { background: #1db954; color: #05130a; }
+    .seg-btn[data-theme-btn="hybrid"].active { background: linear-gradient(135deg, #ff5c77, #7c3aed); }
+
+    .kbd {
+      font-size: 10px;
+      font-weight: 600;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: rgba(0,0,0,0.28);
+      opacity: 0.78;
+    }
+
+    /* Direction Summary Banner */
+    .direction-strip {
+      max-width: 1580px;
+      margin: 14px auto 0;
+      padding: 0 20px;
+    }
+    .direction-card {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 11px 16px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.035);
+      border: 1px solid rgba(255, 255, 255, 0.075);
+      font-size: 12.5px;
+    }
+    .direction-card-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .direction-badge {
+      padding: 4px 10px;
+      border-radius: 99px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      text-transform: uppercase;
+    }
+    .direction-traits {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .trait-pill {
+      padding: 3px 9px;
+      border-radius: 6px;
+      background: rgba(255,255,255,0.06);
+      color: #cbd2e0;
+      font-size: 11.5px;
+    }
+
+    /* =====================================================================
+       PREVIEW STAGE LAYOUT
+       ===================================================================== */
+    .stage-wrap {
+      max-width: 1620px;
+      margin: 16px auto 32px;
+      padding: 0 20px;
+      display: flex;
+      align-items: flex-start;
+      justify-content: center;
+      gap: 24px;
+    }
+    .stage-wrap[data-device="desktop"] .iphone-column { display: none; }
+    .stage-wrap[data-device="iphone"] .desktop-column { display: none; }
+
+    .desktop-column {
+      flex: 1 1 980px;
+      min-width: 0;
+      max-width: 1180px;
+    }
+    .iphone-column {
+      flex: 0 0 auto;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    .device-caption {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--shell-muted);
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      width: 100%;
+    }
+
+    /* =====================================================================
+       THEME TOKENS (APPLIED TO .hum-theme-root)
+       ===================================================================== */
+
+    /* --- 1. APPLE MUSIC DIRECTION --- */
+    .hum-theme-root[data-theme="apple"] {
+      --app-bg: #111114;
+      --app-bg-elevated: rgba(28, 28, 34, 0.72);
+      --sidebar-bg: rgba(22, 22, 27, 0.78);
+      --card-bg: rgba(255, 255, 255, 0.045);
+      --card-bg-hover: rgba(255, 255, 255, 0.085);
+      --surface-glass: rgba(34, 34, 42, 0.68);
+      --border: rgba(255, 255, 255, 0.09);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --text: #f5f5f7;
+      --text-secondary: rgba(245, 245, 247, 0.64);
+      --text-muted: rgba(245, 245, 247, 0.42);
+      --accent: #fa2d48;
+      --accent-soft: rgba(250, 45, 72, 0.16);
+      --accent-text: #ff4f67;
+      --accent-contrast: #ffffff;
+      --radius-app: 18px;
+      --radius-card: 14px;
+      --radius-art: 12px;
+      --radius-pill: 10px;
+      --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", sans-serif;
+      --heading-weight: 700;
+      --heading-track: -0.025em;
+      --row-pad-y: 9px;
+      --grid-gap: 20px;
+      --album-min: 162px;
+      --player-bg: rgba(26, 26, 32, 0.82);
+      --tabbar-bg: rgba(22, 22, 28, 0.82);
+      --header-wash: radial-gradient(ellipse 90% 60% at 20% 0%, rgba(var(--ambient-r), var(--ambient-g), var(--ambient-b), 0.16), transparent 70%);
+      --now-playing-bg:
+        radial-gradient(circle at 22% 24%, rgba(var(--ambient-r), var(--ambient-g), var(--ambient-b), 0.56), transparent 58%),
+        radial-gradient(circle at 82% 78%, rgba(var(--ambient-r), var(--ambient-g), var(--ambient-b), 0.30), transparent 62%),
+        linear-gradient(160deg, #1b1822 0%, #0e0e12 100%);
+    }
+
+    /* --- 2. SPOTIFY DIRECTION --- */
+    .hum-theme-root[data-theme="spotify"] {
+      --app-bg: #000000;
+      --app-bg-elevated: #121212;
+      --sidebar-bg: #0c0c0c;
+      --card-bg: #181818;
+      --card-bg-hover: #242424;
+      --surface-glass: #1e1e1e;
+      --border: rgba(255, 255, 255, 0.07);
+      --border-strong: rgba(255, 255, 255, 0.14);
+      --text: #ffffff;
+      --text-secondary: #b3b3b3;
+      --text-muted: #767676;
+      --accent: #1ed760;
+      --accent-soft: rgba(30, 215, 96, 0.16);
+      --accent-text: #1ed760;
+      --accent-contrast: #000000;
+      --radius-app: 14px;
+      --radius-card: 8px;
+      --radius-art: 6px;
+      --radius-pill: 999px;
+      --font-display: Inter, "Circular Std", "Segoe UI", -apple-system, sans-serif;
+      --heading-weight: 800;
+      --heading-track: -0.035em;
+      --row-pad-y: 7px;
+      --grid-gap: 14px;
+      --album-min: 146px;
+      --player-bg: #000000;
+      --tabbar-bg: rgba(12, 12, 12, 0.96);
+      --header-wash: linear-gradient(180deg, rgba(var(--ambient-r), var(--ambient-g), var(--ambient-b), 0.34) 0%, #121212 310px);
+      --now-playing-bg:
+        linear-gradient(180deg, rgba(var(--ambient-r), var(--ambient-g), var(--ambient-b), 0.65) 0%, #121212 58%, #090909 100%);
+    }
+
+    /* --- 3. HYBRID DIRECTION (hum Signature) --- */
+    .hum-theme-root[data-theme="hybrid"] {
+      --app-bg: #090a0f;
+      --app-bg-elevated: rgba(17, 19, 27, 0.86);
+      --sidebar-bg: rgba(13, 15, 22, 0.84);
+      --card-bg: rgba(255, 255, 255, 0.04);
+      --card-bg-hover: rgba(255, 255, 255, 0.085);
+      --surface-glass: rgba(24, 27, 38, 0.72);
+      --border: rgba(255, 255, 255, 0.085);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --text: #f6f7fb;
+      --text-secondary: rgba(235, 239, 250, 0.68);
+      --text-muted: rgba(235, 239, 250, 0.42);
+      --accent: #ff4d6d;
+      --accent-soft: rgba(255, 77, 109, 0.16);
+      --accent-text: #ff6b86;
+      --accent-contrast: #ffffff;
+      --radius-app: 18px;
+      --radius-card: 12px;
+      --radius-art: 10px;
+      --radius-pill: 999px;
+      --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", Inter, "Segoe UI", sans-serif;
+      --heading-weight: 700;
+      --heading-track: -0.028em;
+      --row-pad-y: 8px;
+      --grid-gap: 16px;
+      --album-min: 154px;
+      --player-bg: rgba(15, 17, 24, 0.86);
+      --tabbar-bg: rgba(15, 17, 24, 0.86);
+      --header-wash:
+        radial-gradient(ellipse 85% 45% at 18% 0%, rgba(var(--ambient-r), var(--ambient-g), var(--ambient-b), 0.24), transparent 70%),
+        linear-gradient(180deg, rgba(124, 58, 237, 0.09) 0%, transparent 260px);
+      --now-playing-bg:
+        radial-gradient(circle at 24% 22%, rgba(var(--ambient-r), var(--ambient-g), var(--ambient-b), 0.54), transparent 56%),
+        radial-gradient(circle at 80% 80%, rgba(99, 102, 241, 0.28), transparent 60%),
+        linear-gradient(160deg, #131522 0%, #090a0f 100%);
+    }
+
+    /* =====================================================================
+       DESKTOP FRAME
+       ===================================================================== */
+    .desktop-frame {
+      position: relative;
+      height: 770px;
+      border-radius: var(--radius-app);
+      background: var(--app-bg);
+      border: 1px solid var(--border-strong);
+      box-shadow: 0 28px 80px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255,255,255,0.03);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      color: var(--text);
+      font-family: var(--font-display);
+      transition: background 0.35s ease, border-radius 0.3s ease;
+    }
+
+    .desktop-body {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      position: relative;
+    }
+
+    /* Spotify-style inset rounded panels */
+    [data-theme="spotify"] .desktop-body {
+      padding: 8px 8px 0;
+      gap: 8px;
+      background: #000;
+    }
+    [data-theme="spotify"] .d-sidebar {
+      border-radius: 10px;
+      border-right: none;
+      background: #121212;
+    }
+    [data-theme="spotify"] .d-main {
+      border-radius: 10px;
+      background: #121212;
+    }
+
+    /* Sidebar */
+    .d-sidebar {
+      width: 228px;
+      flex-shrink: 0;
+      background: var(--sidebar-bg);
+      backdrop-filter: blur(24px);
+      -webkit-backdrop-filter: blur(24px);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      padding: 16px 12px 12px;
+      overflow-y: auto;
+    }
+
+    .d-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 2px 8px 14px;
+    }
+    .d-brand-mark {
+      width: 26px;
+      height: 26px;
+      border-radius: 7px;
+      background: var(--accent);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      flex-shrink: 0;
+    }
+    .d-brand-mark span {
+      width: 2.5px;
+      background: var(--accent-contrast);
+      border-radius: 99px;
+    }
+    .d-brand-mark span:nth-child(1) { height: 8px; }
+    .d-brand-mark span:nth-child(2) { height: 14px; }
+    .d-brand-mark span:nth-child(3) { height: 10px; }
+    .d-brand-name { font-size: 15px; font-weight: 800; letter-spacing: -0.03em; line-height: 1.1; }
+    .d-brand-sub { font-size: 10.5px; color: var(--text-muted); }
+
+    .d-nav-label {
+      font-size: 10.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+      padding: 12px 10px 6px;
+    }
+    .d-nav-item {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      transition: background 0.15s ease, color 0.15s ease;
+      text-align: left;
+    }
+    .d-nav-item:hover { background: var(--card-bg-hover); color: var(--text); }
+    .d-nav-item.active {
+      background: var(--accent-soft);
+      color: var(--accent-text);
+      font-weight: 600;
+    }
+    [data-theme="spotify"] .d-nav-item.active {
+      background: rgba(255,255,255,0.1);
+      color: #ffffff;
+    }
+    .d-nav-badge {
+      margin-left: auto;
+      font-size: 10.5px;
+      padding: 1px 7px;
+      border-radius: 99px;
+      background: rgba(255,255,255,0.08);
+      color: var(--text-secondary);
+    }
+    .d-sidebar-footer {
+      margin-top: auto;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+    }
+    .d-upload-btn {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      padding: 8px 12px;
+      border-radius: var(--radius-pill);
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text);
+      transition: background 0.15s ease;
+    }
+    .d-upload-btn:hover { background: var(--card-bg-hover); }
+
+    /* Main Content Canvas */
+    .d-main {
+      flex: 1;
+      min-width: 0;
+      overflow-y: auto;
+      background: var(--header-wash), var(--app-bg-elevated);
+      position: relative;
+      transition: background 0.45s ease;
+    }
+
+    .d-topbar {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 14px 24px;
+      background: linear-gradient(180deg, rgba(12, 13, 18, 0.76) 0%, rgba(12, 13, 18, 0.42) 100%);
+      backdrop-filter: blur(22px);
+      -webkit-backdrop-filter: blur(22px);
+      border-bottom: 1px solid var(--border);
+    }
+    [data-theme="spotify"] .d-topbar {
+      background: rgba(18, 18, 18, 0.88);
+      border-bottom: none;
+    }
+
+    .d-search {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      width: 300px;
+      max-width: 100%;
+      padding: 8px 13px;
+      border-radius: var(--radius-pill);
+      background: rgba(255, 255, 255, 0.075);
+      border: 1px solid var(--border);
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+    .d-search:focus-within {
+      border-color: var(--accent);
+      background: rgba(255, 255, 255, 0.11);
+    }
+    .d-search input {
+      width: 100%;
+      font-size: 13px;
+      color: var(--text);
+    }
+    .d-search input::placeholder { color: var(--text-muted); }
+
+    .d-topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .status-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border-radius: 99px;
+      font-size: 11.5px;
+      font-weight: 600;
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      color: var(--text-secondary);
+    }
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #22c55e;
+      box-shadow: 0 0 8px rgba(34, 197, 94, 0.7);
+    }
+
+    .d-content {
+      padding: 20px 24px 36px;
+    }
+
+    /* Section Headers & Sub-tabs */
+    .view-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    .view-title {
+      font-size: 28px;
+      font-weight: var(--heading-weight);
+      letter-spacing: var(--heading-track);
+      line-height: 1.1;
+    }
+    [data-theme="apple"] .view-title { font-size: 30px; }
+    .view-sub {
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      margin-top: 4px;
+    }
+
+    .pill-tabs {
+      display: inline-flex;
+      gap: 6px;
+      background: rgba(255,255,255,0.05);
+      padding: 3px;
+      border-radius: var(--radius-pill);
+      border: 1px solid var(--border);
+    }
+    .pill-tab {
+      padding: 6px 14px;
+      border-radius: var(--radius-pill);
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      transition: all 0.15s ease;
+    }
+    .pill-tab.active {
+      background: var(--accent);
+      color: var(--accent-contrast);
+    }
+    [data-theme="apple"] .pill-tab.active {
+      background: rgba(255,255,255,0.16);
+      color: #fff;
+    }
+
+    /* Quick-Access 2-Column Hub (Spotify & Hybrid signature, subtle editorial row in Apple) */
+    .quick-hub {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 24px;
+    }
+    [data-theme="apple"] .quick-hub {
+      display: none; /* Apple Music prefers clean airy editorial album cards without dense quick-tiles */
+    }
+    .quick-tile {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      background: rgba(255, 255, 255, 0.065);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+      padding-right: 12px;
+      transition: background 0.18s ease, transform 0.18s ease;
+      text-align: left;
+      position: relative;
+    }
+    [data-theme="hybrid"] .quick-tile {
+      border-radius: 11px;
+      background: rgba(255, 255, 255, 0.05);
+      backdrop-filter: blur(12px);
+    }
+    .quick-tile:hover {
+      background: rgba(255, 255, 255, 0.13);
+    }
+    .quick-tile-art {
+      width: 48px;
+      height: 48px;
+      flex-shrink: 0;
+      background-size: cover;
+      background-position: center;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .quick-tile-title {
+      font-size: 13px;
+      font-weight: 700;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .quick-tile-sub {
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+    .quick-tile-play {
+      margin-left: auto;
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      background: var(--accent);
+      color: var(--accent-contrast);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      opacity: 0;
+      transform: translateY(3px);
+      transition: all 0.18s ease;
+      flex-shrink: 0;
+      box-shadow: 0 6px 14px rgba(0,0,0,0.4);
+    }
+    .quick-tile:hover .quick-tile-play {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    /* Section Subheading */
+    .subhead-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin: 0 0 12px;
+    }
+    .subhead {
+      font-size: 17px;
+      font-weight: var(--heading-weight);
+      letter-spacing: -0.02em;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .count-pill {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 99px;
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      color: var(--text-secondary);
+    }
+
+    /* Album Grid */
+    .album-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(var(--album-min), 1fr));
+      gap: var(--grid-gap);
+      margin-bottom: 28px;
+    }
+    .album-card {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-card);
+      padding: 11px;
+      transition: background 0.2s ease, transform 0.2s ease, border-color 0.2s ease;
+      text-align: left;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+    }
+    [data-theme="apple"] .album-card {
+      background: transparent;
+      border-color: transparent;
+      padding: 4px;
+    }
+    [data-theme="apple"] .album-card:hover {
+      background: rgba(255, 255, 255, 0.045);
+    }
+    .album-card:hover {
+      background: var(--card-bg-hover);
+      transform: translateY(-2px);
+    }
+    .album-art-wrap {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 1 / 1;
+      border-radius: var(--radius-art);
+      overflow: hidden;
+      margin-bottom: 10px;
+      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.38);
+    }
+    [data-theme="apple"] .album-art-wrap {
+      box-shadow: 0 14px 32px rgba(0, 0, 0, 0.48);
+    }
+    .album-art-wrap img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .album-play-fab {
+      position: absolute;
+      right: 10px;
+      bottom: 10px;
+      width: 38px;
+      height: 38px;
+      border-radius: 50%;
+      background: var(--accent);
+      color: var(--accent-contrast);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+      opacity: 0;
+      transform: translateY(6px);
+      transition: all 0.2s ease;
+    }
+    [data-theme="apple"] .album-play-fab {
+      background: rgba(28, 28, 34, 0.78);
+      backdrop-filter: blur(14px);
+      color: #fff;
+      width: 34px;
+      height: 34px;
+    }
+    .album-card:hover .album-play-fab,
+    .album-card.playing .album-play-fab {
+      opacity: 1;
+      transform: translateY(0);
+    }
+    .album-title {
+      font-size: 13.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      line-height: 1.3;
+    }
+    .album-artist {
+      font-size: 12px;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin-top: 2px;
+    }
+    .album-meta {
+      font-size: 11px;
+      color: var(--text-muted);
+      margin-top: 3px;
+    }
+
+    /* Track Rows */
+    .track-table {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .track-row {
+      display: grid;
+      grid-template-columns: 30px 42px minmax(0, 1.5fr) minmax(0, 1fr) 90px 58px 48px;
+      align-items: center;
+      gap: 12px;
+      padding: var(--row-pad-y) 10px;
+      border-radius: 9px;
+      transition: background 0.15s ease;
+      cursor: pointer;
+    }
+    .track-row:hover { background: var(--card-bg-hover); }
+    .track-row.active {
+      background: var(--accent-soft);
+    }
+    [data-theme="spotify"] .track-row.active {
+      background: rgba(255, 255, 255, 0.08);
+    }
+    .track-idx {
+      text-align: center;
+      font-size: 12px;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .track-row.active .track-idx,
+    .track-row.active .track-name {
+      color: var(--accent-text);
+    }
+    .track-thumb {
+      width: 40px;
+      height: 40px;
+      border-radius: 6px;
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+    .track-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .track-name {
+      font-size: 13.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .track-artist {
+      font-size: 12px;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .track-album {
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .track-vibe-tag {
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 99px;
+      background: rgba(255,255,255,0.06);
+      color: var(--text-secondary);
+      justify-self: start;
+      white-space: nowrap;
+    }
+    .track-dur {
+      font-size: 12px;
+      color: var(--text-muted);
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+    .pref-btn {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-muted);
+      transition: color 0.15s ease, transform 0.15s ease, background 0.15s ease;
+    }
+    .pref-btn:hover { background: rgba(255,255,255,0.08); color: var(--text); }
+    .pref-btn.liked { color: var(--accent-text); }
+
+    /* =====================================================================
+       PLAYLISTS + 7 VIBES VIEW
+       ===================================================================== */
+    .vibes-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+      gap: 12px;
+      margin-bottom: 26px;
+    }
+    [data-theme="apple"] .vibes-grid {
+      grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
+      gap: 14px;
+    }
+    .vibe-card {
+      position: relative;
+      border-radius: var(--radius-card);
+      padding: 14px;
+      min-height: 118px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      text-align: left;
+      overflow: hidden;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.32);
+      transition: transform 0.18s ease, box-shadow 0.18s ease, filter 0.18s ease;
+      color: #fff;
+    }
+    .vibe-card:hover {
+      transform: translateY(-2px);
+      filter: brightness(1.06);
+      box-shadow: 0 14px 32px rgba(0, 0, 0, 0.45);
+    }
+    .vibe-card.selected {
+      box-shadow: 0 0 0 2px #fff, 0 14px 32px rgba(0,0,0,0.5);
+    }
+    .vibe-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .vibe-icon {
+      width: 32px;
+      height: 32px;
+      border-radius: 9px;
+      background: rgba(0, 0, 0, 0.25);
+      backdrop-filter: blur(8px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .vibe-badge {
+      font-size: 10px;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 99px;
+      background: rgba(0, 0, 0, 0.34);
+      backdrop-filter: blur(8px);
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .vibe-badge.offline {
+      background: rgba(16, 185, 129, 0.28);
+      border: 1px solid rgba(110, 231, 183, 0.45);
+      color: #d1fae5;
+    }
+    .vibe-name {
+      font-size: 16px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      margin-top: 10px;
+    }
+    .vibe-sub {
+      font-size: 11.5px;
+      color: rgba(255, 255, 255, 0.82);
+      line-height: 1.3;
+      margin-top: 2px;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    .playlists-two-col {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 18px;
+    }
+    .pl-card {
+      display: flex;
+      align-items: center;
+      gap: 13px;
+      padding: 10px;
+      border-radius: var(--radius-card);
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      transition: background 0.16s ease, transform 0.16s ease;
+      text-align: left;
+      width: 100%;
+    }
+    .pl-card:hover { background: var(--card-bg-hover); transform: translateY(-1px); }
+    .pl-mosaic {
+      width: 58px;
+      height: 58px;
+      border-radius: 8px;
+      overflow: hidden;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      grid-template-rows: 1fr 1fr;
+      flex-shrink: 0;
+      box-shadow: 0 6px 14px rgba(0,0,0,0.35);
+    }
+    .pl-mosaic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .pl-grad-cover {
+      width: 58px;
+      height: 58px;
+      border-radius: 8px;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 17px;
+      letter-spacing: -0.02em;
+      color: #fff;
+      box-shadow: 0 6px 14px rgba(0,0,0,0.35);
+    }
+    .pl-list {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+    .pl-title { font-size: 14px; font-weight: 700; }
+    .pl-desc { font-size: 12px; color: var(--text-secondary); margin-top: 2px; }
+    .pl-meta { font-size: 11px; color: var(--text-muted); margin-top: 3px; }
+
+    /* =====================================================================
+       DESKTOP BOTTOM PLAYER BAR
+       ===================================================================== */
+    .d-playerbar {
+      height: 76px;
+      flex-shrink: 0;
+      background: var(--player-bg);
+      backdrop-filter: blur(28px) saturate(160%);
+      -webkit-backdrop-filter: blur(28px) saturate(160%);
+      border-top: 1px solid var(--border);
+      display: grid;
+      grid-template-columns: minmax(220px, 1fr) minmax(320px, 1.4fr) minmax(200px, 1fr);
+      align-items: center;
+      padding: 0 18px;
+      gap: 16px;
+      z-index: 20;
+    }
+    .pb-track {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+      cursor: pointer;
+    }
+    .pb-art {
+      width: 48px;
+      height: 48px;
+      border-radius: 8px;
+      overflow: hidden;
+      flex-shrink: 0;
+      box-shadow: 0 6px 16px rgba(0,0,0,0.4);
+    }
+    .pb-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .pb-title {
+      font-size: 13.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .pb-artist {
+      font-size: 12px;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .pb-center {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+    }
+    .pb-controls {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+    .ctrl-btn {
+      color: var(--text-secondary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      transition: color 0.15s ease, transform 0.15s ease, background 0.15s ease;
+    }
+    .ctrl-btn:hover { color: var(--text); background: rgba(255,255,255,0.07); }
+    .ctrl-btn.play-main {
+      width: 36px;
+      height: 36px;
+      background: var(--text);
+      color: #090a0f;
+    }
+    [data-theme="apple"] .ctrl-btn.play-main {
+      background: rgba(255,255,255,0.14);
+      color: #fff;
+    }
+    .ctrl-btn.play-main:hover { transform: scale(1.06); }
+
+    .scrubber-row {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-size: 11px;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .scrubber {
+      flex: 1;
+      height: 5px;
+      border-radius: 99px;
+      background: rgba(255,255,255,0.16);
+      position: relative;
+      cursor: pointer;
+    }
+    .scrubber-fill {
+      height: 100%;
+      border-radius: 99px;
+      background: var(--accent);
+      position: relative;
+    }
+    [data-theme="apple"] .scrubber-fill { background: rgba(255,255,255,0.88); }
+    .pb-right {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+    .eq-pill {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 4px 9px;
+      border-radius: 99px;
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+
+    /* =====================================================================
+       DESKTOP EXPANDED NOW PLAYING OVERLAY
+       ===================================================================== */
+    .d-expanded {
+      position: absolute;
+      inset: 0;
+      z-index: 30;
+      background: var(--now-playing-bg);
+      display: flex;
+      flex-direction: column;
+      padding: 20px 30px 24px;
+      transition: background 0.55s ease;
+    }
+    .d-exp-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 18px;
+    }
+    .d-exp-grid {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: minmax(300px, 0.92fr) minmax(320px, 1.15fr);
+      gap: 36px;
+      align-items: center;
+    }
+    .d-exp-left {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      max-width: 390px;
+      margin: 0 auto;
+      width: 100%;
+    }
+    .d-exp-art {
+      width: 100%;
+      max-width: 330px;
+      aspect-ratio: 1 / 1;
+      border-radius: 16px;
+      overflow: hidden;
+      box-shadow: 0 28px 64px rgba(0, 0, 0, 0.58);
+      transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+      margin-bottom: 22px;
+    }
+    .d-exp-art.paused { transform: scale(0.92); }
+    .d-exp-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+    .d-exp-meta {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+    .d-exp-title { font-size: 22px; font-weight: 800; letter-spacing: -0.025em; }
+    .d-exp-artist { font-size: 14px; color: var(--text-secondary); margin-top: 2px; }
+    .d-exp-vibes {
+      width: 100%;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 16px;
+    }
+    .vibe-chip {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: 99px;
+      background: rgba(255,255,255,0.1);
+      border: 1px solid rgba(255,255,255,0.12);
+      color: rgba(255,255,255,0.9);
+    }
+
+    .d-exp-right {
+      height: 100%;
+      max-height: 620px;
+      display: flex;
+      flex-direction: column;
+      background: rgba(12, 13, 18, 0.34);
+      backdrop-filter: blur(24px);
+      -webkit-backdrop-filter: blur(24px);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 18px;
+      padding: 18px 22px;
+      overflow: hidden;
+    }
+    [data-theme="spotify"] .d-exp-right {
+      background: rgba(18, 18, 18, 0.72);
+      border-radius: 12px;
+    }
+    .np-tabs {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid rgba(255,255,255,0.09);
+    }
+
+    /* Synced Lyrics */
+    .lyrics-scroll {
+      flex: 1;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      padding: 6px 4px 20px;
+    }
+    .lyric-line {
+      text-align: left;
+      font-size: 20px;
+      font-weight: 700;
+      line-height: 1.35;
+      letter-spacing: -0.02em;
+      color: rgba(255, 255, 255, 0.34);
+      transition: all 0.28s ease;
+      padding: 2px 0;
+    }
+    .lyric-line:hover { color: rgba(255, 255, 255, 0.68); }
+    .lyric-line.past { color: rgba(255, 255, 255, 0.45); }
+    .lyric-line.active {
+      color: #ffffff;
+      transform: scale(1.02);
+      transform-origin: left center;
+      text-shadow: 0 2px 20px rgba(255,255,255,0.28);
+    }
+    [data-theme="spotify"] .lyric-line { font-size: 19px; }
+
+    /* Queue List */
+    .queue-scroll {
+      flex: 1;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .queue-item {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      text-align: left;
+      transition: background 0.15s ease;
+      width: 100%;
+    }
+    .queue-item:hover { background: rgba(255,255,255,0.08); }
+    .queue-item.current { background: var(--accent-soft); }
+    .queue-item img {
+      width: 40px;
+      height: 40px;
+      border-radius: 7px;
+      object-fit: cover;
+      flex-shrink: 0;
+    }
+
+    /* =====================================================================
+       IPHONE 16 PRO PWA FRAME (393x852 scaled nicely)
+       ===================================================================== */
+    .iphone-bezel {
+      width: 382px;
+      height: 770px;
+      border-radius: 50px;
+      padding: 11px;
+      background: linear-gradient(145deg, #2b2d35, #14151a);
+      box-shadow:
+        0 30px 75px rgba(0, 0, 0, 0.7),
+        inset 0 0 0 1.5px rgba(255, 255, 255, 0.16);
+      position: relative;
+    }
+    .iphone-screen {
+      width: 100%;
+      height: 100%;
+      border-radius: 40px;
+      overflow: hidden;
+      background: var(--app-bg);
+      color: var(--text);
+      font-family: var(--font-display);
+      display: flex;
+      flex-direction: column;
+      position: relative;
+    }
+
+    /* Dynamic Island + Safe Area Top */
+    .ios-status-bar {
+      position: relative;
+      z-index: 40;
+      height: 48px;
+      padding: 12px 24px 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 13px;
+      font-weight: 700;
+      flex-shrink: 0;
+    }
+    .dynamic-island {
+      position: absolute;
+      top: 10px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 104px;
+      height: 28px;
+      border-radius: 99px;
+      background: #000;
+      box-shadow: 0 0 0 1px rgba(255,255,255,0.06);
+    }
+
+    .ios-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 6px 16px 148px;
+      background: var(--header-wash), var(--app-bg-elevated);
+    }
+    [data-theme="spotify"] .ios-scroll {
+      background: var(--header-wash), #121212;
+    }
+
+    .ios-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 12px;
+    }
+    .ios-title {
+      font-size: 26px;
+      font-weight: var(--heading-weight);
+      letter-spacing: var(--heading-track);
+    }
+    .ios-search {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 9px 12px;
+      border-radius: var(--radius-pill);
+      background: rgba(255,255,255,0.08);
+      border: 1px solid var(--border);
+      margin-bottom: 14px;
+    }
+    /* iOS Guardrail: 16px minimum font-size prevents Safari auto-zoom */
+    .ios-search input {
+      width: 100%;
+      font-size: 16px;
+      color: var(--text);
+    }
+    .ios-search input::placeholder { color: var(--text-muted); font-size: 14.5px; }
+
+    .ios-quick-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-bottom: 18px;
+    }
+    [data-theme="apple"] .ios-quick-grid { display: none; }
+    .ios-quick-card {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: rgba(255,255,255,0.07);
+      border-radius: 8px;
+      overflow: hidden;
+      padding-right: 8px;
+      text-align: left;
+    }
+    .ios-quick-card img { width: 42px; height: 42px; object-fit: cover; flex-shrink: 0; }
+    .ios-quick-card span {
+      font-size: 12px;
+      font-weight: 700;
+      line-height: 1.2;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    .ios-album-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 13px;
+      margin-bottom: 20px;
+    }
+    .ios-vibes-strip {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-bottom: 18px;
+    }
+    .ios-vibes-strip .vibe-card {
+      min-height: 98px;
+      padding: 11px;
+    }
+    .ios-vibes-strip .vibe-name { font-size: 14.5px; }
+    .ios-vibes-strip .vibe-sub { font-size: 10.5px; -webkit-line-clamp: 2; }
+
+    /* iPhone Mini Player + Tab Bar */
+    .ios-bottom-chrome {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 25;
+      padding: 0 10px 8px;
+      background: linear-gradient(180deg, transparent 0%, rgba(0,0,0,0.68) 28%, rgba(0,0,0,0.92) 100%);
+      pointer-events: none;
+    }
+    .ios-bottom-chrome > * { pointer-events: auto; }
+
+    .ios-mini-player {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 7px 10px 7px 8px;
+      border-radius: 14px;
+      background: var(--surface-glass);
+      backdrop-filter: blur(26px) saturate(180%);
+      -webkit-backdrop-filter: blur(26px) saturate(180%);
+      border: 1px solid var(--border-strong);
+      box-shadow: 0 10px 26px rgba(0,0,0,0.5);
+      margin-bottom: 8px;
+      cursor: pointer;
+      position: relative;
+      overflow: hidden;
+    }
+    [data-theme="spotify"] .ios-mini-player {
+      background: linear-gradient(90deg, rgba(var(--ambient-r), var(--ambient-g), var(--ambient-b), 0.36), #222226);
+      border-radius: 10px;
+      border: 1px solid rgba(255,255,255,0.08);
+    }
+    .ios-mini-prog {
+      position: absolute;
+      left: 10px;
+      right: 10px;
+      bottom: 0;
+      height: 2px;
+      background: rgba(255,255,255,0.16);
+      border-radius: 99px;
+      overflow: hidden;
+    }
+    .ios-mini-prog-fill { height: 100%; background: var(--accent); }
+    .ios-mini-art {
+      width: 40px;
+      height: 40px;
+      border-radius: 8px;
+      object-fit: cover;
+      flex-shrink: 0;
+    }
+
+    .ios-tab-bar {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      padding: 8px 6px 12px;
+      border-radius: 22px;
+      background: var(--tabbar-bg);
+      backdrop-filter: blur(26px) saturate(180%);
+      -webkit-backdrop-filter: blur(26px) saturate(180%);
+      border: 1px solid var(--border);
+    }
+    [data-theme="spotify"] .ios-tab-bar {
+      border-radius: 0;
+      margin: 0 -10px -8px;
+      padding: 8px 10px 18px;
+      border: none;
+      border-top: 1px solid rgba(255,255,255,0.08);
+    }
+    .ios-tab {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      font-size: 10px;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+    .ios-tab.active { color: var(--accent-text); }
+    [data-theme="spotify"] .ios-tab.active { color: #ffffff; }
+
+    /* iPhone Full-Screen Now Playing */
+    .ios-now-playing {
+      position: absolute;
+      inset: 0;
+      z-index: 35;
+      background: var(--now-playing-bg);
+      display: flex;
+      flex-direction: column;
+      padding: 50px 20px 22px; /* Respects Dynamic Island safe-area-inset-top */
+    }
+    .ios-np-grabber {
+      width: 38px;
+      height: 4.5px;
+      border-radius: 99px;
+      background: rgba(255,255,255,0.28);
+      margin: 0 auto 10px;
+    }
+    .ios-np-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+    }
+    .ios-np-stage {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+    }
+    .ios-np-art {
+      width: 100%;
+      max-width: 288px;
+      aspect-ratio: 1 / 1;
+      border-radius: 16px;
+      overflow: hidden;
+      margin: 6px auto 18px;
+      box-shadow: 0 22px 48px rgba(0,0,0,0.55);
+      transition: transform 0.3s ease;
+    }
+    .ios-np-art.paused { transform: scale(0.92); }
+    .ios-np-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+    .ios-np-lyrics {
+      flex: 1;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      padding: 6px 2px 16px;
+    }
+    .ios-np-lyrics .lyric-line { font-size: 18px; }
+
+    .ios-np-bottom-tabs {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      margin-top: 12px;
+      padding: 4px;
+      border-radius: 12px;
+      background: rgba(0,0,0,0.28);
+      border: 1px solid rgba(255,255,255,0.1);
+    }
+    .ios-np-tab-btn {
+      padding: 7px 6px;
+      border-radius: 9px;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: rgba(255,255,255,0.68);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+    }
+    .ios-np-tab-btn.active {
+      background: rgba(255,255,255,0.16);
+      color: #fff;
+    }
+
+    .ios-home-indicator {
+      position: absolute;
+      bottom: 6px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 118px;
+      height: 4px;
+      border-radius: 99px;
+      background: rgba(255,255,255,0.4);
+      z-index: 50;
+      pointer-events: none;
+    }
+
+    /* Utility */
+    .hidden { display: none !important; }
+    .truncate { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    @media (max-width: 1260px) {
+      .stage-wrap { flex-direction: column; align-items: center; }
+      .desktop-column { width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <!-- ===================================================================
+       PREVIEW STUDIO CONTROLS
+       =================================================================== -->
+  <header class="studio-bar">
+    <div class="studio-brand">
+      <div class="studio-logo" aria-hidden="true"><span></span><span></span><span></span></div>
+      <div>
+        <div class="studio-title">hum — UI Redesign Preview</div>
+        <div class="studio-sub">Ticket 034 · Phase A Interactive Prototype (apps/web untouched)</div>
+      </div>
+    </div>
+
+    <div class="studio-controls">
+      <!-- 3 Visual Directions -->
+      <div class="seg-group" role="group" aria-label="Visual direction">
+        <button class="seg-btn active" data-theme-btn="apple">Apple Music <span class="kbd">1</span></button>
+        <button class="seg-btn" data-theme-btn="spotify">Spotify <span class="kbd">2</span></button>
+        <button class="seg-btn" data-theme-btn="hybrid">Hybrid <span class="kbd">3</span></button>
+      </div>
+
+      <!-- 3 Primary Views -->
+      <div class="seg-group" role="group" aria-label="App view">
+        <button class="seg-btn active" data-view-btn="library">Albums / Library <span class="kbd">A</span></button>
+        <button class="seg-btn" data-view-btn="playlists">Playlists + 7 Vibes <span class="kbd">P</span></button>
+        <button class="seg-btn" data-view-btn="now-playing">Now Playing <span class="kbd">N</span></button>
+      </div>
+
+      <!-- Device Mode -->
+      <div class="seg-group" role="group" aria-label="Device layout">
+        <button class="seg-btn active" data-device-btn="both">Side-by-Side</button>
+        <button class="seg-btn" data-device-btn="desktop">Desktop</button>
+        <button class="seg-btn" data-device-btn="iphone">iPhone PWA</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Active Direction Spec Strip -->
+  <div class="direction-strip">
+    <div class="direction-card" id="directionCard"></div>
+  </div>
+
+  <!-- ===================================================================
+       MAIN INTERACTIVE STAGE (DESKTOP + IPHONE PWA)
+       =================================================================== -->
+  <main class="stage-wrap hum-theme-root" id="stageRoot" data-theme="apple" data-device="both">
+    <!-- DESKTOP COLUMN -->
+    <section class="desktop-column">
+      <div class="device-caption">
+        <span>Desktop Web App · PC / Laptop (Full Live Web Audio EQ)</span>
+        <span>Click any Album, Track, Vibe, or Lyric line to interact</span>
+      </div>
+      <div class="desktop-frame" id="desktopApp"></div>
+    </section>
+
+    <!-- IPHONE PWA COLUMN -->
+    <section class="iphone-column">
+      <div class="device-caption">
+        <span>iPhone PWA · Safe-Area &amp; 16px Input Guardrails</span>
+      </div>
+      <div class="iphone-bezel">
+        <div class="iphone-screen" id="iphoneApp"></div>
+        <div class="ios-home-indicator"></div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    /* =====================================================================
+       PROCEDURAL SVG ALBUM ARTWORK (Self-contained, crisp, unique palettes)
+       ===================================================================== */
+    function makeArt(c1, c2, c3, accent, shape, label) {
+      let motif = "";
+      if (shape === "rings") {
+        motif = `
+          <circle cx="150" cy="150" r="108" fill="none" stroke="${accent}" stroke-opacity="0.34" stroke-width="22"/>
+          <circle cx="150" cy="150" r="68" fill="none" stroke="#ffffff" stroke-opacity="0.22" stroke-width="3"/>
+          <circle cx="150" cy="150" r="34" fill="${accent}" fill-opacity="0.88"/>
+        `;
+      } else if (shape === "sun") {
+        motif = `
+          <circle cx="150" cy="128" r="68" fill="${accent}" fill-opacity="0.9"/>
+          <rect x="0" y="170" width="300" height="130" fill="${c3}" fill-opacity="0.72"/>
+          <line x1="28" y1="194" x2="272" y2="194" stroke="#ffffff" stroke-opacity="0.22" stroke-width="3"/>
+          <line x1="58" y1="214" x2="242" y2="214" stroke="#ffffff" stroke-opacity="0.16" stroke-width="3"/>
+        `;
+      } else if (shape === "prism") {
+        motif = `
+          <polygon points="150,42 252,232 48,232" fill="${accent}" fill-opacity="0.28" stroke="#ffffff" stroke-opacity="0.55" stroke-width="2.5"/>
+          <polygon points="150,86 218,214 82,214" fill="${accent}" fill-opacity="0.52"/>
+        `;
+      } else if (shape === "waves") {
+        motif = `
+          <path d="M0 175 Q 75 115 150 175 T 300 175 L 300 300 L 0 300 Z" fill="${accent}" fill-opacity="0.46"/>
+          <path d="M0 212 Q 75 162 150 212 T 300 212 L 300 300 L 0 300 Z" fill="#ffffff" fill-opacity="0.15"/>
+          <circle cx="222" cy="84" r="32" fill="#ffffff" fill-opacity="0.22"/>
+        `;
+      } else if (shape === "grid") {
+        motif = `
+          <rect x="44" y="44" width="96" height="96" rx="18" fill="${accent}" fill-opacity="0.78"/>
+          <rect x="160" y="44" width="96" height="96" rx="48" fill="#ffffff" fill-opacity="0.2"/>
+          <rect x="44" y="160" width="96" height="96" rx="48" fill="#ffffff" fill-opacity="0.14"/>
+          <rect x="160" y="160" width="96" height="96" rx="18" fill="${c2}" fill-opacity="0.88"/>
+        `;
+      } else {
+        motif = `
+          <ellipse cx="150" cy="150" rx="112" ry="52" transform="rotate(-28 150 150)" fill="none" stroke="${accent}" stroke-width="14" stroke-opacity="0.72"/>
+          <ellipse cx="150" cy="150" rx="112" ry="52" transform="rotate(28 150 150)" fill="none" stroke="#ffffff" stroke-width="4" stroke-opacity="0.35"/>
+          <circle cx="150" cy="150" r="24" fill="#ffffff" fill-opacity="0.85"/>
+        `;
+      }
+
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300">
+        <defs>
+          <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="${c1}"/>
+            <stop offset="55%" stop-color="${c2}"/>
+            <stop offset="100%" stop-color="${c3}"/>
+          </linearGradient>
+          <radialGradient id="gl" cx="25%" cy="20%" r="65%">
+            <stop offset="0%" stop-color="#ffffff" stop-opacity="0.24"/>
+            <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+          </radialGradient>
+        </defs>
+        <rect width="300" height="300" fill="url(#g)"/>
+        <rect width="300" height="300" fill="url(#gl)"/>
+        ${motif}
+        <text x="20" y="278" fill="#ffffff" fill-opacity="0.55" font-family="system-ui,sans-serif" font-size="14" font-weight="700" letter-spacing="2">${label}</text>
+      </svg>`;
+      return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+    }
+
+    /* =====================================================================
+       MOCK LIBRARY DATA (Canonical hum Glossary Terms)
+       ===================================================================== */
+    const ALBUMS = [
+      {
+        id: "alb-1",
+        title: "Afterglow Telemetry",
+        artist: "Maren Solis",
+        year: 2025,
+        trackCount: 11,
+        rgb: [236, 72, 153],
+        art: makeArt("#f43f5e", "#7e22ce", "#111827", "#fda4af", "rings", "SOLIS // 25")
+      },
+      {
+        id: "alb-2",
+        title: "Coastline Static",
+        artist: "Kieran Vale",
+        year: 2024,
+        trackCount: 9,
+        rgb: [14, 165, 233],
+        art: makeArt("#06b6d4", "#1d4ed8", "#0f172a", "#bae6fd", "waves", "VALE // 04")
+      },
+      {
+        id: "alb-3",
+        title: "Golden Hour Overdrive",
+        artist: "Nadia Park",
+        year: 2026,
+        trackCount: 12,
+        rgb: [245, 158, 11],
+        art: makeArt("#f59e0b", "#dc2626", "#27100c", "#fde68a", "sun", "OVERDRIVE")
+      },
+      {
+        id: "alb-4",
+        title: "Glass Architecture",
+        artist: "Vesper & Co.",
+        year: 2023,
+        trackCount: 8,
+        rgb: [16, 185, 129],
+        art: makeArt("#10b981", "#0f766e", "#042f2e", "#a7f3d0", "prism", "VESPER")
+      },
+      {
+        id: "alb-5",
+        title: "Subzero Velvet",
+        artist: "Taro K.",
+        year: 2025,
+        trackCount: 14,
+        rgb: [139, 92, 246],
+        art: makeArt("#8b5cf6", "#312e81", "#09090b", "#ddd6fe", "orbit", "TARO K.")
+      },
+      {
+        id: "alb-6",
+        title: "Concrete Bloom",
+        artist: "Sable District",
+        year: 2024,
+        trackCount: 10,
+        rgb: [249, 115, 22],
+        art: makeArt("#f97316", "#be123c", "#18181b", "#fed7aa", "grid", "SABLE // LP")
+      }
+    ];
+
+    const TRACKS = [
+      {
+        id: "trk-1",
+        albumId: "alb-1",
+        title: "Midnight Interstate",
+        artist: "Maren Solis",
+        album: "Afterglow Telemetry",
+        duration: 248,
+        codec: "Opus 160k",
+        preference: "liked",
+        vibes: ["late-night", "car"],
+        lyrics: [
+          { t: 0, text: "Sodium streetlights blurring on the windshield glass" },
+          { t: 18, text: "Every exit sign a ghost of the towns we passed" },
+          { t: 36, text: "Dashboard glowing amber at two in the morning" },
+          { t: 54, text: "Radio hums low while the skyline is forming" },
+          { t: 74, text: "Hold the lane steady, let the bassline breathe" },
+          { t: 94, text: "Everything we left behind is miles underneath" },
+          { t: 118, text: "Silver on the asphalt, velvet in the air" },
+          { t: 142, text: "Turning up the dial till there’s nothing left to spare" },
+          { t: 168, text: "Coastline silhouette under violet haze" },
+          { t: 196, text: "Stay right here inside this midnight phase" }
+        ]
+      },
+      {
+        id: "trk-2",
+        albumId: "alb-2",
+        title: "Pacific Window Seat",
+        artist: "Kieran Vale",
+        album: "Coastline Static",
+        duration: 294,
+        codec: "Opus 192k",
+        preference: "liked",
+        vibes: ["flight", "chill"],
+        lyrics: [
+          { t: 0, text: "Thirty-six thousand feet above the marine layer" },
+          { t: 22, text: "Cabin lights dimmed down to a quiet blue" },
+          { t: 46, text: "Tracing constellations on the double-pane glass" },
+          { t: 72, text: "Time slows down when the engines hum true" },
+          { t: 98, text: "Salt air waiting past the horizon line" },
+          { t: 126, text: "Drift into the static, everything aligns" }
+        ]
+      },
+      {
+        id: "trk-3",
+        albumId: "alb-3",
+        title: "Redline Fever",
+        artist: "Nadia Park",
+        album: "Golden Hour Overdrive",
+        duration: 206,
+        codec: "Opus 160k",
+        preference: "liked",
+        vibes: ["gym", "hype", "car"],
+        lyrics: [
+          { t: 0, text: "Pulse at one-sixty, chalk on the bar" },
+          { t: 20, text: "Kick drum hitting like a falling star" },
+          { t: 42, text: "No brakes on the climb, feel the speakers shake" },
+          { t: 66, text: "Every heavy set is a record to break" },
+          { t: 92, text: "Golden hour burning in the rearview mirror" },
+          { t: 120, text: "Turn the gain up, make the rhythm clearer" }
+        ]
+      },
+      {
+        id: "trk-4",
+        albumId: "alb-4",
+        title: "Monolith Study No. 4",
+        artist: "Vesper & Co.",
+        album: "Glass Architecture",
+        duration: 318,
+        codec: "FLAC 24-bit",
+        preference: "neutral",
+        vibes: ["focus", "flight"],
+        lyrics: [
+          { t: 0, text: "(Instrumental — warm Rhodes & modular arpeggio)" },
+          { t: 35, text: "Quiet geometry in the afternoon light" },
+          { t: 75, text: "Measured cadence keeping everything tight" },
+          { t: 120, text: "(Ambient tape swell — deep focus passage)" }
+        ]
+      },
+      {
+        id: "trk-5",
+        albumId: "alb-5",
+        title: "Neon Raincheck",
+        artist: "Taro K.",
+        album: "Subzero Velvet",
+        duration: 232,
+        codec: "Opus 160k",
+        preference: "liked",
+        vibes: ["late-night", "chill"],
+        lyrics: [
+          { t: 0, text: "Reflections pooling on the corner crosswalk" },
+          { t: 26, text: "Headphones sealing out the late-night small talk" },
+          { t: 54, text: "Sub-bass rolling through the subway grate" },
+          { t: 84, text: "Nothing on the calendar, never running late" }
+        ]
+      },
+      {
+        id: "trk-6",
+        albumId: "alb-6",
+        title: "Voltage & Dust",
+        artist: "Sable District",
+        album: "Concrete Bloom",
+        duration: 215,
+        codec: "Opus 160k",
+        preference: "neutral",
+        vibes: ["hype", "gym"],
+        lyrics: [
+          { t: 0, text: "Static in the rafters, crowd on the floor" },
+          { t: 24, text: "Synth brass tearing through the studio door" },
+          { t: 52, text: "Hands up high when the snare drops in" },
+          { t: 80, text: "Run it right back from the top again" }
+        ]
+      }
+    ];
+
+    /* Exact 7 Canonical Built-in Vibes from packages/domain/src/vibe.ts */
+    const VIBES = [
+      {
+        id: "car",
+        label: "Car",
+        subtitle: "Windows-down drives, road-trip anthems & favorites",
+        bg: "radial-gradient(circle at 24% 18%, rgba(254, 240, 138, 0.38), transparent 54%), linear-gradient(135deg, #f59e0b 0%, #b45309 56%, #451a03 100%)",
+        offline: true,
+        tracks: 148,
+        icon: "car"
+      },
+      {
+        id: "flight",
+        label: "Flight",
+        subtitle: "Long-haul cruising, immersive albums & offline-ready picks",
+        bg: "radial-gradient(circle at 24% 20%, rgba(165, 243, 252, 0.36), transparent 55%), linear-gradient(135deg, #06b6d4 0%, #2563eb 54%, #1e1b4b 100%)",
+        offline: true,
+        tracks: 196,
+        icon: "plane"
+      },
+      {
+        id: "focus",
+        label: "Focus",
+        subtitle: "Deep work, instrumental grooves & distraction-free flow",
+        bg: "radial-gradient(circle at 22% 18%, rgba(167, 243, 208, 0.35), transparent 54%), linear-gradient(135deg, #10b981 0%, #0f766e 56%, #064e3b 100%)",
+        offline: false,
+        tracks: 132,
+        icon: "brain"
+      },
+      {
+        id: "gym",
+        label: "Gym",
+        subtitle: "High-tempo sets, heavy bass & PR energy",
+        bg: "radial-gradient(circle at 22% 18%, rgba(255, 224, 158, 0.42), transparent 54%), linear-gradient(135deg, #f97316 0%, #e11d48 56%, #581c87 100%)",
+        offline: true,
+        tracks: 150,
+        icon: "dumbbell"
+      },
+      {
+        id: "late-night",
+        label: "Late Night",
+        subtitle: "After-hours mood, velvet grooves & midnight drives",
+        bg: "radial-gradient(circle at 28% 22%, rgba(167, 139, 250, 0.34), transparent 56%), linear-gradient(135deg, #312e81 0%, #111827 56%, #030712 100%)",
+        offline: false,
+        tracks: 144,
+        icon: "moon"
+      },
+      {
+        id: "chill",
+        label: "Chill",
+        subtitle: "Laid-back afternoons, warm acoustics & easy listening",
+        bg: "radial-gradient(circle at 24% 18%, rgba(233, 213, 255, 0.36), transparent 54%), linear-gradient(135deg, #a855f7 0%, #6d28d9 56%, #2e1065 100%)",
+        offline: false,
+        tracks: 150,
+        icon: "coffee"
+      },
+      {
+        id: "hype",
+        label: "Hype",
+        subtitle: "Peak-energy bangers, party starters & heavy hitters",
+        bg: "radial-gradient(circle at 22% 18%, rgba(254, 205, 211, 0.38), transparent 54%), linear-gradient(135deg, #fb7185 0%, #db2777 56%, #4c0519 100%)",
+        offline: false,
+        tracks: 128,
+        icon: "flame"
+      }
+    ];
+
+    const MANUAL_PLAYLISTS = [
+      { id: "pl-1", name: "Sunday Espresso", desc: "Warm indie, soul & Rhodes grooves", count: 38, duration: "2h 14m", mosaic: [0, 1, 3, 4] },
+      { id: "pl-2", name: "Night Highway 101", desc: "Synthwave & sleek nocturnal drives", count: 52, duration: "3h 08m", mosaic: [0, 4, 5, 2] },
+      { id: "pl-3", name: "Studio Reference", desc: "Punchy mixes for headphone & speaker checks", count: 24, duration: "1h 32m", grad: "linear-gradient(135deg,#06b6d4,#3b82f6,#1e1b4b)", mono: "SR" }
+    ];
+
+    const SMART_PLAYLISTS = [
+      { id: "sp-1", name: "Heavy Rotation", desc: "playCount ≥ 8 · excludes disliked", count: 112, offline: true, grad: "linear-gradient(135deg,#f43f5e,#9333ea)", mono: "HR" },
+      { id: "sp-2", name: "Liked & Recently Added", desc: "preference = liked · sorted by addedAt", count: 185, offline: false, grad: "linear-gradient(135deg,#10b981,#0f766e)", mono: "LR" },
+      { id: "sp-3", name: "Long-Form Deep Cuts", desc: "durationSeconds ≥ 300 · excludes disliked", count: 94, offline: false, grad: "linear-gradient(135deg,#475569,#0f172a)", mono: "LF" }
+    ];
+
+    const DIRECTION_INFO = {
+      apple: {
+        name: "Direction 1 · Apple Music",
+        badgeBg: "linear-gradient(135deg, #fa2d48, #d91c48)",
+        badgeColor: "#fff",
+        summary: "Airy dark translucent frosted glass chrome, large crisp album artwork, clean editorial typography, and a subtle vibrant ambient color wash.",
+        traits: ["Frosted Glass Chrome", "Large 14px Artwork", "Editorial Spacing", "Crimson-Coral Accent"]
+      },
+      spotify: {
+        name: "Direction 2 · Spotify",
+        badgeBg: "#1ed760",
+        badgeColor: "#041209",
+        summary: "Deep obsidian outer frame with elevated charcoal cards, 2-column quick-access hub, high-density scannable track rows, and punchy dynamic header gradients.",
+        traits: ["2-Col Quick-Access Hub", "High-Density Lists", "Charcoal Cards (#121212)", "Punchy Emerald Accent"]
+      },
+      hybrid: {
+        name: "Direction 3 · Hybrid (hum Signature)",
+        badgeBg: "linear-gradient(135deg, #ff5c77, #7c3aed)",
+        badgeColor: "#fff",
+        summary: "Apple Music’s clean typography, luminous frosted Now Playing, and generous album art paired with Spotify’s fast quick-access hub and effortless playlist/vibe density.",
+        traits: ["Quick-Access + Generous Art", "Frosted Now Playing", "Balanced Density", "Warm Rose-Indigo Accent"]
+      }
+    };
+
+    /* =====================================================================
+       INLINE SVG ICONS (Zero external icon CDN required)
+       ===================================================================== */
+    const ICONS = {
+      play: `<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 3 20 12 6 21 6 3"/></svg>`,
+      pause: `<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>`,
+      prev: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="19 20 9 12 19 4 19 20" fill="currentColor"/><line x1="5" y1="19" x2="5" y2="5"/></svg>`,
+      next: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4" fill="currentColor"/><line x1="19" y1="5" x2="19" y2="19"/></svg>`,
+      heart: (filled) => `<svg width="15" height="15" viewBox="0 0 24 24" fill="${filled ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>`,
+      search: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>`,
+      disc: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="3"/></svg>`,
+      sparkles: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>`,
+      cloud: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 13v8l-4-4"/><path d="m12 21 4-4"/><path d="M4.393 15.269A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.436 8.284"/></svg>`,
+      chart: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>`,
+      queue: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15V6"/><path d="M18.5 18a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z"/><path d="M12 12H3"/><path d="M16 6H3"/><path d="M12 18H3"/></svg>`,
+      lyrics: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M8 9h8"/><path d="M8 13h6"/></svg>`,
+      expand: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>`,
+      chevronDown: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>`,
+      check: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`,
+      car: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/></svg>`,
+      plane: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></svg>`,
+      brain: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/></svg>`,
+      dumbbell: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6.5 6.5 11 11"/><path d="m21 21-1-1"/><path d="m3 3 1 1"/><path d="m18 22 4-4"/><path d="m2 6 4-4"/><path d="m3 10 7-7"/><path d="m14 21 7-7"/></svg>`,
+      moon: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>`,
+      coffee: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2v2"/><path d="M14 2v2"/><path d="M16 8a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1"/></svg>`,
+      flame: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>`,
+      upload: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>`,
+      sliders: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="21" y1="4" x2="14" y2="4"/><line x1="10" y1="4" x2="3" y2="4"/><line x1="21" y1="12" x2="12" y2="12"/><line x1="8" y1="12" x2="3" y2="12"/><line x1="21" y1="20" x2="16" y2="20"/><line x1="12" y1="20" x2="3" y2="20"/><circle cx="12" cy="4" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="14" cy="20" r="2"/></svg>`
+    };
+
+    /* =====================================================================
+       APPLICATION STATE
+       ===================================================================== */
+    const state = {
+      theme: "apple",           // 'apple' | 'spotify' | 'hybrid'
+      view: "library",          // 'library' | 'playlists' | 'now-playing'
+      device: "both",           // 'both' | 'desktop' | 'iphone'
+      currentTrackIndex: 0,
+      isPlaying: true,
+      currentTime: 58,
+      desktopNpTab: "lyrics",   // 'lyrics' | 'queue'
+      iosNpTab: "artwork",      // 'artwork' | 'lyrics' | 'queue'
+      selectedVibe: null,
+      searchQuery: ""
+    };
+
+    function fmtTime(sec) {
+      const s = Math.max(0, Math.floor(sec));
+      const m = Math.floor(s / 60);
+      const r = s % 60;
+      return `${m}:${r < 10 ? "0" : ""}${r}`;
+    }
+
+    function getAlbum(albumId) {
+      return ALBUMS.find(a => a.id === albumId) || ALBUMS[0];
+    }
+
+    function getCurrentTrack() {
+      return TRACKS[state.currentTrackIndex];
+    }
+
+    function getActiveLyricIndex(track, time) {
+      let idx = 0;
+      for (let i = 0; i < track.lyrics.length; i++) {
+        if (time >= track.lyrics[i].t) idx = i;
+      }
+      return idx;
+    }
+
+    function syncAmbientColor() {
+      const album = getAlbum(getCurrentTrack().albumId);
+      const [r, g, b] = album.rgb;
+      document.documentElement.style.setProperty("--ambient-r", r);
+      document.documentElement.style.setProperty("--ambient-g", g);
+      document.documentElement.style.setProperty("--ambient-b", b);
+    }
+
+    /* =====================================================================
+       RENDERING: DIRECTION BANNER
+       ===================================================================== */
+    function renderDirectionBanner() {
+      const info = DIRECTION_INFO[state.theme];
+      document.getElementById("directionCard").innerHTML = `
+        <div class="direction-card-left">
+          <span class="direction-badge" style="background:${info.badgeBg};color:${info.badgeColor}">${info.name}</span>
+          <span style="color:#d4dae6">${info.summary}</span>
+        </div>
+        <div class="direction-traits">
+          ${info.traits.map(t => `<span class="trait-pill">${t}</span>`).join("")}
+        </div>
+      `;
+    }
+
+    /* =====================================================================
+       RENDERING: DESKTOP APP
+       ===================================================================== */
+    function renderDesktop() {
+      const track = getCurrentTrack();
+      const album = getAlbum(track.albumId);
+      const pct = Math.min(100, (state.currentTime / track.duration) * 100);
+      const q = state.searchQuery.trim().toLowerCase();
+
+      const filteredTracks = TRACKS.filter(t => {
+        if (state.selectedVibe && !t.vibes.includes(state.selectedVibe)) return false;
+        if (!q) return true;
+        return (
+          t.title.toLowerCase().includes(q) ||
+          t.artist.toLowerCase().includes(q) ||
+          t.album.toLowerCase().includes(q)
+        );
+      });
+
+      const filteredAlbums = ALBUMS.filter(a => {
+        if (!q) return true;
+        return a.title.toLowerCase().includes(q) || a.artist.toLowerCase().includes(q);
+      });
+
+      let mainInner = "";
+
+      if (state.view === "playlists") {
+        mainInner = `
+          <div class="view-header">
+            <div>
+              <h1 class="view-title">Playlists &amp; Vibes</h1>
+              <div class="view-sub">7 built-in Vibes, manual Playlists, and rule-based Smart Playlists</div>
+            </div>
+            ${state.selectedVibe ? `<button class="pill-tab active" data-action="clear-vibe">Filtering: #${state.selectedVibe} ✕</button>` : ""}
+          </div>
+
+          <div class="subhead-row">
+            <h2 class="subhead">${ICONS.sparkles} Vibes <span class="count-pill">7</span></h2>
+            <span style="font-size:12px;color:var(--text-muted)">Click a Vibe to preview its filter</span>
+          </div>
+          <div class="vibes-grid">
+            ${VIBES.map(v => `
+              <button class="vibe-card ${state.selectedVibe === v.id ? "selected" : ""}" style="background:${v.bg}" data-action="select-vibe" data-vibe="${v.id}">
+                <div class="vibe-top">
+                  <span class="vibe-icon">${ICONS[v.icon]}</span>
+                  ${v.offline
+                    ? `<span class="vibe-badge offline">${ICONS.check} Offline</span>`
+                    : `<span class="vibe-badge">#${v.id}</span>`}
+                </div>
+                <div>
+                  <div class="vibe-name">${v.label}</div>
+                  <div class="vibe-sub">${v.subtitle}</div>
+                </div>
+              </button>
+            `).join("")}
+          </div>
+
+          <div class="playlists-two-col">
+            <div>
+              <div class="subhead-row">
+                <h2 class="subhead">My Playlists <span class="count-pill">${MANUAL_PLAYLISTS.length}</span></h2>
+              </div>
+              <div class="pl-list">
+                ${MANUAL_PLAYLISTS.map(pl => `
+                  <button class="pl-card" data-action="play-track" data-idx="0">
+                    ${pl.mosaic
+                      ? `<div class="pl-mosaic">${pl.mosaic.map(i => `<img src="${ALBUMS[i].art}" alt="" />`).join("")}</div>`
+                      : `<div class="pl-grad-cover" style="background:${pl.grad}">${pl.mono}</div>`}
+                    <div style="min-width:0">
+                      <div class="pl-title truncate">${pl.name}</div>
+                      <div class="pl-desc truncate">${pl.desc}</div>
+                      <div class="pl-meta">${pl.count} Tracks · ${pl.duration}</div>
+                    </div>
+                  </button>
+                `).join("")}
+              </div>
+            </div>
+
+            <div>
+              <div class="subhead-row">
+                <h2 class="subhead">Smart Playlists <span class="count-pill">${SMART_PLAYLISTS.length}</span></h2>
+              </div>
+              <div class="pl-list">
+                ${SMART_PLAYLISTS.map((sp, idx) => `
+                  <button class="pl-card" data-action="play-track" data-idx="${idx + 1}">
+                    <div class="pl-grad-cover" style="background:${sp.grad}">${sp.mono}</div>
+                    <div style="min-width:0;flex:1">
+                      <div class="pl-title truncate">${sp.name}</div>
+                      <div class="pl-desc truncate">${sp.desc}</div>
+                      <div class="pl-meta">${sp.count} Tracks${sp.offline ? " · Offline Bundle Ready" : ""}</div>
+                    </div>
+                  </button>
+                `).join("")}
+              </div>
+            </div>
+          </div>
+        `;
+      } else {
+        // Albums / Library View
+        mainInner = `
+          <div class="view-header">
+            <div>
+              <h1 class="view-title">Library</h1>
+              <div class="view-sub">2,772 Tracks · 206 Albums · 115 Artists · C:\\Users\\gavin\\Music</div>
+            </div>
+            <div class="pill-tabs">
+              <button class="pill-tab active">Albums</button>
+              <button class="pill-tab">Tracks</button>
+              <button class="pill-tab">Artists</button>
+            </div>
+          </div>
+
+          <!-- Quick-Access Hub (visible in Spotify & Hybrid) -->
+          <div class="quick-hub">
+            ${[
+              { title: "Liked Tracks", sub: "314 Tracks", art: ALBUMS[0].art, idx: 0 },
+              { title: "Car Vibe", sub: "Offline · 148 Tracks", bg: VIBES[0].bg, icon: "car", idx: 2 },
+              { title: "Flight Vibe", sub: "Offline · 196 Tracks", bg: VIBES[1].bg, icon: "plane", idx: 1 },
+              { title: "Late Night", sub: "144 Tracks", bg: VIBES[4].bg, icon: "moon", idx: 4 },
+              { title: "Sunday Espresso", sub: "Playlist · 38 Tracks", art: ALBUMS[3].art, idx: 3 },
+              { title: "Gym Vibe", sub: "Offline · 150 Tracks", bg: VIBES[3].bg, icon: "dumbbell", idx: 5 }
+            ].map(item => `
+              <button class="quick-tile" data-action="play-track" data-idx="${item.idx}">
+                <div class="quick-tile-art" style="${item.art ? `background-image:url('${item.art}')` : `background:${item.bg}`}">
+                  ${item.icon ? ICONS[item.icon] : ""}
+                </div>
+                <div style="min-width:0">
+                  <div class="quick-tile-title">${item.title}</div>
+                  <div class="quick-tile-sub">${item.sub}</div>
+                </div>
+                <span class="quick-tile-play">${ICONS.play}</span>
+              </button>
+            `).join("")}
+          </div>
+
+          <div class="subhead-row">
+            <h2 class="subhead">Recently Played Albums <span class="count-pill">${filteredAlbums.length}</span></h2>
+          </div>
+          <div class="album-grid">
+            ${filteredAlbums.map((alb, i) => {
+              const isThisPlaying = album.id === alb.id;
+              return `
+                <button class="album-card ${isThisPlaying ? "playing" : ""}" data-action="play-album" data-album="${alb.id}">
+                  <div class="album-art-wrap">
+                    <img src="${alb.art}" alt="${alb.title}" />
+                    <span class="album-play-fab">${isThisPlaying && state.isPlaying ? ICONS.pause : ICONS.play}</span>
+                  </div>
+                  <div class="album-title">${alb.title}</div>
+                  <div class="album-artist">${alb.artist}</div>
+                  <div class="album-meta">${alb.year} · ${alb.trackCount} Tracks</div>
+                </button>
+              `;
+            }).join("")}
+          </div>
+
+          <div class="subhead-row">
+            <h2 class="subhead">Tracks <span class="count-pill">${filteredTracks.length}</span></h2>
+          </div>
+          <div class="track-table">
+            ${filteredTracks.map((t, i) => {
+              const realIdx = TRACKS.findIndex(x => x.id === t.id);
+              const tAlb = getAlbum(t.albumId);
+              const isAct = realIdx === state.currentTrackIndex;
+              return `
+                <div class="track-row ${isAct ? "active" : ""}" data-action="play-track" data-idx="${realIdx}">
+                  <div class="track-idx">${isAct && state.isPlaying ? "▶" : i + 1}</div>
+                  <div class="track-thumb"><img src="${tAlb.art}" alt="" /></div>
+                  <div style="min-width:0">
+                    <div class="track-name">${t.title}</div>
+                    <div class="track-artist">${t.artist}</div>
+                  </div>
+                  <div class="track-album">${t.album}</div>
+                  <span class="track-vibe-tag">#${t.vibes[0]}</span>
+                  <div style="text-align:right">
+                    <button class="pref-btn ${t.preference === "liked" ? "liked" : ""}" data-action="toggle-like" data-idx="${realIdx}" title="Toggle Preference">
+                      ${ICONS.heart(t.preference === "liked")}
+                    </button>
+                  </div>
+                  <div class="track-dur">${fmtTime(t.duration)}</div>
+                </div>
+              `;
+            }).join("")}
+          </div>
+        `;
+      }
+
+      // Expanded Now Playing Overlay on Desktop
+      const activeLyricIdx = getActiveLyricIndex(track, state.currentTime);
+      const expandedHtml = state.view === "now-playing" ? `
+        <div class="d-expanded">
+          <div class="d-exp-header">
+            <div style="display:flex;align-items:center;gap:10px">
+              <span class="status-chip">${ICONS.sliders} Headphones · -11 LUFS Auto-EQ</span>
+              <span class="status-chip">${track.codec}</span>
+            </div>
+            <button class="status-chip" data-action="set-view" data-view="library" style="cursor:pointer">
+              ${ICONS.chevronDown} Close Now Playing
+            </button>
+          </div>
+
+          <div class="d-exp-grid">
+            <div class="d-exp-left">
+              <div class="d-exp-art ${state.isPlaying ? "" : "paused"}">
+                <img src="${album.art}" alt="${track.title}" />
+              </div>
+              <div class="d-exp-meta">
+                <div style="min-width:0">
+                  <div class="d-exp-title truncate">${track.title}</div>
+                  <div class="d-exp-artist truncate">${track.artist} — ${track.album}</div>
+                </div>
+                <button class="pref-btn ${track.preference === "liked" ? "liked" : ""}" data-action="toggle-like" data-idx="${state.currentTrackIndex}">
+                  ${ICONS.heart(track.preference === "liked")}
+                </button>
+              </div>
+              <div class="d-exp-vibes">
+                ${track.vibes.map(v => `<span class="vibe-chip">#${v}</span>`).join("")}
+                <span class="vibe-chip" style="opacity:0.65">+ Add Vibe</span>
+              </div>
+              <div class="scrubber-row" style="margin-bottom:14px">
+                <span>${fmtTime(state.currentTime)}</span>
+                <div class="scrubber" data-action="seek">
+                  <div class="scrubber-fill" style="width:${pct}%"></div>
+                </div>
+                <span>-${fmtTime(track.duration - state.currentTime)}</span>
+              </div>
+              <div class="pb-controls">
+                <button class="ctrl-btn" data-action="prev">${ICONS.prev}</button>
+                <button class="ctrl-btn play-main" style="width:48px;height:48px" data-action="toggle-play">
+                  ${state.isPlaying ? ICONS.pause : ICONS.play}
+                </button>
+                <button class="ctrl-btn" data-action="next">${ICONS.next}</button>
+              </div>
+            </div>
+
+            <div class="d-exp-right">
+              <div class="np-tabs">
+                <div class="pill-tabs">
+                  <button class="pill-tab ${state.desktopNpTab === "lyrics" ? "active" : ""}" data-action="desktop-np-tab" data-tab="lyrics">
+                    Synced Lyrics
+                  </button>
+                  <button class="pill-tab ${state.desktopNpTab === "queue" ? "active" : ""}" data-action="desktop-np-tab" data-tab="queue">
+                    Playback Queue (${TRACKS.length})
+                  </button>
+                </div>
+                <span style="font-size:11px;color:var(--text-muted)">
+                  ${state.desktopNpTab === "lyrics" ? "Click any line to seek" : "Click a Track to play"}
+                </span>
+              </div>
+
+              ${state.desktopNpTab === "lyrics" ? `
+                <div class="lyrics-scroll">
+                  ${track.lyrics.map((line, idx) => `
+                    <button class="lyric-line ${idx === activeLyricIdx ? "active" : idx < activeLyricIdx ? "past" : ""}"
+                      data-action="seek-time" data-time="${line.t}">
+                      ${line.text}
+                    </button>
+                  `).join("")}
+                </div>
+              ` : `
+                <div class="queue-scroll">
+                  ${TRACKS.map((qt, idx) => {
+                    const qAlb = getAlbum(qt.albumId);
+                    return `
+                      <button class="queue-item ${idx === state.currentTrackIndex ? "current" : ""}" data-action="play-track" data-idx="${idx}">
+                        <img src="${qAlb.art}" alt="" />
+                        <div style="min-width:0;flex:1">
+                          <div class="track-name" style="color:${idx === state.currentTrackIndex ? "var(--accent-text)" : "var(--text)"}">${qt.title}</div>
+                          <div class="track-artist">${qt.artist} · ${qt.album}</div>
+                        </div>
+                        <span class="track-dur">${fmtTime(qt.duration)}</span>
+                      </button>
+                    `;
+                  }).join("")}
+                </div>
+              `}
+            </div>
+          </div>
+        </div>
+      ` : "";
+
+      document.getElementById("desktopApp").innerHTML = `
+        <div class="desktop-body">
+          <aside class="d-sidebar">
+            <div class="d-brand">
+              <div class="d-brand-mark"><span></span><span></span><span></span></div>
+              <div>
+                <div class="d-brand-name">hum</div>
+                <div class="d-brand-sub">local audio</div>
+              </div>
+            </div>
+
+            <div class="d-nav-label">Collection</div>
+            <button class="d-nav-item ${state.view === "library" ? "active" : ""}" data-action="set-view" data-view="library">
+              ${ICONS.disc} <span>All Tracks</span>
+            </button>
+            <button class="d-nav-item" data-action="set-view" data-view="library">
+              ${ICONS.chart} <span>Recap</span>
+            </button>
+            <button class="d-nav-item" data-action="set-view" data-view="library">
+              ${ICONS.heart(false)} <span>Liked</span> <span class="d-nav-badge">314</span>
+            </button>
+            <button class="d-nav-item" data-action="set-view" data-view="playlists">
+              ${ICONS.cloud} <span>Offline Bundles</span> <span class="d-nav-badge">3</span>
+            </button>
+            <button class="d-nav-item ${state.view === "now-playing" ? "active" : ""}" data-action="set-view" data-view="now-playing">
+              ${ICONS.queue} <span>Now Playing</span> <span class="d-nav-badge">${TRACKS.length}</span>
+            </button>
+
+            <div class="d-nav-label">Playlists &amp; Vibes</div>
+            <button class="d-nav-item ${state.view === "playlists" ? "active" : ""}" data-action="set-view" data-view="playlists">
+              ${ICONS.sparkles} <span>7 Built-in Vibes</span> <span class="d-nav-badge">7</span>
+            </button>
+            ${MANUAL_PLAYLISTS.map(pl => `
+              <button class="d-nav-item" data-action="set-view" data-view="playlists">
+                <span style="opacity:0.55">♪</span> <span class="truncate">${pl.name}</span>
+              </button>
+            `).join("")}
+
+            <div class="d-sidebar-footer">
+              <button class="d-upload-btn">${ICONS.upload} Upload Audio</button>
+            </div>
+          </aside>
+
+          <div class="d-main">
+            <div class="d-topbar">
+              <div class="d-search">
+                ${ICONS.search}
+                <input type="text" placeholder="Search Tracks, Albums, Artists…" value="${state.searchQuery}" data-action="search" />
+              </div>
+              <div class="d-topbar-right">
+                <span class="status-chip"><span class="status-dot"></span>Tailscale HTTPS</span>
+                <span class="status-chip">${ICONS.sliders} Auto-EQ -11 LUFS</span>
+              </div>
+            </div>
+            <div class="d-content">${mainInner}</div>
+          </div>
+
+          ${expandedHtml}
+        </div>
+
+        <footer class="d-playerbar">
+          <div class="pb-track" data-action="set-view" data-view="now-playing" title="Expand Now Playing">
+            <div class="pb-art"><img src="${album.art}" alt="" /></div>
+            <div style="min-width:0">
+              <div class="pb-title">${track.title}</div>
+              <div class="pb-artist">${track.artist}</div>
+            </div>
+            <button class="pref-btn ${track.preference === "liked" ? "liked" : ""}" data-action="toggle-like" data-idx="${state.currentTrackIndex}">
+              ${ICONS.heart(track.preference === "liked")}
+            </button>
+          </div>
+
+          <div class="pb-center">
+            <div class="pb-controls">
+              <button class="ctrl-btn" data-action="prev">${ICONS.prev}</button>
+              <button class="ctrl-btn play-main" data-action="toggle-play">
+                ${state.isPlaying ? ICONS.pause : ICONS.play}
+              </button>
+              <button class="ctrl-btn" data-action="next">${ICONS.next}</button>
+            </div>
+            <div class="scrubber-row">
+              <span>${fmtTime(state.currentTime)}</span>
+              <div class="scrubber" data-action="seek">
+                <div class="scrubber-fill" style="width:${pct}%"></div>
+              </div>
+              <span>${fmtTime(track.duration)}</span>
+            </div>
+          </div>
+
+          <div class="pb-right">
+            <span class="eq-pill">Headphones EQ</span>
+            <button class="ctrl-btn" data-action="open-desktop-tab" data-tab="lyrics" title="Synced Lyrics">${ICONS.lyrics}</button>
+            <button class="ctrl-btn" data-action="open-desktop-tab" data-tab="queue" title="Playback Queue">${ICONS.queue}</button>
+            <button class="ctrl-btn" data-action="set-view" data-view="now-playing" title="Expand Player">${ICONS.expand}</button>
+          </div>
+        </footer>
+      `;
+    }
+
+    /* =====================================================================
+       RENDERING: IPHONE PWA
+       ===================================================================== */
+    function renderIphone() {
+      const track = getCurrentTrack();
+      const album = getAlbum(track.albumId);
+      const pct = Math.min(100, (state.currentTime / track.duration) * 100);
+      const activeLyricIdx = getActiveLyricIndex(track, state.currentTime);
+
+      let scrollBody = "";
+      if (state.view === "playlists") {
+        scrollBody = `
+          <div class="ios-header">
+            <h1 class="ios-title">Playlists</h1>
+            <span class="count-pill">3 Offline</span>
+          </div>
+
+          <div class="subhead-row">
+            <h2 class="subhead" style="font-size:15px">${ICONS.sparkles} 7 Vibes</h2>
+          </div>
+          <div class="ios-vibes-strip">
+            ${VIBES.map(v => `
+              <button class="vibe-card ${state.selectedVibe === v.id ? "selected" : ""}" style="background:${v.bg}" data-action="select-vibe" data-vibe="${v.id}">
+                <div class="vibe-top">
+                  <span class="vibe-icon" style="width:26px;height:26px">${ICONS[v.icon]}</span>
+                  ${v.offline ? `<span class="vibe-badge offline">${ICONS.check}</span>` : `<span class="vibe-badge">#${v.id}</span>`}
+                </div>
+                <div>
+                  <div class="vibe-name">${v.label}</div>
+                  <div class="vibe-sub">${v.tracks} Tracks</div>
+                </div>
+              </button>
+            `).join("")}
+          </div>
+
+          <div class="subhead-row">
+            <h2 class="subhead" style="font-size:15px">My Playlists</h2>
+          </div>
+          <div class="pl-list" style="margin-bottom:16px">
+            ${MANUAL_PLAYLISTS.map(pl => `
+              <button class="pl-card" style="padding:8px" data-action="play-track" data-idx="0">
+                ${pl.mosaic
+                  ? `<div class="pl-mosaic" style="width:46px;height:46px">${pl.mosaic.map(i => `<img src="${ALBUMS[i].art}" alt="" />`).join("")}</div>`
+                  : `<div class="pl-grad-cover" style="width:46px;height:46px;font-size:14px;background:${pl.grad}">${pl.mono}</div>`}
+                <div style="min-width:0">
+                  <div class="pl-title truncate" style="font-size:13.5px">${pl.name}</div>
+                  <div class="pl-meta">${pl.count} Tracks · ${pl.duration}</div>
+                </div>
+              </button>
+            `).join("")}
+          </div>
+
+          <div class="subhead-row">
+            <h2 class="subhead" style="font-size:15px">Smart Playlists</h2>
+          </div>
+          <div class="pl-list">
+            ${SMART_PLAYLISTS.map((sp, i) => `
+              <button class="pl-card" style="padding:8px" data-action="play-track" data-idx="${i + 1}">
+                <div class="pl-grad-cover" style="width:46px;height:46px;font-size:14px;background:${sp.grad}">${sp.mono}</div>
+                <div style="min-width:0">
+                  <div class="pl-title truncate" style="font-size:13.5px">${sp.name}</div>
+                  <div class="pl-meta">${sp.count} Tracks${sp.offline ? " · Compact AAC" : ""}</div>
+                </div>
+              </button>
+            `).join("")}
+          </div>
+        `;
+      } else {
+        scrollBody = `
+          <div class="ios-header">
+            <h1 class="ios-title">Library</h1>
+            <span class="count-pill">2,772</span>
+          </div>
+
+          <div class="ios-search">
+            ${ICONS.search}
+            <input type="text" placeholder="Search Tracks or Albums" value="${state.searchQuery}" data-action="search" />
+          </div>
+
+          <div class="ios-quick-grid">
+            ${[
+              { title: "Liked Tracks", art: ALBUMS[0].art, idx: 0 },
+              { title: "Car Vibe", art: ALBUMS[2].art, idx: 2 },
+              { title: "Flight Vibe", art: ALBUMS[1].art, idx: 1 },
+              { title: "Late Night", art: ALBUMS[4].art, idx: 4 }
+            ].map(item => `
+              <button class="ios-quick-card" data-action="play-track" data-idx="${item.idx}">
+                <img src="${item.art}" alt="" />
+                <span>${item.title}</span>
+              </button>
+            `).join("")}
+          </div>
+
+          <div class="subhead-row">
+            <h2 class="subhead" style="font-size:15.5px">Albums</h2>
+            <span style="font-size:12px;color:var(--accent-text);font-weight:600">See All</span>
+          </div>
+          <div class="ios-album-grid">
+            ${ALBUMS.slice(0, 4).map(alb => `
+              <button class="album-card" style="padding:${state.theme === "apple" ? "2px" : "8px"}" data-action="play-album" data-album="${alb.id}">
+                <div class="album-art-wrap" style="margin-bottom:7px">
+                  <img src="${alb.art}" alt="${alb.title}" />
+                </div>
+                <div class="album-title" style="font-size:13px">${alb.title}</div>
+                <div class="album-artist" style="font-size:11.5px">${alb.artist}</div>
+              </button>
+            `).join("")}
+          </div>
+
+          <div class="subhead-row">
+            <h2 class="subhead" style="font-size:15.5px">Quick Play</h2>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:4px">
+            ${TRACKS.slice(0, 4).map((t, idx) => {
+              const tAlb = getAlbum(t.albumId);
+              const isAct = idx === state.currentTrackIndex;
+              return `
+                <button class="queue-item ${isAct ? "current" : ""}" style="padding:7px 8px" data-action="play-track" data-idx="${idx}">
+                  <img src="${tAlb.art}" alt="" style="width:42px;height:42px" />
+                  <div style="min-width:0;flex:1">
+                    <div class="track-name" style="font-size:13.5px;color:${isAct ? "var(--accent-text)" : "var(--text)"}">${t.title}</div>
+                    <div class="track-artist" style="font-size:11.5px">${t.artist}</div>
+                  </div>
+                  <span class="track-dur">${fmtTime(t.duration)}</span>
+                </button>
+              `;
+            }).join("")}
+          </div>
+        `;
+      }
+
+      // iPhone Full-Screen Now Playing
+      let iosNpStage = "";
+      if (state.iosNpTab === "lyrics") {
+        iosNpStage = `
+          <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px">
+            <img src="${album.art}" alt="" style="width:44px;height:44px;border-radius:8px;object-fit:cover" />
+            <div style="min-width:0">
+              <div class="track-name truncate">${track.title}</div>
+              <div class="track-artist truncate">${track.artist}</div>
+            </div>
+          </div>
+          <div class="ios-np-lyrics">
+            ${track.lyrics.map((line, idx) => `
+              <button class="lyric-line ${idx === activeLyricIdx ? "active" : idx < activeLyricIdx ? "past" : ""}"
+                data-action="seek-time" data-time="${line.t}">
+                ${line.text}
+              </button>
+            `).join("")}
+          </div>
+        `;
+      } else if (state.iosNpTab === "queue") {
+        iosNpStage = `
+          <div style="font-size:13px;font-weight:700;color:rgba(255,255,255,0.75);margin-bottom:10px">
+            Playback Queue · Up Next
+          </div>
+          <div class="queue-scroll">
+            ${TRACKS.map((qt, idx) => {
+              const qAlb = getAlbum(qt.albumId);
+              return `
+                <button class="queue-item ${idx === state.currentTrackIndex ? "current" : ""}" data-action="play-track" data-idx="${idx}">
+                  <img src="${qAlb.art}" alt="" />
+                  <div style="min-width:0;flex:1">
+                    <div class="track-name" style="color:${idx === state.currentTrackIndex ? "var(--accent-text)" : "#fff"}">${qt.title}</div>
+                    <div class="track-artist">${qt.artist}</div>
+                  </div>
+                  <span class="track-dur">${fmtTime(qt.duration)}</span>
+                </button>
+              `;
+            }).join("")}
+          </div>
+        `;
+      } else {
+        iosNpStage = `
+          <div class="ios-np-art ${state.isPlaying ? "" : "paused"}">
+            <img src="${album.art}" alt="${track.title}" />
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px">
+            <div style="min-width:0">
+              <div style="font-size:20px;font-weight:800;letter-spacing:-0.02em" class="truncate">${track.title}</div>
+              <div style="font-size:14px;color:var(--text-secondary)" class="truncate">${track.artist}</div>
+            </div>
+            <button class="pref-btn ${track.preference === "liked" ? "liked" : ""}" data-action="toggle-like" data-idx="${state.currentTrackIndex}">
+              ${ICONS.heart(track.preference === "liked")}
+            </button>
+          </div>
+          <div style="display:flex;gap:6px;margin-bottom:14px">
+            ${track.vibes.map(v => `<span class="vibe-chip">#${v}</span>`).join("")}
+            <span class="vibe-chip" style="opacity:0.75">Compact AAC</span>
+          </div>
+          <div class="scrubber-row" style="margin-bottom:16px">
+            <span>${fmtTime(state.currentTime)}</span>
+            <div class="scrubber" data-action="seek">
+              <div class="scrubber-fill" style="width:${pct}%"></div>
+            </div>
+            <span>-${fmtTime(track.duration - state.currentTime)}</span>
+          </div>
+          <div class="pb-controls" style="justify-content:center;gap:26px;margin-bottom:6px">
+            <button class="ctrl-btn" style="width:40px;height:40px" data-action="prev">${ICONS.prev}</button>
+            <button class="ctrl-btn play-main" style="width:56px;height:56px" data-action="toggle-play">
+              ${state.isPlaying ? ICONS.pause : ICONS.play}
+            </button>
+            <button class="ctrl-btn" style="width:40px;height:40px" data-action="next">${ICONS.next}</button>
+          </div>
+        `;
+      }
+
+      const iosNpOverlay = state.view === "now-playing" ? `
+        <div class="ios-now-playing">
+          <div class="ios-np-grabber"></div>
+          <div class="ios-np-top">
+            <button class="ctrl-btn" data-action="set-view" data-view="library" aria-label="Collapse">${ICONS.chevronDown}</button>
+            <span style="font-size:11.5px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;opacity:0.72">Now Playing</span>
+            <span style="width:30px"></span>
+          </div>
+          <div class="ios-np-stage">${iosNpStage}</div>
+          <div class="ios-np-bottom-tabs">
+            <button class="ios-np-tab-btn ${state.iosNpTab === "artwork" ? "active" : ""}" data-action="ios-np-tab" data-tab="artwork">${ICONS.disc} Art</button>
+            <button class="ios-np-tab-btn ${state.iosNpTab === "lyrics" ? "active" : ""}" data-action="ios-np-tab" data-tab="lyrics">${ICONS.lyrics} Lyrics</button>
+            <button class="ios-np-tab-btn ${state.iosNpTab === "queue" ? "active" : ""}" data-action="ios-np-tab" data-tab="queue">${ICONS.queue} Queue</button>
+          </div>
+        </div>
+      ` : "";
+
+      document.getElementById("iphoneApp").innerHTML = `
+        <div class="ios-status-bar">
+          <span>9:41</span>
+          <div class="dynamic-island"></div>
+          <span style="font-size:11.5px;opacity:0.9">5G · 94%</span>
+        </div>
+
+        <div class="ios-scroll">${scrollBody}</div>
+
+        <div class="ios-bottom-chrome">
+          <div class="ios-mini-player" data-action="set-view" data-view="now-playing">
+            <img class="ios-mini-art" src="${album.art}" alt="" />
+            <div style="min-width:0;flex:1">
+              <div class="track-name" style="font-size:13px">${track.title}</div>
+              <div class="track-artist" style="font-size:11.5px">${track.artist}</div>
+            </div>
+            <button class="ctrl-btn" data-action="toggle-play" aria-label="Play or Pause">
+              ${state.isPlaying ? ICONS.pause : ICONS.play}
+            </button>
+            <button class="ctrl-btn" data-action="next" aria-label="Next Track">
+              ${ICONS.next}
+            </button>
+            <div class="ios-mini-prog">
+              <div class="ios-mini-prog-fill" style="width:${pct}%"></div>
+            </div>
+          </div>
+
+          <nav class="ios-tab-bar" aria-label="Mobile navigation">
+            <button class="ios-tab ${state.view === "library" ? "active" : ""}" data-action="set-view" data-view="library">
+              ${ICONS.disc} <span>Library</span>
+            </button>
+            <button class="ios-tab ${state.view === "playlists" ? "active" : ""}" data-action="set-view" data-view="playlists">
+              ${ICONS.sparkles} <span>Playlists</span>
+            </button>
+            <button class="ios-tab" data-action="set-view" data-view="playlists">
+              ${ICONS.cloud} <span>Offline</span>
+            </button>
+            <button class="ios-tab" data-action="set-view" data-view="library">
+              ${ICONS.chart} <span>Recap</span>
+            </button>
+          </nav>
+        </div>
+
+        ${iosNpOverlay}
+      `;
+    }
+
+    /* =====================================================================
+       RENDER ALL & SYNC CONTROLS
+       ===================================================================== */
+    function renderAll() {
+      syncAmbientColor();
+      const stage = document.getElementById("stageRoot");
+      stage.dataset.theme = state.theme;
+      stage.dataset.device = state.device;
+
+      document.querySelectorAll("[data-theme-btn]").forEach(b => {
+        b.classList.toggle("active", b.dataset.themeBtn === state.theme);
+      });
+      document.querySelectorAll("[data-view-btn]").forEach(b => {
+        b.classList.toggle("active", b.dataset.viewBtn === state.view);
+      });
+      document.querySelectorAll("[data-device-btn]").forEach(b => {
+        b.classList.toggle("active", b.dataset.deviceBtn === state.device);
+      });
+
+      renderDirectionBanner();
+      renderDesktop();
+      renderIphone();
+    }
+
+    /* =====================================================================
+       EVENT DELEGATION
+       ===================================================================== */
+    document.addEventListener("click", (e) => {
+      // Studio bar buttons
+      const themeBtn = e.target.closest("[data-theme-btn]");
+      if (themeBtn) {
+        state.theme = themeBtn.dataset.themeBtn;
+        renderAll();
+        return;
+      }
+      const viewBtn = e.target.closest("[data-view-btn]");
+      if (viewBtn) {
+        state.view = viewBtn.dataset.viewBtn;
+        renderAll();
+        return;
+      }
+      const deviceBtn = e.target.closest("[data-device-btn]");
+      if (deviceBtn) {
+        state.device = deviceBtn.dataset.deviceBtn;
+        renderAll();
+        return;
+      }
+
+      // Interactive app actions
+      const actEl = e.target.closest("[data-action]");
+      if (!actEl) return;
+      const action = actEl.dataset.action;
+
+      if (action === "toggle-like") {
+        e.stopPropagation();
+        const idx = Number(actEl.dataset.idx);
+        TRACKS[idx].preference = TRACKS[idx].preference === "liked" ? "neutral" : "liked";
+        renderAll();
+      } else if (action === "toggle-play") {
+        e.stopPropagation();
+        state.isPlaying = !state.isPlaying;
+        renderAll();
+      } else if (action === "next") {
+        e.stopPropagation();
+        state.currentTrackIndex = (state.currentTrackIndex + 1) % TRACKS.length;
+        state.currentTime = 18;
+        state.isPlaying = true;
+        renderAll();
+      } else if (action === "prev") {
+        e.stopPropagation();
+        state.currentTrackIndex = (state.currentTrackIndex - 1 + TRACKS.length) % TRACKS.length;
+        state.currentTime = 18;
+        state.isPlaying = true;
+        renderAll();
+      } else if (action === "play-track") {
+        const idx = Number(actEl.dataset.idx);
+        if (idx >= 0 && idx < TRACKS.length) {
+          state.currentTrackIndex = idx;
+          state.currentTime = 24;
+          state.isPlaying = true;
+          renderAll();
+        }
+      } else if (action === "play-album") {
+        const albId = actEl.dataset.album;
+        const idx = TRACKS.findIndex(t => t.albumId === albId);
+        if (idx >= 0) {
+          state.currentTrackIndex = idx;
+          state.currentTime = 20;
+          state.isPlaying = true;
+          renderAll();
+        }
+      } else if (action === "set-view") {
+        state.view = actEl.dataset.view;
+        renderAll();
+      } else if (action === "desktop-np-tab") {
+        state.desktopNpTab = actEl.dataset.tab;
+        renderAll();
+      } else if (action === "open-desktop-tab") {
+        state.desktopNpTab = actEl.dataset.tab;
+        state.view = "now-playing";
+        renderAll();
+      } else if (action === "ios-np-tab") {
+        state.iosNpTab = actEl.dataset.tab;
+        renderAll();
+      } else if (action === "select-vibe") {
+        const v = actEl.dataset.vibe;
+        state.selectedVibe = state.selectedVibe === v ? null : v;
+        renderAll();
+      } else if (action === "clear-vibe") {
+        state.selectedVibe = null;
+        renderAll();
+      } else if (action === "seek-time") {
+        state.currentTime = Number(actEl.dataset.time) + 1;
+        state.isPlaying = true;
+        renderAll();
+      } else if (action === "seek") {
+        const rect = actEl.getBoundingClientRect();
+        const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+        state.currentTime = Math.floor(ratio * getCurrentTrack().duration);
+        renderAll();
+      }
+    });
+
+    document.addEventListener("input", (e) => {
+      if (e.target && e.target.dataset.action === "search") {
+        const pos = e.target.selectionStart;
+        state.searchQuery = e.target.value;
+        renderAll();
+        // Restore focus to matching search input
+        const inp = document.querySelector(`[data-action="search"]`);
+        if (inp) {
+          inp.focus();
+          inp.setSelectionRange(pos, pos);
+        }
+      }
+    });
+
+    // Keyboard shortcuts (1/2/3 for themes, A/P/N for views, Space for play/pause)
+    document.addEventListener("keydown", (e) => {
+      if (e.target.tagName === "INPUT") return;
+      if (e.key === "1") { state.theme = "apple"; renderAll(); }
+      else if (e.key === "2") { state.theme = "spotify"; renderAll(); }
+      else if (e.key === "3") { state.theme = "hybrid"; renderAll(); }
+      else if (e.key.toLowerCase() === "a") { state.view = "library"; renderAll(); }
+      else if (e.key.toLowerCase() === "p") { state.view = "playlists"; renderAll(); }
+      else if (e.key.toLowerCase() === "n") { state.view = "now-playing"; renderAll(); }
+      else if (e.key === " ") { e.preventDefault(); state.isPlaying = !state.isPlaying; renderAll(); }
+    });
+
+    // Live playback & synced lyrics ticker
+    setInterval(() => {
+      if (!state.isPlaying) return;
+      const track = getCurrentTrack();
+      state.currentTime += 1;
+      if (state.currentTime >= track.duration) {
+        state.currentTrackIndex = (state.currentTrackIndex + 1) % TRACKS.length;
+        state.currentTime = 0;
+      }
+      // Update only when user isn't actively typing in search
+      if (document.activeElement?.tagName !== "INPUT") {
+        renderDesktop();
+        renderIphone();
+      }
+    }, 1000);
+
+    // Initial render
+    renderAll();
+  </script>
+</body>
+</html>

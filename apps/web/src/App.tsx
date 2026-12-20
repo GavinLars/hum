@@ -22,6 +22,7 @@ import { MobileTabBar } from "./components/MobileTabBar";
 import { OfflineLocalShell } from "./components/OfflineLocalShell";
 import { PlaybackChrome } from "./components/PlaybackChrome";
 import { PlaylistEditorModal } from "./components/PlaylistEditorModal";
+import type { QuickAccessTarget } from "./components/QuickAccessHub";
 import { type NavigationSection, Sidebar } from "./components/Sidebar";
 import { TrackMetadataDrawer } from "./components/TrackMetadataDrawer";
 import { UploadDropzone } from "./components/UploadDropzone";
@@ -597,6 +598,23 @@ export function App(): React.JSX.Element {
           onSaveSmartPlaylistAsManual={playlistModals.openSaveSmartPlaylist}
           onSaveVibeAsManual={playlistModals.openSaveVibe}
           onSaveQueueAsManual={playlistModals.openSaveQueue}
+          showQuickAccess={debouncedSearch.trim().length === 0}
+          onQuickAccess={(target: QuickAccessTarget) => {
+            setSelectedTag(null);
+            smartPlaylists.closeBuilder();
+            smartPlaylists.selectPlaylist(null);
+            if (target.kind === "liked") {
+              setActiveSection("liked");
+            } else if (target.kind === "vibe") {
+              manualPlaylists.selectPlaylist(null);
+              vibes.selectVibe(target.vibeId);
+              setActiveSection("smart-playlists");
+            } else {
+              vibes.selectVibe(null);
+              manualPlaylists.selectPlaylist(target.playlistId);
+              setActiveSection("smart-playlists");
+            }
+          }}
         />
       </main>
 
