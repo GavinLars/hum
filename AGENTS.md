@@ -10,8 +10,9 @@ AI excels at *tactical programming* (solving today's task), but degrades codebas
 ## Required Reading Before Making Changes
 
 1. [docs/glossary.md](docs/glossary.md) — **Ubiquitous Language**. Never invent synonyms for domain entities. If a new concept is needed, mint it in the glossary first.
-2. [coding-standards.md](coding-standards.md) — Explicit TypeScript, module-boundary, and testing rules.
-3. [docs/adr/](docs/adr/) — Architectural Decision Records. Do not reverse an ADR without creating a superseding ADR and getting explicit human approval.
+2. [docs/project-memory.md](docs/project-memory.md) — **Project Memory & Handoff Context** (live Windows/Tailscale setup, iOS PWA lessons, and workflow conventions).
+3. [coding-standards.md](coding-standards.md) — Explicit TypeScript, module-boundary, and testing rules.
+4. [docs/adr/](docs/adr/) — Architectural Decision Records. Do not reverse an ADR without creating a superseding ADR and getting explicit human approval.
 
 ## The Tactical Loop
 
