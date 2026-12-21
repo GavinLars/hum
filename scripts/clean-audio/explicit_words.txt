@@ -1,0 +1,27 @@
+# Editable explicit profanity wordlist for hum's local AI clean-audio splicer (Ticket 050).
+# Aligned with `@hum/domain`'s `EXPLICIT_LYRICS_PATTERNS` in `packages/domain/src/family-mode.ts`.
+#
+# Format:
+#   - Blank lines and lines starting with `#` are ignored.
+#   - Plain words (or multi-word phrases) are matched case-insensitively with strict
+#     word-boundary guards (no Scunthorpe false positives like "classic", "assassin",
+#     "cocktail", "peacock", "dickens", "shutter", "shirt", "bass", "grass", "pass").
+#   - Lines prefixed with `regex:` are compiled as case-insensitive regular expressions.
+#
+# Feel free to add or remove entries here and re-run `clean_audio.py --force` on any track.
+
+regex:\b(?:mother)?fuck(?:er|ers|ed|ing|in'?|s|ed-?up|wit|head|face|boy|boi|tard)?\b
+regex:\b(?:bull|horse|dip|bat|dog|ape|chicken)?shit(?:s|ty|tier|tiest|ting|ted|head|show|hole)?\b
+regex:\b(?:son\s+of\s+a\s+)?bitch(?:es|ed|ing|in'?|y)?\b
+regex:\basshole(?:s)?\b
+regex:\bcunt(?:s)?\b
+pussy
+regex:\bcock(?:s|sucker|suckers)?\b
+regex:\bdick(?:s|head|heads)\b
+regex:\bwhore(?:s)?\b
+regex:\bslut(?:s|ty)?\b
+regex:\bnigg(?:a|as|az|er|ers)\b
+regex:\bfaggot(?:s)?\b
+regex:\bgoddamn(?:ed|it)?\b
+regex:\bbastard(?:s)?\b
+regex:\bmuthafuck(?:a|as|er|ers|ing|in'?)?\b

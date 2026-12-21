@@ -1,0 +1,6 @@
+# Isolated Python dependencies for local AI instrumental-stem clean audio (Ticket 050).
+# Installed into .venv-clean-audio/ via scripts/clean-audio/setup-cleaner.ps1.
+# Note: torch and torchaudio are installed explicitly by setup-cleaner.ps1 (CUDA wheel if an
+# NVIDIA GPU is detected, otherwise CPU wheel) before installing this requirements file.
+demucs>=4.0.1
+numpy>=1.26.0

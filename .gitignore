@@ -2,6 +2,7 @@
 node_modules/
 .pnpm-store/
 .venv-lyrics/
+.venv-clean-audio/
 __pycache__/
 *.pyc
 
@@ -13,6 +14,7 @@ coverage/
 
 # Local data & caches
 data/
+data/clean-variants/
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm
