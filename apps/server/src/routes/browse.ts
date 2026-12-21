@@ -1,6 +1,8 @@
 import type { HumDatabase } from "@hum/db";
 import { Hono } from "hono";
+import type { ArtistTopTracksService } from "../artist-top-tracks-service.js";
 import {
+  GetArtistTopTracksQuerySchema,
   ListAlbumsQuerySchema,
   ListArtistsQuerySchema,
   ListGenresQuerySchema,
@@ -9,9 +11,10 @@ import {
 
 export interface BrowseRoutesDeps {
   readonly db: HumDatabase;
+  readonly artistTopTracksService: ArtistTopTracksService;
 }
 
-export function createBrowseRoutes({ db }: BrowseRoutesDeps): Hono {
+export function createBrowseRoutes({ db, artistTopTracksService }: BrowseRoutesDeps): Hono {
   const routes = new Hono();
 
   routes.get("/albums", (c) => {
@@ -43,6 +46,18 @@ export function createBrowseRoutes({ db }: BrowseRoutesDeps): Hono {
       hideLiveRecordings,
     });
     return c.json(page);
+  });
+
+  routes.get("/artists/top-tracks", async (c) => {
+    const query = parseQuery(c, GetArtistTopTracksQuerySchema);
+    const hideLiveRecordings = query.hideLiveRecordings ?? db.settings.getHideLiveRecordings();
+    const response = await artistTopTracksService.getTopTracksForArtist({
+      artist: query.artist,
+      limit: query.limit,
+      refresh: query.refresh,
+      hideLiveRecordings,
+    });
+    return c.json(response);
   });
 
   routes.get("/genres", (c) => {

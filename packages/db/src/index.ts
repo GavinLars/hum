@@ -15,12 +15,18 @@ export {
 } from "./database.js";
 export { HumDatabaseError, type HumDatabaseErrorCode } from "./errors.js";
 export type { MigrationDefinition, MigrationResult } from "./migrations.js";
+export type {
+  ArtistTopTracksCacheRecord,
+  ArtistTopTracksRepository,
+  ReplaceArtistTopTracksInput,
+} from "./repositories/artist-top-tracks-repository.js";
 export type { ArtworkRepository, UpsertArtworkInput } from "./repositories/artwork-repository.js";
 export type {
   AlbumPage,
   ArtistPage,
   BrowseRepository,
   ListAlbumsInput,
+  ListArtistAppearancesInput,
   ListArtistsInput,
   ListGenresInput,
 } from "./repositories/browse-repository.js";

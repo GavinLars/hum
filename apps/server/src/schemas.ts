@@ -8,6 +8,7 @@ import {
   EqGainDbSchema,
   LibraryRootKindSchema,
   ListeningProfileNameSchema,
+  MAX_ARTIST_TOP_TRACKS_LIMIT,
   MAX_SMART_PLAYLIST_LIMIT,
   MAX_UNIVERSAL_SEARCH_LIMIT,
   MAX_UNIVERSAL_SEARCH_QUERY_LENGTH,
@@ -103,6 +104,13 @@ export const ListArtistsQuerySchema = z.strictObject({
 
 export const ListGenresQuerySchema = z.strictObject({
   includeMissing: QueryBooleanSchema.optional(),
+  hideLiveRecordings: QueryBooleanSchema.optional(),
+});
+
+export const GetArtistTopTracksQuerySchema = z.strictObject({
+  artist: NonEmptyStringSchema.max(500),
+  limit: createQueryIntSchema(1, MAX_ARTIST_TOP_TRACKS_LIMIT, "limit").optional(),
+  refresh: QueryBooleanSchema.optional(),
   hideLiveRecordings: QueryBooleanSchema.optional(),
 });
 

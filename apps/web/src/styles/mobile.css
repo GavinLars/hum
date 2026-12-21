@@ -203,12 +203,37 @@
     text-align: left;
   }
 
+  .mini-player-expand-art {
+    padding: 0;
+    border: none;
+    background: transparent;
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
   .mini-player-meta {
     flex: 1;
     min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .mini-player-title-btn {
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: var(--text-primary);
+    text-align: left;
+    max-width: 100%;
+    width: 100%;
+    display: block;
   }
 
   .mini-player-title {
+    display: block;
     font-size: 13.5px;
     font-weight: 500;
     white-space: nowrap;
@@ -217,11 +242,12 @@
   }
 
   .mini-player-artist {
-    font-size: 11.5px;
+    font-size: 12px;
     color: var(--text-secondary);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    max-width: 100%;
   }
 
   .mini-player-actions {

@@ -19,6 +19,8 @@ import { formatDuration } from "./format";
 export interface BrowseDetailTrackListProps {
   readonly tracks: readonly Track[];
   readonly showTrackNumbers: boolean;
+  readonly useSequentialRank?: boolean | undefined;
+  readonly alwaysShowArtwork?: boolean | undefined;
   readonly showDiscHeaders?: boolean | undefined;
   readonly showAlbumColumn: boolean;
   readonly activeTrackId: string | null;
@@ -33,11 +35,15 @@ export interface BrowseDetailTrackListProps {
   readonly onEnqueueTrack: (track: Track) => void;
   readonly onStartRadio?: ((track: Track) => void) | undefined;
   readonly onAddToPlaylist?: ((track: Track) => void) | undefined;
+  readonly onNavigateToArtist?: ((artistName: string) => void) | undefined;
+  readonly onNavigateToAlbum?: ((albumName: string, artist?: string | null) => void) | undefined;
 }
 
 export function BrowseDetailTrackList({
   tracks,
   showTrackNumbers,
+  useSequentialRank = false,
+  alwaysShowArtwork = false,
   showDiscHeaders = false,
   showAlbumColumn,
   activeTrackId,
@@ -52,6 +58,8 @@ export function BrowseDetailTrackList({
   onEnqueueTrack,
   onStartRadio,
   onAddToPlaylist,
+  onNavigateToArtist,
+  onNavigateToAlbum,
 }: BrowseDetailTrackListProps): React.JSX.Element {
   const [actionSheetTrackId, setActionSheetTrackId] = useState<string | null>(null);
   const actionSheetTrack =
@@ -70,7 +78,9 @@ export function BrowseDetailTrackList({
           const isCurrent = track.id === activeTrackId;
           const isCurrentlyPlaying = isCurrent && isPlaying;
           const isDisliked = track.preference === "disliked";
-          const displayNumber = track.metadata.trackNumber ?? index + 1;
+          const displayNumber = useSequentialRank
+            ? index + 1
+            : (track.metadata.trackNumber ?? index + 1);
           const currentDisc = track.metadata.discNumber ?? 1;
           const prevDisc = index > 0 ? (tracks[index - 1]?.metadata.discNumber ?? 1) : null;
           const showDiscDivider = shouldRenderDiscHeaders && currentDisc !== prevDisc;
@@ -99,6 +109,10 @@ export function BrowseDetailTrackList({
                     return;
                   }
                   activate();
+                }}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  setActionSheetTrackId(track.id);
                 }}
                 onKeyDown={(event) => {
                   if (
@@ -134,7 +148,7 @@ export function BrowseDetailTrackList({
                   )}
                 </button>
 
-                {!showTrackNumbers ? (
+                {!showTrackNumbers || alwaysShowArtwork ? (
                   <TrackArtwork
                     artworkHash={track.artworkHash}
                     title={track.metadata.title}
@@ -146,9 +160,46 @@ export function BrowseDetailTrackList({
                 <div className="browse-track-main">
                   <span className="browse-track-title">{track.metadata.title}</span>
                   <span className="browse-track-sub">
-                    {showAlbumColumn
-                      ? (track.metadata.album ?? track.metadata.artist ?? "Single")
-                      : (track.metadata.artist ?? "Unknown Artist")}
+                    {showAlbumColumn ? (
+                      track.metadata.album ? (
+                        onNavigateToAlbum && isOnline ? (
+                          <button
+                            type="button"
+                            className="inline-entity-link"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              if (track.metadata.album) {
+                                onNavigateToAlbum(
+                                  track.metadata.album,
+                                  track.metadata.albumArtist ?? track.metadata.artist,
+                                );
+                              }
+                            }}
+                          >
+                            {track.metadata.album}
+                          </button>
+                        ) : (
+                          track.metadata.album
+                        )
+                      ) : (
+                        (track.metadata.artist ?? "Single")
+                      )
+                    ) : track.metadata.artist && onNavigateToArtist && isOnline ? (
+                      <button
+                        type="button"
+                        className="inline-entity-link"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          if (track.metadata.artist) {
+                            onNavigateToArtist(track.metadata.artist);
+                          }
+                        }}
+                      >
+                        {track.metadata.artist}
+                      </button>
+                    ) : (
+                      (track.metadata.artist ?? "Unknown Artist")
+                    )}
                   </span>
                 </div>
 
@@ -260,6 +311,8 @@ export function BrowseDetailTrackList({
         onStartRadio={onStartRadio}
         onAddToPlaylist={onAddToPlaylist}
         onToggleVibe={onToggleVibe}
+        onGoToAlbum={onNavigateToAlbum}
+        onGoToArtist={onNavigateToArtist}
         onEditMetadata={onEditMetadata}
       />
     </>

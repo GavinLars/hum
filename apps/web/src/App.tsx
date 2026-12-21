@@ -264,12 +264,22 @@ export function App(): React.JSX.Element {
     setSearchInput("");
   }, []);
 
+  const dismissAppOverlays = useCallback((): void => {
+    setMobileSheetExpanded(false);
+    setDesktopLyricsOpen(false);
+    setEqOpen(false);
+    setHiddenLiveDrawerOpen(false);
+    setUniversalSearchOpen(false);
+  }, []);
+
   const {
     offlineResetNonce,
     handleSelectSection,
     handleSelectSidebarPlaylist,
     handleSelectSidebarSmartPlaylist,
     handleQuickAccess,
+    handleNavigateToArtist,
+    handleNavigateToAlbum,
     handleOpenAlbumFromSearch,
     handleOpenArtistFromSearch,
     handleOpenPlaylistFromSearch,
@@ -287,6 +297,7 @@ export function App(): React.JSX.Element {
     selectSmartPlaylist: smartPlaylists.selectPlaylist,
     selectVibe: vibes.selectVibe,
     onClearSearch: clearInlineSearch,
+    onDismissOverlays: dismissAppOverlays,
   });
 
   const {
@@ -577,6 +588,8 @@ export function App(): React.JSX.Element {
           showQuickAccess={debouncedSearch.trim().length === 0}
           offlineResetNonce={offlineResetNonce}
           onQuickAccess={handleQuickAccess}
+          onNavigateToArtist={handleNavigateToArtist}
+          onNavigateToAlbum={handleNavigateToAlbum}
         />
       </main>
 
@@ -602,6 +615,8 @@ export function App(): React.JSX.Element {
         onSaveQueueAsPlaylist={playlistModals.openSaveQueue}
         onOpenQueue={() => handleSelectSection("queue")}
         onPlayWhenEmpty={handlePlayWhenEmpty}
+        onNavigateToArtist={handleNavigateToArtist}
+        onNavigateToAlbum={handleNavigateToAlbum}
       />
 
       <MobileTabBar

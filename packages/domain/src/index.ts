@@ -8,6 +8,34 @@
 export { extractPrimaryArtist } from "./artist.js";
 
 export {
+  ARTIST_TOP_TRACKS_CACHE_TTL_MS,
+  ARTIST_TOP_TRACKS_NOT_FOUND_TTL_MS,
+  type ArtistTopTrack,
+  type ArtistTopTrackCacheSource,
+  ArtistTopTrackCacheSourceSchema,
+  type ArtistTopTrackItem,
+  ArtistTopTrackItemSchema,
+  ArtistTopTrackSchema,
+  type ArtistTopTrackSource,
+  ArtistTopTrackSourceSchema,
+  type ArtistTopTracksOrigin,
+  ArtistTopTracksOriginSchema,
+  type ArtistTopTracksResponse,
+  ArtistTopTracksResponseSchema,
+  type ArtistTrackPlayStat,
+  DEFAULT_ARTIST_TOP_TRACKS_LIMIT,
+  type ExternalRankedTrack,
+  MAX_ARTIST_TOP_TRACKS_LIMIT,
+  extractAllArtistCredits,
+  matchOwnedTracksToTopTracks,
+  normalizeArtistKey,
+  normalizeTrackTitleForMatch,
+  rankArtistTracksByLibraryFallback,
+  scoreArtistNameMatch,
+  stripLeadingThe,
+} from "./artist-top-tracks.js";
+
+export {
   type InvalidByteRange,
   type ParsedByteRange,
   type UnsatisfiableByteRange,

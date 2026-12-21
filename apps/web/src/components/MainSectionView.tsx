@@ -84,6 +84,8 @@ export interface MainSectionViewProps {
   readonly onSaveQueueAsManual: (tracks: readonly Track[]) => void;
   readonly showQuickAccess?: boolean | undefined;
   readonly onQuickAccess?: ((target: QuickAccessTarget) => void) | undefined;
+  readonly onNavigateToArtist?: ((artistName: string) => void) | undefined;
+  readonly onNavigateToAlbum?: ((albumName: string, artist?: string | null) => void) | undefined;
   readonly offlineResetNonce?: number | undefined;
 }
 
@@ -126,6 +128,8 @@ export function MainSectionView({
   onSaveQueueAsManual,
   showQuickAccess,
   onQuickAccess,
+  onNavigateToArtist,
+  onNavigateToAlbum,
   offlineResetNonce,
 }: MainSectionViewProps): React.JSX.Element {
   const activeTrackId = player.currentTrack?.id ?? null;
@@ -165,6 +169,8 @@ export function MainSectionView({
           onEnqueueTrack={player.enqueueTrack}
           onStartRadio={(seed, options) => void player.startRadio(seed, options)}
           onAddToPlaylist={onAddToPlaylist}
+          onNavigateToArtist={onNavigateToArtist}
+          onNavigateToAlbum={onNavigateToAlbum}
           quickAccessPlaylists={manualPlaylists.playlists}
           getBundleForVibe={offline.getBundleForVibe}
           onQuickAccess={onQuickAccess}
@@ -202,6 +208,8 @@ export function MainSectionView({
           )
         }
         onAddToPlaylist={onAddToPlaylist}
+        onNavigateToArtist={onNavigateToArtist}
+        onNavigateToAlbum={onNavigateToAlbum}
         onLoadMore={paginatedTracks.loadMore}
       />
     );
@@ -251,6 +259,8 @@ export function MainSectionView({
           onPlayTrackNext={player.playTrackNext}
           onEnqueueTrack={player.enqueueTrack}
           onAddToPlaylist={onAddToPlaylist}
+          onNavigateToArtist={onNavigateToArtist}
+          onNavigateToAlbum={onNavigateToAlbum}
         />
       </LazyViewBoundary>
     );
@@ -268,6 +278,8 @@ export function MainSectionView({
             player.playTrackFromList(track, contextTracks, contextSource)
           }
           onTogglePlayPause={player.togglePlayPause}
+          onNavigateToArtist={onNavigateToArtist}
+          onNavigateToAlbum={onNavigateToAlbum}
         />
       </LazyViewBoundary>
     );
@@ -320,6 +332,8 @@ export function MainSectionView({
       player={player}
       isOnline={offline.isOnline}
       onSaveAsPlaylist={onSaveQueueAsManual}
+      onNavigateToArtist={onNavigateToArtist}
+      onNavigateToAlbum={onNavigateToAlbum}
     />
   );
 }

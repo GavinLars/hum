@@ -84,6 +84,8 @@ export interface PlaylistsViewProps {
   readonly onPlayTrackNext: (track: Track) => void;
   readonly onEnqueueTrack: (track: Track) => void;
   readonly onAddToPlaylist: (track: Track) => void;
+  readonly onNavigateToArtist?: ((artistName: string) => void) | undefined;
+  readonly onNavigateToAlbum?: ((albumName: string, artist?: string | null) => void) | undefined;
 }
 
 function formatShortDuration(seconds: number): string {
@@ -132,6 +134,8 @@ export function PlaylistsView({
   onPlayTrackNext,
   onEnqueueTrack,
   onAddToPlaylist,
+  onNavigateToArtist,
+  onNavigateToAlbum,
 }: PlaylistsViewProps): React.JSX.Element {
   const [segment, setSegment] = useState<PlaylistsFilterSegment>("all");
 
@@ -172,6 +176,8 @@ export function PlaylistsView({
         onPlayTrackNext={onPlayTrackNext}
         onEnqueueTrack={onEnqueueTrack}
         onAddToPlaylist={onAddToPlaylist}
+        onNavigateToArtist={onNavigateToArtist}
+        onNavigateToAlbum={onNavigateToAlbum}
       />
     );
   }
@@ -201,6 +207,8 @@ export function PlaylistsView({
         onPlayTrackNext={onPlayTrackNext}
         onEnqueueTrack={onEnqueueTrack}
         onAddToPlaylist={onAddToPlaylist}
+        onNavigateToArtist={onNavigateToArtist}
+        onNavigateToAlbum={onNavigateToAlbum}
         onDownloadOffline={onDownloadVibeOffline}
         onDeleteOfflineBundle={onDeleteOfflineBundle}
         onSaveAsPlaylist={onSaveVibeAsManual}
@@ -242,6 +250,8 @@ export function PlaylistsView({
         onPlayTrackNext={onPlayTrackNext}
         onEnqueueTrack={onEnqueueTrack}
         onAddToPlaylist={onAddToPlaylist}
+        onNavigateToArtist={onNavigateToArtist}
+        onNavigateToAlbum={onNavigateToAlbum}
         onEditPlaylist={onOpenEditManual}
         onDeletePlaylist={onDeleteManualPlaylist}
         onRemoveTrack={manualPlaylists.removeTrackFromPlaylist}

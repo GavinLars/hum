@@ -46,6 +46,8 @@ export interface MobileNowPlayingProps {
   readonly isOnline: boolean;
   readonly isAuthenticated: boolean;
   readonly getCachedLyrics?: ((trackId: string) => Promise<Lyrics | null>) | undefined;
+  readonly onNavigateToArtist?: ((artistName: string) => void) | undefined;
+  readonly onNavigateToAlbum?: ((albumName: string, artist?: string | null) => void) | undefined;
 }
 
 export function MobileNowPlaying({
@@ -64,6 +66,8 @@ export function MobileNowPlaying({
   isOnline,
   isAuthenticated,
   getCachedLyrics,
+  onNavigateToArtist,
+  onNavigateToAlbum,
 }: MobileNowPlayingProps): React.JSX.Element | null {
   const { currentTrack, isPlaying, isBuffering, currentTime, duration, queue } = player;
   const [failedBackdropHash, setFailedBackdropHash] = useState<string | null>(null);
@@ -106,25 +110,50 @@ export function MobileNowPlaying({
           <div className="mini-progress-fill" style={{ width: `${progressPct}%` }} />
         </div>
         <div className="mini-player-inner">
-          <button
-            type="button"
-            className="mini-player-expand"
-            onClick={() => onExpandedChange(true)}
-            aria-label={`Open Now Playing for ${currentTrack.metadata.title}`}
-          >
-            <TrackArtwork
-              artworkHash={artworkHash}
-              title={currentTrack.metadata.title}
-              variant="mini"
-              isPlaying={isPlaying}
-            />
+          <div className="mini-player-expand">
+            <button
+              type="button"
+              className="mini-player-expand-art"
+              onClick={() => onExpandedChange(true)}
+              aria-label={`Open Now Playing for ${currentTrack.metadata.title}`}
+            >
+              <TrackArtwork
+                artworkHash={artworkHash}
+                title={currentTrack.metadata.title}
+                variant="mini"
+                isPlaying={isPlaying}
+              />
+            </button>
             <div className="mini-player-meta">
-              <div className="mini-player-title">{currentTrack.metadata.title}</div>
+              <button
+                type="button"
+                className="mini-player-title-btn"
+                onClick={() => onExpandedChange(true)}
+                aria-label={`Open Now Playing for ${currentTrack.metadata.title}`}
+              >
+                <span className="mini-player-title">{currentTrack.metadata.title}</span>
+              </button>
               <div className="mini-player-artist">
-                {player.statusNotice ?? currentTrack.metadata.artist ?? "Unknown Artist"}
+                {player.statusNotice ? (
+                  player.statusNotice
+                ) : currentTrack.metadata.artist && onNavigateToArtist && isOnline ? (
+                  <button
+                    type="button"
+                    className="inline-entity-link inline-entity-link--ellipsis"
+                    onClick={() => {
+                      if (currentTrack.metadata.artist) {
+                        onNavigateToArtist(currentTrack.metadata.artist);
+                      }
+                    }}
+                  >
+                    {currentTrack.metadata.artist}
+                  </button>
+                ) : (
+                  (currentTrack.metadata.artist ?? "Unknown Artist")
+                )}
               </div>
             </div>
-          </button>
+          </div>
           <div className="mini-player-actions">
             <PreferenceButtons
               preference={currentTrack.preference}
@@ -234,7 +263,21 @@ export function MobileNowPlaying({
                   <div className="sheet-meta-text">
                     <h2 className="sheet-lyrics-title">{currentTrack.metadata.title}</h2>
                     <p className="sheet-lyrics-artist">
-                      {currentTrack.metadata.artist ?? "Unknown Artist"}
+                      {currentTrack.metadata.artist && onNavigateToArtist && isOnline ? (
+                        <button
+                          type="button"
+                          className="inline-entity-link inline-entity-link--ellipsis"
+                          onClick={() => {
+                            if (currentTrack.metadata.artist) {
+                              onNavigateToArtist(currentTrack.metadata.artist);
+                            }
+                          }}
+                        >
+                          {currentTrack.metadata.artist}
+                        </button>
+                      ) : (
+                        (currentTrack.metadata.artist ?? "Unknown Artist")
+                      )}
                     </p>
                   </div>
                   <PreferenceButtons
@@ -267,7 +310,21 @@ export function MobileNowPlaying({
                   <div className="sheet-meta-text">
                     <h2 className="sheet-lyrics-title">{currentTrack.metadata.title}</h2>
                     <p className="sheet-lyrics-artist">
-                      {currentTrack.metadata.artist ?? "Unknown Artist"}
+                      {currentTrack.metadata.artist && onNavigateToArtist && isOnline ? (
+                        <button
+                          type="button"
+                          className="inline-entity-link inline-entity-link--ellipsis"
+                          onClick={() => {
+                            if (currentTrack.metadata.artist) {
+                              onNavigateToArtist(currentTrack.metadata.artist);
+                            }
+                          }}
+                        >
+                          {currentTrack.metadata.artist}
+                        </button>
+                      ) : (
+                        (currentTrack.metadata.artist ?? "Unknown Artist")
+                      )}
                     </p>
                   </div>
                   <PreferenceButtons
@@ -281,6 +338,8 @@ export function MobileNowPlaying({
                   <QueuePanel
                     player={player}
                     isOnline={isOnline}
+                    onNavigateToArtist={onNavigateToArtist}
+                    onNavigateToAlbum={onNavigateToAlbum}
                     onSaveAsPlaylist={
                       onSaveQueueAsPlaylist
                         ? (tracks) => {
@@ -310,8 +369,45 @@ export function MobileNowPlaying({
                     <div className="sheet-meta-text">
                       <h2 className="sheet-title">{currentTrack.metadata.title}</h2>
                       <p className="sheet-artist">
-                        {currentTrack.metadata.artist ?? "Unknown Artist"}
-                        {currentTrack.metadata.album ? ` · ${currentTrack.metadata.album}` : ""}
+                        {currentTrack.metadata.artist && onNavigateToArtist && isOnline ? (
+                          <button
+                            type="button"
+                            className="inline-entity-link"
+                            onClick={() => {
+                              if (currentTrack.metadata.artist) {
+                                onNavigateToArtist(currentTrack.metadata.artist);
+                              }
+                            }}
+                          >
+                            {currentTrack.metadata.artist}
+                          </button>
+                        ) : (
+                          <span>{currentTrack.metadata.artist ?? "Unknown Artist"}</span>
+                        )}
+                        {currentTrack.metadata.album ? (
+                          <>
+                            <span aria-hidden="true"> · </span>
+                            {onNavigateToAlbum && isOnline ? (
+                              <button
+                                type="button"
+                                className="inline-entity-link"
+                                onClick={() => {
+                                  if (currentTrack.metadata.album) {
+                                    onNavigateToAlbum(
+                                      currentTrack.metadata.album,
+                                      currentTrack.metadata.albumArtist ??
+                                        currentTrack.metadata.artist,
+                                    );
+                                  }
+                                }}
+                              >
+                                {currentTrack.metadata.album}
+                              </button>
+                            ) : (
+                              <span>{currentTrack.metadata.album}</span>
+                            )}
+                          </>
+                        ) : null}
                       </p>
                     </div>
                     <PreferenceButtons

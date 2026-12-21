@@ -54,6 +54,8 @@ export interface DesktopExpandedPlayerProps {
   readonly onEditMetadata: (track: Track) => void;
   readonly onAddToPlaylist?: ((track: Track) => void) | undefined;
   readonly onSaveQueueAsPlaylist?: ((tracks: readonly Track[]) => void) | undefined;
+  readonly onNavigateToArtist?: ((artistName: string) => void) | undefined;
+  readonly onNavigateToAlbum?: ((albumName: string, artist?: string | null) => void) | undefined;
 }
 
 export function DesktopExpandedPlayer({
@@ -72,6 +74,8 @@ export function DesktopExpandedPlayer({
   onEditMetadata,
   onAddToPlaylist,
   onSaveQueueAsPlaylist,
+  onNavigateToArtist,
+  onNavigateToAlbum,
 }: DesktopExpandedPlayerProps): React.JSX.Element | null {
   const { currentTrack, isPlaying, isBuffering, currentTime, duration, volume, muted, queue } =
     player;
@@ -241,8 +245,44 @@ export function DesktopExpandedPlayer({
                   {currentTrack.metadata.title}
                 </h2>
                 <p className="desktop-expanded-artist">
-                  {currentTrack.metadata.artist ?? "Unknown Artist"}
-                  {currentTrack.metadata.album ? ` · ${currentTrack.metadata.album}` : ""}
+                  {currentTrack.metadata.artist && onNavigateToArtist && isOnline ? (
+                    <button
+                      type="button"
+                      className="inline-entity-link"
+                      onClick={() => {
+                        if (currentTrack.metadata.artist) {
+                          onNavigateToArtist(currentTrack.metadata.artist);
+                        }
+                      }}
+                    >
+                      {currentTrack.metadata.artist}
+                    </button>
+                  ) : (
+                    <span>{currentTrack.metadata.artist ?? "Unknown Artist"}</span>
+                  )}
+                  {currentTrack.metadata.album ? (
+                    <>
+                      <span aria-hidden="true"> · </span>
+                      {onNavigateToAlbum && isOnline ? (
+                        <button
+                          type="button"
+                          className="inline-entity-link"
+                          onClick={() => {
+                            if (currentTrack.metadata.album) {
+                              onNavigateToAlbum(
+                                currentTrack.metadata.album,
+                                currentTrack.metadata.albumArtist ?? currentTrack.metadata.artist,
+                              );
+                            }
+                          }}
+                        >
+                          {currentTrack.metadata.album}
+                        </button>
+                      ) : (
+                        <span>{currentTrack.metadata.album}</span>
+                      )}
+                    </>
+                  ) : null}
                 </p>
               </div>
               <div className="desktop-expanded-meta-actions">
@@ -446,6 +486,8 @@ export function DesktopExpandedPlayer({
                         player={player}
                         isOnline={isOnline}
                         onSaveAsPlaylist={onSaveQueueAsPlaylist}
+                        onNavigateToArtist={onNavigateToArtist}
+                        onNavigateToAlbum={onNavigateToAlbum}
                       />
                     </div>
                   </div>

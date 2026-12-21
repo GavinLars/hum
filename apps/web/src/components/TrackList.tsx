@@ -35,6 +35,8 @@ export interface TrackListProps {
   readonly onEnqueueTrack: (track: Track) => void;
   readonly onStartRadio?: ((track: Track) => void) | undefined;
   readonly onAddToPlaylist?: ((track: Track) => void) | undefined;
+  readonly onNavigateToArtist?: ((artistName: string) => void) | undefined;
+  readonly onNavigateToAlbum?: ((albumName: string, artist?: string | null) => void) | undefined;
   readonly onLoadMore: () => void;
 }
 
@@ -59,6 +61,8 @@ export function TrackList({
   onEnqueueTrack,
   onStartRadio,
   onAddToPlaylist,
+  onNavigateToArtist,
+  onNavigateToAlbum,
   onLoadMore,
 }: TrackListProps): React.JSX.Element {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -170,6 +174,10 @@ export function TrackList({
                   }
                   activateRow();
                 }}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  setActionSheetTrackId(track.id);
+                }}
                 onKeyDown={(event) => {
                   if (
                     event.target === event.currentTarget &&
@@ -216,14 +224,47 @@ export function TrackList({
                   <div className="track-title-meta">
                     <div className="track-title">{track.metadata.title}</div>
                     <div className="track-subline">
-                      <span>{track.metadata.artist ?? "Unknown Artist"}</span>
+                      {track.metadata.artist && onNavigateToArtist && isOnline ? (
+                        <button
+                          type="button"
+                          className="inline-entity-link"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            if (track.metadata.artist) {
+                              onNavigateToArtist(track.metadata.artist);
+                            }
+                          }}
+                        >
+                          {track.metadata.artist}
+                        </button>
+                      ) : (
+                        <span>{track.metadata.artist ?? "Unknown Artist"}</span>
+                      )}
                       <span className="track-codec-badge">{track.codec.toUpperCase()}</span>
                     </div>
                   </div>
                 </div>
 
                 <div className="col-album" title={track.metadata.album ?? undefined}>
-                  {track.metadata.album ?? "—"}
+                  {track.metadata.album && onNavigateToAlbum && isOnline ? (
+                    <button
+                      type="button"
+                      className="inline-entity-link inline-entity-link--ellipsis"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        if (track.metadata.album) {
+                          onNavigateToAlbum(
+                            track.metadata.album,
+                            track.metadata.albumArtist ?? track.metadata.artist,
+                          );
+                        }
+                      }}
+                    >
+                      {track.metadata.album}
+                    </button>
+                  ) : (
+                    (track.metadata.album ?? "—")
+                  )}
                 </div>
 
                 <div className="col-tags">
@@ -350,6 +391,8 @@ export function TrackList({
         onStartRadio={onStartRadio}
         onAddToPlaylist={onAddToPlaylist}
         onToggleVibe={onToggleVibe}
+        onGoToAlbum={onNavigateToAlbum}
+        onGoToArtist={onNavigateToArtist}
         onEditMetadata={onEditMetadata}
       />
     </div>

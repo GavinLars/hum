@@ -6,6 +6,10 @@ import { HumDatabaseError } from "./errors.js";
 import { type MigrationResult, runMigrations } from "./migrations.js";
 import { createNodeSQLiteDrizzle } from "./node-sqlite-driver.js";
 import {
+  type ArtistTopTracksRepository,
+  createArtistTopTracksRepository,
+} from "./repositories/artist-top-tracks-repository.js";
+import {
   type ArtworkRepository,
   createArtworkRepository,
 } from "./repositories/artwork-repository.js";
@@ -76,6 +80,7 @@ export interface HumDatabase {
   readonly eq: EqRepository;
   readonly stats: StatsRepository;
   readonly metadataEnrichment: MetadataEnrichmentRepository;
+  readonly artistTopTracks: ArtistTopTracksRepository;
   /** Narrow read-only SQLite query seam for query engines such as `@hum/playlist-engine`. */
   readonly queryClient: ReadOnlySqliteQueryClient;
   migrate(): MigrationResult;
@@ -206,6 +211,7 @@ export function openHumDatabase(options: OpenDatabaseOptions): HumDatabase {
     eq: createEqRepository(db),
     stats: createStatsRepository(db, client, tracks),
     metadataEnrichment: createMetadataEnrichmentRepository(db, client),
+    artistTopTracks: createArtistTopTracksRepository(db, client),
     queryClient,
 
     migrate(): MigrationResult {

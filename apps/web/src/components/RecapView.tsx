@@ -22,6 +22,8 @@ export interface RecapViewProps {
     contextSource?: PlaybackContextSource | null,
   ) => void;
   readonly onTogglePlayPause: () => void;
+  readonly onNavigateToArtist?: ((artistName: string) => void) | undefined;
+  readonly onNavigateToAlbum?: ((albumName: string, artist?: string | null) => void) | undefined;
 }
 
 const RANGE_LABELS: Readonly<Record<RecapRange, string>> = {
@@ -130,6 +132,8 @@ export function RecapView({
   isPlaying,
   onPlayTrack,
   onTogglePlayPause,
+  onNavigateToArtist,
+  onNavigateToAlbum,
 }: RecapViewProps): React.JSX.Element {
   const { recap, range, isLoading, isLaunchingPlayback, errorMessage } = controller;
   const topArtist = recap?.topArtists[0] ?? null;
@@ -274,7 +278,17 @@ export function RecapView({
                   </div>
                   <div className="recap-spotlight-meta">
                     <div className="recap-spotlight-title" title={topArtist.artist}>
-                      {topArtist.artist}
+                      {onNavigateToArtist ? (
+                        <button
+                          type="button"
+                          className="inline-entity-link inline-entity-link--strong inline-entity-link--ellipsis"
+                          onClick={() => onNavigateToArtist(topArtist.artist)}
+                        >
+                          {topArtist.artist}
+                        </button>
+                      ) : (
+                        topArtist.artist
+                      )}
                     </div>
                     <div className="recap-stat-sub">
                       {formatListeningTime(topArtist.totalListenedSeconds)} · {topArtist.playCount}{" "}
@@ -318,8 +332,22 @@ export function RecapView({
                       {topTrackEntry.track.metadata.title}
                     </div>
                     <div className="recap-stat-sub">
-                      {topTrackEntry.track.metadata.artist ?? "Unknown Artist"} ·{" "}
-                      {topTrackEntry.playCount} {topTrackEntry.playCount === 1 ? "play" : "plays"}
+                      {topTrackEntry.track.metadata.artist && onNavigateToArtist ? (
+                        <button
+                          type="button"
+                          className="inline-entity-link"
+                          onClick={() => {
+                            if (topTrackEntry.track.metadata.artist) {
+                              onNavigateToArtist(topTrackEntry.track.metadata.artist);
+                            }
+                          }}
+                        >
+                          {topTrackEntry.track.metadata.artist}
+                        </button>
+                      ) : (
+                        (topTrackEntry.track.metadata.artist ?? "Unknown Artist")
+                      )}{" "}
+                      · {topTrackEntry.playCount} {topTrackEntry.playCount === 1 ? "play" : "plays"}
                     </div>
                   </div>
                   <button
@@ -382,9 +410,20 @@ export function RecapView({
                         </div>
                         <div className="recap-artist-main">
                           <div className="recap-artist-top">
-                            <span className="recap-artist-name" title={artist.artist}>
-                              {artist.artist}
-                            </span>
+                            {onNavigateToArtist ? (
+                              <button
+                                type="button"
+                                className="recap-artist-name inline-entity-link inline-entity-link--strong inline-entity-link--ellipsis"
+                                title={artist.artist}
+                                onClick={() => onNavigateToArtist(artist.artist)}
+                              >
+                                {artist.artist}
+                              </button>
+                            ) : (
+                              <span className="recap-artist-name" title={artist.artist}>
+                                {artist.artist}
+                              </span>
+                            )}
                             <span className="recap-artist-time">
                               {formatListeningTime(artist.totalListenedSeconds)}
                             </span>
@@ -448,8 +487,22 @@ export function RecapView({
                             {entry.track.metadata.title}
                           </span>
                           <span className="recap-track-sub">
-                            {entry.track.metadata.artist ?? "Unknown Artist"} ·{" "}
-                            {formatListeningTime(entry.totalListenedSeconds)}
+                            {entry.track.metadata.artist && onNavigateToArtist ? (
+                              <button
+                                type="button"
+                                className="inline-entity-link"
+                                onClick={() => {
+                                  if (entry.track.metadata.artist) {
+                                    onNavigateToArtist(entry.track.metadata.artist);
+                                  }
+                                }}
+                              >
+                                {entry.track.metadata.artist}
+                              </button>
+                            ) : (
+                              (entry.track.metadata.artist ?? "Unknown Artist")
+                            )}{" "}
+                            · {formatListeningTime(entry.totalListenedSeconds)}
                           </span>
                         </div>
                         <span className="recap-track-plays">
@@ -506,11 +559,26 @@ export function RecapView({
                 {recap.topAlbums.map((album, index) => (
                   <div key={album.album} className="recap-album-card">
                     <div className="recap-album-art-wrap">
-                      <TrackArtwork
-                        artworkHash={album.artworkHash}
-                        title={album.album}
-                        variant="card"
-                      />
+                      {onNavigateToAlbum ? (
+                        <button
+                          type="button"
+                          className="recap-album-art-link"
+                          aria-label={`Open album ${album.album}`}
+                          onClick={() => onNavigateToAlbum(album.album, album.artist)}
+                        >
+                          <TrackArtwork
+                            artworkHash={album.artworkHash}
+                            title={album.album}
+                            variant="card"
+                          />
+                        </button>
+                      ) : (
+                        <TrackArtwork
+                          artworkHash={album.artworkHash}
+                          title={album.album}
+                          variant="card"
+                        />
+                      )}
                       <span className="recap-album-rank">#{index + 1}</span>
                       <button
                         type="button"
@@ -518,18 +586,50 @@ export function RecapView({
                         disabled={isLaunchingPlayback}
                         title={`Play album ${album.album}`}
                         aria-label={`Play album ${album.album}`}
-                        onClick={() => void controller.playAlbum(album.album)}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          void controller.playAlbum(album.album);
+                        }}
                       >
                         <Play size={16} fill="currentColor" />
                       </button>
                     </div>
                     <div className="recap-album-meta">
-                      <span className="recap-album-title" title={album.album}>
-                        {album.album}
-                      </span>
-                      <span className="recap-album-artist" title={album.artist ?? "Unknown Artist"}>
-                        {album.artist ?? "Unknown Artist"}
-                      </span>
+                      {onNavigateToAlbum ? (
+                        <button
+                          type="button"
+                          className="recap-album-title inline-entity-link inline-entity-link--strong inline-entity-link--ellipsis"
+                          title={album.album}
+                          onClick={() => onNavigateToAlbum(album.album, album.artist)}
+                        >
+                          {album.album}
+                        </button>
+                      ) : (
+                        <span className="recap-album-title" title={album.album}>
+                          {album.album}
+                        </span>
+                      )}
+                      {album.artist && onNavigateToArtist ? (
+                        <button
+                          type="button"
+                          className="recap-album-artist inline-entity-link inline-entity-link--ellipsis"
+                          title={album.artist}
+                          onClick={() => {
+                            if (album.artist) {
+                              onNavigateToArtist(album.artist);
+                            }
+                          }}
+                        >
+                          {album.artist}
+                        </button>
+                      ) : (
+                        <span
+                          className="recap-album-artist"
+                          title={album.artist ?? "Unknown Artist"}
+                        >
+                          {album.artist ?? "Unknown Artist"}
+                        </span>
+                      )}
                       <span className="recap-album-stats">
                         {formatListeningTime(album.totalListenedSeconds)} · {album.playCount}{" "}
                         {album.playCount === 1 ? "play" : "plays"}

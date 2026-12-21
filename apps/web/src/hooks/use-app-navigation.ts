@@ -44,6 +44,7 @@ export interface UseAppNavigationOptions {
   readonly selectSmartPlaylist: (playlistId: string | null) => void;
   readonly selectVibe: (vibeId: VibeId | null) => void;
   readonly onClearSearch?: (() => void) | undefined;
+  readonly onDismissOverlays?: (() => void) | undefined;
 }
 
 export interface AppNavigationHandlers {
@@ -52,6 +53,8 @@ export interface AppNavigationHandlers {
   readonly handleSelectSidebarPlaylist: (playlistId: string | null) => void;
   readonly handleSelectSidebarSmartPlaylist: (playlistId: string | null) => void;
   readonly handleQuickAccess: (target: QuickAccessTarget) => void;
+  readonly handleNavigateToArtist: (artistName: string) => void;
+  readonly handleNavigateToAlbum: (albumName: string, artist?: string | null) => void;
   readonly handleOpenAlbumFromSearch: (album: AlbumSummary) => void;
   readonly handleOpenArtistFromSearch: (artist: ArtistSummary) => void;
   readonly handleOpenPlaylistFromSearch: (playlist: PlaylistSummary) => void;
@@ -71,6 +74,7 @@ export function useAppNavigation({
   selectSmartPlaylist,
   selectVibe,
   onClearSearch,
+  onDismissOverlays,
 }: UseAppNavigationOptions): AppNavigationHandlers {
   const [offlineResetNonce, setOfflineResetNonce] = useState(0);
 
@@ -182,15 +186,20 @@ export function useAppNavigation({
     ],
   );
 
-  const handleOpenAlbumFromSearch = useCallback(
-    (album: AlbumSummary): void => {
+  const handleNavigateToAlbum = useCallback(
+    (albumName: string, artist: string | null = null): void => {
+      const trimmed = albumName.trim();
+      if (trimmed.length === 0) {
+        return;
+      }
+      onDismissOverlays?.();
       onClearSearch?.();
       setSelectedTag(null);
       closeSmartPlaylistBuilder();
       selectManualPlaylist(null);
       selectSmartPlaylist(null);
       selectVibe(null);
-      openAlbumByKey(album.album, album.artist);
+      openAlbumByKey(trimmed, artist);
       setActiveSection("library");
       scrollMainContentToTop(mainContentRef.current);
     },
@@ -198,6 +207,7 @@ export function useAppNavigation({
       closeSmartPlaylistBuilder,
       mainContentRef,
       onClearSearch,
+      onDismissOverlays,
       openAlbumByKey,
       selectManualPlaylist,
       selectSmartPlaylist,
@@ -207,15 +217,20 @@ export function useAppNavigation({
     ],
   );
 
-  const handleOpenArtistFromSearch = useCallback(
-    (artist: ArtistSummary): void => {
+  const handleNavigateToArtist = useCallback(
+    (artistName: string): void => {
+      const trimmed = artistName.trim();
+      if (trimmed.length === 0) {
+        return;
+      }
+      onDismissOverlays?.();
       onClearSearch?.();
       setSelectedTag(null);
       closeSmartPlaylistBuilder();
       selectManualPlaylist(null);
       selectSmartPlaylist(null);
       selectVibe(null);
-      openArtistByName(artist.artist);
+      openArtistByName(trimmed);
       setActiveSection("library");
       scrollMainContentToTop(mainContentRef.current);
     },
@@ -223,6 +238,7 @@ export function useAppNavigation({
       closeSmartPlaylistBuilder,
       mainContentRef,
       onClearSearch,
+      onDismissOverlays,
       openArtistByName,
       selectManualPlaylist,
       selectSmartPlaylist,
@@ -230,6 +246,20 @@ export function useAppNavigation({
       setActiveSection,
       setSelectedTag,
     ],
+  );
+
+  const handleOpenAlbumFromSearch = useCallback(
+    (album: AlbumSummary): void => {
+      handleNavigateToAlbum(album.album, album.artist);
+    },
+    [handleNavigateToAlbum],
+  );
+
+  const handleOpenArtistFromSearch = useCallback(
+    (artist: ArtistSummary): void => {
+      handleNavigateToArtist(artist.artist);
+    },
+    [handleNavigateToArtist],
   );
 
   const handleOpenPlaylistFromSearch = useCallback(
@@ -308,6 +338,8 @@ export function useAppNavigation({
       handleSelectSidebarPlaylist,
       handleSelectSidebarSmartPlaylist,
       handleQuickAccess,
+      handleNavigateToArtist,
+      handleNavigateToAlbum,
       handleOpenAlbumFromSearch,
       handleOpenArtistFromSearch,
       handleOpenPlaylistFromSearch,
@@ -315,6 +347,8 @@ export function useAppNavigation({
       handleOpenVibeFromSearch,
     }),
     [
+      handleNavigateToAlbum,
+      handleNavigateToArtist,
       handleOpenAlbumFromSearch,
       handleOpenArtistFromSearch,
       handleOpenPlaylistFromSearch,

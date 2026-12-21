@@ -19,6 +19,25 @@ export {
   createServerApp,
 } from "./app.js";
 export {
+  type ArtistPopularityFetcher,
+  type ArtistPopularityFetcherOptions,
+  DEFAULT_DEEZER_BASE_URL,
+  DEFAULT_DEEZER_MIN_INTERVAL_MS,
+  DEFAULT_LISTENBRAINZ_BASE_URL,
+  DEFAULT_LISTENBRAINZ_MIN_INTERVAL_MS,
+  DEFAULT_POPULARITY_TIMEOUT_MS,
+  type PopularityFetchLike,
+  type PopularityFetchResult,
+  type PopularitySleepFn,
+  createArtistPopularityFetcher,
+} from "./artist-popularity-fetcher.js";
+export {
+  type ArtistTopTracksService,
+  type ArtistTopTracksServiceOptions,
+  type GetArtistTopTracksOptions,
+  createArtistTopTracksService,
+} from "./artist-top-tracks-service.js";
+export {
   type AnalyzeTrackOptions,
   type AudioAnalysisRunner,
   type AudioAnalysisRunnerOptions,
@@ -173,6 +192,13 @@ export function startServer(
     musicBrainzMinIntervalMs: overrides.musicBrainzMinIntervalMs,
     musicBrainzTimeoutMs: overrides.musicBrainzTimeoutMs,
     musicBrainzSleep: overrides.musicBrainzSleep,
+    artistTopTracksService: overrides.artistTopTracksService,
+    artistPopularityFetcher: overrides.artistPopularityFetcher,
+    popularityFetch: overrides.popularityFetch,
+    popularityMinIntervalMs: overrides.popularityMinIntervalMs,
+    popularityTimeoutMs: overrides.popularityTimeoutMs,
+    popularityMaxRetries: overrides.popularityMaxRetries,
+    popularitySleep: overrides.popularitySleep,
     readMetadata: overrides.readMetadata,
     maxUploadBytes: overrides.maxUploadBytes,
     artworkCacheDir: overrides.artworkCacheDir ?? config.artworkCacheDir,

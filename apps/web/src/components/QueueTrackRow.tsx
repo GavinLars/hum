@@ -25,6 +25,9 @@ export interface QueueTrackRowProps {
   readonly onKeyboardReorder: (fromIndex: number, toIndex: number) => void;
   readonly onPlayNext: (track: Track) => void;
   readonly onRemove: (index: number) => void;
+  readonly isOnline?: boolean | undefined;
+  readonly onNavigateToArtist?: ((artistName: string) => void) | undefined;
+  readonly onNavigateToAlbum?: ((albumName: string, artist?: string | null) => void) | undefined;
 }
 
 export function QueueTrackRow({
@@ -46,6 +49,9 @@ export function QueueTrackRow({
   onKeyboardReorder,
   onPlayNext,
   onRemove,
+  isOnline = true,
+  onNavigateToArtist,
+  onNavigateToAlbum,
 }: QueueTrackRowProps): React.JSX.Element {
   const isCurrent = section === "current";
   const isHistory = section === "history";
@@ -136,8 +142,46 @@ export function QueueTrackRow({
       <div className="queue-meta">
         <div className="track-title">{track.metadata.title}</div>
         <div className="track-subline">
-          {track.metadata.artist ?? "Unknown Artist"}
-          {track.metadata.album ? ` · ${track.metadata.album}` : ""}
+          {track.metadata.artist && onNavigateToArtist && isOnline ? (
+            <button
+              type="button"
+              className="inline-entity-link"
+              onClick={(event) => {
+                event.stopPropagation();
+                if (track.metadata.artist) {
+                  onNavigateToArtist(track.metadata.artist);
+                }
+              }}
+            >
+              {track.metadata.artist}
+            </button>
+          ) : (
+            <span>{track.metadata.artist ?? "Unknown Artist"}</span>
+          )}
+          {track.metadata.album ? (
+            <>
+              <span aria-hidden="true"> · </span>
+              {onNavigateToAlbum && isOnline ? (
+                <button
+                  type="button"
+                  className="inline-entity-link"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    if (track.metadata.album) {
+                      onNavigateToAlbum(
+                        track.metadata.album,
+                        track.metadata.albumArtist ?? track.metadata.artist,
+                      );
+                    }
+                  }}
+                >
+                  {track.metadata.album}
+                </button>
+              ) : (
+                <span>{track.metadata.album}</span>
+              )}
+            </>
+          ) : null}
         </div>
       </div>
 

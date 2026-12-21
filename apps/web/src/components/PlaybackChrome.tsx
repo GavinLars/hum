@@ -31,6 +31,8 @@ export interface PlaybackChromeProps {
   readonly onSaveQueueAsPlaylist?: ((tracks: readonly Track[]) => void) | undefined;
   readonly onOpenQueue: () => void;
   readonly onPlayWhenEmpty?: (() => void) | undefined;
+  readonly onNavigateToArtist?: ((artistName: string) => void) | undefined;
+  readonly onNavigateToAlbum?: ((albumName: string, artist?: string | null) => void) | undefined;
 }
 
 /**
@@ -60,6 +62,8 @@ export function PlaybackChrome({
   onSaveQueueAsPlaylist,
   onOpenQueue,
   onPlayWhenEmpty,
+  onNavigateToArtist,
+  onNavigateToAlbum,
 }: PlaybackChromeProps): React.JSX.Element {
   const [desktopExpandedOpen, setDesktopExpandedOpen] = useState(false);
   const hasCurrentTrack = player.currentTrack !== null;
@@ -84,6 +88,31 @@ export function PlaybackChrome({
     setDesktopExpandedOpen(false);
   }, []);
 
+  const handleNavigateToArtistFromChrome = useCallback(
+    (artistName: string): void => {
+      setDesktopExpandedOpen(false);
+      onMobileSheetExpandedChange(false);
+      onCloseDesktopLyrics();
+      onCloseEq();
+      onNavigateToArtist?.(artistName);
+    },
+    [onCloseDesktopLyrics, onCloseEq, onMobileSheetExpandedChange, onNavigateToArtist],
+  );
+
+  const handleNavigateToAlbumFromChrome = useCallback(
+    (albumName: string, artist?: string | null): void => {
+      setDesktopExpandedOpen(false);
+      onMobileSheetExpandedChange(false);
+      onCloseDesktopLyrics();
+      onCloseEq();
+      onNavigateToAlbum?.(albumName, artist);
+    },
+    [onCloseDesktopLyrics, onCloseEq, onMobileSheetExpandedChange, onNavigateToAlbum],
+  );
+
+  const canNavigateToArtist = onNavigateToArtist ? handleNavigateToArtistFromChrome : undefined;
+  const canNavigateToAlbum = onNavigateToAlbum ? handleNavigateToAlbumFromChrome : undefined;
+
   return (
     <>
       <PlayerBar
@@ -101,6 +130,8 @@ export function PlaybackChrome({
         onAddToPlaylist={onAddToPlaylist}
         onOpenQueue={onOpenQueue}
         onPlayWhenEmpty={onPlayWhenEmpty}
+        onNavigateToArtist={canNavigateToArtist}
+        onNavigateToAlbum={canNavigateToAlbum}
         expandedPlayerOpen={desktopExpandedOpen}
         onToggleExpandedPlayer={handleToggleDesktopExpanded}
       />
@@ -121,6 +152,8 @@ export function PlaybackChrome({
         onEditMetadata={onEditMetadata}
         onAddToPlaylist={onAddToPlaylist}
         onSaveQueueAsPlaylist={onSaveQueueAsPlaylist}
+        onNavigateToArtist={canNavigateToArtist}
+        onNavigateToAlbum={canNavigateToAlbum}
       />
 
       <DesktopLyricsPanel
@@ -148,6 +181,8 @@ export function PlaybackChrome({
         isOnline={isOnline}
         isAuthenticated={isAuthenticated}
         getCachedLyrics={getCachedLyrics}
+        onNavigateToArtist={canNavigateToArtist}
+        onNavigateToAlbum={canNavigateToAlbum}
       />
 
       <EqualizerDrawer

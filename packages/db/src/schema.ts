@@ -1,4 +1,5 @@
 import type {
+  ArtistTopTrackCacheSource,
   ArtworkMimeType,
   LibraryRootKind,
   LyricsSource,
@@ -415,6 +416,31 @@ export const playlistTracksTable = sqliteTable(
   ],
 );
 
+export const artistTopTracksTable = sqliteTable(
+  "artist_top_tracks",
+  {
+    artistKey: text("artist_key").notNull(),
+    rank: integer("rank").notNull(),
+    trackTitleNormalized: text("track_title_normalized").notNull(),
+    rawTitle: text("raw_title").notNull(),
+    source: text("source").$type<ArtistTopTrackCacheSource>().notNull(),
+    fetchedAt: text("fetched_at").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.artistKey, table.rank] }),
+    index("idx_artist_top_tracks_artist_fetched").on(table.artistKey, table.fetchedAt),
+    check("chk_artist_top_tracks_rank", sql`${table.rank} >= 0`),
+    check(
+      "chk_artist_top_tracks_source",
+      sql`${table.source} IN ('deezer', 'listenbrainz', 'not_found')`,
+    ),
+    check(
+      "chk_artist_top_tracks_state",
+      sql`(${table.source} = 'not_found' AND ${table.rank} = 0 AND ${table.trackTitleNormalized} = '' AND ${table.rawTitle} = '') OR (${table.source} IN ('deezer', 'listenbrainz') AND ${table.rank} >= 1 AND ${table.trackTitleNormalized} != '' AND ${table.rawTitle} != '')`,
+    ),
+  ],
+);
+
 export const humSchema = {
   libraryRootsTable,
   tracksTable,
@@ -432,6 +458,7 @@ export const humSchema = {
   trackEqOverridesTable,
   trackAudioAnalysisTable,
   playEventsTable,
+  artistTopTracksTable,
 };
 
 export type HumSchema = typeof humSchema;

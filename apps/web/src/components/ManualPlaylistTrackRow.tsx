@@ -40,6 +40,8 @@ export interface ManualPlaylistTrackRowProps {
   readonly onEditMetadata: (track: Track) => void;
   readonly onRemoveTrack: (trackId: string) => void;
   readonly onOpenActionSheet: (trackId: string) => void;
+  readonly onNavigateToArtist?: ((artistName: string) => void) | undefined;
+  readonly onNavigateToAlbum?: ((albumName: string, artist?: string | null) => void) | undefined;
 }
 
 export function ManualPlaylistTrackRow({
@@ -65,6 +67,8 @@ export function ManualPlaylistTrackRow({
   onEditMetadata,
   onRemoveTrack,
   onOpenActionSheet,
+  onNavigateToArtist,
+  onNavigateToAlbum,
 }: ManualPlaylistTrackRowProps): React.JSX.Element {
   const isDisliked = track.preference === "disliked";
   const rowClasses = [
@@ -89,6 +93,10 @@ export function ManualPlaylistTrackRow({
           return;
         }
         onActivate();
+      }}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        onOpenActionSheet(track.id);
       }}
       onKeyDown={(event) => {
         if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
@@ -156,8 +164,46 @@ export function ManualPlaylistTrackRow({
       <div className="browse-track-main">
         <span className="browse-track-title">{track.metadata.title}</span>
         <span className="browse-track-sub">
-          {track.metadata.artist ?? "Unknown Artist"}
-          {track.metadata.album ? ` · ${track.metadata.album}` : ""}
+          {track.metadata.artist && onNavigateToArtist && isOnline ? (
+            <button
+              type="button"
+              className="inline-entity-link"
+              onClick={(event) => {
+                event.stopPropagation();
+                if (track.metadata.artist) {
+                  onNavigateToArtist(track.metadata.artist);
+                }
+              }}
+            >
+              {track.metadata.artist}
+            </button>
+          ) : (
+            <span>{track.metadata.artist ?? "Unknown Artist"}</span>
+          )}
+          {track.metadata.album ? (
+            <>
+              <span aria-hidden="true"> · </span>
+              {onNavigateToAlbum && isOnline ? (
+                <button
+                  type="button"
+                  className="inline-entity-link"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    if (track.metadata.album) {
+                      onNavigateToAlbum(
+                        track.metadata.album,
+                        track.metadata.albumArtist ?? track.metadata.artist,
+                      );
+                    }
+                  }}
+                >
+                  {track.metadata.album}
+                </button>
+              ) : (
+                <span>{track.metadata.album}</span>
+              )}
+            </>
+          ) : null}
         </span>
       </div>
 

@@ -283,6 +283,98 @@
   text-decoration: underline;
 }
 
+/* Shared clickable Artist & Album inline links across Player, Track Rows, Queue & Recap */
+.inline-entity-link {
+  display: inline;
+  padding: 0;
+  margin: 0;
+  border: none;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: color 120ms ease;
+}
+
+.inline-entity-link:hover,
+.inline-entity-link:focus-visible {
+  color: var(--accent-strong);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.inline-entity-link--strong {
+  color: var(--text-primary);
+}
+
+.inline-entity-link--ellipsis {
+  display: block;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Artist Page: Top Tracks section */
+.artist-top-tracks-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.artist-top-tracks-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--accent-strong);
+  background: var(--accent-dim);
+  border: 1px solid rgba(226, 179, 107, 0.24);
+}
+
+.artist-top-tracks-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.artist-top-tracks-refresh {
+  width: 30px;
+  height: 30px;
+}
+
+.artist-top-tracks-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--accent-strong);
+}
+
+.artist-top-tracks-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.artist-top-tracks-skeleton-row {
+  height: 54px;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.03),
+    rgba(255, 255, 255, 0.065),
+    rgba(255, 255, 255, 0.03)
+  );
+  border: 1px solid var(--border-subtle);
+}
+
 .browse-hero-actions {
   display: flex;
   flex-wrap: wrap;

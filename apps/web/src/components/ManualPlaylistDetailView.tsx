@@ -72,6 +72,8 @@ export interface ManualPlaylistDetailViewProps {
     quality: OfflineDownloadQuality,
   ) => Promise<void>;
   readonly onDeleteOfflineBundle: (bundleId: string) => Promise<void>;
+  readonly onNavigateToArtist?: ((artistName: string) => void) | undefined;
+  readonly onNavigateToAlbum?: ((albumName: string, artist?: string | null) => void) | undefined;
 }
 
 interface DragReorderState {
@@ -148,6 +150,8 @@ export function ManualPlaylistDetailView({
   onReorderTracks,
   onDownloadOffline,
   onDeleteOfflineBundle,
+  onNavigateToArtist,
+  onNavigateToAlbum,
 }: ManualPlaylistDetailViewProps): React.JSX.Element {
   const [downloadQuality, setDownloadQuality] = useState<OfflineDownloadQuality>("mobile-compact");
   const [dragState, setDragState] = useState<DragReorderState | null>(null);
@@ -505,6 +509,8 @@ export function ManualPlaylistDetailView({
                   onEditMetadata={onEditMetadata}
                   onRemoveTrack={(trackId) => void onRemoveTrack(playlist.id, trackId)}
                   onOpenActionSheet={setActionSheetTrackId}
+                  onNavigateToArtist={onNavigateToArtist}
+                  onNavigateToAlbum={onNavigateToAlbum}
                 />
               );
             })}
@@ -520,6 +526,8 @@ export function ManualPlaylistDetailView({
         onEnqueueTrack={onEnqueueTrack}
         onAddToPlaylist={onAddToPlaylist}
         onToggleVibe={onToggleVibe}
+        onGoToAlbum={onNavigateToAlbum}
+        onGoToArtist={onNavigateToArtist}
         onEditMetadata={onEditMetadata}
         onRemoveFromPlaylist={(t) => void onRemoveTrack(playlist.id, t.id)}
       />

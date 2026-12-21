@@ -1,6 +1,7 @@
 import type { Preference, Track, VibeId } from "@hum/domain";
 import {
   AudioLines,
+  Disc3,
   FolderPlus,
   ListMusic,
   Loader2,
@@ -16,6 +17,7 @@ import {
   SkipBack,
   SkipForward,
   Sparkles,
+  UserRound,
   Volume2,
   VolumeX,
 } from "lucide-react";
@@ -44,6 +46,8 @@ export interface PlayerBarProps {
   readonly onAddToPlaylist?: ((track: Track) => void) | undefined;
   readonly onOpenQueue: () => void;
   readonly onPlayWhenEmpty?: (() => void) | undefined;
+  readonly onNavigateToArtist?: ((artistName: string) => void) | undefined;
+  readonly onNavigateToAlbum?: ((albumName: string, artist?: string | null) => void) | undefined;
   readonly expandedPlayerOpen: boolean;
   readonly onToggleExpandedPlayer: () => void;
 }
@@ -63,6 +67,8 @@ export function PlayerBar({
   onAddToPlaylist,
   onOpenQueue,
   onPlayWhenEmpty,
+  onNavigateToArtist,
+  onNavigateToAlbum,
   expandedPlayerOpen,
   onToggleExpandedPlayer,
 }: PlayerBarProps): React.JSX.Element {
@@ -138,8 +144,44 @@ export function PlayerBar({
                 {currentTrack.metadata.title}
               </div>
               <div className="player-bar-artist">
-                {currentTrack.metadata.artist ?? "Unknown Artist"}
-                {currentTrack.metadata.album ? ` · ${currentTrack.metadata.album}` : ""}
+                {currentTrack.metadata.artist && onNavigateToArtist && isOnline ? (
+                  <button
+                    type="button"
+                    className="inline-entity-link"
+                    onClick={() => {
+                      if (currentTrack.metadata.artist) {
+                        onNavigateToArtist(currentTrack.metadata.artist);
+                      }
+                    }}
+                  >
+                    {currentTrack.metadata.artist}
+                  </button>
+                ) : (
+                  <span>{currentTrack.metadata.artist ?? "Unknown Artist"}</span>
+                )}
+                {currentTrack.metadata.album ? (
+                  <>
+                    <span aria-hidden="true"> · </span>
+                    {onNavigateToAlbum && isOnline ? (
+                      <button
+                        type="button"
+                        className="inline-entity-link"
+                        onClick={() => {
+                          if (currentTrack.metadata.album) {
+                            onNavigateToAlbum(
+                              currentTrack.metadata.album,
+                              currentTrack.metadata.albumArtist ?? currentTrack.metadata.artist,
+                            );
+                          }
+                        }}
+                      >
+                        {currentTrack.metadata.album}
+                      </button>
+                    ) : (
+                      <span>{currentTrack.metadata.album}</span>
+                    )}
+                  </>
+                ) : null}
               </div>
             </div>
             <PreferenceButtons
@@ -168,6 +210,46 @@ export function PlayerBar({
                   role="menu"
                   aria-label="Current track actions"
                 >
+                  {onNavigateToAlbum && currentTrack.metadata.album ? (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="player-bar-more-item"
+                      disabled={!isOnline}
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        if (currentTrack.metadata.album) {
+                          onNavigateToAlbum(
+                            currentTrack.metadata.album,
+                            currentTrack.metadata.albumArtist ?? currentTrack.metadata.artist,
+                          );
+                        }
+                      }}
+                    >
+                      <Disc3 size={15} />
+                      <span>Go to Album</span>
+                    </button>
+                  ) : null}
+                  {onNavigateToArtist &&
+                  (currentTrack.metadata.albumArtist ?? currentTrack.metadata.artist) ? (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="player-bar-more-item"
+                      disabled={!isOnline}
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        const artistTarget =
+                          currentTrack.metadata.albumArtist ?? currentTrack.metadata.artist;
+                        if (artistTarget) {
+                          onNavigateToArtist(artistTarget);
+                        }
+                      }}
+                    >
+                      <UserRound size={15} />
+                      <span>Go to Artist</span>
+                    </button>
+                  ) : null}
                   {onAddToPlaylist ? (
                     <button
                       type="button"

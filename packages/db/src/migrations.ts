@@ -151,6 +151,25 @@ CREATE INDEX IF NOT EXISTS idx_playlist_tracks_track_id
   ON playlist_tracks(track_id);
 `;
 
+const ARTIST_TOP_TRACKS_MIGRATION_SQL = `
+CREATE TABLE IF NOT EXISTS artist_top_tracks (
+  artist_key TEXT NOT NULL,
+  rank INTEGER NOT NULL CHECK (rank >= 0),
+  track_title_normalized TEXT NOT NULL,
+  raw_title TEXT NOT NULL,
+  source TEXT NOT NULL CHECK (source IN ('deezer', 'listenbrainz', 'not_found')),
+  fetched_at TEXT NOT NULL,
+  PRIMARY KEY (artist_key, rank),
+  CHECK (
+    (source = 'not_found' AND rank = 0 AND track_title_normalized = '' AND raw_title = '')
+    OR (source IN ('deezer', 'listenbrainz') AND rank >= 1 AND track_title_normalized != '' AND raw_title != '')
+  )
+);
+
+CREATE INDEX IF NOT EXISTS idx_artist_top_tracks_artist_fetched
+  ON artist_top_tracks(artist_key, fetched_at);
+`;
+
 function seedBuiltInListeningProfiles(client: DatabaseSync, now: string): void {
   const insertProfile = client.prepare(`
     INSERT OR IGNORE INTO listening_profiles (
@@ -449,6 +468,11 @@ WHERE name != TRIM(name);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_smart_playlists_name_nocase
   ON smart_playlists(name COLLATE NOCASE);
 `,
+  },
+  {
+    id: "0013_artist_top_tracks",
+    description: "Create artist_top_tracks table for cached real-world artist popularity rankings",
+    sql: ARTIST_TOP_TRACKS_MIGRATION_SQL,
   },
 ];
 

@@ -302,6 +302,39 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
         .prepare("SELECT source, plain_lyrics FROM track_lyrics WHERE track_id = 'legacy-track'")
         .get();
       expect(updatedLyrics).toEqual({ source: "manual", plain_lyrics: "Edited line" });
+
+      // Confirm 0013_artist_top_tracks created artist_top_tracks with PK and state CHECK constraints on upgraded DBs.
+      legacyClient.exec(`
+        INSERT INTO artist_top_tracks (artist_key, rank, track_title_normalized, raw_title, source, fetched_at)
+        VALUES ('taylor swift', 1, 'cruel summer', 'Cruel Summer', 'deezer', '2026-12-21T00:00:00.000Z');
+        INSERT INTO artist_top_tracks (artist_key, rank, track_title_normalized, raw_title, source, fetched_at)
+        VALUES ('unknown local band', 0, '', '', 'not_found', '2026-12-21T00:00:00.000Z');
+      `);
+      const cachedTopRows = legacyClient
+        .prepare(
+          "SELECT artist_key, rank, track_title_normalized, source FROM artist_top_tracks ORDER BY artist_key ASC, rank ASC",
+        )
+        .all();
+      expect(cachedTopRows).toEqual([
+        {
+          artist_key: "taylor swift",
+          rank: 1,
+          track_title_normalized: "cruel summer",
+          source: "deezer",
+        },
+        {
+          artist_key: "unknown local band",
+          rank: 0,
+          track_title_normalized: "",
+          source: "not_found",
+        },
+      ]);
+      expect(() =>
+        legacyClient.exec(`
+          INSERT INTO artist_top_tracks (artist_key, rank, track_title_normalized, raw_title, source, fetched_at)
+          VALUES ('bad', 1, 'bad', 'Bad', 'not_found', '2026-12-21T00:00:00.000Z');
+        `),
+      ).toThrow();
     } finally {
       legacyClient.close();
     }

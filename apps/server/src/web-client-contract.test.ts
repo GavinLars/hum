@@ -135,6 +135,27 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
           }),
           { status: 200, headers: { "Content-Type": "application/json" } },
         ),
+      popularityMinIntervalMs: 0,
+      popularityMaxRetries: 0,
+      popularityFetch: async (url) => {
+        if (url.includes("/search/artist")) {
+          return new Response(
+            JSON.stringify({
+              data: [{ id: 4242, name: "Contract Artist", nb_fan: 120_000 }],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            data: [
+              { id: 1001, title: "Midnight Drift" },
+              { id: 1002, title: "Unowned Single" },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      },
     });
 
     db.libraryRoots.create({
@@ -586,6 +607,24 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
       mode: "adventurous",
     });
     expect(radioByArtist.tracks.map((t) => t.id)).toEqual([wavUpload.track.id]);
+
+    // Artist Top Tracks + Appears On endpoint (Ticket 048)
+    const artistTopTracks = await client.getArtistTopTracks({
+      artist: "Contract Artist",
+      limit: 10,
+    });
+    expect(artistTopTracks.artist).toBe("Contract Artist");
+    expect(artistTopTracks.origin).toBe("deezer");
+    expect(artistTopTracks.cached).toBe(false);
+    expect(artistTopTracks.items.map((item) => item.track.id)).toEqual([uploaded.track.id]);
+    expect(artistTopTracks.appearsOn).toEqual([]);
+
+    const artistTopTracksCached = await client.getArtistTopTracks({
+      artist: "Contract Artist",
+      limit: 10,
+    });
+    expect(artistTopTracksCached.cached).toBe(true);
+    expect(artistTopTracksCached.origin).toBe("deezer");
 
     // Logout
     const loggedOut = await client.logout();

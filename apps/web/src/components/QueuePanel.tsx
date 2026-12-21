@@ -20,6 +20,8 @@ export interface QueuePanelProps {
   readonly player: AudioPlayerController;
   readonly isOnline?: boolean | undefined;
   readonly onSaveAsPlaylist?: ((tracks: readonly Track[]) => void) | undefined;
+  readonly onNavigateToArtist?: ((artistName: string) => void) | undefined;
+  readonly onNavigateToAlbum?: ((albumName: string, artist?: string | null) => void) | undefined;
 }
 
 interface DragReorderState {
@@ -78,6 +80,8 @@ export function QueuePanel({
   player,
   isOnline = true,
   onSaveAsPlaylist,
+  onNavigateToArtist,
+  onNavigateToAlbum,
 }: QueuePanelProps): React.JSX.Element {
   const {
     queuedTracks,
@@ -398,6 +402,9 @@ export function QueuePanel({
                 onKeyboardReorder={player.reorderQueue}
                 onPlayNext={player.playTrackNext}
                 onRemove={player.removeQueueIndex}
+                isOnline={isOnline}
+                onNavigateToArtist={onNavigateToArtist}
+                onNavigateToAlbum={onNavigateToAlbum}
               />
             ))
           : null}
@@ -429,6 +436,9 @@ export function QueuePanel({
               onKeyboardReorder={player.reorderQueue}
               onPlayNext={player.playTrackNext}
               onRemove={player.removeQueueIndex}
+              isOnline={isOnline}
+              onNavigateToArtist={onNavigateToArtist}
+              onNavigateToAlbum={onNavigateToAlbum}
             />
           </>
         ) : null}
@@ -482,6 +492,9 @@ export function QueuePanel({
                   onKeyboardReorder={player.reorderQueue}
                   onPlayNext={player.playTrackNext}
                   onRemove={player.removeQueueIndex}
+                  isOnline={isOnline}
+                  onNavigateToArtist={onNavigateToArtist}
+                  onNavigateToAlbum={onNavigateToAlbum}
                 />
               );
             })}
@@ -534,6 +547,9 @@ export function QueuePanel({
                   onKeyboardReorder={player.reorderQueue}
                   onPlayNext={player.playTrackNext}
                   onRemove={player.removeQueueIndex}
+                  isOnline={isOnline}
+                  onNavigateToArtist={onNavigateToArtist}
+                  onNavigateToAlbum={onNavigateToAlbum}
                 />
               );
             })}

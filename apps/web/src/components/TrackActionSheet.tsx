@@ -1,5 +1,6 @@
 import type { Preference, Track, VibeId } from "@hum/domain";
 import {
+  Disc3,
   FolderPlus,
   Heart,
   ListPlus,
@@ -9,6 +10,7 @@ import {
   Sparkles,
   ThumbsDown,
   Trash2,
+  UserRound,
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -27,6 +29,8 @@ export interface TrackActionSheetProps {
   readonly onStartRadio?: ((track: Track) => void) | undefined;
   readonly onAddToPlaylist?: ((track: Track) => void) | undefined;
   readonly onToggleVibe?: ((track: Track, vibeId: VibeId) => Promise<void>) | undefined;
+  readonly onGoToAlbum?: ((albumName: string, artist?: string | null) => void) | undefined;
+  readonly onGoToArtist?: ((artistName: string) => void) | undefined;
   readonly onEditMetadata: (track: Track) => void;
   readonly onRemoveFromPlaylist?: ((track: Track) => void) | undefined;
 }
@@ -41,6 +45,8 @@ export function TrackActionSheet({
   onStartRadio,
   onAddToPlaylist,
   onToggleVibe,
+  onGoToAlbum,
+  onGoToArtist,
   onEditMetadata,
   onRemoveFromPlaylist,
 }: TrackActionSheetProps): React.JSX.Element | null {
@@ -62,6 +68,8 @@ export function TrackActionSheet({
 
   const isLiked = track.preference === "liked";
   const isDisliked = track.preference === "disliked";
+  const trackArtistName = track.metadata.albumArtist ?? track.metadata.artist;
+  const trackAlbumName = track.metadata.album;
 
   const sheet = (
     <div className="track-action-sheet-backdrop">
@@ -163,6 +171,36 @@ export function TrackActionSheet({
             >
               <Radio size={18} />
               <span>Start Radio</span>
+            </button>
+          ) : null}
+
+          {onGoToAlbum && trackAlbumName ? (
+            <button
+              type="button"
+              className="track-action-sheet-item"
+              disabled={!isOnline}
+              onClick={() => {
+                onClose();
+                onGoToAlbum(trackAlbumName, trackArtistName);
+              }}
+            >
+              <Disc3 size={18} />
+              <span>Go to Album</span>
+            </button>
+          ) : null}
+
+          {onGoToArtist && trackArtistName ? (
+            <button
+              type="button"
+              className="track-action-sheet-item"
+              disabled={!isOnline}
+              onClick={() => {
+                onClose();
+                onGoToArtist(trackArtistName);
+              }}
+            >
+              <UserRound size={18} />
+              <span>Go to Artist</span>
             </button>
           ) : null}
 

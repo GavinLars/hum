@@ -65,6 +65,8 @@ export interface VibeDetailViewProps {
   readonly onDeleteOfflineBundle: (bundleId: string) => Promise<void>;
   readonly onSaveAsPlaylist: (vibe: Vibe, tracks: readonly Track[]) => void;
   readonly onCustomizeAsSmartPlaylist: (vibe: Vibe) => void;
+  readonly onNavigateToArtist?: ((artistName: string) => void) | undefined;
+  readonly onNavigateToAlbum?: ((albumName: string, artist?: string | null) => void) | undefined;
 }
 
 export function VibeDetailView({
@@ -93,6 +95,8 @@ export function VibeDetailView({
   onDeleteOfflineBundle,
   onSaveAsPlaylist,
   onCustomizeAsSmartPlaylist,
+  onNavigateToArtist,
+  onNavigateToAlbum,
 }: VibeDetailViewProps): React.JSX.Element {
   const [downloadQuality, setDownloadQuality] = useState<OfflineDownloadQuality>("mobile-compact");
   const preset = PLAYLIST_COVER_PRESETS[vibe.coverPreset];
@@ -291,6 +295,8 @@ export function VibeDetailView({
         onPlayTrackNext={onPlayTrackNext}
         onEnqueueTrack={onEnqueueTrack}
         onAddToPlaylist={onAddToPlaylist}
+        onNavigateToArtist={onNavigateToArtist}
+        onNavigateToAlbum={onNavigateToAlbum}
         onLoadMore={() => undefined}
       />
     </div>

@@ -10,7 +10,9 @@ import {
   type GenreSummary,
   type SortDirection,
   SortDirectionSchema,
+  extractAllArtistCredits,
   extractPrimaryArtist,
+  normalizeArtistKey,
 } from "@hum/domain";
 import { z } from "zod";
 import { decodeBrowseCursor, encodeBrowseCursor } from "../cursor.js";
@@ -89,10 +91,25 @@ export interface ListGenresInput {
   readonly hideLiveRecordings?: boolean | undefined;
 }
 
+const ListArtistAppearancesInputSchema: z.ZodType<ListArtistAppearancesInput> = z.strictObject({
+  artist: NonEmptyStringSchema.max(500),
+  limit: PageLimitSchema.optional(),
+  includeMissing: z.boolean().optional(),
+  hideLiveRecordings: z.boolean().optional(),
+});
+
+export interface ListArtistAppearancesInput {
+  readonly artist: string;
+  readonly limit?: number | undefined;
+  readonly includeMissing?: boolean | undefined;
+  readonly hideLiveRecordings?: boolean | undefined;
+}
+
 export interface BrowseRepository {
   listAlbums(input?: ListAlbumsInput): AlbumPage;
   listArtists(input?: ListArtistsInput): ArtistPage;
   listGenres(input?: ListGenresInput): readonly GenreSummary[];
+  listArtistAppearances(input: ListArtistAppearancesInput): readonly AlbumSummary[];
 }
 
 const RawAlbumSummaryRowSchema = z.strictObject({
@@ -117,6 +134,30 @@ const RawGenreSummaryRowSchema = z.strictObject({
   genre: z.string().trim().min(1),
   track_count: z.int().positive(),
 });
+
+const RawAppearanceCandidateRowSchema = z.strictObject({
+  album: z.string().trim().min(1),
+  artist: z.string().trim().min(1).nullable(),
+  album_artist: z.string().trim().min(1).nullable(),
+  artwork_hash: ArtworkHashSchema.nullable(),
+  year: z.int().min(1000).max(9999).nullable(),
+  duration_seconds: z.number().finite().nonnegative(),
+});
+
+const APPEARANCE_CANDIDATE_SELECT_EXPRESSIONS: Readonly<
+  Record<keyof typeof RawAppearanceCandidateRowSchema.shape, string>
+> = {
+  album: "t.album AS album",
+  artist: "t.artist AS artist",
+  album_artist: "t.album_artist AS album_artist",
+  artwork_hash: "t.artwork_hash AS artwork_hash",
+  year: "t.year AS year",
+  duration_seconds: "t.duration_seconds AS duration_seconds",
+};
+
+const APPEARANCE_CANDIDATE_SELECT_SQL = Object.values(APPEARANCE_CANDIDATE_SELECT_EXPRESSIONS).join(
+  ", ",
+);
 
 const ALBUM_SELECT_EXPRESSIONS: Readonly<
   Record<keyof typeof RawAlbumSummaryRowSchema.shape, string>
@@ -425,6 +466,101 @@ export function createBrowseRepository(rawClient: DatabaseSync): BrowseRepositor
         return {
           genre: row.genre,
           trackCount: row.track_count,
+        };
+      });
+    },
+
+    listArtistAppearances(input: ListArtistAppearancesInput): readonly AlbumSummary[] {
+      const parsed = parseOrThrow(
+        ListArtistAppearancesInputSchema,
+        input,
+        "Invalid Artist appearances query",
+      );
+      const targetPrimary = extractPrimaryArtist(parsed.artist) || parsed.artist.trim();
+      const targetKey = normalizeArtistKey(targetPrimary);
+      if (targetKey.length === 0) {
+        return [];
+      }
+
+      const limit = parsed.limit ?? 24;
+      const includeMissing = parsed.includeMissing ?? false;
+      const whereClauses: string[] = [
+        "t.album IS NOT NULL",
+        "TRIM(t.album) != ''",
+        "t.artist IS NOT NULL",
+        "hum_primary_artist(t.artist, t.album_artist) != ? COLLATE NOCASE",
+        "LOWER(t.artist) LIKE LOWER(?) ESCAPE '\\'",
+      ];
+      const params: SQLInputValue[] = [targetPrimary, escapeLikePattern(targetPrimary)];
+
+      if (!includeMissing) {
+        whereClauses.push("t.missing = 0");
+      }
+      if (parsed.hideLiveRecordings === true) {
+        whereClauses.push(EXCLUDE_UNLIKED_LIVE_SQL);
+      }
+
+      const rawRows = rawClient
+        .prepare(
+          `SELECT ${APPEARANCE_CANDIDATE_SELECT_SQL}
+           FROM tracks t
+           WHERE ${whereClauses.join(" AND ")}`,
+        )
+        .all(...params);
+
+      // Verify exact credit token membership so short names never substring-match unrelated artists.
+      const matchedAlbumKeys = new Set<string>();
+      for (const raw of rawRows) {
+        const row = parseOrThrow(
+          RawAppearanceCandidateRowSchema,
+          raw,
+          "Corrupt Artist appearance candidate row",
+        );
+        const credits = extractAllArtistCredits(row.artist);
+        const isFeatured = credits.some((credit) => normalizeArtistKey(credit) === targetKey);
+        if (isFeatured) {
+          matchedAlbumKeys.add(row.album.toLowerCase());
+        }
+      }
+
+      if (matchedAlbumKeys.size === 0) {
+        return [];
+      }
+
+      const albumPlaceholders = Array.from(matchedAlbumKeys, () => "?").join(", ");
+      const albumParams: SQLInputValue[] = [...matchedAlbumKeys];
+      const albumWhereClauses: string[] = [
+        "t.album IS NOT NULL",
+        "TRIM(t.album) != ''",
+        `LOWER(t.album) IN (${albumPlaceholders})`,
+      ];
+      if (!includeMissing) {
+        albumWhereClauses.push("t.missing = 0");
+      }
+      if (parsed.hideLiveRecordings === true) {
+        albumWhereClauses.push(EXCLUDE_UNLIKED_LIVE_SQL);
+      }
+
+      const albumRawRows = rawClient
+        .prepare(
+          `SELECT ${ALBUM_SELECT_SQL}
+           FROM tracks t
+           WHERE ${albumWhereClauses.join(" AND ")}
+           GROUP BY t.album
+           ORDER BY (year IS NULL) ASC, year DESC, album COLLATE NOCASE ASC
+           LIMIT ?`,
+        )
+        .all(...albumParams, limit);
+
+      return albumRawRows.map((raw) => {
+        const row = parseOrThrow(RawAlbumSummaryRowSchema, raw, "Corrupt AlbumSummary row");
+        return {
+          album: row.album,
+          artist: row.artist,
+          artworkHash: row.artwork_hash,
+          year: row.year,
+          trackCount: row.track_count,
+          totalDurationSeconds: row.total_duration_seconds,
         };
       });
     },

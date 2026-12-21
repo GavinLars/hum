@@ -10,6 +10,15 @@ import {
 import { type MediaStreamer, createMediaStreamer } from "@hum/media-streamer";
 import { type PlaylistEngine, createPlaylistEngine } from "@hum/playlist-engine";
 import { Hono } from "hono";
+import type {
+  ArtistPopularityFetcher,
+  PopularityFetchLike,
+  PopularitySleepFn,
+} from "./artist-popularity-fetcher.js";
+import {
+  type ArtistTopTracksService,
+  createArtistTopTracksService,
+} from "./artist-top-tracks-service.js";
 import { type AudioAnalysisRunner, createAudioAnalysisRunner } from "./audio-analysis-runner.js";
 import {
   type PassphraseAuthConfig,
@@ -67,6 +76,18 @@ export interface CreateServerAppOptions {
   readonly musicBrainzTimeoutMs?: number | undefined;
   /** Optional sleep override for MusicBrainz rate-limiting (used in tests). */
   readonly musicBrainzSleep?: MetadataEnricherSleepFn | undefined;
+  readonly artistTopTracksService?: ArtistTopTracksService | undefined;
+  readonly artistPopularityFetcher?: ArtistPopularityFetcher | undefined;
+  /** Optional fetch implementation override for Deezer/ListenBrainz popularity lookups (used in tests). */
+  readonly popularityFetch?: PopularityFetchLike | undefined;
+  /** Optional minimum interval between popularity API requests in ms (used in tests). */
+  readonly popularityMinIntervalMs?: number | undefined;
+  /** Optional per-request timeout in ms for popularity API requests. */
+  readonly popularityTimeoutMs?: number | undefined;
+  /** Optional retry cap for popularity API requests (used in tests). */
+  readonly popularityMaxRetries?: number | undefined;
+  /** Optional sleep override for popularity API backoff (used in tests). */
+  readonly popularitySleep?: PopularitySleepFn | undefined;
   /** Optional metadata reader override passed to default LibraryIndexer. */
   readonly readMetadata?: AudioMetadataReader | undefined;
   /** Optional max upload size in bytes passed to default LibraryIndexer. */
@@ -97,6 +118,7 @@ export interface HumServerApp {
   readonly audioAnalysisRunner: AudioAnalysisRunner;
   readonly lyricsResolver: LyricsResolver;
   readonly metadataEnricher: MetadataEnricher;
+  readonly artistTopTracksService: ArtistTopTracksService;
   readonly watcherManager: WatcherManager;
 }
 
@@ -158,6 +180,19 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
       timeoutMs: options.musicBrainzTimeoutMs,
       sleep: options.musicBrainzSleep,
     });
+  const artistTopTracksService =
+    options.artistTopTracksService ??
+    createArtistTopTracksService({
+      db,
+      serverVersion: SERVER_VERSION,
+      fetcher: options.artistPopularityFetcher,
+      fetchImpl: options.popularityFetch,
+      timeoutMs: options.popularityTimeoutMs,
+      deezerMinIntervalMs: options.popularityMinIntervalMs,
+      listenBrainzMinIntervalMs: options.popularityMinIntervalMs,
+      maxRetries: options.popularityMaxRetries,
+      sleep: options.popularitySleep,
+    });
   const autoWatch = options.autoWatch ?? false;
   const watcherManager = createWatcherManager({
     db,
@@ -184,7 +219,7 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
     }),
   );
   protectedApi.route("/", createArtworkRoutes({ db, indexer, mediaStreamer }));
-  protectedApi.route("/", createBrowseRoutes({ db }));
+  protectedApi.route("/", createBrowseRoutes({ db, artistTopTracksService }));
   protectedApi.route("/", createEqRoutes({ db, audioAnalysisRunner }));
   protectedApi.route("/", createMetadataRoutes({ metadataEnricher }));
   protectedApi.route("/", createStatsRoutes({ db }));
@@ -226,6 +261,7 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
     audioAnalysisRunner,
     lyricsResolver,
     metadataEnricher,
+    artistTopTracksService,
     watcherManager,
   };
 }

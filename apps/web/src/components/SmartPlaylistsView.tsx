@@ -82,6 +82,8 @@ export interface SmartPlaylistsViewProps {
   readonly onPlayTrackNext: (track: Track) => void;
   readonly onEnqueueTrack: (track: Track) => void;
   readonly onAddToPlaylist?: ((track: Track) => void) | undefined;
+  readonly onNavigateToArtist?: ((artistName: string) => void) | undefined;
+  readonly onNavigateToAlbum?: ((albumName: string, artist?: string | null) => void) | undefined;
 }
 
 export function SmartPlaylistsView({
@@ -118,6 +120,8 @@ export function SmartPlaylistsView({
   onPlayTrackNext,
   onEnqueueTrack,
   onAddToPlaylist,
+  onNavigateToArtist,
+  onNavigateToAlbum,
 }: SmartPlaylistsViewProps): React.JSX.Element {
   const [downloadQuality, setDownloadQuality] = useState<OfflineDownloadQuality>("mobile-compact");
 
@@ -448,6 +452,8 @@ export function SmartPlaylistsView({
         onPlayTrackNext={onPlayTrackNext}
         onEnqueueTrack={onEnqueueTrack}
         onAddToPlaylist={onAddToPlaylist}
+        onNavigateToArtist={onNavigateToArtist}
+        onNavigateToAlbum={onNavigateToAlbum}
         onLoadMore={() => undefined}
       />
     </div>

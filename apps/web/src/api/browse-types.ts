@@ -5,6 +5,8 @@ import {
   type ArtistListSortField,
   type ArtistSummary,
   ArtistSummarySchema,
+  type ArtistTopTracksResponse,
+  ArtistTopTracksResponseSchema,
   type GenreSummary,
   GenreSummarySchema,
   type SortDirection,
@@ -58,6 +60,26 @@ export interface ListArtistsParams {
   readonly sortDirection?: SortDirection | undefined;
   readonly limit?: number | undefined;
   readonly cursor?: string | undefined;
+}
+
+export interface GetArtistTopTracksParams {
+  readonly artist: string;
+  readonly limit?: number | undefined;
+  readonly refresh?: boolean | undefined;
+}
+
+export { type ArtistTopTracksResponse, ArtistTopTracksResponseSchema };
+
+export function buildArtistTopTracksQueryString(params: GetArtistTopTracksParams): string {
+  const search = new URLSearchParams();
+  search.set("artist", params.artist.trim());
+  if (params.limit !== undefined) {
+    search.set("limit", String(params.limit));
+  }
+  if (params.refresh === true) {
+    search.set("refresh", "true");
+  }
+  return `?${search.toString()}`;
 }
 
 export function buildListAlbumsQueryString(params: ListAlbumsParams = {}): string {

@@ -18,9 +18,13 @@ import {
   AlbumPageResponseSchema,
   type ArtistPageResponse,
   ArtistPageResponseSchema,
+  type ArtistTopTracksResponse,
+  ArtistTopTracksResponseSchema,
   GenresListResponseSchema,
+  type GetArtistTopTracksParams,
   type ListAlbumsParams,
   type ListArtistsParams,
+  buildArtistTopTracksQueryString,
   buildListAlbumsQueryString,
   buildListArtistsQueryString,
 } from "./browse-types.js";
@@ -75,10 +79,13 @@ export {
 export {
   type AlbumPageResponse,
   type ArtistPageResponse,
+  type ArtistTopTracksResponse,
+  type GetArtistTopTracksParams,
   type ListAlbumsParams,
   type ListArtistsParams,
   type TrackListSortField,
   TrackListSortFieldSchema,
+  buildArtistTopTracksQueryString,
   buildListAlbumsQueryString,
   buildListArtistsQueryString,
 };
@@ -219,6 +226,10 @@ export interface HumApiClient
   listTracks(params?: ListTracksParams, signal?: AbortSignal): Promise<TrackPageResponse>;
   listAlbums(params?: ListAlbumsParams, signal?: AbortSignal): Promise<AlbumPageResponse>;
   listArtists(params?: ListArtistsParams, signal?: AbortSignal): Promise<ArtistPageResponse>;
+  getArtistTopTracks(
+    params: GetArtistTopTracksParams,
+    signal?: AbortSignal,
+  ): Promise<ArtistTopTracksResponse>;
   listGenres(signal?: AbortSignal): Promise<readonly GenreSummary[]>;
   setTrackPreference(trackId: string, preference: Preference): Promise<Track>;
   updateTrackMetadata(trackId: string, patch: TrackMetadataUpdate): Promise<Track>;
@@ -414,6 +425,17 @@ export function createHumApiClient(
     listArtists(params: ListArtistsParams = {}, signal?: AbortSignal): Promise<ArtistPageResponse> {
       const qs = buildListArtistsQueryString(params);
       return requestJson(`/api/artists${qs}`, ArtistPageResponseSchema, {
+        method: "GET",
+        ...(signal ? { signal } : {}),
+      });
+    },
+
+    getArtistTopTracks(
+      params: GetArtistTopTracksParams,
+      signal?: AbortSignal,
+    ): Promise<ArtistTopTracksResponse> {
+      const qs = buildArtistTopTracksQueryString(params);
+      return requestJson(`/api/artists/top-tracks${qs}`, ArtistTopTracksResponseSchema, {
         method: "GET",
         ...(signal ? { signal } : {}),
       });
