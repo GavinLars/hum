@@ -561,18 +561,56 @@ def utc_now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
 
+WINDOWS_RESERVED_DEVICE_NAMES = frozenset(
+    {
+        "con",
+        "prn",
+        "aux",
+        "nul",
+        "com1",
+        "com2",
+        "com3",
+        "com4",
+        "com5",
+        "com6",
+        "com7",
+        "com8",
+        "com9",
+        "lpt1",
+        "lpt2",
+        "lpt3",
+        "lpt4",
+        "lpt5",
+        "lpt6",
+        "lpt7",
+        "lpt8",
+        "lpt9",
+    }
+)
+
+
 def validate_generated_audio_filename(relative_name: str) -> str:
-    """Validate that `generated_audio_path` is a safe single-segment relative filename."""
+    """Validate that `generated_audio_path` is a safe single-segment relative filename
+    matching `@hum/domain`'s `RelativePathSchema` / `parseSafeRelativePathSegments`.
+    """
     cleaned = relative_name.strip()
     if (
         not cleaned
         or "/" in cleaned
         or "\\" in cleaned
         or ".." in cleaned
-        or "\x00" in cleaned
+        or ":" in cleaned
         or cleaned.startswith(".")
+        or cleaned.endswith(".")
+        or cleaned.endswith(" ")
+        or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in cleaned)
     ):
         raise ValueError(f"Unsafe generated_audio_path: {relative_name!r}")
+
+    stem_head = cleaned.split(".", 1)[0].rstrip(" ").lower()
+    if stem_head in WINDOWS_RESERVED_DEVICE_NAMES:
+        raise ValueError(f"Unsafe Windows reserved generated_audio_path: {relative_name!r}")
+
     return cleaned
 
 

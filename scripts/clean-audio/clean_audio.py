@@ -306,14 +306,15 @@ def separate_instrumental_stem(model: Any, original_stereo: Any, device: str) ->
             progress=False,
         )[0]
 
-    if float(ref_std) > 1e-8:
-        sources = sources * ref_std + ref_mean
-
-    # Sum all non-vocal stems (drums + bass + other) to form the continuous `no_vocals` stem.
+    # Sum all normalized non-vocal stems (drums + bass + other), then restore scale + DC once
+    # so DC bias is never tripled across the 3 summed stems.
     no_vocals = torch.zeros_like(sources[0])
     for idx in range(len(model.sources)):
         if idx != vocals_idx:
             no_vocals = no_vocals + sources[idx]
+
+    if float(ref_std) > 1e-8:
+        no_vocals = no_vocals * ref_std + ref_mean
 
     return no_vocals.detach().cpu().numpy().astype(np.float32)
 
@@ -583,6 +584,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                     for w in windows
                     if min(w.end_ms, actual_duration_ms) > min(w.start_ms, actual_duration_ms)
                 ]
+                if not clamped_windows:
+                    skipped_count += 1
+                    print(
+                        f"[{idx}/{total}] SKIPPED · {label} "
+                        "(all explicit splice windows fell beyond decoded audio duration; refusing to write uncleaned copy)",
+                        flush=True,
+                    )
+                    continue
 
                 instrumental_stereo = separate_instrumental_stem(model, original_stereo, device)
                 spliced_stereo = splice_instrumental_stem(

@@ -390,9 +390,9 @@ export function compileSmartPlaylistQuery(
 
   if (validatedOptions.familyMode === true) {
     whereClauses.push(
-      "(t.content_rating != ? OR EXISTS (SELECT 1 FROM clean_variants cv WHERE cv.track_id = t.id))",
+      "(t.content_rating != ? OR EXISTS (SELECT 1 FROM clean_variants cv WHERE cv.track_id = t.id AND (cv.kind = 'generated_audio' OR EXISTS (SELECT 1 FROM tracks lt WHERE lt.id = cv.linked_track_id AND lt.missing = 0 AND lt.content_rating != ?))))",
     );
-    params.push("explicit");
+    params.push("explicit", "explicit");
   }
 
   const ruleGroupClause = compileRuleGroup(validatedSpec.ruleGroup, params);

@@ -7,6 +7,7 @@ import {
   detectOfflineWithoutSwController,
   loadAudioElementSource,
 } from "./audio-events";
+import { resolveStreamVariantForPlayer } from "./family-mode-queue";
 import type { FlushedPlayEvent, ListeningTracker } from "./listening-tracker";
 import {
   registerMediaSessionActionHandlers,
@@ -123,12 +124,12 @@ export function useAudioElementLifecycle(params: UseAudioElementLifecycleParams)
       getTrackById: (trackId) => tracksByIdRef.current.get(trackId) ?? null,
       getTrackStreamUrl: (trackId) => {
         const track = tracksByIdRef.current.get(trackId);
-        const variant = track ? resolveTrackAudioVariant(track, familyModeRef.current) : "original";
-        loadedVariantRef.current = variant;
-        return apiClientRef.current.getTrackStreamUrl(
-          trackId,
-          variant === "clean" ? { variant: "clean" } : undefined,
+        const { variant, streamOptions } = resolveStreamVariantForPlayer(
+          track,
+          familyModeRef.current,
         );
+        loadedVariantRef.current = variant;
+        return apiClientRef.current.getTrackStreamUrl(trackId, streamOptions);
       },
       getLoadNonce: () => loadNonceRef.current,
       advanceLoadNonce: () => {
@@ -244,7 +245,8 @@ export function useAudioElementLifecycle(params: UseAudioElementLifecycleParams)
 
     setMediaSessionTrack(currentTrack);
 
-    const desiredVariant = resolveTrackAudioVariant(currentTrack, familyMode);
+    const { variant: desiredVariant, streamOptions: desiredStreamOptions } =
+      resolveStreamVariantForPlayer(currentTrack, familyMode);
     if (
       loadedTrackIdRef.current === currentTrack.id &&
       loadedVariantRef.current === desiredVariant
@@ -310,11 +312,7 @@ export function useAudioElementLifecycle(params: UseAudioElementLifecycleParams)
       trackId: currentTrack.id,
       expectedNonce: currentLoadNonce,
       shouldAutoPlay,
-      getTrackStreamUrl: (trackId) =>
-        apiClient.getTrackStreamUrl(
-          trackId,
-          desiredVariant === "clean" ? { variant: "clean" } : undefined,
-        ),
+      getTrackStreamUrl: (trackId) => apiClient.getTrackStreamUrl(trackId, desiredStreamOptions),
       getLoadNonce: () => loadNonceRef.current,
       getLoadedTrackId: () => loadedTrackIdRef.current,
       setOfflineFallbackTriedTrack: (trackId) => {

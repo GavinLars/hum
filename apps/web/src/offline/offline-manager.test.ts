@@ -957,4 +957,66 @@ describe("OfflineBundleManager", () => {
       await audioCache.match(getCanonicalTrackCacheKey(cleanTrack.id, "original")),
     ).toBeUndefined();
   });
+
+  it("fails closed when server returns original audio for a ?variant=clean download and requests explicit ?variant=original when familyMode is off", async () => {
+    const explicitWithVariant = makeTrack("trk-fm-guard", {
+      codec: "mp3",
+      bitrateKbps: 192,
+      contentRating: "explicit",
+      cleanVariantKind: "linked_track",
+    });
+
+    const requestedUrls: string[] = [];
+    const audioCache = createMemoryAudioCacheAdapter();
+    const store = createMemoryOfflineStore();
+
+    const manager = createOfflineBundleManager({
+      apiClient: createHumApiClient({
+        fetchImpl: async () => new Response("Not Found", { status: 404 }),
+      }),
+      store,
+      audioCache,
+      artworkCache: createMemoryAudioCacheAdapter(),
+      fetchImpl: async (url) => {
+        requestedUrls.push(url);
+        return new Response(new TextEncoder().encode("EXPLICIT-ORIG"), {
+          status: 200,
+          headers: {
+            "Content-Type": "audio/mpeg",
+            "X-Hum-Stream-Profile": "direct",
+            "X-Hum-Audio-Variant": "original",
+          },
+        });
+      },
+    });
+
+    // 1. Server returns X-Hum-Audio-Variant: original for a ?variant=clean request -> must NOT cache into clean slot.
+    const cleanBundle = await manager.downloadAlbumBundle(
+      { album: "Guard Album", artist: "Artist" },
+      [explicitWithVariant],
+      { familyMode: true },
+    );
+    expect(cleanBundle.status).toBe("error");
+    expect(cleanBundle.cachedTrackIds).toEqual([]);
+    expect(
+      await audioCache.match(getCanonicalTrackCacheKey(explicitWithVariant.id, "clean")),
+    ).toBeUndefined();
+
+    // 2. When familyMode is false for an explicit track with a CleanVariant, request passes explicit variant=original.
+    requestedUrls.length = 0;
+    const origBundle = await manager.downloadAlbumBundle(
+      { album: "Guard Album Orig", artist: "Artist" },
+      [explicitWithVariant],
+      { familyMode: false },
+    );
+    expect(origBundle.status).toBe("ready");
+    expect(
+      requestedUrls.some(
+        (u) => u.includes("trk-fm-guard/stream") && u.includes("variant=original"),
+      ),
+    ).toBe(true);
+    expect(
+      await audioCache.match(getCanonicalTrackCacheKey(explicitWithVariant.id, "original")),
+    ).toBeDefined();
+  });
 });

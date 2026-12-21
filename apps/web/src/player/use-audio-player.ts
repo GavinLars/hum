@@ -1,12 +1,8 @@
-import {
-  type StreamAudioVariant,
-  type Track,
-  isTrackHiddenInFamilyMode,
-  resolveTrackAudioVariant,
-} from "@hum/domain";
+import type { StreamAudioVariant, Track } from "@hum/domain";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type HumApiClient, defaultApiClient } from "../api/client";
 import type { AudioElementLike } from "./audio-events";
+import { pruneQueueForFamilyMode, resolveStreamVariantForPlayer } from "./family-mode-queue";
 import {
   type FlushedPlayEvent,
   type ListeningTracker,
@@ -25,7 +21,6 @@ import {
   advancePlaybackQueue,
   computePlaybackQueueMetrics,
   createEmptyPlaybackQueueState,
-  createPlaybackQueueStateFromParts,
   getCurrentTrackId,
   retreatPlaybackQueue,
 } from "./playback-queue";
@@ -185,14 +180,8 @@ export function useAudioPlayer(
       createQueuePrewarmScheduler({
         prewarmTrack: (trackId, signal) => {
           const track = tracksByIdRef.current.get(trackId);
-          const variant = track
-            ? resolveTrackAudioVariant(track, familyModeRef.current)
-            : "original";
-          return apiClient.prewarmTrack(
-            trackId,
-            variant === "clean" ? { variant: "clean" } : undefined,
-            signal,
-          );
+          const { streamOptions } = resolveStreamVariantForPlayer(track, familyModeRef.current);
+          return apiClient.prewarmTrack(trackId, streamOptions, signal);
         },
       }),
     [apiClient],
@@ -295,62 +284,28 @@ export function useAudioPlayer(
     });
   }, []);
 
-  // When FamilyMode turns ON, proactively prune un-cleaned explicit tracks out of the active queue
-  // so iOS synchronous `ended` handoff never lands on a blocked track.
+  // Whenever FamilyMode is ON (including after Track rating/CleanVariant updates via syncTrack),
+  // proactively prune un-cleaned explicit tracks out of the active queue so iOS synchronous
+  // `ended` handoff never lands on a blocked track.
   useEffect(() => {
     if (!familyMode) {
       return;
     }
-    const prev = queueStateRef.current;
-    const isPlayableId = (trackId: string): boolean => {
-      const track = tracksByIdRef.current.get(trackId);
-      return !track || !isTrackHiddenInFamilyMode(track, true);
-    };
-    const prevCurrentId = getCurrentTrackId(prev.queue);
-    const nextHistory = prev.historyTrackIds.filter(isPlayableId);
-    const nextManual = prev.manualTrackIds.filter(isPlayableId);
-    const nextContext = prev.contextTrackIds.filter(isPlayableId);
-    const nextOriginalContext = prev.originalContextTrackIds.filter(isPlayableId);
-    const currentHidden = prevCurrentId !== null && !isPlayableId(prevCurrentId);
-
-    if (
-      !currentHidden &&
-      nextHistory.length === prev.historyTrackIds.length &&
-      nextManual.length === prev.manualTrackIds.length &&
-      nextContext.length === prev.contextTrackIds.length &&
-      nextOriginalContext.length === prev.originalContextTrackIds.length
-    ) {
+    const result = pruneQueueForFamilyMode(queueStateRef.current, tracksById);
+    if (!result.changed) {
       return;
     }
-
-    let nextCurrentId = prevCurrentId;
-    if (currentHidden) {
-      if (nextManual.length > 0) {
-        nextCurrentId = nextManual.shift() ?? null;
-      } else if (nextContext.length > 0) {
-        nextCurrentId = nextContext.shift() ?? null;
-      } else {
-        nextCurrentId = null;
-      }
+    if (result.currentWasHidden) {
+      const nextCurrentId = getCurrentTrackId(result.state.queue);
       autoPlayNextLoadRef.current = isPlayingRef.current && nextCurrentId !== null;
       setStatusNotice("Family Mode active — skipped explicit tracks without a clean version");
     }
-
-    const pruned = createPlaybackQueueStateFromParts({
-      historyTrackIds: nextHistory,
-      currentTrackId: nextCurrentId,
-      manualTrackIds: nextManual,
-      contextTrackIds: nextContext,
-      originalContextTrackIds: nextOriginalContext,
-      shuffled: prev.queue.shuffled,
-      repeatMode: prev.queue.repeatMode,
-      contextSource: prev.contextSource,
-    });
-    commitQueueState(pruned);
-  }, [commitQueueState, familyMode, setStatusNotice]);
+    commitQueueState(result.state);
+  }, [commitQueueState, familyMode, setStatusNotice, tracksById]);
 
   const queueActions = useQueueActions({
     queueStateRef,
+    tracksByIdRef,
     loadedTrackIdRef,
     autoPlayNextLoadRef,
     pendingResumeTimeRef,

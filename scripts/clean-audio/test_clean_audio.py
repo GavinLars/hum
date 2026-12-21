@@ -290,8 +290,21 @@ class SqliteAndContainmentTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 resolve_contained_audio_path(str(root), "../secret.opus")
 
-        for bad in ("../evil.opus", "sub/file.opus", "sub\\file.opus", ".hidden.opus", ""):
-            with self.assertRaises(ValueError):
+        for bad in (
+            "../evil.opus",
+            "sub/file.opus",
+            "sub\\file.opus",
+            ".hidden.opus",
+            "",
+            "CON.opus",
+            "nul .opus",
+            "LPT1.opus",
+            "C:evil.opus",
+            "bad\nname.opus",
+            "bad\x00.opus",
+            "trailing-dot.opus.",
+        ):
+            with self.assertRaises(ValueError, msg=f"Expected rejection for {bad!r}"):
                 validate_generated_audio_filename(bad)
 
 

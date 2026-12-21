@@ -45,17 +45,14 @@ function resolveCleanVariantSourceForStream(
   if (requestedVariant === "original") {
     return { cleanVariant: null, audioVariant: "original" };
   }
-  const shouldUseClean = requestedVariant === "clean" || db.settings.getFamilyMode();
+  const familyModeActive = db.settings.getFamilyMode();
+  const shouldUseClean = requestedVariant === "clean" || familyModeActive;
   if (!shouldUseClean) {
     return { cleanVariant: null, audioVariant: "original" };
   }
 
   const variant = db.cleanVariants.getByTrackId(track.id);
-  if (!variant) {
-    return { cleanVariant: null, audioVariant: "original" };
-  }
-
-  if (variant.kind === "generated_audio") {
+  if (variant?.kind === "generated_audio") {
     return {
       cleanVariant: {
         kind: "generated_audio",
@@ -65,17 +62,37 @@ function resolveCleanVariantSourceForStream(
     };
   }
 
-  const linkedTrack = db.tracks.getById(variant.linkedTrackId);
-  if (!linkedTrack || linkedTrack.missing) {
-    return { cleanVariant: null, audioVariant: "original" };
+  if (variant?.kind === "linked_track") {
+    const linkedTrack = db.tracks.getById(variant.linkedTrackId);
+    if (linkedTrack && !linkedTrack.missing && linkedTrack.contentRating !== "explicit") {
+      return {
+        cleanVariant: {
+          kind: "linked_track",
+          track: linkedTrack,
+        },
+        audioVariant: "clean",
+      };
+    }
   }
-  return {
-    cleanVariant: {
-      kind: "linked_track",
-      track: linkedTrack,
-    },
-    audioVariant: "clean",
-  };
+
+  // Fail closed: never silently stream explicit original audio when a clean variant was explicitly
+  // requested or FamilyMode is active without an explicit `?variant=original` override.
+  if (track.contentRating === "explicit") {
+    if (requestedVariant === "clean") {
+      throw new ApiError(
+        404,
+        "NOT_FOUND",
+        `No active CleanVariant is available for explicit Track "${track.id}"`,
+      );
+    }
+    throw new ApiError(
+      403,
+      "FORBIDDEN",
+      `Explicit Track "${track.id}" has no active CleanVariant while Family Mode is enabled`,
+    );
+  }
+
+  return { cleanVariant: null, audioVariant: "original" };
 }
 
 function maybeClassifyTrackFromLyrics(

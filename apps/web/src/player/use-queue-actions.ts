@@ -1,6 +1,7 @@
 import { type PlaybackContextSource, type Track, isTrackHiddenInFamilyMode } from "@hum/domain";
 import { type MutableRefObject, useCallback } from "react";
 import type { AudioElementLike } from "./audio-events";
+import { pruneQueueForFamilyMode } from "./family-mode-queue";
 import type { FlushedPlayEvent, ListeningTracker } from "./listening-tracker";
 import {
   type PlaybackQueueState,
@@ -37,6 +38,7 @@ function buildReplacementUndoMessage(
 
 export interface UseQueueActionsParams {
   readonly queueStateRef: MutableRefObject<PlaybackQueueState>;
+  readonly tracksByIdRef: MutableRefObject<ReadonlyMap<string, Track>>;
   readonly loadedTrackIdRef: MutableRefObject<string | null>;
   readonly autoPlayNextLoadRef: MutableRefObject<boolean>;
   readonly pendingResumeTimeRef: MutableRefObject<number | null>;
@@ -84,6 +86,7 @@ export interface QueueActionHandlers {
 export function useQueueActions(params: UseQueueActionsParams): QueueActionHandlers {
   const {
     queueStateRef,
+    tracksByIdRef,
     loadedTrackIdRef,
     autoPlayNextLoadRef,
     pendingResumeTimeRef,
@@ -399,7 +402,10 @@ export function useQueueActions(params: UseQueueActionsParams): QueueActionHandl
     if (!action) {
       return;
     }
-    const restored = restorePlaybackQueueSnapshot(action.snapshot);
+    const rawRestored = restorePlaybackQueueSnapshot(action.snapshot);
+    const restored = familyModeRef.current
+      ? pruneQueueForFamilyMode(rawRestored, tracksByIdRef.current).state
+      : rawRestored;
     const restoredTrackId = getCurrentTrackId(restored.queue);
     if (restoredTrackId && restoredTrackId !== loadedTrackIdRef.current) {
       pendingResumeTimeRef.current = action.previousTimeSeconds;
@@ -411,9 +417,11 @@ export function useQueueActions(params: UseQueueActionsParams): QueueActionHandl
     autoPlayNextLoadRef,
     commitQueueState,
     consumeUndo,
+    familyModeRef,
     loadedTrackIdRef,
     pendingResumeTimeRef,
     setStatusNotice,
+    tracksByIdRef,
   ]);
 
   return {

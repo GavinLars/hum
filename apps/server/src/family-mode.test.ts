@@ -269,6 +269,34 @@ describe("@hum/server FamilyMode streaming, filtering, review, and clean-release
     expect(forcedOrigRes.headers.get("X-Hum-Audio-Variant")).toBe("original");
     expect(Buffer.from(await forcedOrigRes.arrayBuffer())).toEqual(explicitBytes);
 
+    // Fail-closed: streaming an un-cleaned explicit track while FamilyMode is ON returns 403,
+    // and requesting ?variant=clean explicitly returns 404 (never silently serves explicit audio).
+    const blockedStreamRes = await app.request(`/api/tracks/${explicitUncleaned.id}/stream`);
+    expect(blockedStreamRes.status).toBe(403);
+    const missingCleanStreamRes = await app.request(
+      `/api/tracks/${explicitUncleaned.id}/stream?variant=clean`,
+    );
+    expect(missingCleanStreamRes.status).toBe(404);
+    const explicitAdminPreviewRes = await app.request(
+      `/api/tracks/${explicitUncleaned.id}/stream?variant=original`,
+    );
+    expect(explicitAdminPreviewRes.status).toBe(200);
+    expect(explicitAdminPreviewRes.headers.get("X-Hum-Audio-Variant")).toBe("original");
+
+    // Reject linking an explicit Track as another explicit Track's CleanVariant
+    const badExplicitLinkRes = await app.request(
+      `/api/tracks/${explicitLinkedTarget.id}/clean-variant`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind: "linked_track",
+          linkedTrackId: explicitUncleaned.id,
+        }),
+      },
+    );
+    expect(badExplicitLinkRes.status).toBe(400);
+
     // Query endpoints exclude explicitUncleaned while keeping explicitLinkedTarget
     const tracksRes = await app.request("/api/tracks");
     const tracksJson = (await tracksRes.json()) as { items: Array<{ id: string }> };

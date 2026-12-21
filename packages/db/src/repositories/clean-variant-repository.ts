@@ -3,6 +3,8 @@ import {
   type CleanVariant,
   type CleanVariantInput,
   CleanVariantInputSchema,
+  ContentRatingSchema,
+  ContentRatingSourceSchema,
   type ExplicitTrackReviewItem,
   type FamilyModeReviewFilter,
   FamilyModeReviewFilterSchema,
@@ -98,8 +100,8 @@ const RawLyricsScanRowSchema = z.strictObject({
   track_id: z.string(),
   plain_lyrics: z.string().nullable(),
   synced_lrc: z.string().nullable(),
-  content_rating: z.enum(["explicit", "clean", "unknown"]),
-  content_rating_source: z.enum(["tag", "lyrics", "manual", "unknown"]),
+  content_rating: ContentRatingSchema,
+  content_rating_source: ContentRatingSourceSchema,
 });
 
 export function createCleanVariantRepository(
@@ -147,7 +149,11 @@ export function createCleanVariantRepository(
           );
         }
         const linkedTrack = db
-          .select({ id: tracksTable.id, missing: tracksTable.missing })
+          .select({
+            id: tracksTable.id,
+            missing: tracksTable.missing,
+            contentRating: tracksTable.contentRating,
+          })
           .from(tracksTable)
           .where(eq(tracksTable.id, parsed.linkedTrackId))
           .get();
@@ -155,6 +161,12 @@ export function createCleanVariantRepository(
           throw new HumDatabaseError(
             "NOT_FOUND",
             `Linked clean Track "${parsed.linkedTrackId}" not found`,
+          );
+        }
+        if (linkedTrack.contentRating === "explicit") {
+          throw new HumDatabaseError(
+            "VALIDATION_ERROR",
+            `Linked Track "${parsed.linkedTrackId}" is marked explicit and cannot be used as a CleanVariant`,
           );
         }
       }
@@ -235,12 +247,13 @@ export function createCleanVariantRepository(
         .prepare(
           `SELECT
              COALESCE(SUM(CASE WHEN t.content_rating = 'explicit' THEN 1 ELSE 0 END), 0) AS explicit_count,
-             COALESCE(SUM(CASE WHEN t.content_rating = 'explicit' AND cv.track_id IS NOT NULL THEN 1 ELSE 0 END), 0) AS cleaned_count,
-             COALESCE(SUM(CASE WHEN t.content_rating = 'explicit' AND cv.kind = 'linked_track' THEN 1 ELSE 0 END), 0) AS linked_count,
+             COALESCE(SUM(CASE WHEN t.content_rating = 'explicit' AND (cv.kind = 'generated_audio' OR (cv.kind = 'linked_track' AND lt.id IS NOT NULL)) THEN 1 ELSE 0 END), 0) AS cleaned_count,
+             COALESCE(SUM(CASE WHEN t.content_rating = 'explicit' AND cv.kind = 'linked_track' AND lt.id IS NOT NULL THEN 1 ELSE 0 END), 0) AS linked_count,
              COALESCE(SUM(CASE WHEN t.content_rating = 'explicit' AND cv.kind = 'generated_audio' THEN 1 ELSE 0 END), 0) AS generated_count,
              COALESCE(SUM(CASE WHEN t.content_rating = 'unknown' THEN 1 ELSE 0 END), 0) AS unknown_count
            FROM tracks t
            LEFT JOIN clean_variants cv ON cv.track_id = t.id
+           LEFT JOIN tracks lt ON lt.id = cv.linked_track_id AND lt.missing = 0 AND lt.content_rating != 'explicit'
            WHERE t.missing = 0`,
         )
         .get();
@@ -311,8 +324,19 @@ export function createCleanVariantRepository(
         }
       }
 
+      const isVariantActive = (variant: CleanVariant | undefined): boolean => {
+        if (!variant) {
+          return false;
+        }
+        if (variant.kind === "generated_audio") {
+          return true;
+        }
+        const linked = linkedTracksById.get(variant.linkedTrackId);
+        return linked !== undefined && !linked.missing && linked.contentRating !== "explicit";
+      };
+
       const filteredTracks = hydratedExplicit.filter((track) => {
-        const hasVariant = variantByTrackId.has(track.id);
+        const hasVariant = isVariantActive(variantByTrackId.get(track.id));
         if (filter === "cleaned" && !hasVariant) {
           return false;
         }
@@ -330,7 +354,9 @@ export function createCleanVariantRepository(
       });
 
       const pageTracks = filteredTracks.slice(0, limit);
-      const needsSuggestion = pageTracks.some((track) => !variantByTrackId.has(track.id));
+      const needsSuggestion = pageTracks.some(
+        (track) => !isVariantActive(variantByTrackId.get(track.id)),
+      );
       let nonExplicitPool: readonly Track[] = [];
       if (needsSuggestion) {
         const candidateRows = db
@@ -343,7 +369,8 @@ export function createCleanVariantRepository(
       }
 
       return pageTracks.map((track) => {
-        const cleanVariant = variantByTrackId.get(track.id) ?? null;
+        const rawVariant = variantByTrackId.get(track.id);
+        const cleanVariant = isVariantActive(rawVariant) ? (rawVariant ?? null) : null;
         const linkedTrack =
           cleanVariant?.kind === "linked_track"
             ? (linkedTracksById.get(cleanVariant.linkedTrackId) ?? null)

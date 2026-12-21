@@ -122,5 +122,18 @@ describe("@hum/playlist-engine FamilyMode filtering", () => {
     );
     expect(radio.tracks.map((t) => t.id)).toEqual([explicitCleaned.id]);
     expect(radio.tracks[0]?.cleanVariantKind).toBe("generated_audio");
+
+    // Linked CleanVariant whose counterpart becomes missing = 1 is treated as inactive in both SmartPlaylists and Radio
+    db.cleanVariants.setVariant(explicitUncleaned.id, {
+      kind: "linked_track",
+      linkedTrackId: cleanTrack.id,
+    });
+    expect(engine.evaluate(spec, { familyMode: true }).map((t) => t.id)).toContain(
+      explicitUncleaned.id,
+    );
+    db.tracks.setMissing(cleanTrack.id, true);
+    expect(engine.evaluate(spec, { familyMode: true }).map((t) => t.id)).toEqual([
+      explicitCleaned.id,
+    ]);
   });
 });

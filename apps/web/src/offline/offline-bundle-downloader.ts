@@ -6,6 +6,7 @@ import {
   StreamProfileSchema,
   type Track,
   type TranscodeFormat,
+  hasTrackCleanVariant,
   isTrackHiddenInFamilyMode,
   resolveTrackAudioVariant,
 } from "@hum/domain";
@@ -198,9 +199,15 @@ export async function downloadTracksIntoBundle(
 
     const selected = selectOfflineTrackDownloadProfile(track, quality, transcodeFormat);
     const requestedVariant = resolveTrackAudioVariant(track, familyMode);
+    const explicitVariantParam =
+      requestedVariant === "clean"
+        ? ({ variant: "clean" as const } as const)
+        : hasTrackCleanVariant(track)
+          ? ({ variant: "original" as const } as const)
+          : {};
     const streamUrl = apiClient.getTrackStreamUrl(track.id, {
       ...selected.streamOptions,
-      ...(requestedVariant === "clean" ? { variant: "clean" as const } : {}),
+      ...explicitVariantParam,
     });
     const cacheKey = getCanonicalTrackCacheKey(track.id, requestedVariant);
 
@@ -241,6 +248,11 @@ export async function downloadTracksIntoBundle(
       const actualVariant: StreamAudioVariant = headerVariant.success
         ? headerVariant.data
         : requestedVariant;
+      // Fail closed: never store non-clean audio bytes under the `?variant=clean` offline cache key.
+      if (requestedVariant === "clean" && actualVariant !== "clean") {
+        hadError = true;
+        continue;
+      }
       const contentType = resolveAudioContentType(
         audioBytes,
         response.headers.get("Content-Type"),

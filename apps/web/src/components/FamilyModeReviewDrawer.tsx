@@ -22,6 +22,7 @@ import { type HumApiClient, defaultApiClient } from "../api/client";
 import { useDebouncedValue } from "../hooks/use-debounced-value";
 import type { FamilyModeController } from "../hooks/use-family-mode";
 import { useEscapeLayer, useFocusTrap } from "../hooks/use-overlay-dialog";
+import { ContentRatingBadge } from "./ContentRatingBadge";
 import { TrackArtwork } from "./TrackArtwork";
 import { formatDuration } from "./format";
 
@@ -442,9 +443,7 @@ export function FamilyModeReviewDrawer({
                           <span className="family-review-title" title={track.metadata.title}>
                             {track.metadata.title}
                           </span>
-                          <span className="content-rating-explicit-badge content-rating-explicit-badge--compact">
-                            E
-                          </span>
+                          <ContentRatingBadge track={track} compact />
                           <span className="family-source-pill">
                             {formatRatingSourceLabel(track.contentRatingSource)}
                           </span>

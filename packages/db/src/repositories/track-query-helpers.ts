@@ -18,7 +18,7 @@ import {
   tagsTable,
   trackGenresTable,
   trackTagsTable,
-  type tracksTable,
+  tracksTable,
 } from "../schema.js";
 
 const SQLITE_IN_CHUNK_SIZE = 500;
@@ -152,13 +152,42 @@ export function hydrateTrackRows(
       .select({
         trackId: cleanVariantsTable.trackId,
         kind: cleanVariantsTable.kind,
+        linkedTrackId: cleanVariantsTable.linkedTrackId,
       })
       .from(cleanVariantsTable)
       .where(inArray(cleanVariantsTable.trackId, chunk))
       .all();
 
+    const linkedIds: string[] = [];
     for (const row of variantRows) {
-      cleanVariantKindByTrack.set(row.trackId, row.kind);
+      if (row.kind === "linked_track" && row.linkedTrackId !== null) {
+        linkedIds.push(row.linkedTrackId);
+      }
+    }
+    const activeLinkedIds = new Set<string>();
+    if (linkedIds.length > 0) {
+      const linkedRows = db
+        .select({
+          id: tracksTable.id,
+          missing: tracksTable.missing,
+          contentRating: tracksTable.contentRating,
+        })
+        .from(tracksTable)
+        .where(inArray(tracksTable.id, linkedIds))
+        .all();
+      for (const linked of linkedRows) {
+        if (!linked.missing && linked.contentRating !== "explicit") {
+          activeLinkedIds.add(linked.id);
+        }
+      }
+    }
+
+    for (const row of variantRows) {
+      if (row.kind === "generated_audio") {
+        cleanVariantKindByTrack.set(row.trackId, row.kind);
+      } else if (row.linkedTrackId !== null && activeLinkedIds.has(row.linkedTrackId)) {
+        cleanVariantKindByTrack.set(row.trackId, row.kind);
+      }
     }
   }
 
@@ -333,11 +362,12 @@ export const ONLY_HIDDEN_LIVE_SQL =
   "(hum_is_live_recording(t.title, t.album) = 1 AND t.preference != 'liked')";
 
 /**
- * SQL predicate for FamilyMode: excludes explicit Tracks that do NOT have a registered CleanVariant.
- * Explicit Tracks with a CleanVariant remain visible (their stream transparently swaps server-side).
+ * SQL predicate for FamilyMode: excludes explicit Tracks that do NOT have an active CleanVariant
+ * (either a `generated_audio` variant or a `linked_track` pointing to a non-missing, non-explicit Track).
+ * Explicit Tracks with an active CleanVariant remain visible (their stream transparently swaps server-side).
  */
 export const EXCLUDE_UNCLEANED_EXPLICIT_SQL =
-  "(t.content_rating != 'explicit' OR EXISTS (SELECT 1 FROM clean_variants cv WHERE cv.track_id = t.id))";
+  "(t.content_rating != 'explicit' OR EXISTS (SELECT 1 FROM clean_variants cv WHERE cv.track_id = t.id AND (cv.kind = 'generated_audio' OR EXISTS (SELECT 1 FROM tracks lt WHERE lt.id = cv.linked_track_id AND lt.missing = 0 AND lt.content_rating != 'explicit'))))";
 
 export interface LiveRecordingCounts {
   readonly hiddenLiveTrackCount: number;

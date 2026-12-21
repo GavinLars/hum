@@ -26,7 +26,15 @@ const RAW_SQL_STRICT_PREFIXES = ["packages/db/src/", "packages/playlist-engine/s
 const ALLOWED_WEB_AUDIO_FILE = "apps/web/src/player/web-audio-eq.ts";
 const ALLOWED_HISTORY_ROUTING_FILE = "apps/web/src/hooks/use-url-routing.ts";
 const ALLOWED_GLOBAL_ESCAPE_FILE = "apps/web/src/hooks/use-overlay-dialog.ts";
+const ALLOWED_CONTENT_RATING_BADGE_FILE = "apps/web/src/components/ContentRatingBadge.tsx";
 const WEB_MAIN_TSX_PATH = "apps/web/src/main.tsx";
+const GITIGNORE_PATH = ".gitignore";
+const DOMAIN_FAMILY_MODE_PATH = "packages/domain/src/family-mode.ts";
+const CLEAN_AUDIO_WORDLIST_PATH = "scripts/clean-audio/explicit_words.txt";
+const PYTHON_HELPER_DIRS = ["scripts/clean-audio", "scripts/lyrics"];
+const REQUIRED_GITIGNORE_ENTRIES = [".venv-clean-audio/", ".venv-lyrics/", "data/clean-variants/"];
+const FORBIDDEN_EXPLICIT_BADGE_CLASS_PATTERN =
+  /\b(?:explicit-badge|content-rating-explicit-badge|content-rating-clean-badge)\b/;
 const FORBIDDEN_WEB_AUDIO_IDENTIFIERS = new Set([
   "AudioContext",
   "webkitAudioContext",
@@ -515,6 +523,22 @@ function checkConsumerCopyLeaks(relPosixPath, sourceFile, errors) {
     ) {
       inspectRenderedStringExpr(node.expression);
     } else if (ts.isJsxAttribute(node) && ts.isIdentifier(node.name)) {
+      if (
+        node.name.text === "className" &&
+        relPosixPath !== ALLOWED_CONTENT_RATING_BADGE_FILE &&
+        node.initializer
+      ) {
+        const classText = ts.isStringLiteral(node.initializer)
+          ? node.initializer.text
+          : node.initializer.getText(sourceFile);
+        const badgeMatch = FORBIDDEN_EXPLICIT_BADGE_CLASS_PATTERN.exec(classText);
+        if (badgeMatch) {
+          const line = getLine(sourceFile, node);
+          errors.push(
+            `${relPosixPath}:${line}: forbidden hand-rolled explicit/clean badge class "${badgeMatch[0]}" outside ${ALLOWED_CONTENT_RATING_BADGE_FILE}; render <ContentRatingBadge track={track} /> instead`,
+          );
+        }
+      }
       if (CONSUMER_COPY_JSX_ATTRS.has(node.name.text) && node.initializer) {
         if (ts.isStringLiteral(node.initializer)) {
           inspectCopyText(node.initializer.text, node.initializer);
@@ -636,6 +660,142 @@ async function checkIosViewportHtml(errors) {
   }
 }
 
+async function checkCrossRuntimeCleanAudioContracts(errors) {
+  // 1. Verify .gitignore hygiene for local AI venvs and generated clean audio artifacts.
+  try {
+    const gitignore = await readFile(GITIGNORE_PATH, "utf8");
+    const lines = new Set(
+      gitignore
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0 && !line.startsWith("#")),
+    );
+    for (const required of REQUIRED_GITIGNORE_ENTRIES) {
+      if (!lines.has(required)) {
+        errors.push(
+          `${GITIGNORE_PATH}: missing required ignore entry "${required}" for local AI venvs / clean audio derivatives`,
+        );
+      }
+    }
+  } catch {
+    errors.push(`${GITIGNORE_PATH}: missing repository .gitignore`);
+  }
+
+  // 2. Verify cross-runtime profanity wordlist parity between @hum/domain and scripts/clean-audio/explicit_words.txt.
+  try {
+    const domainSrc = await readFile(DOMAIN_FAMILY_MODE_PATH, "utf8");
+    const wordlistText = await readFile(CLEAN_AUDIO_WORDLIST_PATH, "utf8");
+    const domainSourceFile = ts.createSourceFile(
+      DOMAIN_FAMILY_MODE_PATH,
+      domainSrc,
+      ts.ScriptTarget.Latest,
+      true,
+    );
+
+    const domainPatterns = [];
+    function collectPatterns(node) {
+      if (
+        ts.isVariableDeclaration(node) &&
+        ts.isIdentifier(node.name) &&
+        node.name.text === "EXPLICIT_LYRICS_PATTERNS" &&
+        node.initializer &&
+        ts.isArrayLiteralExpression(node.initializer)
+      ) {
+        for (const el of node.initializer.elements) {
+          if (!ts.isObjectLiteralExpression(el)) {
+            continue;
+          }
+          for (const prop of el.properties) {
+            if (
+              ts.isPropertyAssignment(prop) &&
+              ts.isIdentifier(prop.name) &&
+              prop.name.text === "pattern" &&
+              ts.isRegularExpressionLiteral(prop.initializer)
+            ) {
+              const raw = prop.initializer.text;
+              const lastSlash = raw.lastIndexOf("/");
+              if (lastSlash > 1) {
+                domainPatterns.push(raw.slice(1, lastSlash));
+              }
+            }
+          }
+        }
+      }
+      ts.forEachChild(node, collectPatterns);
+    }
+    collectPatterns(domainSourceFile);
+
+    const pythonRegexEntries = new Set();
+    const pythonPlainWords = new Set();
+    for (const rawLine of wordlistText.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (line.length === 0 || line.startsWith("#")) {
+        continue;
+      }
+      if (line.toLowerCase().startsWith("regex:")) {
+        pythonRegexEntries.add(line.slice(6).trim());
+      } else {
+        pythonPlainWords.add(line.toLowerCase());
+      }
+    }
+
+    if (domainPatterns.length === 0) {
+      errors.push(
+        `${DOMAIN_FAMILY_MODE_PATH}: failed to extract EXPLICIT_LYRICS_PATTERNS for cross-runtime parity check`,
+      );
+    } else {
+      for (const patternBody of domainPatterns) {
+        const simpleWordMatch = /^\\b([a-z]+)\\b$/i.exec(patternBody);
+        const matchedAsPlainWord =
+          simpleWordMatch?.[1] !== undefined &&
+          pythonPlainWords.has(simpleWordMatch[1].toLowerCase());
+        if (!pythonRegexEntries.has(patternBody) && !matchedAsPlainWord) {
+          errors.push(
+            `${CLEAN_AUDIO_WORDLIST_PATH}: missing @hum/domain EXPLICIT_LYRICS_PATTERNS entry "${patternBody}" (keep TS lyrics scanner and Python stem-splicer wordlist in sync)`,
+          );
+        }
+      }
+    }
+  } catch (err) {
+    errors.push(
+      `Cross-runtime clean-audio wordlist parity check failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+
+  // 3. Verify Python helper scripts never invoke shell-enabled subprocesses and sandbox FFmpeg decode.
+  for (const dir of PYTHON_HELPER_DIRS) {
+    let entries;
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (!entry.isFile() || !entry.name.endsWith(".py")) {
+        continue;
+      }
+      const relPosixPath = `${dir}/${entry.name}`;
+      const pySource = await readFile(path.join(dir, entry.name), "utf8");
+      if (/\bshell\s*=\s*True\b/.test(pySource)) {
+        errors.push(`${relPosixPath}: forbidden subprocess shell=True in Python helper`);
+      }
+      if (/\bos\.(?:system|popen)\s*\(/.test(pySource)) {
+        errors.push(`${relPosixPath}: forbidden os.system()/os.popen() in Python helper`);
+      }
+      if (entry.name === "clean_audio.py") {
+        if (
+          !pySource.includes('"-protocol_whitelist"') ||
+          !pySource.includes('"-format_whitelist"')
+        ) {
+          errors.push(
+            `${relPosixPath}: FFmpeg audio decode must pass -protocol_whitelist and -format_whitelist`,
+          );
+        }
+      }
+    }
+  }
+}
+
 async function main() {
   const errors = [];
   let checkedCount = 0;
@@ -682,6 +842,7 @@ async function main() {
   }
 
   await checkIosViewportHtml(errors);
+  await checkCrossRuntimeCleanAudioContracts(errors);
   const cssCount = await checkStylesheetCeilings(errors);
 
   if (errors.length > 0) {
@@ -694,7 +855,7 @@ async function main() {
   }
 
   console.log(
-    `arch:check passed (${checkedCount} TS files, ${cssCount} CSS files: no deep imports, no raw SELECT *, canonical glossary terms, clean consumer copy, iOS PWA audio/viewport guards, routing/Escape/state-updater discipline, CSS manifest parity, within file-size ceilings).`,
+    `arch:check passed (${checkedCount} TS files, ${cssCount} CSS files: no deep imports, no raw SELECT *, canonical glossary terms, clean consumer copy, <ContentRatingBadge> containment, iOS PWA audio/viewport guards, routing/Escape/state-updater discipline, CSS manifest parity, cross-runtime clean-audio/gitignore contracts, within file-size ceilings).`,
   );
 }
 

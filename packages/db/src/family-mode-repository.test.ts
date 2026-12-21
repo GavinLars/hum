@@ -137,12 +137,32 @@ describe("@hum/db FamilyMode, ContentRating & CleanVariant repositories", () => 
     expect(status.linkedVariantCount).toBe(1);
     expect(status.generatedVariantCount).toBe(0);
 
+    // Reject linking an explicit Track as a CleanVariant
+    expect(() =>
+      db.cleanVariants.setVariant(explicitWithVariant.id, {
+        kind: "linked_track",
+        linkedTrackId: explicitUncleaned.id,
+      }),
+    ).toThrow(/explicit/i);
+
+    // If a linked clean counterpart later goes missing on disk, FamilyMode immediately treats the
+    // explicit Track as un-cleaned (hidden from queries, cleanVariantKind=null, status counts updated).
+    db.tracks.setMissing(cleanCounterpart.id, true);
+    expect(db.tracks.getById(explicitWithVariant.id)?.cleanVariantKind).toBeNull();
+    expect(db.tracks.list({ familyMode: true }).items).toEqual([]);
+    const statusAfterMissing = db.cleanVariants.getStatus(true);
+    expect(statusAfterMissing.cleanedTrackCount).toBe(0);
+    expect(statusAfterMissing.linkedVariantCount).toBe(0);
+    expect(statusAfterMissing.uncleanedExplicitTrackCount).toBe(2);
+    expect(
+      db.cleanVariants
+        .listExplicitTracksForReview({ filter: "needs_clean" })
+        .map((item) => item.track.id),
+    ).toContain(explicitWithVariant.id);
+
     // Unlink variant and verify cleanVariantKind resets to null
     expect(db.cleanVariants.deleteByTrackId(explicitWithVariant.id)).toBe(true);
     expect(db.tracks.getById(explicitWithVariant.id)?.cleanVariantKind).toBeNull();
-    expect(db.tracks.list({ familyMode: true }).items.map((t) => t.id)).toEqual([
-      cleanCounterpart.id,
-    ]);
     expect(explicitUncleaned.contentRating).toBe("explicit");
   });
 

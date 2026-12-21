@@ -134,7 +134,11 @@ function hydrateTrackRows(
     }
 
     const rawVariantRows = sqlite
-      .prepare(`SELECT track_id, kind FROM clean_variants WHERE track_id IN (${placeholders})`)
+      .prepare(
+        `SELECT cv.track_id, cv.kind FROM clean_variants cv
+         WHERE cv.track_id IN (${placeholders})
+           AND (cv.kind = 'generated_audio' OR EXISTS (SELECT 1 FROM tracks lt WHERE lt.id = cv.linked_track_id AND lt.missing = 0 AND lt.content_rating != 'explicit'))`,
+      )
       .all(...chunk);
     for (const row of parseStrictRows(
       RawTrackCleanVariantRowSchema,
@@ -242,9 +246,9 @@ function fetchCandidateTrackRows(
 
   if (familyMode) {
     conditions.push(
-      "(t.content_rating != ? OR EXISTS (SELECT 1 FROM clean_variants cv WHERE cv.track_id = t.id))",
+      "(t.content_rating != ? OR EXISTS (SELECT 1 FROM clean_variants cv WHERE cv.track_id = t.id AND (cv.kind = 'generated_audio' OR EXISTS (SELECT 1 FROM tracks lt WHERE lt.id = cv.linked_track_id AND lt.missing = 0 AND lt.content_rating != ?))))",
     );
-    params.push("explicit");
+    params.push("explicit", "explicit");
   }
 
   if (excludeTrackIds.length > 0) {

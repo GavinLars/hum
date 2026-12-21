@@ -1,7 +1,7 @@
 # Spec 006: `hum` v6 — Daily Polish, Smarter Queue & Discovery, Real-World Top Tracks, and Explicit/Clean Family Mode
 
-- **Status**: In Progress (Last Completed Ticket: Ticket `049`)
-- **Last Completed Milestone**: v5 (`Tickets 026–040` + Batch Retro `003`)
+- **Status**: Complete (Tickets `041`–`051` merged on `main`, last commit `b153353`)
+- **Last Completed Ticket**: Ticket `051` (`b153353`)
 - **Glossary Updates**: Minted `ContentRating`, `CleanVariant`, `FamilyMode`, `ArtistTopTrack`, and `RadioSeed` in [docs/glossary.md](../glossary.md).
 - **New ADR**: [ADR 005: Family Mode, Clean Variants, and Non-Destructive Instrumental-Stem Splicing](../adr/005-family-mode-clean-variants-and-non-destructive-stem-splicing.md).
 

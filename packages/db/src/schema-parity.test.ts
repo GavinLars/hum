@@ -33,114 +33,117 @@ function readNumberField(row: Record<string, unknown>, key: string): number {
   return value;
 }
 
+function assertSchemaMatchesDrizzle(client: DatabaseSync, label: string): void {
+  const dialect = new SQLiteSyncDialect();
+  const drizzleTables = Object.values(humSchema).map((table) => getTableConfig(table));
+  const expectedTableNames = drizzleTables.map((t) => t.name).sort();
+
+  // Verify exact set of managed base tables (excluding migrations metadata, sqlite internals, and FTS5 shadow tables).
+  const sqliteTables = client
+    .prepare(
+      `SELECT name FROM sqlite_master
+       WHERE type = 'table'
+         AND name NOT LIKE 'sqlite_%'
+         AND name != '__hum_migrations'
+         AND name != 'tracks_fts'
+         AND name NOT LIKE 'tracks_fts_%'
+       ORDER BY name ASC`,
+    )
+    .all()
+    .map((row) => readStringField(row, "name"));
+
+  expect(sqliteTables, `${label}: managed tables mismatch`).toEqual(expectedTableNames);
+
+  for (const tableConfig of drizzleTables) {
+    const pragmaCols = client
+      .prepare(`PRAGMA table_info("${tableConfig.name}")`)
+      .all()
+      .map((row) => ({
+        name: readStringField(row, "name"),
+        notNull: readNumberField(row, "notnull") === 1,
+        pk: readNumberField(row, "pk") > 0,
+      }));
+
+    const expectedPrimaryKeys = new Set<string>();
+    for (const col of tableConfig.columns) {
+      if (col.primary) {
+        expectedPrimaryKeys.add(col.name);
+      }
+    }
+    for (const pk of tableConfig.primaryKeys) {
+      for (const col of pk.columns) {
+        expectedPrimaryKeys.add(col.name);
+      }
+    }
+
+    const expectedCols = tableConfig.columns.map((col) => ({
+      name: col.name,
+      notNull: col.notNull,
+      pk: expectedPrimaryKeys.has(col.name),
+    }));
+
+    expect(pragmaCols, `${label}: columns mismatch for table "${tableConfig.name}"`).toEqual(
+      expectedCols,
+    );
+
+    // Compare declared indexes (names, uniqueness, and COLLATE NOCASE expressions).
+    const sqliteIndexRows = client
+      .prepare(
+        `SELECT name, sql FROM sqlite_master
+         WHERE type = 'index'
+           AND tbl_name = ?
+           AND sql IS NOT NULL
+         ORDER BY name ASC`,
+      )
+      .all(tableConfig.name)
+      .map((row) => ({
+        name: readStringField(row, "name"),
+        sql: readStringField(row, "sql"),
+      }));
+
+    const indexListRows = client
+      .prepare(`PRAGMA index_list("${tableConfig.name}")`)
+      .all()
+      .map((row) => ({
+        name: readStringField(row, "name"),
+        unique: readNumberField(row, "unique") === 1,
+      }));
+    const uniqueByIndexName = new Map(indexListRows.map((row) => [row.name, row.unique]));
+
+    const actualIndexes = sqliteIndexRows.map((row) => ({
+      name: row.name,
+      unique: uniqueByIndexName.get(row.name) ?? false,
+      usesNocase: /COLLATE\s+NOCASE/i.test(row.sql),
+    }));
+
+    const expectedIndexes = tableConfig.indexes
+      .map((idx) => {
+        const usesNocase = idx.config.columns.some((col) => {
+          if ("queryChunks" in col) {
+            return /COLLATE\s+NOCASE/i.test(dialect.sqlToQuery(col).sql);
+          }
+          return false;
+        });
+        return {
+          name: idx.config.name,
+          unique: idx.config.unique,
+          usesNocase,
+        };
+      })
+      .sort((a, b) => a.name.localeCompare(b.name));
+
+    expect(actualIndexes, `${label}: indexes mismatch for table "${tableConfig.name}"`).toEqual(
+      expectedIndexes,
+    );
+  }
+}
+
 describe("@hum/db Drizzle schema vs SQL migration parity", () => {
   it("matches every table, column, nullability, primary key, and index 1:1 after runMigrations", () => {
     const client = openInMemorySqlite();
     try {
       runMigrations(client);
-
-      const dialect = new SQLiteSyncDialect();
-      const drizzleTables = Object.values(humSchema).map((table) => getTableConfig(table));
-      const expectedTableNames = drizzleTables.map((t) => t.name).sort();
-
-      // Verify exact set of managed base tables (excluding migrations metadata, sqlite internals, and FTS5 shadow tables).
-      const sqliteTables = client
-        .prepare(
-          `SELECT name FROM sqlite_master
-           WHERE type = 'table'
-             AND name NOT LIKE 'sqlite_%'
-             AND name != '__hum_migrations'
-             AND name != 'tracks_fts'
-             AND name NOT LIKE 'tracks_fts_%'
-           ORDER BY name ASC`,
-        )
-        .all()
-        .map((row) => readStringField(row, "name"));
-
-      expect(sqliteTables).toEqual(expectedTableNames);
-
-      for (const tableConfig of drizzleTables) {
-        const pragmaCols = client
-          .prepare(`PRAGMA table_info("${tableConfig.name}")`)
-          .all()
-          .map((row) => ({
-            name: readStringField(row, "name"),
-            notNull: readNumberField(row, "notnull") === 1,
-            pk: readNumberField(row, "pk") > 0,
-          }));
-
-        const expectedPrimaryKeys = new Set<string>();
-        for (const col of tableConfig.columns) {
-          if (col.primary) {
-            expectedPrimaryKeys.add(col.name);
-          }
-        }
-        for (const pk of tableConfig.primaryKeys) {
-          for (const col of pk.columns) {
-            expectedPrimaryKeys.add(col.name);
-          }
-        }
-
-        const expectedCols = tableConfig.columns.map((col) => ({
-          name: col.name,
-          notNull: col.notNull,
-          pk: expectedPrimaryKeys.has(col.name),
-        }));
-
-        expect(pragmaCols, `columns mismatch for table "${tableConfig.name}"`).toEqual(
-          expectedCols,
-        );
-
-        // Compare declared indexes (names, uniqueness, and COLLATE NOCASE expressions).
-        const sqliteIndexRows = client
-          .prepare(
-            `SELECT name, sql FROM sqlite_master
-             WHERE type = 'index'
-               AND tbl_name = ?
-               AND sql IS NOT NULL
-             ORDER BY name ASC`,
-          )
-          .all(tableConfig.name)
-          .map((row) => ({
-            name: readStringField(row, "name"),
-            sql: readStringField(row, "sql"),
-          }));
-
-        const indexListRows = client
-          .prepare(`PRAGMA index_list("${tableConfig.name}")`)
-          .all()
-          .map((row) => ({
-            name: readStringField(row, "name"),
-            unique: readNumberField(row, "unique") === 1,
-          }));
-        const uniqueByIndexName = new Map(indexListRows.map((row) => [row.name, row.unique]));
-
-        const actualIndexes = sqliteIndexRows.map((row) => ({
-          name: row.name,
-          unique: uniqueByIndexName.get(row.name) ?? false,
-          usesNocase: /COLLATE\s+NOCASE/i.test(row.sql),
-        }));
-
-        const expectedIndexes = tableConfig.indexes
-          .map((idx) => {
-            const usesNocase = idx.config.columns.some((col) => {
-              if ("queryChunks" in col) {
-                return /COLLATE\s+NOCASE/i.test(dialect.sqlToQuery(col).sql);
-              }
-              return false;
-            });
-            return {
-              name: idx.config.name,
-              unique: idx.config.unique,
-              usesNocase,
-            };
-          })
-          .sort((a, b) => a.name.localeCompare(b.name));
-
-        expect(actualIndexes, `indexes mismatch for table "${tableConfig.name}"`).toEqual(
-          expectedIndexes,
-        );
-      }
+      assertSchemaMatchesDrizzle(client, "fresh DB");
     } finally {
       client.close();
     }
@@ -239,6 +242,9 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
 
       const upgradeRun = runMigrations(legacyClient);
       expect(upgradeRun.appliedIds.length).toBeGreaterThan(0);
+
+      // Verify upgraded legacy DB matches Drizzle schema 1:1 (columns, nullability, PKs, and indexes).
+      assertSchemaMatchesDrizzle(legacyClient, "upgraded legacy DB");
 
       // Confirm 0012_deduplicate_smart_playlists keeps only the single canonical earliest Unheard Gems
       // and enforces case-insensitive uniqueness on upgraded DBs.
@@ -376,11 +382,16 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
         generated_audio_path: null,
       });
 
-      // Reject invalid content_rating enum values
+      // Reject invalid content_rating & content_rating_source enum values
       expect(() =>
         legacyClient.exec("UPDATE tracks SET content_rating = 'pg13' WHERE id = 'legacy-track';"),
       ).toThrow();
-      // Reject self-referencing linked_track_id or mixed generated_audio_path payloads
+      expect(() =>
+        legacyClient.exec(
+          "UPDATE tracks SET content_rating_source = 'ai' WHERE id = 'legacy-track';",
+        ),
+      ).toThrow();
+      // Reject self-referencing linked_track_id, mixed payloads, or blank generated_audio_path
       expect(() =>
         legacyClient.exec(`
           INSERT INTO clean_variants (track_id, kind, linked_track_id, generated_audio_path, created_at, updated_at)
@@ -393,6 +404,36 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
           VALUES ('legacy-clean-track', 'generated_audio', 'legacy-track', 'clean.opus', '2026-12-21T00:00:00.000Z', '2026-12-21T00:00:00.000Z');
         `),
       ).toThrow();
+      expect(() =>
+        legacyClient.exec(`
+          INSERT INTO clean_variants (track_id, kind, linked_track_id, generated_audio_path, created_at, updated_at)
+          VALUES ('legacy-clean-track', 'generated_audio', NULL, '   ', '2026-12-21T00:00:00.000Z', '2026-12-21T00:00:00.000Z');
+        `),
+      ).toThrow();
+
+      // Confirm ON DELETE CASCADE removes clean_variants row when its linked_track_id is deleted,
+      // and confirm valid generated_audio insertion succeeds cleanly on upgraded DBs.
+      legacyClient.exec("DELETE FROM tracks WHERE id = 'legacy-clean-track';");
+      const cascadedRow = legacyClient
+        .prepare("SELECT track_id FROM clean_variants WHERE track_id = 'legacy-track'")
+        .get();
+      expect(cascadedRow).toBeUndefined();
+
+      legacyClient.exec(`
+        INSERT INTO clean_variants (track_id, kind, linked_track_id, generated_audio_path, created_at, updated_at)
+        VALUES ('legacy-track', 'generated_audio', NULL, 'legacy-track.opus', '2026-12-21T00:00:00.000Z', '2026-12-21T00:00:00.000Z');
+      `);
+      const generatedVariantRow = legacyClient
+        .prepare(
+          "SELECT track_id, kind, linked_track_id, generated_audio_path FROM clean_variants WHERE track_id = 'legacy-track'",
+        )
+        .get();
+      expect(generatedVariantRow).toEqual({
+        track_id: "legacy-track",
+        kind: "generated_audio",
+        linked_track_id: null,
+        generated_audio_path: "legacy-track.opus",
+      });
     } finally {
       legacyClient.close();
     }
