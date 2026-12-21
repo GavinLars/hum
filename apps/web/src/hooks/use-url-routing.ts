@@ -29,7 +29,7 @@ export interface UseUrlRoutingOptions {
 
 export function readCurrentWindowRoute(): AppRoute {
   if (typeof window === "undefined") {
-    return { kind: "library", tab: "albums" };
+    return { kind: "home" };
   }
   return parseAppRoute(window.location.pathname, window.location.search);
 }
@@ -61,6 +61,13 @@ export function useUrlRouting({
     (route: AppRoute): void => {
       closeSmartPlaylistBuilder();
       switch (route.kind) {
+        case "home":
+          setSelectedTag(null);
+          selectManualPlaylist(null);
+          selectSmartPlaylist(null);
+          selectVibe(null);
+          setActiveSection("home");
+          break;
         case "library":
           setSelectedTag(null);
           selectManualPlaylist(null);
@@ -209,14 +216,8 @@ export function useUrlRouting({
       return;
     }
     const currentBrowserUrl = `${window.location.pathname}${window.location.search}`;
-    if (
-      currentBrowserUrl === derivedUrl ||
-      (currentBrowserUrl === "/" && derivedUrl === "/library")
-    ) {
+    if (currentBrowserUrl === derivedUrl) {
       lastCommittedUrlRef.current = derivedUrl;
-      if (currentBrowserUrl !== derivedUrl) {
-        window.history.replaceState(null, "", derivedUrl);
-      }
       return;
     }
     lastCommittedUrlRef.current = derivedUrl;

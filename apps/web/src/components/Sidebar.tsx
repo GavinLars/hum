@@ -5,6 +5,7 @@ import {
   Disc3,
   Hash,
   Heart,
+  Home,
   ListMusic,
   LogOut,
   Plus,
@@ -17,6 +18,7 @@ import {
 } from "lucide-react";
 
 export type NavigationSection =
+  | "home"
   | "library"
   | "recap"
   | "liked"
@@ -169,6 +171,16 @@ export function Sidebar({
         </button>
 
         <div className="sidebar-group-label">Collection</div>
+        <button
+          type="button"
+          className={`nav-item ${isSectionActive("home") ? "nav-item--active" : ""}`}
+          aria-current={isSectionActive("home") ? "page" : undefined}
+          onClick={() => selectPrimarySection("home")}
+        >
+          <Home size={16} />
+          <span>Home</span>
+        </button>
+
         <button
           type="button"
           className={`nav-item ${isSectionActive("library") ? "nav-item--active" : ""}`}

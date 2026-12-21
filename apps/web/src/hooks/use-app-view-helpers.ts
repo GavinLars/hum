@@ -14,6 +14,7 @@ import {
   isLibraryTrackSection,
 } from "../components/AppHeader";
 import type { NavigationSection } from "../components/Sidebar";
+import type { RouteStateSnapshot } from "./app-routes";
 import type { LibraryBrowseController } from "./use-library-browse";
 import type { PlaylistsController } from "./use-playlists";
 import type { SmartPlaylistsController } from "./use-smart-playlists";
@@ -51,6 +52,7 @@ export function useAppTrackSync(params: {
   readonly syncVibeTrack: (updated: Track) => void;
   readonly syncBrowseTrack: (updated: Track) => void;
   readonly syncRecapTrackRef: React.MutableRefObject<(updated: Track) => void>;
+  readonly syncHomeTrackRef: React.MutableRefObject<(updated: Track) => void>;
 }): {
   readonly handleTrackPlayed: (updated: Track) => void;
   readonly createSyncTrackEverywhere: (deps: {
@@ -66,6 +68,7 @@ export function useAppTrackSync(params: {
     syncVibeTrack,
     syncBrowseTrack,
     syncRecapTrackRef,
+    syncHomeTrackRef,
   } = params;
 
   const handleTrackPlayed = useCallback(
@@ -76,10 +79,12 @@ export function useAppTrackSync(params: {
       syncVibeTrack(updated);
       syncBrowseTrack(updated);
       syncRecapTrackRef.current(updated);
+      syncHomeTrackRef.current(updated);
     },
     [
       replacePaginatedTrack,
       syncBrowseTrack,
+      syncHomeTrackRef,
       syncManualPlaylistTrack,
       syncRecapTrackRef,
       syncSmartPlaylistTrack,
@@ -331,4 +336,63 @@ export function useAppActionHandlers(params: UseAppActionHandlersParams): AppAct
     handleSelectTagFromTrack,
     handleShuffleTracks,
   };
+}
+
+export function buildRouteStateSnapshot(params: {
+  readonly activeSection: NavigationSection;
+  readonly selectedTag: string | null;
+  readonly libraryBrowse: LibraryBrowseController;
+  readonly manualPlaylists: PlaylistsController;
+  readonly smartPlaylists: SmartPlaylistsController;
+  readonly vibes: VibesController;
+}): RouteStateSnapshot {
+  const { activeSection, selectedTag, libraryBrowse, manualPlaylists, smartPlaylists, vibes } =
+    params;
+  return {
+    activeSection,
+    selectedTag,
+    libraryBrowseMode: libraryBrowse.mode,
+    selectedAlbum: libraryBrowse.selectedAlbum
+      ? {
+          album: libraryBrowse.selectedAlbum.album,
+          artist: libraryBrowse.selectedAlbum.artist,
+        }
+      : null,
+    selectedArtistName: libraryBrowse.selectedArtist?.artist ?? null,
+    selectedPlaylistId: manualPlaylists.selectedPlaylistId,
+    selectedSmartPlaylistId: smartPlaylists.selectedPlaylistId,
+    selectedVibeId: vibes.selectedVibeId,
+  };
+}
+
+export function usePlayWhenEmpty(params: {
+  readonly isAuthenticated: boolean;
+  readonly isOnline: boolean;
+  readonly tracks: readonly Track[];
+  readonly handleShuffleTracks: (
+    tracks: readonly Track[],
+    contextSource?: PlaybackContextSource | null,
+  ) => void;
+}): () => void {
+  const { isAuthenticated, isOnline, tracks, handleShuffleTracks } = params;
+  return useCallback((): void => {
+    const libraryContext = { kind: "library", label: "Library" } as const;
+    if (tracks.length > 0) {
+      handleShuffleTracks(tracks, libraryContext);
+      return;
+    }
+    if (!isAuthenticated || !isOnline) {
+      return;
+    }
+    void defaultApiClient
+      .listTracks({ limit: 50, sortBy: "addedAt", sortDirection: "desc" })
+      .then((page) => {
+        if (page.items.length > 0) {
+          handleShuffleTracks(page.items, libraryContext);
+        }
+      })
+      .catch(() => {
+        // Non-fatal; user can still pick a track manually.
+      });
+  }, [handleShuffleTracks, isAuthenticated, isOnline, tracks]);
 }

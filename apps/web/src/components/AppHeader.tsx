@@ -13,6 +13,7 @@ import {
 } from "@hum/domain";
 import {
   ArrowDownUp,
+  BarChart3,
   Hash,
   MicOff,
   RefreshCw,
@@ -27,6 +28,7 @@ import type { RefObject } from "react";
 import type { LibraryBrowseMode } from "../hooks/use-library-browse";
 import type { LibrarySettingsController } from "../hooks/use-library-settings";
 import type { SmartPlaylistBuilderMode } from "../hooks/use-smart-playlists";
+import { MobileLibraryOptionsMenu } from "./MobileLibraryOptionsMenu";
 import type { NavigationSection } from "./Sidebar";
 
 const SORT_LABELS: Readonly<Record<TrackListSortField, string>> = {
@@ -74,6 +76,8 @@ export interface SectionHeadingContext {
 
 export function computeSectionHeading(ctx: SectionHeadingContext): string {
   switch (ctx.activeSection) {
+    case "home":
+      return "Home";
     case "queue":
       return "Playback Queue";
     case "recap":
@@ -185,6 +189,7 @@ export interface AppHeaderProps {
   readonly onTriggerUpload: () => void;
   readonly onOpenOfflineBundles: () => void;
   readonly onOpenUniversalSearch: () => void;
+  readonly onOpenRecap: () => void;
   readonly onOpenSettings: () => void;
   readonly onSyncPendingPreferences: () => void;
   readonly onSelectTag: (tagName: string | null) => void;
@@ -229,6 +234,7 @@ export function AppHeader({
   onTriggerUpload,
   onOpenOfflineBundles,
   onOpenUniversalSearch,
+  onOpenRecap,
   onOpenSettings,
   onSyncPendingPreferences,
   onSelectTag,
@@ -286,6 +292,44 @@ export function AppHeader({
               title="Universal Search (Ctrl+K)"
             >
               <Search size={18} />
+            </button>
+            {showSearchAndSort ? (
+              <MobileLibraryOptionsMenu
+                isAlbumsGrid={isAlbumsGrid}
+                isArtistsGrid={isArtistsGrid}
+                libraryBrowseMode={libraryBrowseMode}
+                showSort={showSearchAndSort}
+                showUpload={showMobileUpload}
+                albumSortBy={albumSortBy}
+                albumSortDirection={albumSortDirection}
+                artistSortBy={artistSortBy}
+                artistSortDirection={artistSortDirection}
+                sortBy={sortBy}
+                sortDirection={sortDirection}
+                debouncedSearch={debouncedSearch}
+                isOnline={isOnline}
+                librarySettings={librarySettings}
+                onAlbumSortByChange={onAlbumSortByChange}
+                onToggleAlbumSortDirection={onToggleAlbumSortDirection}
+                onArtistSortByChange={onArtistSortByChange}
+                onToggleArtistSortDirection={onToggleArtistSortDirection}
+                onSortByChange={onSortByChange}
+                onToggleSortDirection={onToggleSortDirection}
+                onTriggerUpload={onTriggerUpload}
+                onOpenHiddenLiveDrawer={onOpenHiddenLiveDrawer}
+              />
+            ) : null}
+            <button
+              type="button"
+              className={`icon-btn top-bar-utility-btn top-bar-mobile-recap-btn ${
+                activeSection === "recap" ? "top-bar-utility-btn--active" : ""
+              }`}
+              onClick={onOpenRecap}
+              aria-label="Open Recap"
+              aria-current={activeSection === "recap" ? "page" : undefined}
+              title="Recap"
+            >
+              <BarChart3 size={18} />
             </button>
             <button
               type="button"

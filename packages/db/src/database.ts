@@ -19,6 +19,7 @@ import {
   createCleanVariantRepository,
 } from "./repositories/clean-variant-repository.js";
 import { type EqRepository, createEqRepository } from "./repositories/eq-repository.js";
+import { type HomeRepository, createHomeRepository } from "./repositories/home-repository.js";
 import { type LyricsRepository, createLyricsRepository } from "./repositories/lyrics-repository.js";
 import {
   type MetadataEnrichmentRepository,
@@ -83,6 +84,7 @@ export interface HumDatabase {
   readonly lyrics: LyricsRepository;
   readonly eq: EqRepository;
   readonly stats: StatsRepository;
+  readonly home: HomeRepository;
   readonly metadataEnrichment: MetadataEnrichmentRepository;
   readonly artistTopTracks: ArtistTopTracksRepository;
   readonly cleanVariants: CleanVariantRepository;
@@ -215,6 +217,7 @@ export function openHumDatabase(options: OpenDatabaseOptions): HumDatabase {
     lyrics: createLyricsRepository(db),
     eq: createEqRepository(db),
     stats: createStatsRepository(db, client, tracks),
+    home: createHomeRepository(db, client),
     metadataEnrichment: createMetadataEnrichmentRepository(db, client),
     artistTopTracks: createArtistTopTracksRepository(db, client),
     cleanVariants: createCleanVariantRepository(db, client),

@@ -1,7 +1,6 @@
 import type {
   OfflineBundle,
   PlaybackContextSource,
-  PlaylistSummary,
   Preference,
   RadioSeed,
   Track,
@@ -14,7 +13,6 @@ import type { StartRadioOptions } from "../player/use-queue-autoplay";
 import { AlbumDetailView } from "./AlbumDetailView";
 import { ArtistDetailView } from "./ArtistDetailView";
 import { AlbumCard, ArtistCard } from "./BrowseCards";
-import { QuickAccessHub, type QuickAccessTarget } from "./QuickAccessHub";
 
 export interface LibraryBrowseViewProps {
   readonly browse: LibraryBrowseController;
@@ -48,10 +46,6 @@ export interface LibraryBrowseViewProps {
   readonly onAddToPlaylist?: ((track: Track) => void) | undefined;
   readonly onNavigateToArtist?: ((artistName: string) => void) | undefined;
   readonly onNavigateToAlbum?: ((albumName: string, artist?: string | null) => void) | undefined;
-  readonly quickAccessPlaylists?: readonly PlaylistSummary[] | undefined;
-  readonly getBundleForVibe?: ((vibeId: VibeId) => OfflineBundle | null) | undefined;
-  readonly onQuickAccess?: ((target: QuickAccessTarget) => void) | undefined;
-  readonly showQuickAccess?: boolean | undefined;
 }
 
 export function LibraryBrowseView({
@@ -75,10 +69,6 @@ export function LibraryBrowseView({
   onAddToPlaylist,
   onNavigateToArtist,
   onNavigateToAlbum,
-  quickAccessPlaylists,
-  getBundleForVibe,
-  onQuickAccess,
-  showQuickAccess = false,
 }: LibraryBrowseViewProps): React.JSX.Element {
   // Album Detail View
   if (browse.selectedAlbum !== null) {
@@ -168,13 +158,6 @@ export function LibraryBrowseView({
 
     return (
       <section className="browse-scroll" aria-label="Albums">
-        {showQuickAccess && onQuickAccess && getBundleForVibe ? (
-          <QuickAccessHub
-            playlists={quickAccessPlaylists ?? []}
-            getBundleForVibe={getBundleForVibe}
-            onSelectTarget={onQuickAccess}
-          />
-        ) : null}
         <div className="browse-grid browse-grid--albums">
           {browse.albums.map((album) => (
             <AlbumCard

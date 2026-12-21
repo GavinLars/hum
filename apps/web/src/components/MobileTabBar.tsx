@@ -1,4 +1,4 @@
-import { BarChart3, CloudDownload, Disc3, Sparkles } from "lucide-react";
+import { CloudDownload, Disc3, Home, Sparkles } from "lucide-react";
 import type { NavigationSection } from "./Sidebar";
 
 export interface MobileTabBarProps {
@@ -20,7 +20,28 @@ export function MobileTabBar({
     <nav className="mobile-tab-bar" aria-label="Mobile navigation">
       <button
         type="button"
+        className={`mobile-tab ${activeSection === "home" ? "mobile-tab--active" : ""}`}
+        aria-current={activeSection === "home" ? "page" : undefined}
+        onClick={() => {
+          onClearTag();
+          onSelectSection("home");
+        }}
+      >
+        <Home size={20} />
+        <span>Home</span>
+      </button>
+
+      <button
+        type="button"
         className={`mobile-tab ${activeSection === "library" || activeSection === "liked" || activeSection === "disliked" || activeSection === "tags" ? "mobile-tab--active" : ""}`}
+        aria-current={
+          activeSection === "library" ||
+          activeSection === "liked" ||
+          activeSection === "disliked" ||
+          activeSection === "tags"
+            ? "page"
+            : undefined
+        }
         onClick={() => {
           onClearTag();
           onSelectSection("library");
@@ -33,6 +54,7 @@ export function MobileTabBar({
       <button
         type="button"
         className={`mobile-tab ${activeSection === "smart-playlists" ? "mobile-tab--active" : ""}`}
+        aria-current={activeSection === "smart-playlists" ? "page" : undefined}
         onClick={() => {
           onClearTag();
           onSelectSection("smart-playlists");
@@ -45,6 +67,7 @@ export function MobileTabBar({
       <button
         type="button"
         className={`mobile-tab ${activeSection === "offline" ? "mobile-tab--active" : ""}`}
+        aria-current={activeSection === "offline" ? "page" : undefined}
         onClick={() => {
           onClearTag();
           onSelectSection("offline");
@@ -55,18 +78,6 @@ export function MobileTabBar({
           {!isOnline || offlineBundleCount > 0 ? <span className="mobile-tab-dot" /> : null}
         </span>
         <span>Offline</span>
-      </button>
-
-      <button
-        type="button"
-        className={`mobile-tab ${activeSection === "recap" ? "mobile-tab--active" : ""}`}
-        onClick={() => {
-          onClearTag();
-          onSelectSection("recap");
-        }}
-      >
-        <BarChart3 size={20} />
-        <span>Recap</span>
       </button>
     </nav>
   );

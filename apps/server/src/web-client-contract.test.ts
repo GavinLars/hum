@@ -676,7 +676,37 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
     const unlinkedTrack = await client.deleteTrackCleanVariant(uploaded.track.id);
     expect(unlinkedTrack.cleanVariantKind).toBeNull();
 
+    // Personalized Home endpoint (Ticket 051): honors FamilyMode, Hide Live Recordings & returns all 7 Vibes
+    const homeFamilyOn = await client.getHomeFeed({ limit: 8 });
+    expect(homeFamilyOn.familyMode).toBe(true);
+    expect(homeFamilyOn.vibes).toHaveLength(7);
+    expect(homeFamilyOn.vibes.map((entry) => entry.vibe.id)).toEqual([
+      "car",
+      "flight",
+      "focus",
+      "gym",
+      "late-night",
+      "chill",
+      "hype",
+    ]);
+    // uploaded.track is explicit without CleanVariant, so FamilyMode excludes it from Home shelves
+    expect(
+      homeFamilyOn.recentlyPlayed.some(
+        (item) =>
+          (item.kind === "album" && item.album.album === "Updated Album") ||
+          (item.kind === "track" && item.track.id === uploaded.track.id),
+      ),
+    ).toBe(false);
+    expect(homeFamilyOn.unheardGems.some((t) => t.id === uploaded.track.id)).toBe(false);
+
     await client.updateLibrarySettings({ familyMode: false });
+
+    const homeFamilyOff = await client.getHomeFeed({ limit: 8, hideLiveRecordings: true });
+    expect(homeFamilyOff.familyMode).toBe(false);
+    expect(homeFamilyOff.hideLiveRecordings).toBe(true);
+    expect(homeFamilyOff.vibes).toHaveLength(7);
+    expect(homeFamilyOff.recentlyAdded.length).toBeGreaterThanOrEqual(1);
+    expect(homeFamilyOff.recentlyPlayed.length).toBeGreaterThanOrEqual(1);
 
     // Logout
     const loggedOut = await client.logout();

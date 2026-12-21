@@ -12,6 +12,7 @@ import { lazy } from "react";
 import type { CreateSmartPlaylistInput } from "../api/client";
 import type { EqualizerController } from "../hooks/use-equalizer";
 import type { FamilyModeController } from "../hooks/use-family-mode";
+import type { HomeFeedController } from "../hooks/use-home-feed";
 import type { LibraryBrowseController } from "../hooks/use-library-browse";
 import type { LibraryRootsController } from "../hooks/use-library-roots";
 import type { LibrarySettingsController } from "../hooks/use-library-settings";
@@ -25,10 +26,10 @@ import type { AudioPlayerController } from "../player/use-audio-player";
 import { LazyViewBoundary } from "./LazyViewBoundary";
 import { OfflineBundlesView } from "./OfflineBundlesView";
 import { QueuePanel } from "./QueuePanel";
-import type { QuickAccessTarget } from "./QuickAccessHub";
 import type { NavigationSection } from "./Sidebar";
 import { TrackList } from "./TrackList";
 
+const LazyHomeView = lazy(() => import("./HomeView").then((m) => ({ default: m.HomeView })));
 const LazyLibraryBrowseView = lazy(() =>
   import("./LibraryBrowseView").then((m) => ({ default: m.LibraryBrowseView })),
 );
@@ -48,6 +49,7 @@ export interface MainSectionViewProps {
   readonly showLibraryTrackList: boolean;
   readonly tags: readonly Tag[];
   readonly paginatedTracks: PaginatedTracksState;
+  readonly home: HomeFeedController;
   readonly libraryBrowse: LibraryBrowseController;
   readonly manualPlaylists: PlaylistsController;
   readonly smartPlaylists: SmartPlaylistsController;
@@ -84,10 +86,11 @@ export interface MainSectionViewProps {
   readonly onSaveSmartPlaylistAsManual: (playlist: SmartPlaylist, tracks: readonly Track[]) => void;
   readonly onSaveVibeAsManual: (vibe: Vibe, tracks: readonly Track[]) => void;
   readonly onSaveQueueAsManual: (tracks: readonly Track[]) => void;
-  readonly showQuickAccess?: boolean | undefined;
-  readonly onQuickAccess?: ((target: QuickAccessTarget) => void) | undefined;
   readonly onNavigateToArtist?: ((artistName: string) => void) | undefined;
   readonly onNavigateToAlbum?: ((albumName: string, artist?: string | null) => void) | undefined;
+  readonly onOpenVibe?: ((vibe: Vibe) => void) | undefined;
+  readonly onOpenPlaylistById?: ((playlistId: string) => void) | undefined;
+  readonly onSelectSection?: ((section: NavigationSection) => void) | undefined;
   readonly offlineResetNonce?: number | undefined;
 }
 
@@ -99,6 +102,7 @@ export function MainSectionView({
   showLibraryTrackList,
   tags,
   paginatedTracks,
+  home,
   libraryBrowse,
   manualPlaylists,
   smartPlaylists,
@@ -129,10 +133,11 @@ export function MainSectionView({
   onSaveSmartPlaylistAsManual,
   onSaveVibeAsManual,
   onSaveQueueAsManual,
-  showQuickAccess,
-  onQuickAccess,
   onNavigateToArtist,
   onNavigateToAlbum,
+  onOpenVibe,
+  onOpenPlaylistById,
+  onSelectSection,
   offlineResetNonce,
 }: MainSectionViewProps): React.JSX.Element {
   const activeTrackId = player.currentTrack?.id ?? null;
@@ -147,6 +152,27 @@ export function MainSectionView({
           : trimmedSearch.length > 0
             ? { kind: "search", label: `Search: “${trimmedSearch}”` }
             : { kind: "library", label: "Library" };
+
+  if (activeSection === "home") {
+    return (
+      <LazyViewBoundary resetKey="home" label="Home">
+        <LazyHomeView
+          home={home}
+          player={player}
+          isOnline={offline.isOnline}
+          getBundleForVibe={offline.getBundleForVibe}
+          onOpenAlbum={(albumName, artist) => onNavigateToAlbum?.(albumName, artist)}
+          onOpenArtist={(artistName) => onNavigateToArtist?.(artistName)}
+          onOpenVibe={(vibe) => onOpenVibe?.(vibe)}
+          onOpenPlaylist={(playlistId) => onOpenPlaylistById?.(playlistId)}
+          onOpenLibrary={() => onSelectSection?.("library")}
+          onOpenLiked={() => onSelectSection?.("liked")}
+          onOpenRecap={() => onSelectSection?.("recap")}
+          onOpenPlaylists={() => onSelectSection?.("smart-playlists")}
+        />
+      </LazyViewBoundary>
+    );
+  }
 
   if (showBrowseView) {
     return (
@@ -174,10 +200,6 @@ export function MainSectionView({
           onAddToPlaylist={onAddToPlaylist}
           onNavigateToArtist={onNavigateToArtist}
           onNavigateToAlbum={onNavigateToAlbum}
-          quickAccessPlaylists={manualPlaylists.playlists}
-          getBundleForVibe={offline.getBundleForVibe}
-          onQuickAccess={onQuickAccess}
-          showQuickAccess={showQuickAccess}
         />
       </LazyViewBoundary>
     );

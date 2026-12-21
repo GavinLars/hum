@@ -81,6 +81,7 @@ describe("Sidebar active highlight resolution", () => {
     ).toEqual({ kind: "section", section: "library" });
 
     const nonTagSections: readonly NavigationSection[] = [
+      "home",
       "library",
       "recap",
       "liked",

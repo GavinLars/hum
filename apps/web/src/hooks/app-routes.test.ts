@@ -12,6 +12,7 @@ import {
 describe("app-routes", () => {
   it("parses and formats all canonical application routes", () => {
     const cases: ReadonlyArray<{ readonly url: string; readonly route: AppRoute }> = [
+      { url: "/", route: { kind: "home" } },
       { url: "/library", route: { kind: "library", tab: "albums" } },
       { url: "/library?tab=artists", route: { kind: "library", tab: "artists" } },
       { url: "/library?tab=tracks", route: { kind: "library", tab: "tracks" } },
@@ -43,10 +44,11 @@ describe("app-routes", () => {
   });
 
   it("handles root slash, legacy aliases, and unknown paths gracefully", () => {
-    expect(parseAppRoute("/")).toEqual({ kind: "library", tab: "albums" });
+    expect(parseAppRoute("/")).toEqual({ kind: "home" });
+    expect(parseAppRoute("/home")).toEqual({ kind: "home" });
     expect(parseAppRoute("/folders")).toEqual({ kind: "settings" });
     expect(parseAppRoute("/vibes/nonexistent")).toEqual({ kind: "playlists" });
-    expect(parseAppRoute("/unknown/path")).toEqual({ kind: "library", tab: "albums" });
+    expect(parseAppRoute("/unknown/path")).toEqual({ kind: "home" });
   });
 
   it("encodes dots and slashes safely for Hono static-asset SPA fallback", () => {

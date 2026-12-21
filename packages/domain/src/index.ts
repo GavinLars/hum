@@ -197,6 +197,18 @@ export {
 } from "./family-mode.js";
 
 export {
+  DEFAULT_HOME_SHELF_LIMIT,
+  type HomeFeedResponse,
+  HomeFeedResponseSchema,
+  type HomeRecentlyPlayedItem,
+  HomeRecentlyPlayedItemSchema,
+  type HomeVibeCard,
+  HomeVibeCardSchema,
+  MAX_HOME_SHELF_LIMIT,
+  REDISCOVER_MIN_DAYS_UNPLAYED,
+} from "./home.js";
+
+export {
   HIDE_LIVE_RECORDINGS_SETTING_KEY,
   type LibrarySettings,
   LibrarySettingsSchema,

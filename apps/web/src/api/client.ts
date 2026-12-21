@@ -39,6 +39,12 @@ import {
   createFamilyModeApiMethods,
 } from "./family-mode-types.js";
 import {
+  type GetHomeFeedParams,
+  type HomeApiClientMethods,
+  buildGetHomeFeedQueryString,
+  createHomeApiMethods,
+} from "./home-types.js";
+import {
   type CreateLibraryRootInput,
   type LibraryAdminApiClientMethods,
   type UploadTrackResult,
@@ -70,6 +76,7 @@ export {
   type SetTrackCleanVariantResponse,
   buildFamilyModeReviewQueryString,
 };
+export { type GetHomeFeedParams, buildGetHomeFeedQueryString };
 export type { CreateLibraryRootInput, UploadTrackResult };
 export type { StartMetadataEnrichmentRequestOptions } from "./metadata-types.js";
 export type {
@@ -230,6 +237,7 @@ export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
 export interface HumApiClient
   extends EqApiClientMethods,
     FamilyModeApiClientMethods,
+    HomeApiClientMethods,
     LibraryAdminApiClientMethods,
     LyricsApiClientMethods,
     MetadataApiClientMethods,
@@ -405,6 +413,7 @@ export function createHumApiClient(
   return {
     ...createEqApiMethods(requestJson, requestVoid),
     ...createFamilyModeApiMethods(requestJson),
+    ...createHomeApiMethods(requestJson),
     ...createLibraryAdminApiMethods(requestJson, requestVoid),
     ...createLyricsApiMethods(requestJson),
     ...createMetadataApiMethods(requestJson),

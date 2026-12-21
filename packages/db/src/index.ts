@@ -42,6 +42,11 @@ export type {
   UpsertTrackAudioAnalysisInput,
   UpsertTrackEqOverrideInput,
 } from "./repositories/eq-repository.js";
+export type {
+  GetHomeShelvesInput,
+  HomeRepository,
+  HomeShelvesData,
+} from "./repositories/home-repository.js";
 export type { LyricsRepository, UpsertTrackLyricsInput } from "./repositories/lyrics-repository.js";
 export type {
   AlbumEnrichmentTarget,
