@@ -8,6 +8,7 @@ import { MainSectionView } from "./components/MainSectionView";
 import { MobileTabBar } from "./components/MobileTabBar";
 import { PlaybackChrome } from "./components/PlaybackChrome";
 import { type NavigationSection, Sidebar } from "./components/Sidebar";
+import { getInitialSectionFromRoute } from "./hooks/app-routes";
 import { useAppNavigation } from "./hooks/use-app-navigation";
 import {
   computeAppViewDerivedState,
@@ -29,13 +30,19 @@ import { usePlaylists } from "./hooks/use-playlists";
 import { useRecap } from "./hooks/use-recap";
 import { useSmartPlaylists } from "./hooks/use-smart-playlists";
 import { useTrackMutations } from "./hooks/use-track-mutations";
+import { readCurrentWindowRoute, useUrlRouting } from "./hooks/use-url-routing";
 import { useVibes } from "./hooks/use-vibes";
 import { useOfflineBundles } from "./offline/use-offline-bundles";
 import { useAudioPlayer } from "./player/use-audio-player";
 
 export function App(): React.JSX.Element {
-  const [activeSection, setActiveSection] = useState<NavigationSection>("library");
-  const [selectedTag, setSelectedTag] = useState<string | null>(null);
+  const initialRoute = useMemo(() => readCurrentWindowRoute(), []);
+  const [activeSection, setActiveSection] = useState<NavigationSection>(() =>
+    getInitialSectionFromRoute(initialRoute),
+  );
+  const [selectedTag, setSelectedTag] = useState<string | null>(() =>
+    initialRoute.kind === "tags" ? initialRoute.tag : null,
+  );
   const [searchInput, setSearchInput] = useState("");
   const [sortBy, setSortBy] = useState<TrackListSortField>("addedAt");
   const [sortDirection, setSortDirection] = useState<SortDirection>("desc");
@@ -44,6 +51,7 @@ export function App(): React.JSX.Element {
   const [desktopLyricsOpen, setDesktopLyricsOpen] = useState(false);
   const [eqOpen, setEqOpen] = useState(false);
   const [hiddenLiveDrawerOpen, setHiddenLiveDrawerOpen] = useState(false);
+  const [universalSearchOpen, setUniversalSearchOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const mainContentRef = useRef<HTMLElement | null>(null);
@@ -169,7 +177,7 @@ export function App(): React.JSX.Element {
   const libraryRoots = useLibraryRoots({
     isAuthenticated,
     isOnline: offline.isOnline,
-    isActiveSection: activeSection === "library-roots",
+    isActiveSection: activeSection === "settings",
     onLibraryChanged: handleLibraryChanged,
   });
 
@@ -183,6 +191,8 @@ export function App(): React.JSX.Element {
   });
 
   const player = useAudioPlayer(defaultApiClient, {
+    isOnline: offline.isOnline,
+    isAuthenticated,
     onTrackPlayed: handleTrackPlayed,
     resolveOfflineAudioUrl: offline.resolveOfflineAudioBlobUrl,
     onQueueOfflinePlayEvent: offline.queuePlayEvent,
@@ -250,21 +260,33 @@ export function App(): React.JSX.Element {
     onActionError: setActionError,
   });
 
+  const clearInlineSearch = useCallback((): void => {
+    setSearchInput("");
+  }, []);
+
   const {
     offlineResetNonce,
     handleSelectSection,
     handleSelectSidebarPlaylist,
     handleSelectSidebarSmartPlaylist,
     handleQuickAccess,
+    handleOpenAlbumFromSearch,
+    handleOpenArtistFromSearch,
+    handleOpenPlaylistFromSearch,
+    handleOpenSmartPlaylistFromSearch,
+    handleOpenVibeFromSearch,
   } = useAppNavigation({
     mainContentRef,
     setActiveSection,
     setSelectedTag,
     closeSmartPlaylistBuilder: smartPlaylists.closeBuilder,
     resetLibraryBrowseToRoot: libraryBrowse.resetToRoot,
+    openAlbumByKey: libraryBrowse.openAlbumByKey,
+    openArtistByName: libraryBrowse.openArtistByName,
     selectManualPlaylist: manualPlaylists.selectPlaylist,
     selectSmartPlaylist: smartPlaylists.selectPlaylist,
     selectVibe: vibes.selectVibe,
+    onClearSearch: clearInlineSearch,
   });
 
   const {
@@ -286,7 +308,7 @@ export function App(): React.JSX.Element {
     setSelectedTag,
     setActionError,
     handlePreferenceChange,
-    playTrackFromList: player.playTrackFromList,
+    shuffleTracksFromList: player.shuffleTracksFromList,
   });
 
   const playlistModals = usePlaylistModals({
@@ -295,13 +317,82 @@ export function App(): React.JSX.Element {
     onPlaylistCreated: handlePlaylistCreated,
   });
 
+  const routeState = useMemo(
+    () => ({
+      activeSection,
+      selectedTag,
+      libraryBrowseMode: libraryBrowse.mode,
+      selectedAlbum: libraryBrowse.selectedAlbum
+        ? {
+            album: libraryBrowse.selectedAlbum.album,
+            artist: libraryBrowse.selectedAlbum.artist,
+          }
+        : null,
+      selectedArtistName: libraryBrowse.selectedArtist?.artist ?? null,
+      selectedPlaylistId: manualPlaylists.selectedPlaylistId,
+      selectedSmartPlaylistId: smartPlaylists.selectedPlaylistId,
+      selectedVibeId: vibes.selectedVibeId,
+    }),
+    [
+      activeSection,
+      libraryBrowse.mode,
+      libraryBrowse.selectedAlbum,
+      libraryBrowse.selectedArtist?.artist,
+      manualPlaylists.selectedPlaylistId,
+      selectedTag,
+      smartPlaylists.selectedPlaylistId,
+      vibes.selectedVibeId,
+    ],
+  );
+
+  useUrlRouting({
+    enabled: isAuthenticated,
+    mainContentRef,
+    routeState,
+    setActiveSection,
+    setSelectedTag,
+    setLibraryBrowseMode: libraryBrowse.setMode,
+    openAlbumByKey: libraryBrowse.openAlbumByKey,
+    openArtistByName: libraryBrowse.openArtistByName,
+    resetLibraryBrowseToRoot: libraryBrowse.resetToRoot,
+    selectManualPlaylist: manualPlaylists.selectPlaylist,
+    selectSmartPlaylist: smartPlaylists.selectPlaylist,
+    selectVibe: vibes.selectVibe,
+    closeSmartPlaylistBuilder: smartPlaylists.closeBuilder,
+  });
+
+  const handleToggleUniversalSearch = useCallback((): void => {
+    setUniversalSearchOpen((prev) => !prev);
+  }, []);
+
   useGlobalShortcuts({
     enabled: isAuthenticated || authState.status === "offline-local",
     isAuthenticated,
     hasCurrentTrack: player.currentTrack !== null,
-    searchInputRef,
     onTogglePlayPause: player.togglePlayPause,
+    onToggleUniversalSearch: handleToggleUniversalSearch,
   });
+
+  const handlePlayWhenEmpty = useCallback((): void => {
+    const libraryContext = { kind: "library", label: "Library" } as const;
+    if (paginatedTracks.tracks.length > 0) {
+      handleShuffleTracks(paginatedTracks.tracks, libraryContext);
+      return;
+    }
+    if (!isAuthenticated || !offline.isOnline) {
+      return;
+    }
+    void defaultApiClient
+      .listTracks({ limit: 50, sortBy: "addedAt", sortDirection: "desc" })
+      .then((page) => {
+        if (page.items.length > 0) {
+          handleShuffleTracks(page.items, libraryContext);
+        }
+      })
+      .catch(() => {
+        // Non-fatal; user can still pick a track manually.
+      });
+  }, [handleShuffleTracks, isAuthenticated, offline.isOnline, paginatedTracks.tracks]);
 
   const statusGate = renderAppStatusGate({
     auth,
@@ -345,7 +436,7 @@ export function App(): React.JSX.Element {
 
   return (
     <div
-      className={`app-shell ${player.isPlaying ? "app-shell--playing" : ""} ${player.currentTrack ? "app-shell--has-track" : ""}`}
+      className={`app-shell ${player.isPlaying ? "app-shell--playing" : ""} ${player.currentTrack ? "app-shell--has-track" : ""} ${desktopLyricsOpen && player.currentTrack ? "app-shell--lyrics-open" : ""}`}
       onDragEnter={uploads.dragHandlers.onDragEnter}
       onDragOver={uploads.dragHandlers.onDragOver}
       onDragLeave={uploads.dragHandlers.onDragLeave}
@@ -371,7 +462,7 @@ export function App(): React.JSX.Element {
         playlists={manualPlaylists.playlists}
         smartPlaylists={smartPlaylists.smartPlaylists}
         libraryRootCount={libraryRoots.libraryRoots.length}
-        queueCount={player.queue.trackIds.length}
+        queueCount={player.queueMetrics.upNextCount}
         offlineBundleCount={offline.bundles.length}
         pendingPreferenceCount={offline.pendingPreferences.length}
         isOnline={offline.isOnline}
@@ -388,6 +479,7 @@ export function App(): React.JSX.Element {
           smartPlaylists.openCreate();
           setActiveSection("smart-playlists");
         }}
+        onOpenUniversalSearch={() => setUniversalSearchOpen(true)}
         onTriggerUpload={uploads.triggerFilePicker}
         onLogout={auth.logout}
       />
@@ -428,7 +520,9 @@ export function App(): React.JSX.Element {
             setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))
           }
           onTriggerUpload={uploads.triggerFilePicker}
-          onOpenOfflineBundles={() => setActiveSection("offline")}
+          onOpenOfflineBundles={() => handleSelectSection("offline")}
+          onOpenUniversalSearch={() => setUniversalSearchOpen(true)}
+          onOpenSettings={() => handleSelectSection("settings")}
           onSyncPendingPreferences={() => void offline.syncPendingPreferences()}
           onSelectTag={setSelectedTag}
           librarySettings={librarySettings}
@@ -442,6 +536,8 @@ export function App(): React.JSX.Element {
 
         <MainSectionView
           activeSection={activeSection}
+          selectedTag={selectedTag}
+          searchQuery={debouncedSearch}
           showBrowseView={showBrowseView}
           showLibraryTrackList={showLibraryTrackList}
           tags={tags}
@@ -453,7 +549,15 @@ export function App(): React.JSX.Element {
           recap={recap}
           libraryRoots={libraryRoots}
           librarySettings={librarySettings}
+          eq={eq}
+          onOpenEq={() => setEqOpen(true)}
           onOpenHiddenLiveDrawer={() => setHiddenLiveDrawerOpen(true)}
+          onOpenDisliked={() => handleSelectSection("disliked")}
+          onSelectTagFromSettings={(tagName) => {
+            setSelectedTag(tagName);
+            setActiveSection("tags");
+          }}
+          onOpenOfflineBundles={() => handleSelectSection("offline")}
           offline={offline}
           player={player}
           onShuffleTracks={handleShuffleTracks}
@@ -495,7 +599,9 @@ export function App(): React.JSX.Element {
         onToggleVibe={handleToggleVibe}
         onEditMetadata={setEditingTrack}
         onAddToPlaylist={playlistModals.openAddToPlaylist}
-        onOpenQueue={() => setActiveSection("queue")}
+        onSaveQueueAsPlaylist={playlistModals.openSaveQueue}
+        onOpenQueue={() => handleSelectSection("queue")}
+        onPlayWhenEmpty={handlePlayWhenEmpty}
       />
 
       <MobileTabBar
@@ -509,6 +615,8 @@ export function App(): React.JSX.Element {
       <AppOverlays
         editingTrack={editingTrack}
         hiddenLiveDrawerOpen={hiddenLiveDrawerOpen}
+        universalSearchOpen={universalSearchOpen}
+        isAuthenticated={isAuthenticated}
         isOnline={offline.isOnline}
         activeTrackId={player.currentTrack?.id ?? null}
         librarySettings={librarySettings}
@@ -517,13 +625,23 @@ export function App(): React.JSX.Element {
         uploads={uploads}
         onCloseMetadataDrawer={() => setEditingTrack(null)}
         onCloseHiddenLiveDrawer={() => setHiddenLiveDrawerOpen(false)}
+        onCloseUniversalSearch={() => setUniversalSearchOpen(false)}
         onSaveMetadata={handleSaveMetadata}
         onAttachTag={handleAttachTag}
         onDetachTag={handleDetachTag}
         onToggleVibe={handleToggleVibe}
         onPreferenceChange={handlePreferenceChange}
         onLikeAndKeepLiveTrack={handleLikeAndKeepLiveTrack}
-        onPlayTrack={(track, contextTracks) => player.playTrackFromList(track, contextTracks)}
+        onPlayTrack={(track, contextTracks, contextSource) =>
+          player.playTrackFromList(track, contextTracks, contextSource)
+        }
+        onPlayTrackNext={player.playTrackNext}
+        onEnqueueTrack={player.enqueueTrack}
+        onOpenAlbumFromSearch={handleOpenAlbumFromSearch}
+        onOpenArtistFromSearch={handleOpenArtistFromSearch}
+        onOpenPlaylistFromSearch={handleOpenPlaylistFromSearch}
+        onOpenSmartPlaylistFromSearch={handleOpenSmartPlaylistFromSearch}
+        onOpenVibeFromSearch={handleOpenVibeFromSearch}
       />
     </div>
   );

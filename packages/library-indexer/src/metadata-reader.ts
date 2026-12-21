@@ -32,6 +32,8 @@ const MAX_GENRE_LENGTH = 100;
 const MAX_GENRES = 50;
 const MIN_TRACK_NUMBER = 1;
 const MAX_TRACK_NUMBER = 9999;
+const MIN_DISC_NUMBER = 1;
+const MAX_DISC_NUMBER = 999;
 
 const TRACK_NUMBER_STRING_PATTERN = /^0*(\d{1,4})(?:\s*(?:\/|of)\s*\d+)?$/i;
 
@@ -45,6 +47,18 @@ const NATIVE_TRACK_NUMBER_TAG_IDS: readonly string[] = [
   "track_number",
   "track number",
   "track:part_number",
+];
+
+const NATIVE_DISC_NUMBER_TAG_IDS: readonly string[] = [
+  "discnumber",
+  "disc",
+  "disk",
+  "tpos",
+  "wm/partofset",
+  "disc_number",
+  "disc number",
+  "part_number",
+  "album:part_number",
 ];
 
 /**
@@ -76,6 +90,14 @@ export function parseTrackNumberValue(raw: unknown): number | null {
   return null;
 }
 
+export function parseDiscNumberValue(raw: unknown): number | null {
+  const parsed = parseTrackNumberValue(raw);
+  if (parsed === null) {
+    return null;
+  }
+  return parsed >= MIN_DISC_NUMBER && parsed <= MAX_DISC_NUMBER ? parsed : null;
+}
+
 export interface NativeTagEntry {
   readonly id: string;
   readonly value: unknown;
@@ -85,8 +107,27 @@ export interface TrackNumberTagSource {
   readonly common: {
     readonly trackNumber?: unknown;
     readonly track?: unknown;
+    readonly discNumber?: unknown;
+    readonly disk?: unknown;
   };
   readonly native?: Readonly<Record<string, readonly NativeTagEntry[] | undefined>> | undefined;
+}
+
+function flattenNativeEntries(
+  native: Readonly<Record<string, readonly NativeTagEntry[] | undefined>> | undefined,
+): NativeTagEntry[] {
+  if (!native) {
+    return [];
+  }
+  const allEntries: NativeTagEntry[] = [];
+  for (const entries of Object.values(native)) {
+    if (entries) {
+      for (const entry of entries) {
+        allEntries.push(entry);
+      }
+    }
+  }
+  return allEntries;
 }
 
 /**
@@ -101,23 +142,38 @@ export function extractTrackNumberFromTags(source: TrackNumberTagSource): number
     return fromCommon;
   }
 
-  if (!source.native) {
-    return null;
-  }
-
-  const allEntries: NativeTagEntry[] = [];
-  for (const entries of Object.values(source.native)) {
-    if (entries) {
-      for (const entry of entries) {
-        allEntries.push(entry);
-      }
-    }
-  }
-
+  const allEntries = flattenNativeEntries(source.native);
   for (const preferredId of NATIVE_TRACK_NUMBER_TAG_IDS) {
     for (const entry of allEntries) {
       if (entry.id.trim().toLowerCase() === preferredId) {
         const parsed = parseTrackNumberValue(entry.value);
+        if (parsed !== null) {
+          return parsed;
+        }
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Extracts a positive integer disc number from `music-metadata` common fields,
+ * falling back to native Vorbis (`DISCNUMBER`), ID3 (`TPOS`), iTunes (`disk`),
+ * and ASF (`WM/PartOfSet`) tags when `common.disk` is absent.
+ */
+export function extractDiscNumberFromTags(source: TrackNumberTagSource): number | null {
+  const fromCommon =
+    parseDiscNumberValue(source.common.discNumber) ?? parseDiscNumberValue(source.common.disk);
+  if (fromCommon !== null) {
+    return fromCommon;
+  }
+
+  const allEntries = flattenNativeEntries(source.native);
+  for (const preferredId of NATIVE_DISC_NUMBER_TAG_IDS) {
+    for (const entry of allEntries) {
+      if (entry.id.trim().toLowerCase() === preferredId) {
+        const parsed = parseDiscNumberValue(entry.value);
         if (parsed !== null) {
           return parsed;
         }
@@ -218,6 +274,10 @@ export async function readAudioMetadata(
       common,
       native: parsed.native,
     });
+    const discNumber = extractDiscNumberFromTags({
+      common,
+      native: parsed.native,
+    });
 
     const rawYear = common.year;
     const year =
@@ -246,6 +306,7 @@ export async function readAudioMetadata(
         artist,
         album,
         albumArtist,
+        discNumber,
         trackNumber,
         year,
         genres: cleanGenres(common.genres),

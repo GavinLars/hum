@@ -10,6 +10,7 @@ export interface LibraryFoldersEnrichmentPanelProps {
   readonly isOnline: boolean;
   readonly librarySettings?: LibrarySettingsController | undefined;
   readonly onOpenHiddenLiveDrawer?: (() => void) | undefined;
+  readonly showLiveFilter?: boolean | undefined;
 }
 
 export function LibraryFoldersEnrichmentPanel({
@@ -17,6 +18,7 @@ export function LibraryFoldersEnrichmentPanel({
   isOnline,
   librarySettings,
   onOpenHiddenLiveDrawer,
+  showLiveFilter = true,
 }: LibraryFoldersEnrichmentPanelProps): React.JSX.Element {
   const [overwriteGenres, setOverwriteGenres] = useState(false);
 
@@ -26,7 +28,7 @@ export function LibraryFoldersEnrichmentPanel({
 
   return (
     <>
-      {librarySettings ? (
+      {showLiveFilter && librarySettings ? (
         <section className="offline-section" aria-label="Live Recordings Filter">
           <article className="folders-enrich-card">
             <div className="folders-enrich-header">

@@ -5,8 +5,9 @@ import type {
   PlaylistSummary,
   UpdatePlaylistInput,
 } from "@hum/domain";
-import { ArrowLeft, Check, Grid2x2, ImagePlus, Palette, Upload } from "lucide-react";
+import { ArrowLeft, Check, Grid2x2, ImagePlus, Palette, Upload, X } from "lucide-react";
 import { type ChangeEvent, type FormEvent, useEffect, useRef, useState } from "react";
+import { useEscapeLayer, useFocusTrap } from "../hooks/use-overlay-dialog";
 import { PlaylistCover } from "./PlaylistCover";
 import { PLAYLIST_COVER_PRESET_LIST } from "./playlist-cover-presets";
 
@@ -53,6 +54,7 @@ export function PlaylistEditorModal({
   const [isSaving, setIsSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
 
   useEffect(() => {
     if (!open) {
@@ -92,20 +94,8 @@ export function PlaylistEditorModal({
     };
   }, [coverFile]);
 
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape" && !isSaving) {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [isSaving, onClose, open]);
+  useEscapeLayer(open && !isSaving, onClose);
+  useFocusTrap(dialogRef, open);
 
   if (!open) {
     return null;
@@ -190,11 +180,17 @@ export function PlaylistEditorModal({
         disabled={isSaving}
         onClick={onClose}
       />
-      <dialog open className="playlist-modal" aria-label={modalTitle}>
+      <dialog
+        ref={dialogRef}
+        open
+        aria-modal="true"
+        className="playlist-modal"
+        aria-label={modalTitle}
+      >
         <div className="playlist-modal-header">
           <button
             type="button"
-            className="btn-secondary btn-xs"
+            className="btn-secondary btn-xs playlist-modal-mobile-back"
             disabled={isSaving}
             onClick={onClose}
           >
@@ -202,6 +198,15 @@ export function PlaylistEditorModal({
             <span>Back</span>
           </button>
           <h2>{modalTitle}</h2>
+          <button
+            type="button"
+            className="icon-btn playlist-modal-close-desktop"
+            disabled={isSaving}
+            aria-label={`Close ${modalTitle}`}
+            onClick={onClose}
+          >
+            <X size={18} />
+          </button>
         </div>
 
         <form className="playlist-editor-form" onSubmit={(event) => void handleSubmit(event)}>
@@ -360,7 +365,12 @@ export function PlaylistEditorModal({
           ) : null}
 
           <div className="playlist-modal-footer">
-            <button type="button" className="btn-ghost" disabled={isSaving} onClick={onClose}>
+            <button
+              type="button"
+              className="btn-ghost playlist-modal-cancel-desktop"
+              disabled={isSaving}
+              onClick={onClose}
+            >
               Cancel
             </button>
             <button type="submit" className="btn-primary" disabled={!isOnline || isSaving}>

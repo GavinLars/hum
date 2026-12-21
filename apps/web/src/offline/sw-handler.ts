@@ -7,6 +7,7 @@ import {
   OFFLINE_AUDIO_CACHE_NAME,
   PRECACHE_URLS,
   TRACK_STREAM_PATH_PATTERN,
+  extractAppShellAssetUrlsFromHtml,
 } from "./sw-constants";
 
 export interface SwCacheLike {
@@ -27,6 +28,7 @@ export interface ServiceWorkerHandlerDeps {
   readonly caches: SwCacheStorageLike;
   readonly fetchImpl: SwFetchLike;
   readonly origin: string;
+  readonly extraPrecacheUrls?: readonly string[] | undefined;
 }
 
 export interface ServiceWorkerHandlers {
@@ -74,8 +76,31 @@ export function createServiceWorkerHandlers(deps: ServiceWorkerHandlerDeps): Ser
     return deps.fetchImpl(request);
   }
 
+  async function cacheAssetViaFetch(
+    cache: SwCacheLike,
+    assetPath: string,
+  ): Promise<Response | null> {
+    const absoluteUrl = new URL(assetPath, deps.origin).toString();
+    try {
+      const response = await deps.fetchImpl(new Request(absoluteUrl, { method: "GET" }));
+      if (response.ok) {
+        await cache.put(assetPath, response.clone());
+        return response;
+      }
+      return null;
+    } catch {
+      try {
+        await cache.add(assetPath);
+        return (await cache.match(assetPath)) ?? null;
+      } catch {
+        return null;
+      }
+    }
+  }
+
   async function handleAppShellRequest(request: Request): Promise<Response> {
     const cache = await deps.caches.open(APP_SHELL_CACHE_NAME);
+    const url = new URL(request.url);
     try {
       const networkResponse = await deps.fetchImpl(request);
       if (
@@ -83,15 +108,22 @@ export function createServiceWorkerHandlers(deps: ServiceWorkerHandlerDeps): Ser
         (networkResponse.type === "basic" || networkResponse.type === "default")
       ) {
         await cache.put(request, networkResponse.clone());
+        if (url.pathname === "/" || url.pathname === "/index.html") {
+          await cache.put("/", networkResponse.clone());
+          await cache.put("/index.html", networkResponse.clone());
+        }
       }
       return networkResponse;
     } catch (err: unknown) {
-      const cached = await cache.match(request);
+      const cached =
+        (await cache.match(request)) ??
+        (await cache.match(`${url.pathname}${url.search}`)) ??
+        (await cache.match(url.pathname));
       if (cached) {
         return cached;
       }
       if (request.mode === "navigate") {
-        const indexFallback = await cache.match("/");
+        const indexFallback = (await cache.match("/")) ?? (await cache.match("/index.html"));
         if (indexFallback) {
           return indexFallback;
         }
@@ -103,7 +135,29 @@ export function createServiceWorkerHandlers(deps: ServiceWorkerHandlerDeps): Ser
   return {
     async handleInstall(): Promise<void> {
       const cache = await deps.caches.open(APP_SHELL_CACHE_NAME);
-      await Promise.allSettled(PRECACHE_URLS.map((assetUrl) => cache.add(assetUrl)));
+      const discoveredAssetUrls = new Set<string>([
+        ...PRECACHE_URLS,
+        ...(deps.extraPrecacheUrls ?? []),
+      ]);
+
+      const rootResponse = await cacheAssetViaFetch(cache, "/");
+      if (rootResponse) {
+        await cache.put("/index.html", rootResponse.clone());
+        try {
+          const html = await rootResponse.clone().text();
+          for (const assetUrl of extractAppShellAssetUrlsFromHtml(html, deps.origin)) {
+            discoveredAssetUrls.add(assetUrl);
+          }
+        } catch {
+          // Ignore HTML parsing errors; build-time + static PRECACHE_URLS still precache.
+        }
+        discoveredAssetUrls.delete("/");
+        discoveredAssetUrls.delete("/index.html");
+      }
+
+      await Promise.allSettled(
+        Array.from(discoveredAssetUrls).map((assetUrl) => cacheAssetViaFetch(cache, assetUrl)),
+      );
     },
 
     async handleActivate(): Promise<void> {

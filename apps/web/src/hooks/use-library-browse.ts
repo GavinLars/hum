@@ -21,6 +21,8 @@ import {
 
 export type { LibraryBrowseMode, SelectedAlbumTarget };
 
+export type AlbumDetailSortMode = "canonical" | "title";
+
 export interface UseLibraryBrowseOptions {
   readonly searchQuery: string;
   readonly enabled: boolean;
@@ -46,6 +48,7 @@ export interface LibraryBrowseController {
   readonly artistsLoadingMore: boolean;
   readonly artistsError: string | null;
   readonly selectedAlbum: SelectedAlbumTarget | null;
+  readonly albumDetailSort: AlbumDetailSortMode;
   readonly selectedArtist: ArtistSummary | null;
   readonly detailTracks: readonly Track[];
   readonly artistAlbums: readonly AlbumSummary[];
@@ -54,11 +57,13 @@ export interface LibraryBrowseController {
   setMode(nextMode: LibraryBrowseMode): void;
   setAlbumSortBy(field: AlbumListSortField): void;
   toggleAlbumSortDirection(): void;
+  setAlbumDetailSort(sort: AlbumDetailSortMode): void;
   setArtistSortBy(field: ArtistListSortField): void;
   toggleArtistSortDirection(): void;
   loadMoreAlbums(): void;
   loadMoreArtists(): void;
   openAlbum(album: AlbumSummary, returnToArtist?: ArtistSummary | null): void;
+  openAlbumByKey(albumName: string, artist?: string | null): void;
   openArtist(artist: ArtistSummary): void;
   openArtistByName(artistName: string): void;
   closeDetail(): void;
@@ -80,6 +85,7 @@ export function useLibraryBrowse({
   const [artistSortBy, setArtistSortByState] = useState<ArtistListSortField>("artist");
   const [artistSortDirection, setArtistSortDirection] = useState<SortDirection>("asc");
   const [selectedAlbum, setSelectedAlbum] = useState<SelectedAlbumTarget | null>(null);
+  const [albumDetailSort, setAlbumDetailSortState] = useState<AlbumDetailSortMode>("canonical");
   const [selectedArtist, setSelectedArtist] = useState<ArtistSummary | null>(null);
   const [refreshNonce, setRefreshNonce] = useState(0);
 
@@ -130,9 +136,14 @@ export function useLibraryBrowse({
     setArtistSortDirection((prev) => (prev === "asc" ? "desc" : "asc"));
   }, []);
 
+  const setAlbumDetailSort = useCallback((nextSort: AlbumDetailSortMode): void => {
+    setAlbumDetailSortState(nextSort);
+  }, []);
+
   const openAlbum = useCallback(
     (album: AlbumSummary, returnToArtist: ArtistSummary | null = null): void => {
       setSelectedArtist(null);
+      setAlbumDetailSortState("canonical");
       setSelectedAlbum({
         album: album.album,
         artist: returnToArtist ? returnToArtist.artist : null,
@@ -142,6 +153,29 @@ export function useLibraryBrowse({
     },
     [],
   );
+
+  const openAlbumByKey = useCallback((albumName: string, artist: string | null = null): void => {
+    const trimmed = albumName.trim();
+    if (trimmed.length === 0) {
+      return;
+    }
+    setModeState("albums");
+    setSelectedArtist(null);
+    setAlbumDetailSortState("canonical");
+    setSelectedAlbum({
+      album: trimmed,
+      artist,
+      summary: {
+        album: trimmed,
+        artist,
+        artworkHash: null,
+        year: null,
+        trackCount: 0,
+        totalDurationSeconds: 0,
+      },
+      returnToArtist: null,
+    });
+  }, []);
 
   const openArtist = useCallback((artist: ArtistSummary): void => {
     setSelectedAlbum(null);
@@ -330,7 +364,7 @@ export function useLibraryBrowse({
           {
             album: selectedAlbum.album,
             artist: selectedAlbum.artist ?? undefined,
-            sortBy: "trackNumber",
+            sortBy: albumDetailSort === "title" ? "title" : "trackNumber",
             sortDirection: "asc",
             limit: 200,
           },
@@ -400,7 +434,7 @@ export function useLibraryBrowse({
     return () => {
       controller.abort();
     };
-  }, [apiClient, enabled, refreshNonce, selectedAlbum, selectedArtist]);
+  }, [albumDetailSort, apiClient, enabled, refreshNonce, selectedAlbum, selectedArtist]);
 
   const loadMoreAlbums = useCallback((): void => {
     const cursor = albumsCursorRef.current;
@@ -470,6 +504,37 @@ export function useLibraryBrowse({
       });
   }, [apiClient, artistSortBy, artistSortDirection, enabled, searchQuery]);
 
+  const hydratedSelectedAlbum = useMemo<SelectedAlbumTarget | null>(() => {
+    if (!selectedAlbum) {
+      return null;
+    }
+    if ((selectedAlbum.summary?.trackCount ?? 0) > 0 || detailState.tracks.length === 0) {
+      return selectedAlbum;
+    }
+    const firstTrack = detailState.tracks[0];
+    const artworkHash =
+      detailState.tracks.find((item) => item.artworkHash !== null)?.artworkHash ?? null;
+    const totalDurationSeconds = detailState.tracks.reduce(
+      (sum, item) => sum + (Number.isFinite(item.durationSeconds) ? item.durationSeconds : 0),
+      0,
+    );
+    return {
+      ...selectedAlbum,
+      summary: {
+        album: selectedAlbum.album,
+        artist:
+          selectedAlbum.artist ??
+          firstTrack?.metadata.albumArtist ??
+          firstTrack?.metadata.artist ??
+          null,
+        artworkHash,
+        year: firstTrack?.metadata.year ?? null,
+        trackCount: detailState.tracks.length,
+        totalDurationSeconds,
+      },
+    };
+  }, [detailState.tracks, selectedAlbum]);
+
   return useMemo(
     (): LibraryBrowseController => ({
       mode,
@@ -489,7 +554,8 @@ export function useLibraryBrowse({
       artistsLoading: artistsState.isInitialLoading,
       artistsLoadingMore: artistsState.isLoadingMore,
       artistsError: artistsState.errorMessage,
-      selectedAlbum,
+      selectedAlbum: hydratedSelectedAlbum,
+      albumDetailSort,
       selectedArtist,
       detailTracks: detailState.tracks,
       artistAlbums: detailState.artistAlbums,
@@ -498,11 +564,13 @@ export function useLibraryBrowse({
       setMode,
       setAlbumSortBy,
       toggleAlbumSortDirection,
+      setAlbumDetailSort,
       setArtistSortBy,
       toggleArtistSortDirection,
       loadMoreAlbums,
       loadMoreArtists,
       openAlbum,
+      openAlbumByKey,
       openArtist,
       openArtistByName,
       closeDetail,
@@ -511,6 +579,7 @@ export function useLibraryBrowse({
       refresh,
     }),
     [
+      albumDetailSort,
       albumSortBy,
       albumSortDirection,
       albumsState.errorMessage,
@@ -532,16 +601,18 @@ export function useLibraryBrowse({
       detailState.errorMessage,
       detailState.isLoading,
       detailState.tracks,
+      hydratedSelectedAlbum,
       loadMoreAlbums,
       loadMoreArtists,
       mode,
       openAlbum,
+      openAlbumByKey,
       openArtist,
       openArtistByName,
       refresh,
       resetToRoot,
-      selectedAlbum,
       selectedArtist,
+      setAlbumDetailSort,
       setAlbumSortBy,
       setArtistSortBy,
       setMode,

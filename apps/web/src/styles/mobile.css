@@ -98,6 +98,54 @@
     height: 28px;
   }
 
+  .queue-panel-bar {
+    padding: 10px 12px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .queue-summary-group {
+    justify-content: space-between;
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+
+  .queue-summary {
+    font-size: 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .queue-mode-pills {
+    gap: 4px;
+  }
+
+  .queue-mode-pill {
+    font-size: 11px;
+    padding: 2px 7px;
+  }
+
+  .queue-panel-actions {
+    flex-wrap: nowrap;
+    width: 100%;
+    gap: 8px;
+  }
+
+  .queue-panel-actions .queue-action-btn {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 44px;
+    justify-content: center;
+    padding: 0 10px;
+    font-size: 12.5px;
+    white-space: nowrap;
+  }
+
+  .queue-history-toggle {
+    min-height: 38px;
+  }
+
   .queue-row {
     grid-template-columns: 32px 24px 1fr auto;
     gap: 8px;
@@ -196,6 +244,16 @@
     border-radius: 50%;
     background: var(--text-primary);
     color: var(--bg-canvas);
+    flex-shrink: 0;
+  }
+
+  .mini-player-actions .mini-next-btn {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    flex-shrink: 0;
+    color: var(--text-primary);
   }
 
   /* Expandable Full-Screen Apple Music-Style Now Playing Sheet */
@@ -339,14 +397,18 @@
 
   .sheet-title {
     margin: 0;
-    font-size: 22px;
+    font-size: 21px;
     font-weight: 700;
-    line-height: 1.2;
+    line-height: 1.24;
     letter-spacing: -0.025em;
     color: #ffffff;
-    white-space: nowrap;
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
     overflow: hidden;
     text-overflow: ellipsis;
+    overflow-wrap: break-word;
   }
 
   .sheet-artist {
@@ -499,12 +561,39 @@
   .sheet-footer-actions {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .sheet-eq-btn {
+    min-height: 44px;
+    min-width: 0;
+    max-width: 42%;
+    flex: 0 1 auto;
+    padding: 0 12px;
+    border-radius: 999px;
+    color: rgba(244, 244, 245, 0.9);
+    white-space: nowrap;
+    overflow: hidden;
+  }
+
+  .sheet-eq-btn svg {
+    flex-shrink: 0;
+  }
+
+  .sheet-eq-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .sheet-lyrics-toggle {
     min-height: 44px;
-    padding: 0 14px;
+    flex-shrink: 0;
+    white-space: nowrap;
+    padding: 0 12px;
     border-radius: 999px;
     color: rgba(244, 244, 245, 0.9);
   }
@@ -572,7 +661,9 @@
 
   .sheet-queue-btn {
     min-height: 44px;
-    padding: 0 14px;
+    flex-shrink: 0;
+    white-space: nowrap;
+    padding: 0 12px;
     border-radius: 999px;
     color: rgba(244, 244, 245, 0.9);
   }
@@ -635,5 +726,22 @@
   .upload-toast {
     bottom: calc(var(--mobile-tab-height) + var(--mobile-mini-height) + 20px);
     right: 12px;
+  }
+
+  .queue-undo-toast {
+    bottom: calc(
+      var(--mobile-tab-height) +
+      var(--mobile-mini-height) +
+      env(safe-area-inset-bottom, 0px) +
+      14px
+    );
+    width: calc(100vw - 24px);
+    max-width: 420px;
+    padding: 10px 10px 10px 14px;
+  }
+
+  .queue-undo-btn {
+    min-height: 36px;
+    padding: 0 12px;
   }
 }

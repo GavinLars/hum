@@ -33,7 +33,7 @@ const DEFAULT_MAX_UPLOAD_BYTES = 250 * 1024 * 1024; // 250 MiB
 const MAX_COLLISION_ATTEMPTS = 8;
 const MAX_ERROR_MESSAGE_LENGTH = 2000;
 const ARTWORK_BACKFILL_SETTING_PREFIX = "artwork_backfill_v1:";
-const TRACK_NUMBER_BACKFILL_SETTING_PREFIX = "track_number_backfill_v1:";
+const TRACK_DISC_NUMBER_BACKFILL_SETTING_PREFIX = "track_disc_number_backfill_v2:";
 
 export interface LibraryIndexerStore {
   readonly tracks: TrackRepository;
@@ -186,8 +186,8 @@ export function createLibraryIndexer(options: LibraryIndexerOptions): LibraryInd
       const discoveredFiles = await walkRootAudioFiles(rootRealPath, recordFileError);
       const backfillKey = `${ARTWORK_BACKFILL_SETTING_PREFIX}${root.id}`;
       const needsArtworkBackfill = store.settings.get(backfillKey) !== "1";
-      const trackNumberBackfillKey = `${TRACK_NUMBER_BACKFILL_SETTING_PREFIX}${root.id}`;
-      const needsTrackNumberBackfill = store.settings.get(trackNumberBackfillKey) !== "1";
+      const trackDiscNumberBackfillKey = `${TRACK_DISC_NUMBER_BACKFILL_SETTING_PREFIX}${root.id}`;
+      const needsTrackDiscNumberBackfill = store.settings.get(trackDiscNumberBackfillKey) !== "1";
 
       const seenPaths = new Set<string>(discoveredFiles.map((file) => file.relativePath));
       const claimedMovedTrackIds = new Set<string>();
@@ -205,8 +205,10 @@ export function createLibraryIndexer(options: LibraryIndexerOptions): LibraryInd
         ) {
           const shouldBackfillArtwork = needsArtworkBackfill && existing.artworkHash === null;
           const shouldBackfillTrackNumber =
-            needsTrackNumberBackfill && existing.metadata.trackNumber === null;
-          if (shouldBackfillArtwork || shouldBackfillTrackNumber) {
+            needsTrackDiscNumberBackfill && existing.metadata.trackNumber === null;
+          const shouldBackfillDiscNumber =
+            needsTrackDiscNumberBackfill && (existing.metadata.discNumber ?? null) === null;
+          if (shouldBackfillArtwork || shouldBackfillTrackNumber || shouldBackfillDiscNumber) {
             try {
               const audioInfo = await readMetadata(file.absolutePath, {
                 relativePath: file.relativePath,
@@ -220,10 +222,25 @@ export function createLibraryIndexer(options: LibraryIndexerOptions): LibraryInd
                   didBackfill = true;
                 }
               }
+              const metadataPatch: {
+                trackNumber?: number;
+                discNumber?: number;
+              } = {};
               if (shouldBackfillTrackNumber && audioInfo.metadata.trackNumber !== null) {
-                store.tracks.updateMetadata(existing.id, {
-                  trackNumber: audioInfo.metadata.trackNumber,
-                });
+                metadataPatch.trackNumber = audioInfo.metadata.trackNumber;
+              }
+              if (
+                shouldBackfillDiscNumber &&
+                audioInfo.metadata.discNumber !== undefined &&
+                audioInfo.metadata.discNumber !== null
+              ) {
+                metadataPatch.discNumber = audioInfo.metadata.discNumber;
+              }
+              if (
+                metadataPatch.trackNumber !== undefined ||
+                metadataPatch.discNumber !== undefined
+              ) {
+                store.tracks.updateMetadata(existing.id, metadataPatch);
                 didBackfill = true;
               }
               if (didBackfill) {
@@ -330,8 +347,8 @@ export function createLibraryIndexer(options: LibraryIndexerOptions): LibraryInd
       if (needsArtworkBackfill && backfillErrorCount === 0) {
         store.settings.set(backfillKey, "1");
       }
-      if (needsTrackNumberBackfill && backfillErrorCount === 0) {
-        store.settings.set(trackNumberBackfillKey, "1");
+      if (needsTrackDiscNumberBackfill && backfillErrorCount === 0) {
+        store.settings.set(trackDiscNumberBackfillKey, "1");
       }
 
       const finished = store.scanRuns.finish(scanRun.id, {

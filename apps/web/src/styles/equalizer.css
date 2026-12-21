@@ -12,7 +12,13 @@
   font-size: 12px;
   font-weight: 500;
   transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
-  max-width: 132px;
+  max-width: 118px;
+  min-width: 0;
+  flex-shrink: 1;
+}
+
+.eq-bar-btn svg {
+  flex-shrink: 0;
 }
 
 .eq-bar-btn:hover {
@@ -49,6 +55,12 @@
 .eq-header-title-group {
   min-width: 0;
   flex: 1;
+}
+
+.eq-header-title-group .drawer-subtitle {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .eq-title-row {
@@ -123,13 +135,28 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 10px 12px;
+  height: 38px;
+  flex-shrink: 0;
+  padding: 0 12px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
   background: rgba(255, 255, 255, 0.03);
   font-size: 12px;
   color: var(--text-secondary);
-  line-height: 1.4;
+  line-height: 1.35;
+}
+
+.eq-bypass-banner > span {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.eq-bypass-banner--active {
+  border-color: rgba(226, 179, 107, 0.32);
+  background: rgba(226, 179, 107, 0.09);
+  color: var(--text-primary);
 }
 
 .eq-bypass-banner code {
@@ -162,6 +189,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-height: 24px;
 }
 
 .eq-add-profile-btn {
@@ -236,7 +264,7 @@
 
 .eq-target-tabs {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 4px;
   padding: 4px;
   border-radius: var(--radius-md);
@@ -249,12 +277,20 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
+  min-width: 0;
   padding: 8px 10px;
   border-radius: var(--radius-sm);
   font-size: 12.5px;
   font-weight: 500;
   color: var(--text-secondary);
   transition: background 140ms ease, color 140ms ease;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.eq-target-tab-label {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

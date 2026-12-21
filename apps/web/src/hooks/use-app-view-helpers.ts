@@ -1,4 +1,11 @@
-import type { PlaylistSummary, Preference, SmartPlaylist, Tag, Track } from "@hum/domain";
+import type {
+  PlaybackContextSource,
+  PlaylistSummary,
+  Preference,
+  SmartPlaylist,
+  Tag,
+  Track,
+} from "@hum/domain";
 import { useCallback, useEffect, useState } from "react";
 import { type CreateSmartPlaylistInput, defaultApiClient } from "../api/client";
 import {
@@ -7,7 +14,6 @@ import {
   isLibraryTrackSection,
 } from "../components/AppHeader";
 import type { NavigationSection } from "../components/Sidebar";
-import { shuffleArray } from "../player/playback-queue";
 import type { LibraryBrowseController } from "./use-library-browse";
 import type { PlaylistsController } from "./use-playlists";
 import type { SmartPlaylistsController } from "./use-smart-playlists";
@@ -215,7 +221,10 @@ export interface UseAppActionHandlersParams {
   readonly setSelectedTag: (tag: string | null) => void;
   readonly setActionError: (error: string | null) => void;
   readonly handlePreferenceChange: (track: Track, preference: Preference) => void;
-  readonly playTrackFromList: (track: Track, contextTracks: readonly Track[]) => void;
+  readonly shuffleTracksFromList: (
+    tracks: readonly Track[],
+    contextSource?: PlaybackContextSource | null,
+  ) => void;
 }
 
 export interface AppActionHandlers {
@@ -228,7 +237,10 @@ export interface AppActionHandlers {
   readonly handleDeleteManualPlaylist: (playlist: PlaylistSummary) => Promise<void>;
   readonly handleLikeAndKeepLiveTrack: (track: Track) => void;
   readonly handleSelectTagFromTrack: (tagName: string) => void;
-  readonly handleShuffleTracks: (tracks: readonly Track[]) => void;
+  readonly handleShuffleTracks: (
+    tracks: readonly Track[],
+    contextSource?: PlaybackContextSource | null,
+  ) => void;
 }
 
 export function useAppActionHandlers(params: UseAppActionHandlersParams): AppActionHandlers {
@@ -243,7 +255,7 @@ export function useAppActionHandlers(params: UseAppActionHandlersParams): AppAct
     setSelectedTag,
     setActionError,
     handlePreferenceChange,
-    playTrackFromList,
+    shuffleTracksFromList,
   } = params;
 
   const handleSaveSmartPlaylist = useCallback(
@@ -304,14 +316,10 @@ export function useAppActionHandlers(params: UseAppActionHandlersParams): AppAct
   );
 
   const handleShuffleTracks = useCallback(
-    (tracks: readonly Track[]): void => {
-      const shuffled = shuffleArray(tracks);
-      const first = shuffled[0];
-      if (first) {
-        playTrackFromList(first, shuffled);
-      }
+    (tracks: readonly Track[], contextSource?: PlaybackContextSource | null): void => {
+      shuffleTracksFromList(tracks, contextSource ?? null);
     },
-    [playTrackFromList],
+    [shuffleTracksFromList],
   );
 
   return {

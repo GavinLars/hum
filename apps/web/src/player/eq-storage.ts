@@ -27,8 +27,8 @@ const DeviceEqPreferencesSchema: z.ZodType<DeviceEqPreferences> = z.strictObject
 export const DEFAULT_DEVICE_EQ_PREFERENCES: DeviceEqPreferences = {
   enabled: false,
   activeProfileId: DEFAULT_LISTENING_PROFILE_ID,
-  autoEqEnabled: true,
-  loudnessNormalizationEnabled: true,
+  autoEqEnabled: false,
+  loudnessNormalizationEnabled: false,
 };
 
 export interface KeyValueStorageLike {

@@ -1,6 +1,7 @@
 import type { Lyrics } from "@hum/domain";
 import { X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useEscapeLayer } from "../hooks/use-overlay-dialog";
 import { useTrackLyrics } from "../hooks/use-track-lyrics";
 import { getCanonicalArtworkCacheKey } from "../offline/sw-constants";
 import type { AudioPlayerController } from "../player/use-audio-player";
@@ -35,20 +36,7 @@ export function DesktopLyricsPanel({
     getCachedLyrics,
   });
 
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [onClose, open]);
+  useEscapeLayer(open && currentTrack !== null, onClose);
 
   if (!open || !currentTrack) {
     return null;

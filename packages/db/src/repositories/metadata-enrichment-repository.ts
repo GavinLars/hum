@@ -34,11 +34,13 @@ export interface AlbumEnrichmentTarget {
 
 export interface AlbumTrackPosition {
   readonly title: string;
+  readonly discNumber?: number | null | undefined;
   readonly trackNumber: number;
 }
 
 const AlbumTrackPositionSchema: z.ZodType<AlbumTrackPosition> = z.strictObject({
   title: NonEmptyStringSchema.max(500),
+  discNumber: z.int().positive().max(999).nullable().optional(),
   trackNumber: z.int().positive().max(9999),
 });
 
@@ -97,6 +99,7 @@ const RawMatchingTrackRowSchema = z.strictObject({
   id: z.string().min(1),
   title: z.string(),
   year: z.int().min(1000).max(9999).nullable(),
+  disc_number: z.int().positive().max(999).nullable(),
   track_number: z.int().positive().max(9999).nullable(),
 });
 
@@ -106,6 +109,7 @@ const MATCHING_TRACK_SELECT_EXPRESSIONS: Readonly<
   id: "t.id AS id",
   title: "t.title AS title",
   year: "t.year AS year",
+  disc_number: "t.disc_number AS disc_number",
   track_number: "t.track_number AS track_number",
 };
 
@@ -133,17 +137,25 @@ function normalizeTitleForPositionMatch(title: string): string {
     .trim();
 }
 
+interface ResolvedTrackPosition {
+  readonly discNumber: number | null;
+  readonly trackNumber: number;
+}
+
 function buildTrackPositionsLookup(
   positions: readonly AlbumTrackPosition[] | undefined,
-): ReadonlyMap<string, number> {
-  const map = new Map<string, number>();
+): ReadonlyMap<string, ResolvedTrackPosition> {
+  const map = new Map<string, ResolvedTrackPosition>();
   if (!positions || positions.length === 0) {
     return map;
   }
   for (const entry of positions) {
     const key = normalizeTitleForPositionMatch(entry.title);
     if (key.length > 0 && !map.has(key)) {
-      map.set(key, entry.trackNumber);
+      map.set(key, {
+        discNumber: entry.discNumber ?? null,
+        trackNumber: entry.trackNumber,
+      });
     }
   }
   return map;
@@ -303,13 +315,27 @@ export function createMetadataEnrichmentRepository(
             (parsed.overwrite || hasOnlyGenericOrEmptyGenres(existingGenres));
           const shouldUpdateGenres =
             canUpdateGenres && genresDiffer(existingGenres, normalizedIncomingGenres);
-          const matchedTrackNumber =
-            track.track_number === null && trackPositionsLookup.size > 0
+          const matchedPosition =
+            trackPositionsLookup.size > 0
               ? (trackPositionsLookup.get(normalizeTitleForPositionMatch(track.title)) ?? null)
               : null;
+          const matchedTrackNumber =
+            track.track_number === null && matchedPosition !== null
+              ? matchedPosition.trackNumber
+              : null;
+          const matchedDiscNumber =
+            track.disc_number === null && matchedPosition !== null
+              ? matchedPosition.discNumber
+              : null;
           const shouldUpdateTrackNumber = matchedTrackNumber !== null;
+          const shouldUpdateDiscNumber = matchedDiscNumber !== null;
 
-          if (!shouldUpdateYear && !shouldUpdateGenres && !shouldUpdateTrackNumber) {
+          if (
+            !shouldUpdateYear &&
+            !shouldUpdateGenres &&
+            !shouldUpdateTrackNumber &&
+            !shouldUpdateDiscNumber
+          ) {
             continue;
           }
 
@@ -318,6 +344,9 @@ export function createMetadataEnrichmentRepository(
           };
           if (shouldUpdateYear && parsed.year !== null) {
             updatePayload.year = parsed.year;
+          }
+          if (shouldUpdateDiscNumber && matchedDiscNumber !== null) {
+            updatePayload.discNumber = matchedDiscNumber;
           }
           if (shouldUpdateTrackNumber && matchedTrackNumber !== null) {
             updatePayload.trackNumber = matchedTrackNumber;

@@ -89,6 +89,8 @@ export function mapErrorToApiError(err: unknown): ApiError {
     switch (err.code) {
       case "VALIDATION_ERROR":
         return new ApiError(400, "VALIDATION_ERROR", err.message, { cause: err });
+      case "NOT_FOUND":
+        return new ApiError(404, "NOT_FOUND", err.message, { cause: err });
       case "EXECUTION_ERROR":
         return new ApiError(500, "INTERNAL_ERROR", "Failed to evaluate SmartPlaylist", {
           cause: err,

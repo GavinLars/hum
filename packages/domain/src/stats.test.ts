@@ -5,6 +5,8 @@ import {
   PlayEventSchema,
   RecapRangeSchema,
   RecordPlayEventInputSchema,
+  clampPlayEventListenedSeconds,
+  computeRecapDailyAverage,
   computeRecapRangeBounds,
   shouldCountAsTrackPlay,
 } from "./index.js";
@@ -112,5 +114,70 @@ describe("@hum/domain PlayEvent & ListeningRecap", () => {
       ],
     });
     expect(parsed.totalPlays).toBe(18);
+  });
+
+  it("computes unambiguous period daily average vs active-day average across all RecapRange options", () => {
+    const dailyActivity = [
+      { date: "2026-06-12", listenedSeconds: 3600, listenedMinutes: 60, playCount: 15 },
+      { date: "2026-06-15", listenedSeconds: 3600, listenedMinutes: 60, playCount: 15 },
+    ];
+
+    const avg7d = computeRecapDailyAverage({
+      range: "7d",
+      from: "2026-06-08T15:30:00.000Z",
+      to: "2026-06-15T15:30:00.000Z",
+      totalListenedSeconds: 7200,
+      dailyActivity,
+    });
+    expect(avg7d.periodDays).toBe(7);
+    expect(avg7d.activeDays).toBe(2);
+    expect(avg7d.periodAverageSeconds).toBeCloseTo(7200 / 7, 4);
+    expect(avg7d.activeDayAverageSeconds).toBe(3600);
+
+    const avg30d = computeRecapDailyAverage({
+      range: "30d",
+      from: "2026-05-16T15:30:00.000Z",
+      to: "2026-06-15T15:30:00.000Z",
+      totalListenedSeconds: 7200,
+      dailyActivity,
+    });
+    expect(avg30d.periodDays).toBe(30);
+    expect(avg30d.activeDays).toBe(2);
+    expect(avg30d.periodAverageSeconds).toBe(240);
+    expect(avg30d.activeDayAverageSeconds).toBe(3600);
+
+    // 2026-01-01 through 2026-01-10 inclusive = 10 days.
+    const avgYear = computeRecapDailyAverage({
+      range: "year",
+      from: "2026-01-01T00:00:00.000Z",
+      to: "2026-01-10T12:00:00.000Z",
+      totalListenedSeconds: 6000,
+      dailyActivity: [
+        { date: "2026-01-05", listenedSeconds: 6000, listenedMinutes: 100, playCount: 20 },
+      ],
+    });
+    expect(avgYear.periodDays).toBe(10);
+    expect(avgYear.periodAverageSeconds).toBe(600);
+    expect(avgYear.activeDayAverageSeconds).toBe(6000);
+
+    // All time: span from earliest active day (June 12) through June 15 inclusive = 4 days.
+    const avgAll = computeRecapDailyAverage({
+      range: "all",
+      from: null,
+      to: "2026-06-15T15:30:00.000Z",
+      totalListenedSeconds: 7200,
+      dailyActivity,
+    });
+    expect(avgAll.periodDays).toBe(4);
+    expect(avgAll.periodAverageSeconds).toBe(1800);
+    expect(avgAll.activeDayAverageSeconds).toBe(3600);
+  });
+
+  it("clamps single-play listenedSeconds to track duration plus repeat bounds", () => {
+    expect(clampPlayEventListenedSeconds(180, 200)).toBe(180);
+    expect(clampPlayEventListenedSeconds(3600, 200)).toBe(400); // 200 * 2
+    expect(clampPlayEventListenedSeconds(500, 20)).toBe(50); // max(20 * 2, 20 + 30) = 50
+    expect(clampPlayEventListenedSeconds(90_000, 0)).toBe(MAX_PLAY_EVENT_SECONDS);
+    expect(clampPlayEventListenedSeconds(-10, 200)).toBe(0);
   });
 });

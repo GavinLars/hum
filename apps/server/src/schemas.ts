@@ -9,6 +9,8 @@ import {
   LibraryRootKindSchema,
   ListeningProfileNameSchema,
   MAX_SMART_PLAYLIST_LIMIT,
+  MAX_UNIVERSAL_SEARCH_LIMIT,
+  MAX_UNIVERSAL_SEARCH_QUERY_LENGTH,
   PreferenceSchema,
   RecapRangeSchema,
   RecordPlayEventInputSchema,
@@ -115,6 +117,13 @@ export const SearchTracksQuerySchema = z.strictObject({
   onlyHiddenLive: QueryBooleanSchema.optional(),
 });
 
+export const UniversalSearchQuerySchema = z.strictObject({
+  q: z.string().max(MAX_UNIVERSAL_SEARCH_QUERY_LENGTH).default(""),
+  limit: createQueryIntSchema(1, MAX_UNIVERSAL_SEARCH_LIMIT, "limit").optional(),
+  includeMissing: QueryBooleanSchema.optional(),
+  hideLiveRecordings: QueryBooleanSchema.optional(),
+});
+
 export const PatchLibrarySettingsBodySchema = UpdateLibrarySettingsInputSchema;
 
 export const PatchTrackMetadataBodySchema = z
@@ -123,6 +132,7 @@ export const PatchTrackMetadataBodySchema = z
     artist: NonEmptyStringSchema.max(500).nullable().optional(),
     album: NonEmptyStringSchema.max(500).nullable().optional(),
     albumArtist: NonEmptyStringSchema.max(500).nullable().optional(),
+    discNumber: z.int().positive().max(999).nullable().optional(),
     trackNumber: z.int().positive().max(9999).nullable().optional(),
     year: z.int().min(1000).max(9999).nullable().optional(),
     genres: z.array(NonEmptyStringSchema.max(100)).max(50).optional(),

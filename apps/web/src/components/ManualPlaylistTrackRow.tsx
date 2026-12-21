@@ -84,7 +84,12 @@ export function ManualPlaylistTrackRow({
       data-playlist-index={index}
       data-track-id={track.id}
       className={rowClasses}
-      onClick={onActivate}
+      onClick={(event) => {
+        if (event.detail > 1) {
+          return;
+        }
+        onActivate();
+      }}
       onKeyDown={(event) => {
         if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
           event.preventDefault();

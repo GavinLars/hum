@@ -2,6 +2,7 @@ import {
   type OfflineBundle,
   type OfflineDownloadQuality,
   OfflineDownloadQualitySchema,
+  type PlaybackContextSource,
   type Preference,
   type Track,
   type Vibe,
@@ -39,8 +40,15 @@ export interface VibeDetailViewProps {
   readonly activeDownload: OfflineBundleDownloadProgress | null;
   readonly bundle: OfflineBundle | null;
   readonly onBack: () => void;
-  readonly onPlayTrack: (track: Track, contextTracks: readonly Track[]) => void;
-  readonly onShuffleTracks: (tracks: readonly Track[]) => void;
+  readonly onPlayTrack: (
+    track: Track,
+    contextTracks: readonly Track[],
+    contextSource?: PlaybackContextSource | null,
+  ) => void;
+  readonly onShuffleTracks: (
+    tracks: readonly Track[],
+    contextSource?: PlaybackContextSource | null,
+  ) => void;
   readonly onTogglePlayPause: () => void;
   readonly onPreferenceChange: (track: Track, next: Preference) => void;
   readonly onToggleVibe?: ((track: Track, vibeId: VibeId) => Promise<void>) | undefined;
@@ -95,6 +103,10 @@ export function VibeDetailView({
       ? Math.round((activeDownload.completedTracks / activeDownload.totalTracks) * 100)
       : 0;
   const taggedCount = tracks.filter((track) => track.tags.includes(vibe.tagName)).length;
+  const vibeContextSource: PlaybackContextSource = {
+    kind: "vibe",
+    label: `${vibe.label} Vibe`,
+  };
 
   return (
     <div className="sp-detail-view">
@@ -156,7 +168,7 @@ export function VibeDetailView({
             onClick={() => {
               const first = tracks[0];
               if (first) {
-                onPlayTrack(first, tracks);
+                onPlayTrack(first, tracks, vibeContextSource);
               }
             }}
           >
@@ -168,7 +180,7 @@ export function VibeDetailView({
             type="button"
             className="btn-secondary"
             disabled={tracks.length === 0}
-            onClick={() => onShuffleTracks(tracks)}
+            onClick={() => onShuffleTracks(tracks, vibeContextSource)}
           >
             <Shuffle size={14} />
             <span>Shuffle</span>
@@ -270,7 +282,7 @@ export function VibeDetailView({
         activeTrackId={activeTrackId}
         isPlaying={isPlaying}
         isOnline={isOnline}
-        onPlayTrack={(track) => onPlayTrack(track, tracks)}
+        onPlayTrack={(track) => onPlayTrack(track, tracks, vibeContextSource)}
         onTogglePlayPause={onTogglePlayPause}
         onPreferenceChange={onPreferenceChange}
         onToggleVibe={onToggleVibe}

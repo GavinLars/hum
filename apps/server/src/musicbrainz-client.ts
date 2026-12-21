@@ -289,9 +289,9 @@ export function selectBestRelease(
 }
 
 /**
- * Extracts ordered `{ title, trackNumber }` positions from a MusicBrainz release detail.
- * For single-disc releases, preserves explicit `track.position` when valid (`1..9999`);
- * for multi-disc releases, numbers tracks sequentially across discs so album sorting stays monotonic.
+ * Extracts ordered `{ title, discNumber, trackNumber }` positions from a MusicBrainz release detail.
+ * Preserves explicit per-disc `medium.position` and `track.position` values so multi-disc albums
+ * sort canonically by `(discNumber, trackNumber)` and render clean disc headers.
  */
 export function extractTrackPositionsFromRelease(
   release: MusicBrainzReleaseDetail,
@@ -302,16 +302,28 @@ export function extractTrackPositionsFromRelease(
   }
 
   const orderedMedia = [...mediaList].sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
-  const isMultiDisc = orderedMedia.length > 1;
   const positions: AlbumTrackPosition[] = [];
-  let sequentialIndex = 0;
 
-  for (const medium of orderedMedia) {
+  for (let mediaIdx = 0; mediaIdx < orderedMedia.length; mediaIdx += 1) {
+    const medium = orderedMedia[mediaIdx];
+    if (!medium) {
+      continue;
+    }
+    const rawDiscPos = medium.position;
+    const discNumber =
+      typeof rawDiscPos === "number" &&
+      Number.isInteger(rawDiscPos) &&
+      rawDiscPos >= 1 &&
+      rawDiscPos <= 999
+        ? rawDiscPos
+        : mediaIdx + 1;
+
     const orderedTracks = [...(medium.tracks ?? [])].sort(
       (a, b) => (a.position ?? 0) - (b.position ?? 0),
     );
+    let discTrackIndex = 0;
     for (const track of orderedTracks) {
-      sequentialIndex += 1;
+      discTrackIndex += 1;
       const rawTitle = (track.title ?? track.recording?.title ?? "").trim();
       if (rawTitle.length === 0) {
         continue;
@@ -321,10 +333,11 @@ export function extractTrackPositionsFromRelease(
         typeof rawPos === "number" && Number.isInteger(rawPos) && rawPos >= 1 && rawPos <= 9999
           ? rawPos
           : null;
-      const trackNumber = isMultiDisc ? sequentialIndex : (validPos ?? sequentialIndex);
+      const trackNumber = validPos ?? discTrackIndex;
       if (trackNumber >= 1 && trackNumber <= 9999) {
         positions.push({
           title: rawTitle.slice(0, 500),
+          discNumber,
           trackNumber,
         });
       }

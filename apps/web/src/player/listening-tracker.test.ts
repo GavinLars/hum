@@ -174,4 +174,47 @@ describe("ListeningTracker", () => {
     expect(permanentFailStatus).toBe("dropped");
     expect(onQueueOffline).not.toHaveBeenCalled();
   });
+
+  it("ignores background sleep/paused wall-clock jumps and seeks while counting real background playback accurately", () => {
+    let clockMs = Date.parse("2026-06-15T16:00:00.000Z");
+    const tracker = createListeningTracker({ now: () => clockMs });
+
+    tracker.selectTrack("track-sleep", 210);
+    tracker.onPlaying(0);
+
+    // Normal 20s of playback
+    clockMs += 20_000;
+    tracker.onTimeUpdate(20, false, 1);
+    expect(tracker.getAccumulatedSeconds()).toBe(20);
+
+    // Simulate OS/laptop sleep or background tab freeze for 6 hours while media position stays at 20s
+    clockMs += 6 * 3_600_000;
+    tracker.onTimeUpdate(20, false, 1);
+    expect(tracker.getAccumulatedSeconds()).toBe(20);
+
+    // Simulate user seeking forward from 20s -> 170s in 0.5s wall time (must only add 0.5s, NOT 150s)
+    clockMs += 500;
+    tracker.onTimeUpdate(170, false, 1);
+    expect(tracker.getAccumulatedSeconds()).toBe(20.5);
+
+    // Simulate background iOS playback where timeupdate was throttled for 40s until ended at 210s
+    clockMs += 40_000;
+    const flushed = tracker.flush({ completed: true, mediaCurrentTimeSeconds: 210 });
+    expect(flushed).not.toBeNull();
+    expect(flushed?.listenedSeconds).toBe(60.5);
+    expect(flushed?.completed).toBe(true);
+  });
+
+  it("clamps single-play flushed listenedSeconds against track duration bounds", () => {
+    let clockMs = Date.parse("2026-06-15T17:00:00.000Z");
+    const tracker = createListeningTracker({ now: () => clockMs });
+
+    tracker.selectTrack("track-short", 100);
+    tracker.onPlay();
+    // Simulate runaway 10-hour wall-clock timer without media updates
+    clockMs += 10 * 3_600_000;
+
+    const flushed = tracker.flush({ completed: false });
+    expect(flushed?.listenedSeconds).toBe(200); // 100s * 2 client repeat ceiling
+  });
 });

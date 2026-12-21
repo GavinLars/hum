@@ -1,7 +1,8 @@
 import type { CreatePlaylistInput, PlaylistSummary, Track } from "@hum/domain";
 import { ArrowLeft, Check, Info, Plus, Search } from "lucide-react";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import type { AddPlaylistTracksResponse } from "../api/client";
+import { useEscapeLayer, useFocusTrap } from "../hooks/use-overlay-dialog";
 import { type AddTrackFeedbackState, classifyAddTrackOutcome } from "../hooks/use-playlists";
 import { PlaylistCover } from "./PlaylistCover";
 import { TrackArtwork } from "./TrackArtwork";
@@ -35,6 +36,7 @@ export function AddToPlaylistModal({
     Readonly<Record<string, AddTrackFeedbackState>>
   >({});
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
 
   useEffect(() => {
     if (!track) {
@@ -49,20 +51,8 @@ export function AddToPlaylistModal({
     setErrorMessage(null);
   }, [playlists.length, track]);
 
-  useEffect(() => {
-    if (!track) {
-      return;
-    }
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [onClose, track]);
+  useEscapeLayer(track !== null, onClose);
+  useFocusTrap(dialogRef, track !== null);
 
   if (!track) {
     return null;
@@ -128,7 +118,9 @@ export function AddToPlaylistModal({
         onClick={onClose}
       />
       <dialog
+        ref={dialogRef}
         open
+        aria-modal="true"
         className="playlist-modal playlist-modal--picker"
         aria-label={`Add ${track.metadata.title} to Playlist`}
       >

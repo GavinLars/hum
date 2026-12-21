@@ -1,4 +1,11 @@
 /* Apple Music-Style Synced Lyrics View & Desktop Panel */
+@media (min-width: 768px) {
+  .app-shell--lyrics-open .main-content {
+    padding-right: min(440px, 42vw);
+    transition: padding-right 180ms ease;
+  }
+}
+
 .desktop-lyrics-panel {
   position: fixed;
   top: 0;
@@ -257,6 +264,30 @@
   font-weight: 500;
   letter-spacing: 0.03em;
   color: rgba(244, 244, 245, 0.5);
+}
+
+.lyrics-source-footer--pinned {
+  margin-top: 0;
+  padding: 10px 14px;
+  flex-shrink: 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(9, 10, 15, 0.56);
+  backdrop-filter: blur(12px);
+}
+
+.lyrics-source-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lyrics-view--mobile .lyrics-source-footer--pinned {
+  padding: 8px 4px 4px;
+  gap: 6px;
+  background: transparent;
+  backdrop-filter: none;
+  justify-content: space-between;
 }
 
 .lyrics-footer-actions {

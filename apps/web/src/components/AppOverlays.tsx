@@ -1,4 +1,14 @@
-import type { Preference, Track, VibeId } from "@hum/domain";
+import type {
+  AlbumSummary,
+  ArtistSummary,
+  PlaybackContextSource,
+  PlaylistSummary,
+  Preference,
+  SmartPlaylist,
+  Track,
+  Vibe,
+  VibeId,
+} from "@hum/domain";
 import type { TrackMetadataUpdate } from "../api/client";
 import type { FileUploadsController } from "../hooks/use-file-uploads";
 import type { LibrarySettingsController } from "../hooks/use-library-settings";
@@ -8,11 +18,14 @@ import { AddToPlaylistModal } from "./AddToPlaylistModal";
 import { HiddenLiveTracksDrawer } from "./HiddenLiveTracksDrawer";
 import { PlaylistEditorModal } from "./PlaylistEditorModal";
 import { TrackMetadataDrawer } from "./TrackMetadataDrawer";
+import { UniversalSearchModal } from "./UniversalSearchModal";
 import { UploadDropzone } from "./UploadDropzone";
 
 export interface AppOverlaysProps {
   readonly editingTrack: Track | null;
   readonly hiddenLiveDrawerOpen: boolean;
+  readonly universalSearchOpen: boolean;
+  readonly isAuthenticated: boolean;
   readonly isOnline: boolean;
   readonly activeTrackId: string | null;
   readonly librarySettings: LibrarySettingsController;
@@ -21,18 +34,32 @@ export interface AppOverlaysProps {
   readonly uploads: FileUploadsController;
   readonly onCloseMetadataDrawer: () => void;
   readonly onCloseHiddenLiveDrawer: () => void;
+  readonly onCloseUniversalSearch: () => void;
   readonly onSaveMetadata: (trackId: string, patch: TrackMetadataUpdate) => Promise<void>;
   readonly onAttachTag: (trackId: string, tagName: string) => Promise<void>;
   readonly onDetachTag: (trackId: string, tagName: string) => Promise<void>;
   readonly onToggleVibe: (track: Track, vibeId: VibeId) => Promise<void>;
   readonly onPreferenceChange: (track: Track, next: Preference) => void;
   readonly onLikeAndKeepLiveTrack: (track: Track) => void;
-  readonly onPlayTrack: (track: Track, contextTracks: readonly Track[]) => void;
+  readonly onPlayTrack: (
+    track: Track,
+    contextTracks: readonly Track[],
+    contextSource?: PlaybackContextSource | null,
+  ) => void;
+  readonly onPlayTrackNext: (track: Track) => void;
+  readonly onEnqueueTrack: (track: Track) => void;
+  readonly onOpenAlbumFromSearch: (album: AlbumSummary) => void;
+  readonly onOpenArtistFromSearch: (artist: ArtistSummary) => void;
+  readonly onOpenPlaylistFromSearch: (playlist: PlaylistSummary) => void;
+  readonly onOpenSmartPlaylistFromSearch: (playlist: SmartPlaylist) => void;
+  readonly onOpenVibeFromSearch: (vibe: Vibe) => void;
 }
 
 export function AppOverlays({
   editingTrack,
   hiddenLiveDrawerOpen,
+  universalSearchOpen,
+  isAuthenticated,
   isOnline,
   activeTrackId,
   librarySettings,
@@ -41,6 +68,7 @@ export function AppOverlays({
   uploads,
   onCloseMetadataDrawer,
   onCloseHiddenLiveDrawer,
+  onCloseUniversalSearch,
   onSaveMetadata,
   onAttachTag,
   onDetachTag,
@@ -48,9 +76,31 @@ export function AppOverlays({
   onPreferenceChange,
   onLikeAndKeepLiveTrack,
   onPlayTrack,
+  onPlayTrackNext,
+  onEnqueueTrack,
+  onOpenAlbumFromSearch,
+  onOpenArtistFromSearch,
+  onOpenPlaylistFromSearch,
+  onOpenSmartPlaylistFromSearch,
+  onOpenVibeFromSearch,
 }: AppOverlaysProps): React.JSX.Element {
   return (
     <>
+      <UniversalSearchModal
+        open={universalSearchOpen}
+        isAuthenticated={isAuthenticated}
+        isOnline={isOnline}
+        onClose={onCloseUniversalSearch}
+        onPlayTrack={onPlayTrack}
+        onPlayTrackNext={onPlayTrackNext}
+        onEnqueueTrack={onEnqueueTrack}
+        onOpenAlbum={onOpenAlbumFromSearch}
+        onOpenArtist={onOpenArtistFromSearch}
+        onOpenPlaylist={onOpenPlaylistFromSearch}
+        onOpenSmartPlaylist={onOpenSmartPlaylistFromSearch}
+        onOpenVibe={onOpenVibeFromSearch}
+      />
+
       <TrackMetadataDrawer
         track={editingTrack}
         onClose={onCloseMetadataDrawer}
@@ -69,7 +119,12 @@ export function AppOverlays({
         activeTrackId={activeTrackId}
         onClose={onCloseHiddenLiveDrawer}
         onLikeAndKeep={onLikeAndKeepLiveTrack}
-        onPlayTrack={onPlayTrack}
+        onPlayTrack={(track, contextTracks) =>
+          onPlayTrack(track, contextTracks, {
+            kind: "library",
+            label: "Hidden Live Recordings",
+          })
+        }
       />
 
       <AddToPlaylistModal

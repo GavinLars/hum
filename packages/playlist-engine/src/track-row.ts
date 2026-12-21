@@ -16,6 +16,7 @@ export const RawTrackRowSchema = z.strictObject({
   artist: z.string().nullable(),
   album: z.string().nullable(),
   album_artist: z.string().nullable(),
+  disc_number: z.number().nullable(),
   track_number: z.number().nullable(),
   year: z.number().nullable(),
   preference: PreferenceSchema,

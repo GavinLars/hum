@@ -1,28 +1,37 @@
-import { type RefObject, useEffect } from "react";
+import { useEffect } from "react";
 
 export interface UseGlobalShortcutsOptions {
   readonly enabled: boolean;
   readonly isAuthenticated: boolean;
   readonly hasCurrentTrack: boolean;
-  readonly searchInputRef: RefObject<HTMLInputElement | null>;
   readonly onTogglePlayPause: () => void;
+  readonly onToggleUniversalSearch: () => void;
 }
 
 /**
- * Global keyboard shortcuts: Space to play/pause, "/" to focus search.
+ * Global keyboard shortcuts:
+ * - Ctrl+K / Cmd+K: Toggle Universal Search (works even inside inputs)
+ * - "/": Open Universal Search (when not typing in an input)
+ * - Space: Play/Pause (when not typing in an input)
  */
 export function useGlobalShortcuts({
   enabled,
   isAuthenticated,
   hasCurrentTrack,
-  searchInputRef,
   onTogglePlayPause,
+  onToggleUniversalSearch,
 }: UseGlobalShortcutsOptions): void {
   useEffect(() => {
     if (!enabled) {
       return;
     }
     const handleKeyDown = (event: KeyboardEvent): void => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k" && isAuthenticated) {
+        event.preventDefault();
+        onToggleUniversalSearch();
+        return;
+      }
+
       const target = event.target;
       const isEditable =
         target instanceof HTMLInputElement ||
@@ -39,12 +48,12 @@ export function useGlobalShortcuts({
         onTogglePlayPause();
       } else if (event.key === "/" && isAuthenticated) {
         event.preventDefault();
-        searchInputRef.current?.focus();
+        onToggleUniversalSearch();
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [enabled, hasCurrentTrack, isAuthenticated, onTogglePlayPause, searchInputRef]);
+  }, [enabled, hasCurrentTrack, isAuthenticated, onTogglePlayPause, onToggleUniversalSearch]);
 }

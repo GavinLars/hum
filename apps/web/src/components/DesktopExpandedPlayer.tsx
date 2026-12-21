@@ -14,11 +14,13 @@ import {
   Shuffle,
   SkipBack,
   SkipForward,
+  SlidersHorizontal,
   Volume2,
   VolumeX,
 } from "lucide-react";
-import { type CSSProperties, useEffect, useState } from "react";
-import { useTrackLyrics } from "../hooks/use-track-lyrics";
+import { type CSSProperties, useCallback, useEffect, useRef, useState } from "react";
+import { useEscapeLayer, useFocusTrap } from "../hooks/use-overlay-dialog";
+import { notifyTrackLyricsUpdated, useTrackLyrics } from "../hooks/use-track-lyrics";
 import { getCanonicalArtworkCacheKey } from "../offline/sw-constants";
 import {
   type ExpandedPlayerLayout,
@@ -26,6 +28,7 @@ import {
   writeExpandedPlayerLayout,
 } from "../player/expanded-player-layout";
 import type { AudioPlayerController } from "../player/use-audio-player";
+import { FixLyricsModal } from "./FixLyricsModal";
 import { PreferenceButtons } from "./PreferenceButtons";
 import { QueuePanel } from "./QueuePanel";
 import { SyncedLyricsView } from "./SyncedLyricsView";
@@ -34,7 +37,6 @@ import { VibePicker } from "./VibePicker";
 import { formatDuration } from "./format";
 
 type SliderStyle = CSSProperties & { "--progress": string };
-type RightStageTab = "lyrics" | "queue";
 
 export interface DesktopExpandedPlayerProps {
   readonly open: boolean;
@@ -51,6 +53,7 @@ export interface DesktopExpandedPlayerProps {
   readonly onToggleVibe?: ((track: Track, vibeId: VibeId) => Promise<void>) | undefined;
   readonly onEditMetadata: (track: Track) => void;
   readonly onAddToPlaylist?: ((track: Track) => void) | undefined;
+  readonly onSaveQueueAsPlaylist?: ((tracks: readonly Track[]) => void) | undefined;
 }
 
 export function DesktopExpandedPlayer({
@@ -68,12 +71,14 @@ export function DesktopExpandedPlayer({
   onToggleVibe,
   onEditMetadata,
   onAddToPlaylist,
+  onSaveQueueAsPlaylist,
 }: DesktopExpandedPlayerProps): React.JSX.Element | null {
   const { currentTrack, isPlaying, isBuffering, currentTime, duration, volume, muted, queue } =
     player;
   const [failedBackdropHash, setFailedBackdropHash] = useState<string | null>(null);
-  const [narrowTab, setNarrowTab] = useState<RightStageTab>("lyrics");
+  const [findLyricsOpen, setFindLyricsOpen] = useState(false);
   const [layout, setLayout] = useState<ExpandedPlayerLayout>(() => readExpandedPlayerLayout());
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
   const { showLyrics, showQueue } = layout;
 
   useEffect(() => {
@@ -88,27 +93,18 @@ export function DesktopExpandedPlayer({
     getCachedLyrics,
   });
 
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== "Escape") {
-        return;
+  const isDialogActive = open && currentTrack !== null;
+  useEscapeLayer(isDialogActive, onClose);
+  useFocusTrap(dialogRef, isDialogActive);
+
+  const handleLyricsSaved = useCallback(
+    (saved: Lyrics): void => {
+      if (currentTrack) {
+        notifyTrackLyricsUpdated(currentTrack.id, saved);
       }
-      if (
-        eqOpen ||
-        document.querySelector(".modal-backdrop, .drawer-backdrop, .vibe-popover") !== null
-      ) {
-        return;
-      }
-      onClose();
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [eqOpen, onClose, open]);
+    },
+    [currentTrack],
+  );
 
   if (!open || !currentTrack) {
     return null;
@@ -123,12 +119,22 @@ export function DesktopExpandedPlayer({
   const volumeStyle: SliderStyle = { "--progress": `${(muted ? 0 : volume) * 100}%` };
   const artworkHash = currentTrack.artworkHash;
   const showAmbientArtwork = artworkHash !== null && failedBackdropHash !== artworkHash;
-  const hasRightPanel = showLyrics || showQueue;
-  const bothPanelsOpen = showLyrics && showQueue;
+  const isLyricsMissing =
+    showLyrics && lyricsState.status === "ready" && lyricsState.lyrics.status === "not_found";
+  const effectiveShowLyrics = showLyrics && !isLyricsMissing;
+  const hasRightPanel = effectiveShowLyrics || showQueue;
+  const bothPanelsOpen = effectiveShowLyrics && showQueue;
   const bodyLayout = bothPanelsOpen ? "both" : hasRightPanel ? "single" : "solo";
+  const canFixLyrics = isOnline && isAuthenticated;
 
   return (
-    <dialog open className="desktop-expanded-player" aria-label="Expanded Now Playing">
+    <dialog
+      ref={dialogRef}
+      open
+      aria-modal="true"
+      className="desktop-expanded-player"
+      aria-label="Expanded Now Playing"
+    >
       <div className="desktop-expanded-backdrop" aria-hidden="true">
         {showAmbientArtwork ? (
           <img
@@ -157,15 +163,33 @@ export function DesktopExpandedPlayer({
             <div className="desktop-expanded-panel-toggles">
               <button
                 type="button"
-                className={`desktop-expanded-toggle-btn ${showLyrics ? "desktop-expanded-toggle-btn--active" : ""}`}
+                className={`desktop-expanded-toggle-btn ${effectiveShowLyrics ? "desktop-expanded-toggle-btn--active" : ""}`}
                 onClick={() => setLayout((prev) => ({ ...prev, showLyrics: !prev.showLyrics }))}
                 aria-pressed={showLyrics}
                 aria-label={showLyrics ? "Hide Lyrics" : "Show Lyrics"}
-                title={showLyrics ? "Hide Lyrics" : "Show Lyrics"}
+                title={
+                  isLyricsMissing
+                    ? "No lyrics found for this track"
+                    : showLyrics
+                      ? "Hide Lyrics"
+                      : "Show Lyrics"
+                }
               >
                 <MessageSquareQuote size={15} />
                 <span>Lyrics</span>
               </button>
+              {isLyricsMissing && canFixLyrics ? (
+                <button
+                  type="button"
+                  className="desktop-expanded-toggle-btn desktop-expanded-find-lyrics-btn"
+                  onClick={() => setFindLyricsOpen(true)}
+                  aria-label="Find Lyrics"
+                  title="Search or paste lyrics for this track"
+                >
+                  <SlidersHorizontal size={14} />
+                  <span>Find Lyrics</span>
+                </button>
+              ) : null}
               <button
                 type="button"
                 className={`desktop-expanded-toggle-btn ${showQueue ? "desktop-expanded-toggle-btn--active" : ""}`}
@@ -176,8 +200,10 @@ export function DesktopExpandedPlayer({
               >
                 <ListMusic size={15} />
                 <span>Queue</span>
-                {queue.trackIds.length > 0 ? (
-                  <span className="desktop-expanded-toggle-count">{queue.trackIds.length}</span>
+                {player.queueMetrics.upNextCount > 0 ? (
+                  <span className="desktop-expanded-toggle-count">
+                    {player.queueMetrics.upNextCount}
+                  </span>
                 ) : null}
               </button>
             </div>
@@ -383,47 +409,12 @@ export function DesktopExpandedPlayer({
           </section>
 
           {hasRightPanel ? (
-            <section
-              className="desktop-expanded-right"
-              data-active-tab={bothPanelsOpen ? narrowTab : showLyrics ? "lyrics" : "queue"}
-              aria-label="Lyrics and Up Next queue"
-            >
-              {bothPanelsOpen ? (
-                <div
-                  className="desktop-expanded-tab-switch"
-                  role="tablist"
-                  aria-label="Right panel"
-                >
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={narrowTab === "lyrics"}
-                    className={`desktop-expanded-tab-btn ${narrowTab === "lyrics" ? "desktop-expanded-tab-btn--active" : ""}`}
-                    onClick={() => setNarrowTab("lyrics")}
-                  >
-                    <MessageSquareQuote size={15} />
-                    <span>Lyrics</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={narrowTab === "queue"}
-                    className={`desktop-expanded-tab-btn ${narrowTab === "queue" ? "desktop-expanded-tab-btn--active" : ""}`}
-                    onClick={() => setNarrowTab("queue")}
-                  >
-                    <ListMusic size={15} />
-                    <span>Up Next ({queue.trackIds.length})</span>
-                  </button>
-                </div>
-              ) : null}
-
+            <section className="desktop-expanded-right" aria-label="Lyrics and Up Next queue">
               <div
                 className={`desktop-expanded-panels ${bothPanelsOpen ? "" : "desktop-expanded-panels--single"}`}
               >
-                {showLyrics ? (
-                  <div
-                    className={`desktop-expanded-panel desktop-expanded-lyrics-panel ${!bothPanelsOpen || narrowTab === "lyrics" ? "desktop-expanded-panel--active" : ""}`}
-                  >
+                {effectiveShowLyrics ? (
+                  <div className="desktop-expanded-panel desktop-expanded-lyrics-panel desktop-expanded-panel--active">
                     <div className="desktop-expanded-panel-header">
                       <MessageSquareQuote size={15} />
                       <span>Lyrics</span>
@@ -436,22 +427,26 @@ export function DesktopExpandedPlayer({
                       onSeekTo={player.seekTo}
                       variant="desktop"
                       track={currentTrack}
-                      canFixLyrics={isOnline && isAuthenticated}
+                      canFixLyrics={canFixLyrics}
                     />
                   </div>
                 ) : null}
 
                 {showQueue ? (
-                  <div
-                    className={`desktop-expanded-panel desktop-expanded-queue-panel ${!bothPanelsOpen || narrowTab === "queue" ? "desktop-expanded-panel--active" : ""}`}
-                  >
+                  <div className="desktop-expanded-panel desktop-expanded-queue-panel desktop-expanded-panel--active">
                     <div className="desktop-expanded-panel-header">
                       <ListMusic size={15} />
                       <span>Up Next</span>
-                      <span className="desktop-expanded-panel-count">{queue.trackIds.length}</span>
+                      <span className="desktop-expanded-panel-count">
+                        {player.queueMetrics.upNextCount}
+                      </span>
                     </div>
                     <div className="expanded-queue-panel">
-                      <QueuePanel player={player} isOnline={isOnline} />
+                      <QueuePanel
+                        player={player}
+                        isOnline={isOnline}
+                        onSaveAsPlaylist={onSaveQueueAsPlaylist}
+                      />
                     </div>
                   </div>
                 ) : null}
@@ -460,6 +455,16 @@ export function DesktopExpandedPlayer({
           ) : null}
         </div>
       </div>
+
+      {canFixLyrics ? (
+        <FixLyricsModal
+          open={findLyricsOpen}
+          track={currentTrack}
+          currentLyrics={lyricsState.status === "ready" ? lyricsState.lyrics : null}
+          onSaved={handleLyricsSaved}
+          onClose={() => setFindLyricsOpen(false)}
+        />
+      ) : null}
     </dialog>
   );
 }

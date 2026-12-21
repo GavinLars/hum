@@ -60,12 +60,11 @@
   margin: 0;
   padding: 0;
   border: none;
-  background: #09090c;
+  background: #090a0f;
   color: var(--text-primary);
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  animation: desktopExpandedEnter 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .desktop-expanded-backdrop {
@@ -117,6 +116,7 @@
   margin: 0 auto;
   padding: 18px 28px 24px;
   gap: 18px;
+  animation: desktopExpandedEnter 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .desktop-expanded-topbar {
@@ -192,6 +192,10 @@
   background: rgba(255, 255, 255, 0.16);
   border-color: rgba(255, 255, 255, 0.18);
   color: #ffffff;
+}
+
+.desktop-expanded-find-lyrics-btn {
+  color: var(--accent-strong);
 }
 
 .desktop-expanded-toggle-btn:focus-visible {
@@ -521,11 +525,12 @@
 .expanded-queue-panel .queue-panel-bar {
   padding: 10px 14px;
   border-bottom-color: rgba(255, 255, 255, 0.08);
+  gap: 8px;
 }
 
 .expanded-queue-panel .queue-summary {
   font-size: 12px;
-  color: rgba(244, 244, 245, 0.66);
+  color: rgba(244, 244, 245, 0.84);
 }
 
 .expanded-queue-panel .queue-list {
@@ -583,7 +588,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .desktop-expanded-player,
+  .desktop-expanded-shell,
   .player-bar-art-btn,
   .player-bar-art-expand-hint {
     animation: none;

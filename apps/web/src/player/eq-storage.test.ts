@@ -22,14 +22,14 @@ function createMemoryStorage(): KeyValueStorageLike & { readonly map: Map<string
 }
 
 describe("@hum/web device EQ localStorage persistence", () => {
-  it("defaults to bypassed Flat profile with Auto-EQ and Loudness Normalization enabled when storage is empty or invalid", () => {
+  it("defaults to bypassed Flat profile with Auto-EQ and Loudness Normalization off when storage is empty or invalid", () => {
     const storage = createMemoryStorage();
     expect(readDeviceEqPreferences(storage)).toEqual(DEFAULT_DEVICE_EQ_PREFERENCES);
     expect(readDeviceEqPreferences(storage)).toEqual({
       enabled: false,
       activeProfileId: DEFAULT_LISTENING_PROFILE_ID,
-      autoEqEnabled: true,
-      loudnessNormalizationEnabled: true,
+      autoEqEnabled: false,
+      loudnessNormalizationEnabled: false,
     });
 
     storage.setItem(DEVICE_EQ_STORAGE_KEY, "{not-valid-json");
@@ -39,7 +39,7 @@ describe("@hum/web device EQ localStorage persistence", () => {
     expect(readDeviceEqPreferences(storage)).toEqual(DEFAULT_DEVICE_EQ_PREFERENCES);
   });
 
-  it("upgrades legacy v1 localStorage preferences cleanly with Auto-EQ and Loudness Normalization defaulting to true", () => {
+  it("upgrades legacy v1 localStorage preferences cleanly with Auto-EQ and Loudness Normalization defaulting to false", () => {
     const storage = createMemoryStorage();
     storage.setItem(
       DEVICE_EQ_STORAGE_KEY,
@@ -48,8 +48,8 @@ describe("@hum/web device EQ localStorage persistence", () => {
     expect(readDeviceEqPreferences(storage)).toEqual({
       enabled: true,
       activeProfileId: "builtin-car",
-      autoEqEnabled: true,
-      loudnessNormalizationEnabled: true,
+      autoEqEnabled: false,
+      loudnessNormalizationEnabled: false,
     });
   });
 

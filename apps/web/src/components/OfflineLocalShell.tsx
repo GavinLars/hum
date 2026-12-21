@@ -61,7 +61,7 @@ export function OfflineLocalShell({
             >
               {activeSection === "queue"
                 ? "Back to Offline Bundles"
-                : `Queue (${player.queue.trackIds.length})`}
+                : `Queue (${player.queueMetrics.upNextCount})`}
             </button>
             <button type="button" className="btn-primary" onClick={onReconnect}>
               Reconnect
@@ -89,7 +89,9 @@ export function OfflineLocalShell({
             smartPlaylists={[]}
             activeTrackId={player.currentTrack?.id ?? null}
             isPlaying={player.isPlaying}
-            onPlayTrack={(track, contextTracks) => player.playTrackFromList(track, contextTracks)}
+            onPlayTrack={(track, contextTracks, contextSource) =>
+              player.playTrackFromList(track, contextTracks, contextSource)
+            }
             onTogglePlayPause={player.togglePlayPause}
             onPreferenceChange={onPreferenceChange}
             onSelectTag={() => undefined}

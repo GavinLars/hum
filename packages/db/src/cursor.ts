@@ -42,6 +42,7 @@ const ListCursorPayloadSchema = z.discriminatedUnion("sortBy", [
     kind: z.literal("list"),
     sortBy: z.literal("trackNumber"),
     sortDirection: SortDirectionSchema,
+    discNumber: z.int().positive().nullable(),
     value: z.int().positive().nullable(),
     title: z.string(),
     id: z.string().min(1),

@@ -39,6 +39,29 @@ export function renderAppStatusGate(props: AppStatusGatesProps): React.JSX.Eleme
     );
   }
 
+  if (
+    authState.status === "offline-local" ||
+    (authState.status === "error" && !offline.isOnline && offline.bundles.length > 0)
+  ) {
+    return (
+      <OfflineLocalShell
+        activeSection={props.activeSection}
+        offline={offline}
+        player={props.player}
+        eq={props.eq}
+        mobileSheetExpanded={props.mobileSheetExpanded}
+        desktopLyricsOpen={props.desktopLyricsOpen}
+        eqOpen={props.eqOpen}
+        onMobileSheetExpandedChange={props.onMobileSheetExpandedChange}
+        onDesktopLyricsOpenChange={props.onDesktopLyricsOpenChange}
+        onEqOpenChange={props.onEqOpenChange}
+        onSelectSection={props.onSelectSection}
+        onReconnect={auth.retry}
+        onPreferenceChange={props.onPreferenceChange}
+      />
+    );
+  }
+
   if (authState.status === "error") {
     return (
       <div className="boot-screen" role="alert">
@@ -62,26 +85,6 @@ export function renderAppStatusGate(props: AppStatusGatesProps): React.JSX.Eleme
           ) : null}
         </div>
       </div>
-    );
-  }
-
-  if (authState.status === "offline-local") {
-    return (
-      <OfflineLocalShell
-        activeSection={props.activeSection}
-        offline={offline}
-        player={props.player}
-        eq={props.eq}
-        mobileSheetExpanded={props.mobileSheetExpanded}
-        desktopLyricsOpen={props.desktopLyricsOpen}
-        eqOpen={props.eqOpen}
-        onMobileSheetExpandedChange={props.onMobileSheetExpandedChange}
-        onDesktopLyricsOpenChange={props.onDesktopLyricsOpenChange}
-        onEqOpenChange={props.onEqOpenChange}
-        onSelectSection={props.onSelectSection}
-        onReconnect={auth.retry}
-        onPreferenceChange={props.onPreferenceChange}
-      />
     );
   }
 

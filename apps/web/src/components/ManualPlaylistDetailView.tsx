@@ -2,6 +2,7 @@ import {
   type OfflineBundle,
   type OfflineDownloadQuality,
   OfflineDownloadQualitySchema,
+  type PlaybackContextSource,
   type PlaylistSummary,
   type Preference,
   type Track,
@@ -42,8 +43,15 @@ export interface ManualPlaylistDetailViewProps {
   readonly activeDownload: OfflineBundleDownloadProgress | null;
   readonly bundle: OfflineBundle | null;
   readonly onBack: () => void;
-  readonly onPlayTrack: (track: Track, contextTracks: readonly Track[]) => void;
-  readonly onShuffleTracks: (tracks: readonly Track[]) => void;
+  readonly onPlayTrack: (
+    track: Track,
+    contextTracks: readonly Track[],
+    contextSource?: PlaybackContextSource | null,
+  ) => void;
+  readonly onShuffleTracks: (
+    tracks: readonly Track[],
+    contextSource?: PlaybackContextSource | null,
+  ) => void;
   readonly onTogglePlayPause: () => void;
   readonly onPreferenceChange: (track: Track, next: Preference) => void;
   readonly onToggleVibe?: ((track: Track, vibeId: VibeId) => Promise<void>) | undefined;
@@ -251,6 +259,10 @@ export function ManualPlaylistDetailView({
     tracks.length > 0
       ? tracks.reduce((sum, track) => sum + track.durationSeconds, 0)
       : playlist.totalDurationSeconds;
+  const playlistContextSource: PlaybackContextSource = {
+    kind: "playlist",
+    label: playlist.name,
+  };
 
   return (
     <section
@@ -320,7 +332,7 @@ export function ManualPlaylistDetailView({
                 onClick={() => {
                   const first = tracks[0];
                   if (first) {
-                    onPlayTrack(first, tracks);
+                    onPlayTrack(first, tracks, playlistContextSource);
                   }
                 }}
               >
@@ -332,7 +344,7 @@ export function ManualPlaylistDetailView({
                 type="button"
                 className="btn-secondary"
                 disabled={tracks.length === 0}
-                onClick={() => onShuffleTracks(tracks)}
+                onClick={() => onShuffleTracks(tracks, playlistContextSource)}
               >
                 <Shuffle size={15} />
                 <span>Shuffle</span>
@@ -479,7 +491,7 @@ export function ManualPlaylistDetailView({
                     if (isCurrent) {
                       onTogglePlayPause();
                     } else {
-                      onPlayTrack(track, tracks);
+                      onPlayTrack(track, tracks, playlistContextSource);
                     }
                   }}
                   onDragStart={handleDragStart}

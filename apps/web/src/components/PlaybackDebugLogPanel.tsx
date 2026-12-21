@@ -9,6 +9,7 @@ import {
 
 export interface PlaybackDebugLogPanelProps {
   readonly playbackLog?: PlaybackDebugLog | undefined;
+  readonly embedded?: boolean | undefined;
 }
 
 async function copyTextToClipboard(text: string): Promise<boolean> {
@@ -43,6 +44,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
 
 export function PlaybackDebugLogPanel({
   playbackLog = defaultPlaybackDebugLog,
+  embedded = false,
 }: PlaybackDebugLogPanelProps): React.JSX.Element {
   const [expanded, setExpanded] = useState(false);
   const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">("idle");
@@ -75,64 +77,72 @@ export function PlaybackDebugLogPanel({
     }, 2000);
   };
 
+  const section = (
+    <section className="offline-section playback-debug-section" aria-label="Playback Debug Log">
+      <div className="playback-debug-header">
+        <button
+          type="button"
+          className="playback-debug-toggle"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((prev) => !prev)}
+        >
+          {expanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+          <Bug size={14} />
+          <span>Playback Debug Log</span>
+          <span className="track-count-pill">
+            {entries.length}/{PLAYBACK_LOG_CAPACITY}
+          </span>
+        </button>
+
+        {expanded ? (
+          <div className="playback-debug-actions">
+            <button
+              type="button"
+              className="btn-secondary btn-xs"
+              onClick={() => void handleCopy()}
+            >
+              {copyStatus === "copied" ? <Check size={12} /> : <Copy size={12} />}
+              <span>
+                {copyStatus === "copied"
+                  ? "Copied"
+                  : copyStatus === "failed"
+                    ? "Copy Failed"
+                    : "Copy Log"}
+              </span>
+            </button>
+            <button
+              type="button"
+              className="btn-ghost btn-xs"
+              disabled={entries.length === 0}
+              onClick={() => playbackLog.clear()}
+              aria-label="Clear Playback Debug Log"
+            >
+              <Trash2 size={12} />
+              <span>Clear</span>
+            </button>
+          </div>
+        ) : null}
+      </div>
+
+      {expanded ? (
+        <div className="playback-debug-body">
+          <pre className="playback-debug-pre">{formatPlaybackDebugLog(entries)}</pre>
+        </div>
+      ) : null}
+    </section>
+  );
+
+  if (embedded) {
+    return section;
+  }
+
   return (
     <details className="offline-diagnostics-disclosure">
       <summary className="offline-diagnostics-summary">
         <ChevronRight size={14} className="offline-diagnostics-chevron" />
         <span>Diagnostics</span>
       </summary>
-      <section className="offline-section playback-debug-section" aria-label="Playback Debug Log">
-        <div className="playback-debug-header">
-          <button
-            type="button"
-            className="playback-debug-toggle"
-            aria-expanded={expanded}
-            onClick={() => setExpanded((prev) => !prev)}
-          >
-            {expanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
-            <Bug size={14} />
-            <span>Playback Debug Log</span>
-            <span className="track-count-pill">
-              {entries.length}/{PLAYBACK_LOG_CAPACITY}
-            </span>
-          </button>
-
-          {expanded ? (
-            <div className="playback-debug-actions">
-              <button
-                type="button"
-                className="btn-secondary btn-xs"
-                onClick={() => void handleCopy()}
-              >
-                {copyStatus === "copied" ? <Check size={12} /> : <Copy size={12} />}
-                <span>
-                  {copyStatus === "copied"
-                    ? "Copied"
-                    : copyStatus === "failed"
-                      ? "Copy Failed"
-                      : "Copy Log"}
-                </span>
-              </button>
-              <button
-                type="button"
-                className="btn-ghost btn-xs"
-                disabled={entries.length === 0}
-                onClick={() => playbackLog.clear()}
-                aria-label="Clear Playback Debug Log"
-              >
-                <Trash2 size={12} />
-                <span>Clear</span>
-              </button>
-            </div>
-          ) : null}
-        </div>
-
-        {expanded ? (
-          <div className="playback-debug-body">
-            <pre className="playback-debug-pre">{formatPlaybackDebugLog(entries)}</pre>
-          </div>
-        ) : null}
-      </section>
+      {section}
     </details>
   );
 }

@@ -3,12 +3,13 @@ import {
   BarChart3,
   CloudDownload,
   Disc3,
-  FolderOpen,
   Hash,
   Heart,
   ListMusic,
   LogOut,
   Plus,
+  Search,
+  Settings,
   Sparkles,
   ThumbsDown,
   Upload,
@@ -22,9 +23,49 @@ export type NavigationSection =
   | "disliked"
   | "tags"
   | "smart-playlists"
-  | "library-roots"
+  | "settings"
   | "offline"
   | "queue";
+
+export type ActiveSidebarItem =
+  | {
+      readonly kind: "section";
+      readonly section: Exclude<NavigationSection, "tags" | "smart-playlists">;
+    }
+  | { readonly kind: "playlist"; readonly playlistId: string }
+  | { readonly kind: "smart-playlist"; readonly smartPlaylistId: string }
+  | { readonly kind: "tag"; readonly tagName: string }
+  | { readonly kind: "none" };
+
+export interface ResolveActiveSidebarItemInput {
+  readonly activeSection: NavigationSection;
+  readonly selectedTag: string | null;
+  readonly selectedPlaylistId: string | null;
+  readonly selectedSmartPlaylistId: string | null;
+}
+
+/**
+ * Resolves the single active destination in the Sidebar so at most one nav item
+ * can ever be highlighted at a time.
+ */
+export function resolveActiveSidebarItem(input: ResolveActiveSidebarItemInput): ActiveSidebarItem {
+  if (input.activeSection === "tags") {
+    if (input.selectedTag !== null) {
+      return { kind: "tag", tagName: input.selectedTag };
+    }
+    return { kind: "section", section: "library" };
+  }
+  if (input.activeSection === "smart-playlists") {
+    if (input.selectedPlaylistId !== null) {
+      return { kind: "playlist", playlistId: input.selectedPlaylistId };
+    }
+    if (input.selectedSmartPlaylistId !== null) {
+      return { kind: "smart-playlist", smartPlaylistId: input.selectedSmartPlaylistId };
+    }
+    return { kind: "none" };
+  }
+  return { kind: "section", section: input.activeSection };
+}
 
 export interface SidebarProps {
   readonly activeSection: NavigationSection;
@@ -46,6 +87,7 @@ export interface SidebarProps {
   readonly onSelectSmartPlaylist: (playlistId: string | null) => void;
   readonly onCreatePlaylist: () => void;
   readonly onCreateSmartPlaylist: () => void;
+  readonly onOpenUniversalSearch: () => void;
   readonly onTriggerUpload: () => void;
   readonly onLogout: () => void;
 }
@@ -70,9 +112,30 @@ export function Sidebar({
   onSelectSmartPlaylist,
   onCreatePlaylist,
   onCreateSmartPlaylist,
+  onOpenUniversalSearch,
   onTriggerUpload,
   onLogout,
 }: SidebarProps): React.JSX.Element {
+  const activeItem = resolveActiveSidebarItem({
+    activeSection,
+    selectedTag,
+    selectedPlaylistId,
+    selectedSmartPlaylistId,
+  });
+
+  const isSectionActive = (
+    section: Exclude<NavigationSection, "tags" | "smart-playlists">,
+  ): boolean => activeItem.kind === "section" && activeItem.section === section;
+
+  const selectPrimarySection = (
+    section: Exclude<NavigationSection, "tags" | "smart-playlists">,
+  ): void => {
+    onSelectTag(null);
+    onSelectPlaylist(null);
+    onSelectSmartPlaylist(null);
+    onSelectSection(section);
+  };
+
   return (
     <aside className="sidebar" aria-label="Library navigation">
       <div className="sidebar-brand">
@@ -93,28 +156,34 @@ export function Sidebar({
       </div>
 
       <nav className="sidebar-nav">
+        <button
+          type="button"
+          className="sidebar-search-trigger"
+          disabled={!isOnline}
+          onClick={onOpenUniversalSearch}
+          aria-label="Universal Search (Ctrl+K)"
+        >
+          <Search size={15} />
+          <span>Search…</span>
+          <kbd className="sidebar-search-kbd">Ctrl K</kbd>
+        </button>
+
         <div className="sidebar-group-label">Collection</div>
         <button
           type="button"
-          className={`nav-item ${activeSection === "library" && !selectedTag ? "nav-item--active" : ""}`}
-          onClick={() => {
-            onSelectTag(null);
-            onSelectSmartPlaylist(null);
-            onSelectSection("library");
-          }}
+          className={`nav-item ${isSectionActive("library") ? "nav-item--active" : ""}`}
+          aria-current={isSectionActive("library") ? "page" : undefined}
+          onClick={() => selectPrimarySection("library")}
         >
           <Disc3 size={16} />
-          <span>All Tracks</span>
+          <span>Library</span>
         </button>
 
         <button
           type="button"
-          className={`nav-item ${activeSection === "recap" ? "nav-item--active" : ""}`}
-          onClick={() => {
-            onSelectTag(null);
-            onSelectSmartPlaylist(null);
-            onSelectSection("recap");
-          }}
+          className={`nav-item ${isSectionActive("recap") ? "nav-item--active" : ""}`}
+          aria-current={isSectionActive("recap") ? "page" : undefined}
+          onClick={() => selectPrimarySection("recap")}
         >
           <BarChart3 size={16} />
           <span>Recap</span>
@@ -122,12 +191,9 @@ export function Sidebar({
 
         <button
           type="button"
-          className={`nav-item ${activeSection === "liked" ? "nav-item--active" : ""}`}
-          onClick={() => {
-            onSelectTag(null);
-            onSelectSmartPlaylist(null);
-            onSelectSection("liked");
-          }}
+          className={`nav-item ${isSectionActive("liked") ? "nav-item--active" : ""}`}
+          aria-current={isSectionActive("liked") ? "page" : undefined}
+          onClick={() => selectPrimarySection("liked")}
         >
           <Heart size={16} />
           <span>Liked</span>
@@ -135,12 +201,9 @@ export function Sidebar({
 
         <button
           type="button"
-          className={`nav-item ${activeSection === "disliked" ? "nav-item--active" : ""}`}
-          onClick={() => {
-            onSelectTag(null);
-            onSelectSmartPlaylist(null);
-            onSelectSection("disliked");
-          }}
+          className={`nav-item ${isSectionActive("disliked") ? "nav-item--active" : ""}`}
+          aria-current={isSectionActive("disliked") ? "page" : undefined}
+          onClick={() => selectPrimarySection("disliked")}
         >
           <ThumbsDown size={16} />
           <span>Disliked</span>
@@ -148,26 +211,20 @@ export function Sidebar({
 
         <button
           type="button"
-          className={`nav-item ${activeSection === "library-roots" ? "nav-item--active" : ""}`}
-          onClick={() => {
-            onSelectTag(null);
-            onSelectSmartPlaylist(null);
-            onSelectSection("library-roots");
-          }}
+          className={`nav-item ${isSectionActive("settings") ? "nav-item--active" : ""}`}
+          aria-current={isSectionActive("settings") ? "page" : undefined}
+          onClick={() => selectPrimarySection("settings")}
         >
-          <FolderOpen size={16} />
-          <span>Library Folders</span>
+          <Settings size={16} />
+          <span>Settings</span>
           {libraryRootCount > 0 ? <span className="nav-badge">{libraryRootCount}</span> : null}
         </button>
 
         <button
           type="button"
-          className={`nav-item ${activeSection === "offline" ? "nav-item--active" : ""}`}
-          onClick={() => {
-            onSelectTag(null);
-            onSelectSmartPlaylist(null);
-            onSelectSection("offline");
-          }}
+          className={`nav-item ${isSectionActive("offline") ? "nav-item--active" : ""}`}
+          aria-current={isSectionActive("offline") ? "page" : undefined}
+          onClick={() => selectPrimarySection("offline")}
         >
           <CloudDownload size={16} />
           <span>Offline Bundles</span>
@@ -181,8 +238,9 @@ export function Sidebar({
 
         <button
           type="button"
-          className={`nav-item ${activeSection === "queue" ? "nav-item--active" : ""}`}
-          onClick={() => onSelectSection("queue")}
+          className={`nav-item ${isSectionActive("queue") ? "nav-item--active" : ""}`}
+          aria-current={isSectionActive("queue") ? "page" : undefined}
+          onClick={() => selectPrimarySection("queue")}
         >
           <ListMusic size={16} />
           <span>Playback Queue</span>
@@ -228,12 +286,13 @@ export function Sidebar({
           ) : (
             playlists.map((playlist) => {
               const isSelected =
-                activeSection === "smart-playlists" && selectedPlaylistId === playlist.id;
+                activeItem.kind === "playlist" && activeItem.playlistId === playlist.id;
               return (
                 <button
                   key={playlist.id}
                   type="button"
                   className={`nav-item nav-item--tag ${isSelected ? "nav-item--active" : ""}`}
+                  aria-current={isSelected ? "page" : undefined}
                   onClick={() => {
                     onSelectTag(null);
                     onSelectPlaylist(playlist.id);
@@ -286,12 +345,13 @@ export function Sidebar({
           ) : (
             smartPlaylists.map((playlist) => {
               const isSelected =
-                activeSection === "smart-playlists" && selectedSmartPlaylistId === playlist.id;
+                activeItem.kind === "smart-playlist" && activeItem.smartPlaylistId === playlist.id;
               return (
                 <button
                   key={playlist.id}
                   type="button"
                   className={`nav-item nav-item--tag ${isSelected ? "nav-item--active" : ""}`}
+                  aria-current={isSelected ? "page" : undefined}
                   onClick={() => {
                     onSelectTag(null);
                     onSelectSmartPlaylist(playlist.id);
@@ -311,13 +371,15 @@ export function Sidebar({
             <div className="sidebar-empty-tags">No tags yet</div>
           ) : (
             tags.map((tag) => {
-              const isSelected = selectedTag === tag.name;
+              const isSelected = activeItem.kind === "tag" && activeItem.tagName === tag.name;
               return (
                 <button
                   key={tag.id}
                   type="button"
                   className={`nav-item nav-item--tag ${isSelected ? "nav-item--active" : ""}`}
+                  aria-current={isSelected ? "page" : undefined}
                   onClick={() => {
+                    onSelectPlaylist(null);
                     onSelectSmartPlaylist(null);
                     if (isSelected) {
                       onSelectTag(null);

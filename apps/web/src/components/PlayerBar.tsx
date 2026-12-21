@@ -6,6 +6,7 @@ import {
   Loader2,
   Maximize2,
   MessageSquareQuote,
+  MoreHorizontal,
   Pause,
   Pencil,
   Play,
@@ -14,10 +15,12 @@ import {
   Shuffle,
   SkipBack,
   SkipForward,
+  Sparkles,
   Volume2,
   VolumeX,
 } from "lucide-react";
-import type { CSSProperties } from "react";
+import { type CSSProperties, useEffect, useRef, useState } from "react";
+import { useEscapeLayer } from "../hooks/use-overlay-dialog";
 import type { AudioPlayerController } from "../player/use-audio-player";
 import { PreferenceButtons } from "./PreferenceButtons";
 import { TrackArtwork } from "./TrackArtwork";
@@ -40,6 +43,7 @@ export interface PlayerBarProps {
   readonly onEditMetadata: (track: Track) => void;
   readonly onAddToPlaylist?: ((track: Track) => void) | undefined;
   readonly onOpenQueue: () => void;
+  readonly onPlayWhenEmpty?: (() => void) | undefined;
   readonly expandedPlayerOpen: boolean;
   readonly onToggleExpandedPlayer: () => void;
 }
@@ -58,11 +62,44 @@ export function PlayerBar({
   onEditMetadata,
   onAddToPlaylist,
   onOpenQueue,
+  onPlayWhenEmpty,
   expandedPlayerOpen,
   onToggleExpandedPlayer,
 }: PlayerBarProps): React.JSX.Element {
   const { currentTrack, isPlaying, isBuffering, currentTime, duration, volume, muted, queue } =
     player;
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [vibesSubmenuOpen, setVibesSubmenuOpen] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEscapeLayer(moreMenuOpen, () => {
+    setMoreMenuOpen(false);
+    setVibesSubmenuOpen(false);
+  });
+
+  useEffect(() => {
+    if (!moreMenuOpen) {
+      return;
+    }
+    const handlePointerDown = (event: MouseEvent): void => {
+      const target = event.target;
+      if (target instanceof Node && moreMenuRef.current && !moreMenuRef.current.contains(target)) {
+        setMoreMenuOpen(false);
+        setVibesSubmenuOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", handlePointerDown);
+    return () => {
+      window.removeEventListener("mousedown", handlePointerDown);
+    };
+  }, [moreMenuOpen]);
+
+  useEffect(() => {
+    if (!currentTrack) {
+      setMoreMenuOpen(false);
+      setVibesSubmenuOpen(false);
+    }
+  }, [currentTrack]);
   const effectiveDuration = duration > 0 ? duration : (currentTrack?.durationSeconds ?? 0);
   const progressPct =
     effectiveDuration > 0 ? Math.min(100, (currentTime / effectiveDuration) * 100) : 0;
@@ -110,34 +147,81 @@ export function PlayerBar({
               trackTitle={currentTrack.metadata.title}
               onChange={(next) => onPreferenceChange(currentTrack, next)}
             />
-            {onToggleVibe ? (
-              <VibePicker
-                track={currentTrack}
-                variant="popover"
-                disabled={!isOnline}
-                onToggleVibe={onToggleVibe}
-              />
-            ) : null}
-            {onAddToPlaylist ? (
+            <div ref={moreMenuRef} className="player-bar-more-anchor">
               <button
                 type="button"
-                className="icon-btn"
-                title="Add to Playlist"
-                aria-label="Add current track to playlist"
-                onClick={() => onAddToPlaylist(currentTrack)}
+                className={`icon-btn ${moreMenuOpen ? "icon-btn--accent" : ""}`}
+                title="More track actions"
+                aria-label="More actions for current track"
+                aria-haspopup="menu"
+                aria-expanded={moreMenuOpen}
+                onClick={() => {
+                  setMoreMenuOpen((prev) => !prev);
+                  setVibesSubmenuOpen(false);
+                }}
               >
-                <FolderPlus size={15} />
+                <MoreHorizontal size={16} />
               </button>
-            ) : null}
-            <button
-              type="button"
-              className="icon-btn"
-              title="Edit Track Metadata"
-              aria-label="Edit current track metadata"
-              onClick={() => onEditMetadata(currentTrack)}
-            >
-              <Pencil size={15} />
-            </button>
+              {moreMenuOpen ? (
+                <div
+                  className="player-bar-more-menu"
+                  role="menu"
+                  aria-label="Current track actions"
+                >
+                  {onAddToPlaylist ? (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="player-bar-more-item"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        onAddToPlaylist(currentTrack);
+                      }}
+                    >
+                      <FolderPlus size={15} />
+                      <span>Add to Playlist</span>
+                    </button>
+                  ) : null}
+                  {onToggleVibe ? (
+                    <div className="player-bar-more-vibes">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="player-bar-more-item"
+                        aria-expanded={vibesSubmenuOpen}
+                        disabled={!isOnline}
+                        onClick={() => setVibesSubmenuOpen((prev) => !prev)}
+                      >
+                        <Sparkles size={15} />
+                        <span>Assign Vibes</span>
+                      </button>
+                      {vibesSubmenuOpen ? (
+                        <div className="player-bar-more-vibes-pills">
+                          <VibePicker
+                            track={currentTrack}
+                            variant="pills"
+                            disabled={!isOnline}
+                            onToggleVibe={onToggleVibe}
+                          />
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="player-bar-more-item"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      onEditMetadata(currentTrack);
+                    }}
+                  >
+                    <Pencil size={15} />
+                    <span>Edit Track Metadata</span>
+                  </button>
+                </div>
+              ) : null}
+            </div>
           </>
         ) : (
           <div className="player-bar-idle">Select any track to begin listening</div>
@@ -170,9 +254,18 @@ export function PlayerBar({
           <button
             type="button"
             className="play-primary-btn"
-            onClick={player.togglePlayPause}
-            disabled={!currentTrack}
-            aria-label={isPlaying ? "Pause" : "Play"}
+            onClick={() => {
+              if (currentTrack) {
+                player.togglePlayPause();
+              } else {
+                onPlayWhenEmpty?.();
+              }
+            }}
+            disabled={!currentTrack && !onPlayWhenEmpty}
+            aria-label={
+              currentTrack ? (isPlaying ? "Pause" : "Play") : "Start shuffled library playback"
+            }
+            title={currentTrack ? (isPlaying ? "Pause" : "Play") : "Shuffle & play library"}
           >
             {isBuffering ? (
               <Loader2 size={18} className="spin" />

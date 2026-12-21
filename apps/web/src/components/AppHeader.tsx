@@ -11,7 +11,17 @@ import {
   TrackListSortFieldSchema,
   type Vibe,
 } from "@hum/domain";
-import { ArrowDownUp, Hash, MicOff, RefreshCw, Search, Upload, WifiOff, X } from "lucide-react";
+import {
+  ArrowDownUp,
+  Hash,
+  MicOff,
+  RefreshCw,
+  Search,
+  Settings,
+  Upload,
+  WifiOff,
+  X,
+} from "lucide-react";
 import type { RefObject } from "react";
 import type { LibraryBrowseMode } from "../hooks/use-library-browse";
 import type { LibrarySettingsController } from "../hooks/use-library-settings";
@@ -69,8 +79,8 @@ export function computeSectionHeading(ctx: SectionHeadingContext): string {
       return "Recap";
     case "offline":
       return "Offline Bundles";
-    case "library-roots":
-      return "Library Folders";
+    case "settings":
+      return "Settings";
     case "smart-playlists":
       if (ctx.smartPlaylistBuilderMode === "create") {
         return "New Smart Playlist";
@@ -173,6 +183,8 @@ export interface AppHeaderProps {
   readonly onToggleSortDirection: () => void;
   readonly onTriggerUpload: () => void;
   readonly onOpenOfflineBundles: () => void;
+  readonly onOpenUniversalSearch: () => void;
+  readonly onOpenSettings: () => void;
   readonly onSyncPendingPreferences: () => void;
   readonly onSelectTag: (tagName: string | null) => void;
   readonly onDismissError: () => void;
@@ -214,6 +226,8 @@ export function AppHeader({
   onToggleSortDirection,
   onTriggerUpload,
   onOpenOfflineBundles,
+  onOpenUniversalSearch,
+  onOpenSettings,
   onSyncPendingPreferences,
   onSelectTag,
   onDismissError,
@@ -224,25 +238,52 @@ export function AppHeader({
   const isArtistsGrid = showLibraryBrowseSwitcher && libraryBrowseMode === "artists";
   const showSearchAndSort = showLibraryTrackList && !isBrowseDetailOpen;
   const showMobileUpload =
-    (activeSection === "library" && !isBrowseDetailOpen) || activeSection === "library-roots";
+    (activeSection === "library" && !isBrowseDetailOpen) || activeSection === "settings";
   const showTopBarControls = showSearchAndSort || showMobileUpload;
   const searchPlaceholder = isAlbumsGrid
-    ? "Search albums or artists…"
+    ? "Filter albums or artists…"
     : isArtistsGrid
-      ? "Search artists…"
-      : "Search title, artist, album…";
+      ? "Filter artists…"
+      : "Filter title, artist, album…";
 
   return (
     <>
       <header className={`top-bar ${isBrowseDetailOpen ? "top-bar--hide-mobile" : ""}`}>
-        <div className="top-bar-heading">
-          <h1>{sectionHeading}</h1>
-          {headerTrackCount !== null ? (
-            <span className="track-count-pill">
-              {headerTrackCount.toLocaleString()}{" "}
-              {headerTrackCount === 1 ? headerCountUnit : `${headerCountUnit}s`}
-            </span>
-          ) : null}
+        <div className="top-bar-heading-row">
+          <div className="top-bar-heading">
+            <h1>{sectionHeading}</h1>
+            {headerTrackCount !== null ? (
+              <span className="track-count-pill">
+                {headerTrackCount.toLocaleString()}{" "}
+                {headerTrackCount === 1 ? headerCountUnit : `${headerCountUnit}s`}
+              </span>
+            ) : null}
+          </div>
+
+          <div className="top-bar-utility-actions">
+            <button
+              type="button"
+              className="icon-btn top-bar-utility-btn"
+              disabled={!isOnline}
+              onClick={onOpenUniversalSearch}
+              aria-label="Open Universal Search"
+              title="Universal Search (Ctrl+K)"
+            >
+              <Search size={18} />
+            </button>
+            <button
+              type="button"
+              className={`icon-btn top-bar-utility-btn top-bar-settings-btn ${
+                activeSection === "settings" ? "top-bar-utility-btn--active" : ""
+              }`}
+              onClick={onOpenSettings}
+              aria-label="Open Settings"
+              aria-current={activeSection === "settings" ? "page" : undefined}
+              title="Settings"
+            >
+              <Settings size={18} />
+            </button>
+          </div>
         </div>
 
         {showTopBarControls ? (
@@ -253,7 +294,9 @@ export function AppHeader({
                   <Search size={15} className="search-icon" />
                   <input
                     ref={searchInputRef}
-                    type="search"
+                    type="text"
+                    inputMode="search"
+                    autoComplete="off"
                     className="search-input"
                     placeholder={searchPlaceholder}
                     value={searchInput}
@@ -390,10 +433,8 @@ export function AppHeader({
         ) : null}
       </header>
 
-      {showLibraryBrowseSwitcher ? (
-        <div
-          className={`library-mode-bar ${isBrowseDetailOpen ? "library-mode-bar--hide-mobile" : ""}`}
-        >
+      {showLibraryBrowseSwitcher && !isBrowseDetailOpen ? (
+        <div className="library-mode-bar">
           <div className="segmented-control" role="tablist" aria-label="Library view">
             {BROWSE_MODES.map((modeOption) => {
               const isSelected = libraryBrowseMode === modeOption;

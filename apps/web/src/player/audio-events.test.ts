@@ -7,7 +7,11 @@ import {
 } from "./audio-events.js";
 import { createListeningTracker } from "./listening-tracker.js";
 import { type PlaybackAudioSource, createPlaybackDebugLog } from "./playback-log.js";
-import type { PlaybackQueueState } from "./playback-queue.js";
+import {
+  MAX_QUEUE_HISTORY_ITEMS,
+  type PlaybackQueueState,
+  createPlaybackQueueStateFromParts,
+} from "./playback-queue.js";
 import type { QueuePrewarmScheduler } from "./prewarm-scheduler.js";
 
 function makeTrack(id: string, title = `Track ${id}`): Track {
@@ -165,6 +169,7 @@ function createFakeAudio(callOrder: string[]): FakeAudioController {
 
 function createHarness(options: {
   readonly trackIds: readonly string[];
+  readonly manualTrackIds?: readonly string[];
   readonly currentIndex?: number;
   readonly repeatMode?: RepeatMode;
   readonly online?: boolean;
@@ -176,19 +181,21 @@ function createHarness(options: {
   const callOrder: string[] = [];
   const fake = createFakeAudio(callOrder);
   const tracks = new Map<string, Track>();
-  for (const id of options.trackIds) {
+  for (const id of [...options.trackIds, ...(options.manualTrackIds ?? [])]) {
     tracks.set(id, makeTrack(id));
   }
 
-  let queueState: PlaybackQueueState = {
-    queue: {
-      trackIds: [...options.trackIds],
-      currentIndex: options.currentIndex ?? 0,
-      shuffled: false,
-      repeatMode: options.repeatMode ?? "off",
-    },
-    originalTrackIds: [...options.trackIds],
-  };
+  const initialIndex = options.currentIndex ?? 0;
+  let queueState: PlaybackQueueState = createPlaybackQueueStateFromParts({
+    historyTrackIds: options.trackIds.slice(0, initialIndex),
+    currentTrackId: options.trackIds[initialIndex] ?? null,
+    manualTrackIds: options.manualTrackIds ?? [],
+    contextTrackIds: options.trackIds.slice(initialIndex + 1),
+    originalContextTrackIds: [...options.trackIds],
+    contextSource: { kind: "album", label: "Offline Suite" },
+    shuffled: false,
+    repeatMode: options.repeatMode ?? "off",
+  });
 
   let loadedTrackId: string | null = options.trackIds[options.currentIndex ?? 0] ?? null;
   let loadNonce = 1;
@@ -569,6 +576,39 @@ describe("audio-events synchronous ended handoff, offline auto-skip & watchdog",
     expect(loggedTypes).toContain("stalled");
     expect(loggedTypes).toContain("suspend");
     expect(loggedTypes).toContain("emptied");
+
+    h.cleanup();
+  });
+
+  it("synchronously hands off across Next in Queue -> Continue Playing From and at max History cap", () => {
+    const historyIds = Array.from({ length: MAX_QUEUE_HISTORY_ITEMS }, (_, i) => `hist-${i + 1}`);
+    const h = createHarness({
+      trackIds: [...historyIds, "cur-1", "ctx-1"],
+      manualTrackIds: ["manual-1"],
+      currentIndex: historyIds.length,
+      online: true,
+      offlineWithoutSw: false,
+    });
+
+    // 1. Synchronous ended handoff from cur-1 -> manual-1 (even at MAX_QUEUE_HISTORY_ITEMS cap!)
+    h.fake.dispatch("ended");
+    expect(h.getLoadedTrackId()).toBe("manual-1");
+    expect(h.getQueueState().manualTrackIds).toEqual([]);
+    expect(h.getQueueState().contextTrackIds).toEqual(["ctx-1"]);
+    const manualSrcIdx = h.callOrder.indexOf("audio.src=/api/tracks/manual-1/stream");
+    const manualPlayIdx = h.callOrder.indexOf("audio.play");
+    expect(manualSrcIdx).toBeGreaterThan(-1);
+    expect(manualPlayIdx).toBeGreaterThan(manualSrcIdx);
+
+    // 2. Synchronous ended handoff from manual-1 (Next in Queue) -> ctx-1 (Continue Playing From)
+    h.advanceClock(2000);
+    h.fake.dispatch("ended");
+    expect(h.getLoadedTrackId()).toBe("ctx-1");
+    expect(h.getQueueState().contextTrackIds).toEqual([]);
+    const ctxSrcIdx = h.callOrder.indexOf("audio.src=/api/tracks/ctx-1/stream");
+    const ctxPlayIdx = h.callOrder.lastIndexOf("audio.play");
+    expect(ctxSrcIdx).toBeGreaterThan(manualPlayIdx);
+    expect(ctxPlayIdx).toBeGreaterThan(ctxSrcIdx);
 
     h.cleanup();
   });

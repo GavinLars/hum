@@ -32,6 +32,7 @@ export const RawTrackRowSchema = z.strictObject({
   artist: z.string().nullable(),
   album: z.string().nullable(),
   album_artist: z.string().nullable(),
+  disc_number: z.number().nullable(),
   track_number: z.number().nullable(),
   year: z.number().nullable(),
   preference: PreferenceSchema,
@@ -67,6 +68,7 @@ export function rawRowToTrackRow(raw: z.infer<typeof RawTrackRowSchema>): TrackR
     artist: raw.artist,
     album: raw.album,
     albumArtist: raw.album_artist,
+    discNumber: raw.disc_number,
     trackNumber: raw.track_number,
     year: raw.year,
     preference: raw.preference,
@@ -149,6 +151,7 @@ export function hydrateTrackRows(
       artist: row.artist,
       album: row.album,
       albumArtist: row.albumArtist,
+      discNumber: row.discNumber,
       trackNumber: row.trackNumber,
       year: row.year,
       genres: genresByTrack.get(row.id) ?? [],
@@ -229,6 +232,7 @@ export function buildListCursorFromRow(
         kind: "list",
         sortBy,
         sortDirection,
+        discNumber: row.discNumber,
         value: row.trackNumber,
         title: row.title,
         id: row.id,
@@ -268,17 +272,25 @@ export function buildKeysetWhereClause(cursor: ListCursorPayload): {
         clause: `(t.play_count ${op} ? OR (t.play_count = ? AND t.id ${op} ?))`,
         params: [cursor.value, cursor.value, cursor.id],
       };
-    case "trackNumber":
-      if (cursor.value === null) {
-        return {
-          clause: `(t.track_number IS NULL AND (t.title COLLATE NOCASE ${op} ? OR (t.title COLLATE NOCASE = ? AND t.id ${op} ?)))`,
-          params: [cursor.title, cursor.title, cursor.id],
-        };
-      }
+    case "trackNumber": {
+      const discKey = cursor.discNumber ?? 1;
+      const trackKey = cursor.value ?? 999_999;
       return {
-        clause: `((t.track_number IS NULL) OR (t.track_number ${op} ?) OR (t.track_number = ? AND t.title COLLATE NOCASE ${op} ?) OR (t.track_number = ? AND t.title COLLATE NOCASE = ? AND t.id ${op} ?))`,
-        params: [cursor.value, cursor.value, cursor.title, cursor.value, cursor.title, cursor.id],
+        clause: `(COALESCE(t.disc_number, 1) ${op} ? OR (COALESCE(t.disc_number, 1) = ? AND COALESCE(t.track_number, 999999) ${op} ?) OR (COALESCE(t.disc_number, 1) = ? AND COALESCE(t.track_number, 999999) = ? AND t.title COLLATE NOCASE ${op} ?) OR (COALESCE(t.disc_number, 1) = ? AND COALESCE(t.track_number, 999999) = ? AND t.title COLLATE NOCASE = ? AND t.id ${op} ?))`,
+        params: [
+          discKey,
+          discKey,
+          trackKey,
+          discKey,
+          trackKey,
+          cursor.title,
+          discKey,
+          trackKey,
+          cursor.title,
+          cursor.id,
+        ],
       };
+    }
   }
 }
 
@@ -323,6 +335,6 @@ export function buildOrderBySql(sortBy: TrackListSortField, sortDirection: SortD
     case "playCount":
       return `t.play_count ${dir}, t.id ${dir}`;
     case "trackNumber":
-      return `(t.track_number IS NULL) ASC, t.track_number ${dir}, t.title COLLATE NOCASE ${dir}, t.id ${dir}`;
+      return `COALESCE(t.disc_number, 1) ${dir}, COALESCE(t.track_number, 999999) ${dir}, t.title COLLATE NOCASE ${dir}, t.id ${dir}`;
   }
 }

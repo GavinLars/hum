@@ -1,6 +1,7 @@
 import { BUILT_IN_VIBES, type Track, type VibeId, getTrackVibeIds } from "@hum/domain";
 import { Sparkles } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useEscapeLayer } from "../hooks/use-overlay-dialog";
 import { VibeIconGlyph } from "./VibeIconGlyph";
 import { PLAYLIST_COVER_PRESETS } from "./playlist-cover-presets";
 
@@ -27,6 +28,8 @@ export function VibePicker({
 
   const activeVibeIds = getTrackVibeIds(track.tags);
 
+  useEscapeLayer(variant === "popover" && popoverOpen, () => setPopoverOpen(false));
+
   useEffect(() => {
     if (variant !== "popover" || !popoverOpen) {
       return;
@@ -41,16 +44,9 @@ export function VibePicker({
         setPopoverOpen(false);
       }
     };
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") {
-        setPopoverOpen(false);
-      }
-    };
     window.addEventListener("mousedown", handlePointerDown);
-    window.addEventListener("keydown", handleKeyDown);
     return () => {
       window.removeEventListener("mousedown", handlePointerDown);
-      window.removeEventListener("keydown", handleKeyDown);
     };
   }, [popoverOpen, variant]);
 

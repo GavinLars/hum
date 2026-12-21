@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  APP_SHELL_CACHE_NAME,
   OFFLINE_ARTWORK_CACHE_NAME,
   OFFLINE_AUDIO_CACHE_NAME,
+  extractAppShellAssetUrlsFromHtml,
   getCanonicalArtworkCacheKey,
   getCanonicalSquareArtworkCacheKey,
   getCanonicalTrackCacheKey,
@@ -221,7 +223,92 @@ describe("Service Worker fetch & cache contract", () => {
     const remainingKeys = await cacheStorage.keys();
     expect(remainingKeys).not.toContain("hum-app-shell-v0");
     expect(remainingKeys).toContain(OFFLINE_AUDIO_CACHE_NAME);
-    expect(remainingKeys).toContain("hum-app-shell-v1");
+    expect(remainingKeys).toContain(APP_SHELL_CACHE_NAME);
+  });
+
+  it("precaches index.html, eager JS/CSS bundles, and manifest on first install and serves offline reload navigation without blank screens", async () => {
+    const cacheStorage = createMemorySwCacheStorage(origin);
+    const indexHtml = `<!doctype html>
+      <html>
+        <head>
+          <link rel="manifest" href="/manifest.webmanifest" />
+          <link rel="stylesheet" crossorigin href="/assets/index-abc123.css" />
+          <link rel="modulepreload" crossorigin href="/assets/vendor-react-def456.js" />
+          <script type="module" crossorigin src="/assets/index-xyz789.js"></script>
+        </head>
+        <body><div id="root"></div></body>
+      </html>`;
+
+    expect(extractAppShellAssetUrlsFromHtml(indexHtml, origin)).toEqual([
+      "/assets/index-xyz789.js",
+      "/manifest.webmanifest",
+      "/assets/index-abc123.css",
+      "/assets/vendor-react-def456.js",
+    ]);
+
+    let online = true;
+    const networkFetch = vi.fn(async (request: Request) => {
+      if (!online) {
+        throw new TypeError("Failed to fetch (offline)");
+      }
+      const pathname = new URL(request.url).pathname;
+      if (pathname === "/" || pathname === "/index.html") {
+        return new Response(indexHtml, {
+          status: 200,
+          headers: { "Content-Type": "text/html; charset=utf-8" },
+        });
+      }
+      if (pathname.endsWith(".js")) {
+        return new Response("console.log('hum boot');", {
+          status: 200,
+          headers: { "Content-Type": "text/javascript; charset=utf-8" },
+        });
+      }
+      if (pathname.endsWith(".css")) {
+        return new Response("body { background: #090a0f; }", {
+          status: 200,
+          headers: { "Content-Type": "text/css; charset=utf-8" },
+        });
+      }
+      return new Response("{}", {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+
+    const handlers = createServiceWorkerHandlers({
+      caches: cacheStorage,
+      fetchImpl: networkFetch,
+      origin,
+    });
+
+    // First-load install while online precaches root HTML + all eager JS/CSS/manifest assets.
+    await handlers.handleInstall();
+    await handlers.handleActivate();
+
+    // Immediately disconnect network (without a second online reload!).
+    online = false;
+
+    const navRequest = new Request(`${origin}/offline`, { method: "GET" });
+    Object.defineProperty(navRequest, "mode", { value: "navigate" });
+    const offlineNavRes = await handlers.handleFetch(navRequest);
+    expect(offlineNavRes?.status).toBe(200);
+    expect(await offlineNavRes?.text()).toContain("/assets/index-xyz789.js");
+
+    const mainJsRes = await handlers.handleFetch(new Request(`${origin}/assets/index-xyz789.js`));
+    expect(mainJsRes?.status).toBe(200);
+    expect(await mainJsRes?.text()).toContain("hum boot");
+
+    const vendorJsRes = await handlers.handleFetch(
+      new Request(`${origin}/assets/vendor-react-def456.js`),
+    );
+    expect(vendorJsRes?.status).toBe(200);
+
+    const cssRes = await handlers.handleFetch(new Request(`${origin}/assets/index-abc123.css`));
+    expect(cssRes?.status).toBe(200);
+
+    const manifestRes = await handlers.handleFetch(new Request(`${origin}/manifest.webmanifest`));
+    expect(manifestRes?.status).toBe(200);
   });
 
   it("serves cached OfflineBundle artwork from OFFLINE_ARTWORK_CACHE_NAME for GET and HEAD and preserves it on activate", async () => {

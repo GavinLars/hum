@@ -1,6 +1,7 @@
 import type {
   OfflineBundle,
   OfflineDownloadQuality,
+  PlaybackContextSource,
   PlaylistSummary,
   Preference,
   SmartPlaylist,
@@ -66,8 +67,15 @@ export interface PlaylistsViewProps {
   readonly onSaveSmartPlaylistAsManual: (playlist: SmartPlaylist, tracks: readonly Track[]) => void;
   readonly onSaveVibeAsManual: (vibe: Vibe, tracks: readonly Track[]) => void;
   readonly onDeleteOfflineBundle: (bundleId: string) => Promise<void>;
-  readonly onPlayTrack: (track: Track, contextTracks: readonly Track[]) => void;
-  readonly onShuffleTracks: (tracks: readonly Track[]) => void;
+  readonly onPlayTrack: (
+    track: Track,
+    contextTracks: readonly Track[],
+    contextSource?: PlaybackContextSource | null,
+  ) => void;
+  readonly onShuffleTracks: (
+    tracks: readonly Track[],
+    contextSource?: PlaybackContextSource | null,
+  ) => void;
   readonly onTogglePlayPause: () => void;
   readonly onPreferenceChange: (track: Track, next: Preference) => void;
   readonly onToggleVibe?: ((track: Track, vibeId: VibeId) => Promise<void>) | undefined;
@@ -155,6 +163,7 @@ export function PlaylistsView({
         onSaveAsManualPlaylist={onSaveSmartPlaylistAsManual}
         onDeleteOfflineBundle={onDeleteOfflineBundle}
         onPlayTrack={onPlayTrack}
+        onShuffleTracks={onShuffleTracks}
         onTogglePlayPause={onTogglePlayPause}
         onPreferenceChange={onPreferenceChange}
         onToggleVibe={onToggleVibe}

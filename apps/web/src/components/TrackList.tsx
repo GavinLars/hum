@@ -1,6 +1,15 @@
 import type { Preference, Track, VibeId } from "@hum/domain";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { FolderPlus, ListPlus, ListStart, MoreHorizontal, Pause, Pencil, Play } from "lucide-react";
+import {
+  FolderPlus,
+  ListPlus,
+  ListStart,
+  MoreHorizontal,
+  Pause,
+  Pencil,
+  Play,
+  Radio,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { PreferenceButtons } from "./PreferenceButtons";
 import { TrackActionSheet } from "./TrackActionSheet";
@@ -24,6 +33,7 @@ export interface TrackListProps {
   readonly onEditMetadata: (track: Track) => void;
   readonly onPlayTrackNext: (track: Track) => void;
   readonly onEnqueueTrack: (track: Track) => void;
+  readonly onStartRadio?: ((track: Track) => void) | undefined;
   readonly onAddToPlaylist?: ((track: Track) => void) | undefined;
   readonly onLoadMore: () => void;
 }
@@ -47,6 +57,7 @@ export function TrackList({
   onEditMetadata,
   onPlayTrackNext,
   onEnqueueTrack,
+  onStartRadio,
   onAddToPlaylist,
   onLoadMore,
 }: TrackListProps): React.JSX.Element {
@@ -153,7 +164,12 @@ export function TrackList({
                   transform: `translateY(${virtualRow.start}px)`,
                   height: `${virtualRow.size}px`,
                 }}
-                onClick={activateRow}
+                onClick={(event) => {
+                  if (event.detail > 1) {
+                    return;
+                  }
+                  activateRow();
+                }}
                 onKeyDown={(event) => {
                   if (
                     event.target === event.currentTarget &&
@@ -264,6 +280,21 @@ export function TrackList({
                   >
                     <ListPlus size={15} />
                   </button>
+                  {onStartRadio ? (
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      title="Start Radio"
+                      disabled={!isOnline}
+                      aria-label={`Start radio from ${track.metadata.title}`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onStartRadio(track);
+                      }}
+                    >
+                      <Radio size={15} />
+                    </button>
+                  ) : null}
                   {onAddToPlaylist ? (
                     <button
                       type="button"
@@ -316,6 +347,7 @@ export function TrackList({
         onPreferenceChange={onPreferenceChange}
         onPlayTrackNext={onPlayTrackNext}
         onEnqueueTrack={onEnqueueTrack}
+        onStartRadio={onStartRadio}
         onAddToPlaylist={onAddToPlaylist}
         onToggleVibe={onToggleVibe}
         onEditMetadata={onEditMetadata}

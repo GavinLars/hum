@@ -8,6 +8,15 @@ const IsoDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "date must be YYYY
 /** Maximum listened seconds accepted in a single PlayEvent (24 hours). */
 export const MAX_PLAY_EVENT_SECONDS = 86_400;
 
+/** Default maximum single-play listening multiplier relative to track duration on the client. */
+export const PLAY_EVENT_CLIENT_MAX_DURATION_MULTIPLIER = 2;
+
+/** Server-side single-play listening multiplier relative to track duration. */
+export const PLAY_EVENT_SERVER_MAX_DURATION_MULTIPLIER = 4;
+
+/** Minimum grace seconds above track duration allowed when clamping short tracks. */
+export const PLAY_EVENT_MIN_OVERRUN_GRACE_SECONDS = 30;
+
 /** Minimum listened seconds for a PlayEvent to increment Track.playCount regardless of track length. */
 export const PLAY_EVENT_COUNT_MIN_SECONDS = 30;
 
@@ -190,6 +199,113 @@ export function shouldCountAsTrackPlay(
 }
 
 const MS_PER_DAY = 86_400_000;
+
+export interface ClampPlayEventSecondsOptions {
+  readonly maxDurationMultiplier?: number | undefined;
+  readonly minOverrunGraceSeconds?: number | undefined;
+}
+
+/**
+ * Clamps a single PlayEvent's `listenedSeconds` to `MAX_PLAY_EVENT_SECONDS` and,
+ * when `trackDurationSeconds > 0`, to track duration + reasonable repeat/scrub bounds.
+ */
+export function clampPlayEventListenedSeconds(
+  listenedSeconds: number,
+  trackDurationSeconds: number,
+  options?: ClampPlayEventSecondsOptions,
+): number {
+  if (!Number.isFinite(listenedSeconds) || listenedSeconds <= 0) {
+    return 0;
+  }
+  const cappedGlobal = Math.min(listenedSeconds, MAX_PLAY_EVENT_SECONDS);
+  if (!Number.isFinite(trackDurationSeconds) || trackDurationSeconds <= 0) {
+    return cappedGlobal;
+  }
+  const multiplier = options?.maxDurationMultiplier ?? PLAY_EVENT_CLIENT_MAX_DURATION_MULTIPLIER;
+  const graceSeconds = options?.minOverrunGraceSeconds ?? PLAY_EVENT_MIN_OVERRUN_GRACE_SECONDS;
+  const trackCap = Math.min(
+    MAX_PLAY_EVENT_SECONDS,
+    Math.max(trackDurationSeconds * multiplier, trackDurationSeconds + graceSeconds),
+  );
+  return Math.min(cappedGlobal, trackCap);
+}
+
+export interface RecapDailyAverage {
+  readonly periodDays: number;
+  readonly activeDays: number;
+  readonly periodAverageSeconds: number;
+  readonly activeDayAverageSeconds: number;
+}
+
+function parseIsoUtcDayMs(isoDate: string): number | null {
+  const parts = isoDate.slice(0, 10).split("-");
+  const year = Number(parts[0]);
+  const month = Number(parts[1]);
+  const day = Number(parts[2]);
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) {
+    return null;
+  }
+  return Date.UTC(year, month - 1, day);
+}
+
+/**
+ * Computes unambiguous daily average stats for a `ListeningRecap`:
+ * - `periodAverageSeconds`: total listening time divided by the full selected period's calendar days
+ *   (`7` for `7d`, `30` for `30d`, elapsed UTC calendar days YTD for `year`, or span from first active
+ *   day through `recap.to` for `all`).
+ * - `activeDayAverageSeconds`: total listening time divided by days with > 0s listened.
+ */
+export function computeRecapDailyAverage(
+  recap: Pick<ListeningRecap, "range" | "from" | "to" | "totalListenedSeconds" | "dailyActivity">,
+): RecapDailyAverage {
+  const activeEntries = recap.dailyActivity.filter((day) => day.listenedSeconds > 0);
+  const activeDays = activeEntries.length;
+  const totalSeconds =
+    Number.isFinite(recap.totalListenedSeconds) && recap.totalListenedSeconds > 0
+      ? recap.totalListenedSeconds
+      : 0;
+
+  let periodDays = 0;
+  const toDayMs = parseIsoUtcDayMs(recap.to);
+
+  switch (recap.range) {
+    case "7d":
+      periodDays = 7;
+      break;
+    case "30d":
+      periodDays = 30;
+      break;
+    case "year": {
+      const toDate = new Date(recap.to);
+      if (toDayMs !== null && Number.isFinite(toDate.getTime())) {
+        const yearStartMs = Date.UTC(toDate.getUTCFullYear(), 0, 1);
+        periodDays = Math.max(1, Math.floor((toDayMs - yearStartMs) / MS_PER_DAY) + 1);
+      } else {
+        periodDays = Math.max(1, activeDays);
+      }
+      break;
+    }
+    case "all": {
+      const earliestDate = activeEntries[0]?.date ?? recap.dailyActivity[0]?.date ?? null;
+      const startDayMs = earliestDate !== null ? parseIsoUtcDayMs(earliestDate) : null;
+      if (startDayMs !== null && toDayMs !== null && toDayMs >= startDayMs) {
+        periodDays = Math.max(1, Math.floor((toDayMs - startDayMs) / MS_PER_DAY) + 1);
+      } else if (totalSeconds > 0) {
+        periodDays = Math.max(1, activeDays);
+      } else {
+        periodDays = 0;
+      }
+      break;
+    }
+  }
+
+  return {
+    periodDays,
+    activeDays,
+    periodAverageSeconds: periodDays > 0 ? totalSeconds / periodDays : 0,
+    activeDayAverageSeconds: activeDays > 0 ? totalSeconds / activeDays : 0,
+  };
+}
 
 /**
  * Computes canonical UTC ISO-8601 date bounds for a RecapRange.

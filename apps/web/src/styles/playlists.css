@@ -377,6 +377,14 @@
   font-weight: 650;
 }
 
+.playlist-modal-mobile-back {
+  display: none;
+}
+
+.playlist-modal-close-desktop {
+  margin-left: auto;
+}
+
 .playlist-editor-form {
   display: flex;
   flex-direction: column;
@@ -743,6 +751,17 @@
 
   .playlist-modal-header {
     padding-top: calc(env(safe-area-inset-top, 0px) + 14px);
+  }
+
+  .playlist-modal-mobile-back {
+    display: inline-flex;
+    min-height: 44px;
+    padding: 0 12px;
+  }
+
+  .playlist-modal-close-desktop,
+  .playlist-modal-cancel-desktop {
+    display: none;
   }
 
   .playlist-editor-top {

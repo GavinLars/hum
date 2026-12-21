@@ -557,6 +557,36 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
     const settingsReset = await client.updateLibrarySettings({ hideLiveRecordings: false });
     expect(settingsReset.hideLiveRecordings).toBe(false);
 
+    // Universal Search endpoint (Ticket 044)
+    const searchRes = await client.search({ q: "midnight drift" });
+    expect(searchRes.query).toBe("midnight drift");
+    expect(searchRes.topResult?.kind).toBe("track");
+    expect(searchRes.tracks.some((t) => t.id === uploaded.track.id)).toBe(true);
+    expect(searchRes.albums).toEqual([]);
+    expect(searchRes.artists).toEqual([]);
+
+    const vibeSearch = await client.search({ q: "late night" });
+    expect(vibeSearch.vibes.some((v) => v.id === "late-night")).toBe(true);
+
+    // Owned-Library Radio endpoint (Ticket 046)
+    const radioByTrack = await client.generateRadio({
+      seed: { kind: "track", trackId: uploaded.track.id },
+      limit: 15,
+      mode: "balanced",
+    });
+    expect(radioByTrack.seed).toEqual({ kind: "track", trackId: uploaded.track.id });
+    expect(radioByTrack.mode).toBe("balanced");
+    expect(radioByTrack.tracks.map((t) => t.id)).toEqual([wavUpload.track.id]);
+    expect(radioByTrack.reason.length).toBeGreaterThan(0);
+
+    const radioByArtist = await client.generateRadio({
+      seed: { kind: "artist", artist: "Contract Artist" },
+      excludeTrackIds: [uploaded.track.id],
+      limit: 10,
+      mode: "adventurous",
+    });
+    expect(radioByArtist.tracks.map((t) => t.id)).toEqual([wavUpload.track.id]);
+
     // Logout
     const loggedOut = await client.logout();
     expect(loggedOut).toEqual({ authEnabled: true, authenticated: false });

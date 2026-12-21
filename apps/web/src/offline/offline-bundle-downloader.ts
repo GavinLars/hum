@@ -48,6 +48,7 @@ export interface OfflineBundleDownloaderDeps {
   readonly storagePersistence: StoragePersistenceAdapter;
   readonly fetchFn: FetchLike;
   readonly now: () => string;
+  readonly ensureAppShellReady?: ((signal?: AbortSignal) => Promise<void>) | undefined;
 }
 
 export async function recomputeBundleBytes(
@@ -299,6 +300,10 @@ export async function downloadTracksIntoBundle(
         break;
       }
     }
+  }
+
+  if (!hadError && !downloadOptions.signal?.aborted && deps.ensureAppShellReady) {
+    await deps.ensureAppShellReady(downloadOptions.signal).catch(() => undefined);
   }
 
   const finalTotalBytes = await recomputeBundleBytes(store, cachedTrackIds);

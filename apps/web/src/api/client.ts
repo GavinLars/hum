@@ -34,6 +34,13 @@ import {
 import { type LyricsApiClientMethods, createLyricsApiMethods } from "./lyrics-types.js";
 import { type MetadataApiClientMethods, createMetadataApiMethods } from "./metadata-types.js";
 import { type PlaylistApiClientMethods, createPlaylistApiMethods } from "./playlist-types.js";
+import { type RadioApiClientMethods, createRadioApiMethods } from "./radio-types.js";
+import {
+  type SearchApiClientMethods,
+  type UniversalSearchParams,
+  buildUniversalSearchQueryString,
+  createSearchApiMethods,
+} from "./search-types.js";
 import {
   type SmartPlaylistApiClientMethods,
   createSmartPlaylistApiMethods,
@@ -51,6 +58,7 @@ export type {
   AddPlaylistTracksResponse,
   PlaylistDetailResponse,
 } from "./playlist-types.js";
+export { type UniversalSearchParams, buildUniversalSearchQueryString };
 export type {
   CreateSmartPlaylistInput,
   PreviewSmartPlaylistInput,
@@ -145,6 +153,7 @@ export interface TrackMetadataUpdate {
   readonly artist?: string | null | undefined;
   readonly album?: string | null | undefined;
   readonly albumArtist?: string | null | undefined;
+  readonly discNumber?: number | null | undefined;
   readonly trackNumber?: number | null | undefined;
   readonly year?: number | null | undefined;
   readonly genres?: readonly string[] | undefined;
@@ -200,6 +209,8 @@ export interface HumApiClient
     LyricsApiClientMethods,
     MetadataApiClientMethods,
     PlaylistApiClientMethods,
+    RadioApiClientMethods,
+    SearchApiClientMethods,
     SmartPlaylistApiClientMethods,
     StatsApiClientMethods {
   getAuthStatus(signal?: AbortSignal): Promise<AuthStatusResponse>;
@@ -359,6 +370,8 @@ export function createHumApiClient(
     ...createLyricsApiMethods(requestJson),
     ...createMetadataApiMethods(requestJson),
     ...createPlaylistApiMethods(requestJson, requestVoid),
+    ...createRadioApiMethods(requestJson),
+    ...createSearchApiMethods(requestJson),
     ...createSmartPlaylistApiMethods(requestJson, requestVoid),
     ...createStatsApiMethods(requestJson),
     getAuthStatus(signal?: AbortSignal): Promise<AuthStatusResponse> {

@@ -1,4 +1,4 @@
-import type { Track } from "@hum/domain";
+import type { RadioRequest, RadioResponse, Track } from "@hum/domain";
 import type { z } from "zod";
 import {
   type CompileSmartPlaylistOptions,
@@ -7,6 +7,7 @@ import {
   compileSmartPlaylistQuery,
 } from "./compiler.js";
 import { PlaylistEngineError } from "./errors.js";
+import { type GenerateRadioOptions, generateOwnedLibraryRadio } from "./radio.js";
 import {
   RawTrackGenreRowSchema,
   type RawTrackRow,
@@ -43,6 +44,7 @@ export interface PlaylistEngine {
     spec: SmartPlaylistQuerySpec,
     options?: CompileSmartPlaylistOptions,
   ): PlaylistEvaluationResult;
+  generateRadio(request: RadioRequest, options?: GenerateRadioOptions): RadioResponse;
 }
 
 function parseRows<T>(schema: z.ZodType<T>, rawRows: readonly unknown[], label: string): T[] {
@@ -120,6 +122,7 @@ function hydrateTracks(sqlite: SqliteQueryClient, rows: readonly RawTrackRow[]):
       artist: row.artist,
       album: row.album,
       albumArtist: row.album_artist,
+      discNumber: row.disc_number,
       trackNumber: row.track_number,
       year: row.year,
       genres: genresByTrack.get(row.id) ?? [],
@@ -187,5 +190,9 @@ export function createPlaylistEngine(options: PlaylistEngineOptions): PlaylistEn
     },
 
     evaluateWithQuery,
+
+    generateRadio(request: RadioRequest, radioOptions?: GenerateRadioOptions): RadioResponse {
+      return generateOwnedLibraryRadio(sqlite, request, radioOptions);
+    },
   };
 }

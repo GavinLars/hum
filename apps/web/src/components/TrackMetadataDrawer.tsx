@@ -1,7 +1,8 @@
 import { type Preference, TagNameSchema, type Track, type VibeId } from "@hum/domain";
 import { Plus, X } from "lucide-react";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import type { TrackMetadataUpdate } from "../api/client";
+import { useEscapeLayer, useFocusTrap } from "../hooks/use-overlay-dialog";
 import { PreferenceButtons } from "./PreferenceButtons";
 import { VibePicker } from "./VibePicker";
 import { formatBitrate, formatDuration, formatFileSize } from "./format";
@@ -29,6 +30,7 @@ export function TrackMetadataDrawer({
   const [artist, setArtist] = useState("");
   const [album, setAlbum] = useState("");
   const [albumArtist, setAlbumArtist] = useState("");
+  const [discNumber, setDiscNumber] = useState("");
   const [trackNumber, setTrackNumber] = useState("");
   const [year, setYear] = useState("");
   const [genresText, setGenresText] = useState("");
@@ -36,6 +38,7 @@ export function TrackMetadataDrawer({
   const [tagError, setTagError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
 
   useEffect(() => {
     if (!track) {
@@ -45,6 +48,11 @@ export function TrackMetadataDrawer({
     setArtist(track.metadata.artist ?? "");
     setAlbum(track.metadata.album ?? "");
     setAlbumArtist(track.metadata.albumArtist ?? "");
+    setDiscNumber(
+      track.metadata.discNumber !== undefined && track.metadata.discNumber !== null
+        ? String(track.metadata.discNumber)
+        : "",
+    );
     setTrackNumber(track.metadata.trackNumber !== null ? String(track.metadata.trackNumber) : "");
     setYear(track.metadata.year !== null ? String(track.metadata.year) : "");
     setGenresText(track.metadata.genres.join(", "));
@@ -53,20 +61,8 @@ export function TrackMetadataDrawer({
     setSaveError(null);
   }, [track]);
 
-  useEffect(() => {
-    if (!track) {
-      return;
-    }
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [onClose, track]);
+  useEscapeLayer(track !== null, onClose);
+  useFocusTrap(dialogRef, track !== null);
 
   if (!track) {
     return null;
@@ -80,6 +76,16 @@ export function TrackMetadataDrawer({
     if (trimmedTitle.length === 0) {
       setSaveError("Title is required.");
       return;
+    }
+
+    let parsedDiscNumber: number | null = null;
+    if (discNumber.trim().length > 0) {
+      const value = Number.parseInt(discNumber.trim(), 10);
+      if (!Number.isInteger(value) || value < 1 || value > 999) {
+        setSaveError("Disc number must be between 1 and 999.");
+        return;
+      }
+      parsedDiscNumber = value;
     }
 
     let parsedTrackNumber: number | null = null;
@@ -114,6 +120,7 @@ export function TrackMetadataDrawer({
         artist: artist.trim().length > 0 ? artist.trim() : null,
         album: album.trim().length > 0 ? album.trim() : null,
         albumArtist: albumArtist.trim().length > 0 ? albumArtist.trim() : null,
+        discNumber: parsedDiscNumber,
         trackNumber: parsedTrackNumber,
         year: parsedYear,
         genres: parsedGenres,
@@ -154,7 +161,13 @@ export function TrackMetadataDrawer({
         aria-label="Close Track Metadata drawer"
         onClick={onClose}
       />
-      <dialog open className="drawer-panel" aria-label="Edit Track Metadata">
+      <dialog
+        ref={dialogRef}
+        open
+        aria-modal="true"
+        className="drawer-panel"
+        aria-label="Edit Track Metadata"
+      >
         <div className="drawer-header">
           <div>
             <h2 className="drawer-title">Track Metadata</h2>
@@ -289,6 +302,18 @@ export function TrackMetadataDrawer({
 
             <div className="form-row-2">
               <label className="form-field">
+                <span>Disc #</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={999}
+                  className="text-input"
+                  value={discNumber}
+                  onChange={(event) => setDiscNumber(event.target.value)}
+                />
+              </label>
+
+              <label className="form-field">
                 <span>Track #</span>
                 <input
                   type="number"
@@ -299,19 +324,19 @@ export function TrackMetadataDrawer({
                   onChange={(event) => setTrackNumber(event.target.value)}
                 />
               </label>
-
-              <label className="form-field">
-                <span>Year</span>
-                <input
-                  type="number"
-                  min={1000}
-                  max={9999}
-                  className="text-input"
-                  value={year}
-                  onChange={(event) => setYear(event.target.value)}
-                />
-              </label>
             </div>
+
+            <label className="form-field">
+              <span>Year</span>
+              <input
+                type="number"
+                min={1000}
+                max={9999}
+                className="text-input"
+                value={year}
+                onChange={(event) => setYear(event.target.value)}
+              />
+            </label>
 
             <label className="form-field">
               <span>Genres (comma-separated)</span>

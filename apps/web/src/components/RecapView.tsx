@@ -1,8 +1,10 @@
 import {
+  type PlaybackContextSource,
   type RecapDailyActivity,
   type RecapRange,
   RecapRangeSchema,
   type Track,
+  computeRecapDailyAverage,
 } from "@hum/domain";
 import { BarChart3, Clock, Disc3, Pause, Play, RefreshCw, Sparkles, WifiOff } from "lucide-react";
 import type { RecapController } from "../hooks/use-recap";
@@ -14,7 +16,11 @@ export interface RecapViewProps {
   readonly isOnline: boolean;
   readonly activeTrackId: string | null;
   readonly isPlaying: boolean;
-  readonly onPlayTrack: (track: Track, contextTracks: readonly Track[]) => void;
+  readonly onPlayTrack: (
+    track: Track,
+    contextTracks: readonly Track[],
+    contextSource?: PlaybackContextSource | null,
+  ) => void;
   readonly onTogglePlayPause: () => void;
 }
 
@@ -131,11 +137,17 @@ export function RecapView({
   const topArtistMaxSeconds = Math.max(topArtist?.totalListenedSeconds ?? 0, 1);
   const topTracksContext = recap ? recap.topTracks.map((entry) => entry.track) : [];
 
-  const activeDaysCount = recap
-    ? recap.dailyActivity.filter((day) => day.listenedSeconds > 0).length
-    : 0;
-  const avgPerActiveDay =
-    recap && activeDaysCount > 0 ? recap.totalListenedSeconds / activeDaysCount : 0;
+  const dailyAverage = recap ? computeRecapDailyAverage(recap) : null;
+  const periodDailyAvgSeconds = dailyAverage?.periodAverageSeconds ?? 0;
+  const activeDayAvgSeconds = dailyAverage?.activeDayAverageSeconds ?? 0;
+  const dailyAvgTooltip =
+    dailyAverage && dailyAverage.periodDays > 0
+      ? `${formatListeningTime(periodDailyAvgSeconds)}/day across ${dailyAverage.periodDays} ${dailyAverage.periodDays === 1 ? "day" : "days"}${
+          dailyAverage.activeDays > 0 && dailyAverage.activeDays < dailyAverage.periodDays
+            ? ` (${formatListeningTime(activeDayAvgSeconds)}/active day across ${dailyAverage.activeDays} active ${dailyAverage.activeDays === 1 ? "day" : "days"})`
+            : ""
+        }`
+      : undefined;
 
   return (
     <div className="recap-scroll">
@@ -224,9 +236,11 @@ export function RecapView({
               <div className="recap-stat-value">
                 {formatListeningTime(recap.totalListenedSeconds)}
               </div>
-              <div className="recap-stat-sub">
+              <div className="recap-stat-sub" title={dailyAvgTooltip}>
                 {RANGE_SUBTITLES[range]}
-                {avgPerActiveDay > 0 ? ` · ${formatListeningTime(avgPerActiveDay)}/day` : ""}
+                {periodDailyAvgSeconds > 0
+                  ? ` · ${formatListeningTime(periodDailyAvgSeconds)}/day avg`
+                  : ""}
               </div>
             </article>
 
@@ -316,7 +330,10 @@ export function RecapView({
                       if (activeTrackId === topTrackEntry.track.id) {
                         onTogglePlayPause();
                       } else {
-                        onPlayTrack(topTrackEntry.track, topTracksContext);
+                        onPlayTrack(topTrackEntry.track, topTracksContext, {
+                          kind: "recap",
+                          label: "Top Tracks",
+                        });
                       }
                     }}
                   >
@@ -455,7 +472,10 @@ export function RecapView({
                             if (isCurrent) {
                               onTogglePlayPause();
                             } else {
-                              onPlayTrack(entry.track, topTracksContext);
+                              onPlayTrack(entry.track, topTracksContext, {
+                                kind: "recap",
+                                label: "Top Tracks",
+                              });
                             }
                           }}
                         >

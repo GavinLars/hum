@@ -5,6 +5,7 @@ import {
   type ListeningRecap,
   PLAY_EVENT_COUNT_MIN_RATIO,
   PLAY_EVENT_COUNT_MIN_SECONDS,
+  PLAY_EVENT_SERVER_MAX_DURATION_MULTIPLIER,
   type PlayEvent,
   type RecapDailyActivity,
   type RecapRange,
@@ -15,6 +16,7 @@ import {
   type RecordPlayEventInput,
   RecordPlayEventInputSchema,
   type Track,
+  clampPlayEventListenedSeconds,
   computeRecapRangeBounds,
   shouldCountAsTrackPlay,
 } from "@hum/domain";
@@ -228,7 +230,6 @@ export function createStatsRepository(
       const playedAt =
         parsedInput.playedAt !== undefined ? new Date(parsedInput.playedAt).toISOString() : nowIso;
       const completed = parsedInput.completed ?? false;
-      const listenedSeconds = roundSeconds(parsedInput.listenedSeconds);
       const id = randomUUID();
 
       const recorded = db.transaction(() => {
@@ -245,6 +246,16 @@ export function createStatsRepository(
         if (!trackRow) {
           return null;
         }
+
+        const clampedSeconds = clampPlayEventListenedSeconds(
+          parsedInput.listenedSeconds,
+          trackRow.durationSeconds,
+          {
+            maxDurationMultiplier: PLAY_EVENT_SERVER_MAX_DURATION_MULTIPLIER,
+            minOverrunGraceSeconds: 300,
+          },
+        );
+        const listenedSeconds = Math.max(0.01, roundSeconds(clampedSeconds));
 
         db.insert(playEventsTable)
           .values({

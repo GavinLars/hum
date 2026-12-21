@@ -110,6 +110,7 @@ export interface TrackMetadata {
   readonly artist: string | null;
   readonly album: string | null;
   readonly albumArtist: string | null;
+  readonly discNumber?: number | null | undefined;
   readonly trackNumber: number | null;
   readonly year: number | null;
   readonly genres: readonly string[];
@@ -120,6 +121,7 @@ export const TrackMetadataSchema: z.ZodType<TrackMetadata> = z.strictObject({
   artist: NonEmptyStringSchema.max(500).nullable(),
   album: NonEmptyStringSchema.max(500).nullable(),
   albumArtist: NonEmptyStringSchema.max(500).nullable(),
+  discNumber: z.int().positive().max(999).nullable().optional(),
   trackNumber: z.int().positive().max(9999).nullable(),
   year: z.int().min(1000).max(9999).nullable(),
   genres: z.array(NonEmptyStringSchema.max(100)).max(50),

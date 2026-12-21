@@ -52,6 +52,7 @@ import {
   isPlaylistBundleId,
   isVibeBundleId,
 } from "./sw-constants";
+import { ensureOfflineAppShellReady } from "./sw-register";
 
 export {
   OFFLINE_ARTWORK_CACHE_NAME,
@@ -153,6 +154,7 @@ export interface CreateOfflineBundleManagerOptions {
   readonly storagePersistence?: StoragePersistenceAdapter | undefined;
   readonly fetchImpl?: FetchLike | undefined;
   readonly now?: (() => string) | undefined;
+  readonly ensureAppShellReady?: ((signal?: AbortSignal) => Promise<void>) | undefined;
 }
 
 export function createOfflineBundleManager(
@@ -170,6 +172,14 @@ export function createOfflineBundleManager(
   const fetchFn: FetchLike = options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
   const now = options.now ?? (() => new Date().toISOString());
 
+  const ensureAppShellReady =
+    options.ensureAppShellReady ??
+    (typeof window !== "undefined" && typeof caches !== "undefined"
+      ? async (signal?: AbortSignal): Promise<void> => {
+          await ensureOfflineAppShellReady({ signal });
+        }
+      : undefined);
+
   const downloaderDeps = {
     apiClient,
     store,
@@ -178,6 +188,7 @@ export function createOfflineBundleManager(
     storagePersistence,
     fetchFn,
     now,
+    ensureAppShellReady,
   };
 
   async function cacheArtworkIfMissing(

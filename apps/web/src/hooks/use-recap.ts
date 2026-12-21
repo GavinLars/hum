@@ -1,4 +1,4 @@
-import type { ListeningRecap, RecapRange, Track } from "@hum/domain";
+import type { ListeningRecap, PlaybackContextSource, RecapRange, Track } from "@hum/domain";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type HumApiClient, defaultApiClient } from "../api/client";
 
@@ -18,7 +18,11 @@ export interface RecapController {
 export interface UseRecapOptions {
   readonly apiClient?: HumApiClient | undefined;
   readonly enabled: boolean;
-  readonly onPlayTrack: (track: Track, contextTracks: readonly Track[]) => void;
+  readonly onPlayTrack: (
+    track: Track,
+    contextTracks: readonly Track[],
+    contextSource?: PlaybackContextSource | null,
+  ) => void;
 }
 
 export function useRecap(options: UseRecapOptions): RecapController {
@@ -112,7 +116,7 @@ export function useRecap(options: UseRecapOptions): RecapController {
         });
         const first = page.items[0];
         if (first) {
-          onPlayTrackRef.current(first, page.items);
+          onPlayTrackRef.current(first, page.items, { kind: "artist", label: artist });
         }
       } catch (err: unknown) {
         setErrorMessage(err instanceof Error ? err.message : `Unable to play tracks by ${artist}`);
@@ -136,7 +140,7 @@ export function useRecap(options: UseRecapOptions): RecapController {
         });
         const first = page.items[0];
         if (first) {
-          onPlayTrackRef.current(first, page.items);
+          onPlayTrackRef.current(first, page.items, { kind: "album", label: album });
         }
       } catch (err: unknown) {
         setErrorMessage(err instanceof Error ? err.message : `Unable to play album "${album}"`);

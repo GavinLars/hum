@@ -1,5 +1,7 @@
 import { type SwCacheStorageLike, createServiceWorkerHandlers } from "./offline/sw-handler";
 
+declare const __HUM_BUILD_SHELL_ASSETS__: readonly string[] | undefined;
+
 interface SwExtendableEventLike {
   waitUntil(promise: Promise<unknown>): void;
 }
@@ -25,11 +27,17 @@ function getServiceWorkerScope(): ServiceWorkerGlobalScopeLike {
   return globalThis as unknown as ServiceWorkerGlobalScopeLike;
 }
 
+const buildShellAssets: readonly string[] =
+  typeof __HUM_BUILD_SHELL_ASSETS__ !== "undefined" && Array.isArray(__HUM_BUILD_SHELL_ASSETS__)
+    ? __HUM_BUILD_SHELL_ASSETS__
+    : [];
+
 const sw = getServiceWorkerScope();
 const handlers = createServiceWorkerHandlers({
   caches: sw.caches,
   fetchImpl: (request) => sw.fetch(request),
   origin: sw.location.origin,
+  extraPrecacheUrls: buildShellAssets,
 });
 
 sw.addEventListener("install", (event) => {

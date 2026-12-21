@@ -18,27 +18,38 @@ import { type PlaybackAudioSource, defaultPlaybackDebugLog } from "./playback-lo
 import {
   type PlaybackQueueState,
   advancePlaybackQueue,
-  appendTrackToQueue,
-  clearPlaybackQueue,
+  computePlaybackQueueMetrics,
   createEmptyPlaybackQueueState,
   getCurrentTrackId,
-  jumpToQueueIndex,
-  playTrackNext as playTrackNextInQueue,
-  removeTrackFromQueue,
-  reorderQueueTrack,
   retreatPlaybackQueue,
-  startPlaybackQueue,
-  togglePlaybackRepeat,
-  togglePlaybackShuffle,
 } from "./playback-queue";
+import { clearPlaybackSession, readPlaybackSession } from "./playback-session-storage";
 import type { AudioPlayerController, UseAudioPlayerOptions } from "./player-types";
 import { createQueuePrewarmScheduler } from "./prewarm-scheduler";
 import { useAudioElementLifecycle } from "./use-audio-element-lifecycle";
+import { usePlaybackSessionSync } from "./use-playback-session-sync";
+import { useQueueActions } from "./use-queue-actions";
+import { useQueueAutoplay } from "./use-queue-autoplay";
+import { useQueueUndo } from "./use-queue-undo";
 import { useTransientNotice } from "./use-transient-notice";
 
 export type { AudioPlayerController, UseAudioPlayerOptions };
 
 const DEFAULT_VOLUME = 0.9;
+
+function resolveTracksByIds(
+  ids: readonly string[],
+  tracksById: ReadonlyMap<string, Track>,
+): readonly Track[] {
+  const list: Track[] = [];
+  for (const id of ids) {
+    const track = tracksById.get(id);
+    if (track) {
+      list.push(track);
+    }
+  }
+  return list;
+}
 
 export function useAudioPlayer(
   apiClient: HumApiClient = defaultApiClient,
@@ -48,6 +59,11 @@ export function useAudioPlayer(
     typeof onTrackPlayedOrOptions === "function"
       ? { onTrackPlayed: onTrackPlayedOrOptions }
       : (onTrackPlayedOrOptions ?? {});
+
+  const initialSession = useMemo(() => readPlaybackSession(), []);
+  const pendingResumeTimeRef = useRef<number | null>(
+    initialSession && initialSession.currentTime > 0 ? initialSession.currentTime : null,
+  );
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const loadedTrackIdRef = useRef<string | null>(null);
@@ -62,7 +78,7 @@ export function useAudioPlayer(
   const lastMediaSessionTrackRef = useRef<Track | null>(null);
   const consecutiveOfflineSkipsRef = useRef(0);
   const loadNonceRef = useRef(0);
-  const lastKnownTimeRef = useRef(0);
+  const lastKnownTimeRef = useRef(initialSession?.currentTime ?? 0);
   const apiClientRef = useRef(apiClient);
   apiClientRef.current = apiClient;
   const playbackLogRef = useRef(options.playbackLog ?? defaultPlaybackDebugLog);
@@ -81,35 +97,65 @@ export function useAudioPlayer(
     }
   }, []);
 
-  const [queueState, setQueueState] = useState<PlaybackQueueState>(createEmptyPlaybackQueueState);
-  const [tracksById, setTracksById] = useState<ReadonlyMap<string, Track>>(() => new Map());
+  const [queueState, setQueueState] = useState<PlaybackQueueState>(() =>
+    initialSession ? initialSession.queueState : createEmptyPlaybackQueueState(),
+  );
+  const [tracksById, setTracksById] = useState<ReadonlyMap<string, Track>>(() => {
+    const map = new Map<string, Track>();
+    if (initialSession) {
+      for (const track of initialSession.tracks) {
+        map.set(track.id, track);
+      }
+    }
+    return map;
+  });
   const [isPlaying, setIsPlaying] = useState(false);
   const [isBuffering, setIsBuffering] = useState(false);
-  const [currentTime, setCurrentTime] = useState(0);
-  const [duration, setDuration] = useState(0);
+  const [currentTime, setCurrentTime] = useState(() => initialSession?.currentTime ?? 0);
+  const [duration, setDuration] = useState(() => {
+    if (!initialSession) {
+      return 0;
+    }
+    const id = getCurrentTrackId(initialSession.queueState.queue);
+    const track = id ? initialSession.tracks.find((item) => item.id === id) : undefined;
+    return track?.durationSeconds ?? 0;
+  });
   const [volume, setVolumeState] = useState(DEFAULT_VOLUME);
   const [muted, setMuted] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const { notice: statusNotice, setNotice: setStatusNotice } = useTransientNotice();
+  const undo = useQueueUndo();
 
   const currentTrackId = getCurrentTrackId(queueState.queue);
   const currentTrack = currentTrackId ? (tracksById.get(currentTrackId) ?? null) : null;
 
-  const queuedTracks = useMemo(() => {
-    const list: Track[] = [];
-    for (const id of queueState.queue.trackIds) {
-      const track = tracksById.get(id);
-      if (track) {
-        list.push(track);
-      }
-    }
-    return list;
-  }, [queueState.queue.trackIds, tracksById]);
+  const queuedTracks = useMemo(
+    () => resolveTracksByIds(queueState.queue.trackIds, tracksById),
+    [queueState.queue.trackIds, tracksById],
+  );
+  const historyTracks = useMemo(
+    () => resolveTracksByIds(queueState.historyTrackIds, tracksById),
+    [queueState.historyTrackIds, tracksById],
+  );
+  const manualQueueTracks = useMemo(
+    () => resolveTracksByIds(queueState.manualTrackIds, tracksById),
+    [queueState.manualTrackIds, tracksById],
+  );
+  const contextQueueTracks = useMemo(
+    () => resolveTracksByIds(queueState.contextTrackIds, tracksById),
+    [queueState.contextTrackIds, tracksById],
+  );
+  const queueMetrics = useMemo(
+    () => computePlaybackQueueMetrics(queueState, (id) => tracksById.get(id)?.durationSeconds ?? 0),
+    [queueState, tracksById],
+  );
 
   const queueStateRef = useRef(queueState);
   queueStateRef.current = queueState;
   const tracksByIdRef = useRef(tracksById);
   tracksByIdRef.current = tracksById;
+  const isPlayingRef = useRef(isPlaying);
+  isPlayingRef.current = isPlaying;
 
   const setMediaSessionTrack = useCallback((track: Track | null): void => {
     if (lastMediaSessionTrackRef.current === track) {
@@ -156,6 +202,17 @@ export function useAudioPlayer(
     }
     return lastKnownTimeRef.current;
   }, []);
+
+  const persistSessionNow = usePlaybackSessionSync({
+    queueState,
+    tracksById,
+    queueStateRef,
+    tracksByIdRef,
+    lastKnownTimeRef,
+    currentTime,
+    isPlaying,
+    getCurrentAudioTime,
+  });
 
   const startPlayback = useCallback((audio: AudioElementLike): void => {
     const expectedNonce = loadNonceRef.current;
@@ -205,39 +262,38 @@ export function useAudioPlayer(
     [apiClient, syncTrack],
   );
 
-  const playTrackFromList = useCallback(
-    (track: Track, contextTracks: readonly Track[]): void => {
-      consecutiveOfflineSkipsRef.current = 0;
-      setErrorMessage(null);
-      setStatusNotice(null);
-      setTracksById((prev) => {
-        const next = new Map(prev);
-        for (const item of contextTracks) {
-          next.set(item.id, item);
-        }
-        next.set(track.id, track);
-        return next;
-      });
-
-      const contextIds = contextTracks.map((item) => item.id);
-      if (!contextIds.includes(track.id)) {
-        contextIds.unshift(track.id);
+  const registerContextTracks = useCallback((tracks: readonly Track[], primary?: Track): void => {
+    setTracksById((prev) => {
+      const next = new Map(prev);
+      for (const item of tracks) {
+        next.set(item.id, item);
       }
-
-      const audio = getOrCreateAudio();
-      if (loadedTrackIdRef.current === track.id) {
-        emitPlayEvent(listeningTrackerRef.current?.flush({ completed: false }) ?? null);
-        audio.currentTime = 0;
-        startPlayback(audio);
-        setQueueState((prev) => startPlaybackQueue(contextIds, track.id, prev));
-        return;
+      if (primary) {
+        next.set(primary.id, primary);
       }
+      return next;
+    });
+  }, []);
 
-      autoPlayNextLoadRef.current = true;
-      setQueueState((prev) => startPlaybackQueue(contextIds, track.id, prev));
-    },
-    [emitPlayEvent, getOrCreateAudio, setStatusNotice, startPlayback],
-  );
+  const queueActions = useQueueActions({
+    queueStateRef,
+    loadedTrackIdRef,
+    autoPlayNextLoadRef,
+    pendingResumeTimeRef,
+    consecutiveOfflineSkipsRef,
+    listeningTrackerRef,
+    isPlayingRef,
+    prewarmScheduler,
+    undo,
+    registerContextTracks,
+    commitQueueState,
+    getOrCreateAudio,
+    getCurrentAudioTime,
+    startPlayback,
+    emitPlayEvent,
+    setErrorMessage,
+    setStatusNotice,
+  });
 
   const resumeCurrentAudio = useCallback(
     (audio: HTMLAudioElement): void => {
@@ -269,8 +325,14 @@ export function useAudioPlayer(
     consecutiveOfflineSkipsRef.current = 0;
     setStatusNotice(null);
     const prev = queueStateRef.current;
+    const prevTrackId = getCurrentTrackId(prev.queue);
     const next = advancePlaybackQueue(prev, "manual");
-    if (next.queue.currentIndex === prev.queue.currentIndex && next.queue.trackIds.length > 0) {
+    const nextTrackId = getCurrentTrackId(next.queue);
+    if (
+      nextTrackId === prevTrackId &&
+      next.queue.currentIndex === prev.queue.currentIndex &&
+      next.queue.trackIds.length > 0
+    ) {
       emitPlayEvent(listeningTrackerRef.current?.flush({ completed: false }) ?? null);
       const audio = getOrCreateAudio();
       audio.currentTime = 0;
@@ -291,8 +353,10 @@ export function useAudioPlayer(
       return;
     }
     const prev = queueStateRef.current;
+    const prevTrackId = getCurrentTrackId(prev.queue);
     const next = retreatPlaybackQueue(prev);
-    if (next.queue.currentIndex === prev.queue.currentIndex) {
+    const nextTrackId = getCurrentTrackId(next.queue);
+    if (nextTrackId === prevTrackId && next.queue.currentIndex === prev.queue.currentIndex) {
       audio.currentTime = 0;
       setCurrentTime(0);
       return;
@@ -310,9 +374,10 @@ export function useAudioPlayer(
       audio.currentTime = clamped;
       lastKnownTimeRef.current = clamped;
       setCurrentTime(clamped);
+      persistSessionNow(clamped);
       updateMediaSessionPosition(maxDuration, clamped, audio.playbackRate);
     },
-    [duration, getOrCreateAudio],
+    [duration, getOrCreateAudio, persistSessionNow],
   );
 
   const setVolume = useCallback(
@@ -336,76 +401,14 @@ export function useAudioPlayer(
     setMuted(nextMuted);
   }, [getOrCreateAudio]);
 
-  const toggleShuffle = useCallback((): void => {
-    setQueueState((prev) => togglePlaybackShuffle(prev));
-  }, []);
-
-  const toggleRepeat = useCallback((): void => {
-    setQueueState((prev) => togglePlaybackRepeat(prev));
-  }, []);
-
-  const jumpToIndex = useCallback(
-    (index: number): void => {
-      consecutiveOfflineSkipsRef.current = 0;
-      setStatusNotice(null);
-      const targetId = queueStateRef.current.queue.trackIds[index];
-      if (!targetId) {
-        return;
-      }
-      if (targetId === loadedTrackIdRef.current) {
-        emitPlayEvent(listeningTrackerRef.current?.flush({ completed: false }) ?? null);
-        const audio = getOrCreateAudio();
-        audio.currentTime = 0;
-        startPlayback(audio);
-        return;
-      }
-      autoPlayNextLoadRef.current = true;
-      setQueueState((prev) => jumpToQueueIndex(prev, index));
-    },
-    [emitPlayEvent, getOrCreateAudio, setStatusNotice, startPlayback],
-  );
-
-  const enqueueTrack = useCallback((track: Track): void => {
-    setTracksById((prev) => {
-      const next = new Map(prev);
-      next.set(track.id, track);
-      return next;
-    });
-    setQueueState((prev) => appendTrackToQueue(prev, track.id));
-  }, []);
-
-  const playTrackNext = useCallback((track: Track): void => {
-    setErrorMessage(null);
-    setTracksById((prev) => {
-      const next = new Map(prev);
-      next.set(track.id, track);
-      return next;
-    });
-    if (queueStateRef.current.queue.trackIds.length === 0) {
-      autoPlayNextLoadRef.current = true;
-    }
-    setQueueState((prev) => playTrackNextInQueue(prev, track.id));
-  }, []);
-
-  const reorderQueue = useCallback((fromIndex: number, toIndex: number): void => {
-    setQueueState((prev) => reorderQueueTrack(prev, fromIndex, toIndex));
-  }, []);
-
-  const removeQueueIndex = useCallback((index: number): void => {
-    setQueueState((prev) => removeTrackFromQueue(prev, index));
-  }, []);
-
-  const clearQueue = useCallback((): void => {
-    prewarmScheduler.cancel();
-    setQueueState((prev) => clearPlaybackQueue(prev));
-  }, [prewarmScheduler]);
-
+  const dismissUndo = undo.dismissUndo;
   const stopAndClearQueue = useCallback((): void => {
     emitPlayEvent(
       listeningTrackerRef.current?.flush({ completed: false, resetTrack: true }) ?? null,
     );
     loadNonceRef.current += 1;
     prewarmScheduler.cancel();
+    dismissUndo();
     const audio = audioRef.current;
     if (audio) {
       audio.pause();
@@ -426,9 +429,12 @@ export function useAudioPlayer(
     setStatusNotice(null);
     setMediaSessionTrack(null);
     updateMediaSessionPlaybackState("none");
+    pendingResumeTimeRef.current = null;
+    clearPlaybackSession();
     commitQueueState(createEmptyPlaybackQueueState());
   }, [
     commitQueueState,
+    dismissUndo,
     emitPlayEvent,
     prewarmScheduler,
     revokeActiveBlobUrl,
@@ -449,6 +455,7 @@ export function useAudioPlayer(
     consecutiveOfflineSkipsRef,
     loadNonceRef,
     lastKnownTimeRef,
+    pendingResumeTimeRef,
     playbackLogRef,
     resolveOfflineAudioUrlRef,
     queueStateRef,
@@ -475,11 +482,49 @@ export function useAudioPlayer(
     seekTo,
   });
 
+  const {
+    playTrackFromList,
+    shuffleTracksFromList,
+    toggleShuffle,
+    toggleRepeat,
+    jumpToIndex,
+    enqueueTrack,
+    playTrackNext,
+    reorderQueue,
+    removeQueueIndex,
+    clearManualQueue,
+    clearQueue,
+    undoQueueChange,
+  } = queueActions;
+
+  const { autoplayEnabled, isLoadingAutoplay, isStartingRadio, toggleAutoplay, startRadio } =
+    useQueueAutoplay({
+      apiClient,
+      isOnline: options.isOnline ?? true,
+      isAuthenticated: options.isAuthenticated ?? true,
+      currentTrack,
+      queueState,
+      queueStateRef,
+      upNextCount: queueMetrics.upNextCount,
+      registerContextTracks,
+      commitQueueState,
+      playTrackFromList,
+      setStatusNotice,
+      setErrorMessage,
+    });
+
   return useMemo(
     () => ({
       queue: queueState.queue,
+      queueState,
       currentTrack,
       queuedTracks,
+      historyTracks,
+      manualQueueTracks,
+      contextQueueTracks,
+      contextSource: queueState.contextSource,
+      queueMetrics,
+      undoAction: undo.undoAction,
       isPlaying,
       isBuffering,
       currentTime,
@@ -488,7 +533,11 @@ export function useAudioPlayer(
       muted,
       errorMessage,
       statusNotice,
+      autoplayEnabled,
+      isLoadingAutoplay,
+      isStartingRadio,
       playTrackFromList,
+      shuffleTracksFromList,
       togglePlayPause,
       playNext,
       playPrevious,
@@ -497,47 +546,66 @@ export function useAudioPlayer(
       toggleMute,
       toggleShuffle,
       toggleRepeat,
+      toggleAutoplay,
+      startRadio,
       jumpToIndex,
       enqueueTrack,
       playTrackNext,
       reorderQueue,
       removeQueueIndex,
+      clearManualQueue,
       clearQueue,
+      undoQueueChange,
+      dismissUndoAction: dismissUndo,
       stopAndClearQueue,
       syncTrack,
       getAudioElement: getOrCreateAudio,
       getCurrentAudioTime,
     }),
     [
+      autoplayEnabled,
+      clearManualQueue,
       clearQueue,
+      contextQueueTracks,
       currentTime,
       currentTrack,
+      dismissUndo,
       duration,
       enqueueTrack,
       errorMessage,
       getCurrentAudioTime,
       getOrCreateAudio,
+      historyTracks,
       isBuffering,
+      isLoadingAutoplay,
       isPlaying,
+      isStartingRadio,
       jumpToIndex,
+      manualQueueTracks,
       muted,
       playNext,
       playPrevious,
       playTrackFromList,
       playTrackNext,
-      queueState.queue,
+      queueMetrics,
+      queueState,
       queuedTracks,
       removeQueueIndex,
       reorderQueue,
       seekTo,
       setVolume,
+      shuffleTracksFromList,
+      startRadio,
       statusNotice,
       stopAndClearQueue,
       syncTrack,
+      toggleAutoplay,
       toggleMute,
       togglePlayPause,
       toggleRepeat,
       toggleShuffle,
+      undo.undoAction,
+      undoQueueChange,
       volume,
     ],
   );

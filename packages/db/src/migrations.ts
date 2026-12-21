@@ -408,6 +408,48 @@ END;
     description: "Allow source = 'manual' on track_lyrics for user-selected and custom lyrics",
     sql: MANUAL_LYRICS_SOURCE_MIGRATION_SQL,
   },
+  {
+    id: "0011_track_disc_number",
+    description:
+      "Add nullable disc_number column to tracks for canonical multi-disc album track ordering",
+    sql: "",
+    apply(client: DatabaseSync): void {
+      const columns = client.prepare('PRAGMA table_info("tracks")').all();
+      const hasDiscNumber = columns.some((row) => row.name === "disc_number");
+      if (!hasDiscNumber) {
+        client.exec(
+          "ALTER TABLE tracks ADD COLUMN disc_number INTEGER CHECK (disc_number IS NULL OR disc_number > 0);",
+        );
+      }
+    },
+  },
+  {
+    id: "0012_deduplicate_smart_playlists",
+    description:
+      "Deduplicate case-insensitively identical SmartPlaylist names (keeping canonical earliest row) and add unique name index",
+    sql: `
+DELETE FROM smart_playlists
+WHERE id NOT IN (
+  SELECT id FROM (
+    SELECT
+      id,
+      ROW_NUMBER() OVER (
+        PARTITION BY LOWER(TRIM(name))
+        ORDER BY created_at ASC, id ASC
+      ) AS rn
+    FROM smart_playlists
+  )
+  WHERE rn = 1
+);
+
+UPDATE smart_playlists
+SET name = TRIM(name)
+WHERE name != TRIM(name);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_smart_playlists_name_nocase
+  ON smart_playlists(name COLLATE NOCASE);
+`,
+  },
 ];
 
 export function runMigrations(client: DatabaseSync): MigrationResult {

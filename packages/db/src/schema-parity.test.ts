@@ -223,10 +223,50 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
         VALUES (
           'legacy-track', 'lrclib', 'Legacy line', '[00:01.00]Legacy line', 'found', '2026-01-01T00:00:00.000Z'
         );
+        INSERT INTO smart_playlists (
+          id, name, rule_group_json, sort_field, sort_direction, track_limit, created_at, updated_at
+        ) VALUES (
+          'sp-unheard-canonical', 'Unheard Gems', '{"combinator":"and","conditions":[{"field":"playCount","operator":"equals","value":0}],"groups":[]}',
+          'random', 'desc', 50, '2026-12-18T19:13:14.763Z', '2026-12-18T19:13:14.763Z'
+        );
+        INSERT INTO smart_playlists (
+          id, name, rule_group_json, sort_field, sort_direction, track_limit, created_at, updated_at
+        ) VALUES (
+          'sp-unheard-duplicate', ' unheard gems ', '{"combinator":"and","conditions":[{"field":"playCount","operator":"equals","value":0}],"groups":[]}',
+          'random', 'desc', NULL, '2026-12-20T02:45:30.870Z', '2026-12-20T02:45:30.870Z'
+        );
       `);
 
       const upgradeRun = runMigrations(legacyClient);
       expect(upgradeRun.appliedIds.length).toBeGreaterThan(0);
+
+      // Confirm 0012_deduplicate_smart_playlists keeps only the single canonical earliest Unheard Gems
+      // and enforces case-insensitive uniqueness on upgraded DBs.
+      const unheardRows = legacyClient
+        .prepare(
+          "SELECT id, name, track_limit FROM smart_playlists WHERE LOWER(TRIM(name)) = 'unheard gems'",
+        )
+        .all();
+      expect(unheardRows).toEqual([
+        { id: "sp-unheard-canonical", name: "Unheard Gems", track_limit: 50 },
+      ]);
+      expect(() =>
+        legacyClient.exec(`
+          INSERT INTO smart_playlists (
+            id, name, rule_group_json, sort_field, sort_direction, track_limit, created_at, updated_at
+          ) VALUES (
+            'sp-unheard-dup-2', 'unheard gems', '{"combinator":"and","conditions":[],"groups":[]}',
+            'random', 'desc', NULL, '2026-12-21T00:00:00.000Z', '2026-12-21T00:00:00.000Z'
+          );
+        `),
+      ).toThrow();
+
+      // Confirm 0011_track_disc_number added disc_number column on upgraded DBs.
+      legacyClient.exec("UPDATE tracks SET disc_number = 2 WHERE id = 'legacy-track';");
+      const discRow = legacyClient
+        .prepare("SELECT disc_number FROM tracks WHERE id = 'legacy-track'")
+        .get();
+      expect(discRow).toEqual({ disc_number: 2 });
 
       const upgradedProfiles = legacyClient
         .prepare("SELECT id, name FROM listening_profiles WHERE is_built_in = 1 ORDER BY id ASC")

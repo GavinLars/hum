@@ -2,6 +2,7 @@ import {
   type OfflineBundle,
   type OfflineDownloadQuality,
   OfflineDownloadQualitySchema,
+  type PlaybackContextSource,
   type PlaylistSummary,
   type Preference,
   type SmartPlaylist,
@@ -24,6 +25,7 @@ import {
   WifiOff,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { readDefaultOfflineDownloadQuality } from "../offline/download-quality-storage";
 import {
   getBundleIdForPlaylist,
   isAlbumBundleId,
@@ -41,7 +43,11 @@ export interface OfflineBundlesViewProps {
   readonly smartPlaylists: readonly SmartPlaylist[];
   readonly activeTrackId: string | null;
   readonly isPlaying: boolean;
-  readonly onPlayTrack: (track: Track, contextTracks: readonly Track[]) => void;
+  readonly onPlayTrack: (
+    track: Track,
+    contextTracks: readonly Track[],
+    contextSource?: PlaybackContextSource | null,
+  ) => void;
   readonly onTogglePlayPause: () => void;
   readonly onPreferenceChange: (track: Track, next: Preference) => void;
   readonly onToggleVibe?: ((track: Track, vibeId: VibeId) => Promise<void>) | undefined;
@@ -73,7 +79,9 @@ export function OfflineBundlesView({
   const [selectedBundleId, setSelectedBundleId] = useState<string | null>(null);
   const [selectedTracks, setSelectedTracks] = useState<readonly Track[]>([]);
   const [loadingBundleTracks, setLoadingBundleTracks] = useState(false);
-  const [quality, setQuality] = useState<OfflineDownloadQuality>("mobile-compact");
+  const [quality, setQuality] = useState<OfflineDownloadQuality>(() =>
+    readDefaultOfflineDownloadQuality(),
+  );
 
   useEffect(() => {
     if (resetNonce > 0) {
@@ -113,7 +121,7 @@ export function OfflineBundlesView({
     const tracks = await offline.getBundleTracks(bundle.id);
     const first = tracks[0];
     if (first) {
-      onPlayTrack(first, tracks);
+      onPlayTrack(first, tracks, { kind: "offline", label: bundle.name });
     }
   };
 
@@ -176,7 +184,10 @@ export function OfflineBundlesView({
               onClick={() => {
                 const first = selectedTracks[0];
                 if (first) {
-                  onPlayTrack(first, selectedTracks);
+                  onPlayTrack(first, selectedTracks, {
+                    kind: "offline",
+                    label: selectedBundle.name,
+                  });
                 }
               }}
             >
@@ -206,7 +217,9 @@ export function OfflineBundlesView({
           activeTrackId={activeTrackId}
           isPlaying={isPlaying}
           isOnline={offline.isOnline}
-          onPlayTrack={(track) => onPlayTrack(track, selectedTracks)}
+          onPlayTrack={(track) =>
+            onPlayTrack(track, selectedTracks, { kind: "offline", label: selectedBundle.name })
+          }
           onTogglePlayPause={onTogglePlayPause}
           onPreferenceChange={(track, next) => {
             onPreferenceChange(track, next);

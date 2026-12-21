@@ -7,6 +7,7 @@ import { DesktopLyricsPanel } from "./DesktopLyricsPanel";
 import { EqualizerDrawer } from "./EqualizerDrawer";
 import { MobileNowPlaying } from "./MobileNowPlaying";
 import { PlayerBar } from "./PlayerBar";
+import { QueueUndoToast } from "./QueueUndoToast";
 
 export interface PlaybackChromeProps {
   readonly player: AudioPlayerController;
@@ -27,7 +28,9 @@ export interface PlaybackChromeProps {
   readonly onToggleVibe?: ((track: Track, vibeId: VibeId) => Promise<void>) | undefined;
   readonly onEditMetadata: (track: Track) => void;
   readonly onAddToPlaylist?: ((track: Track) => void) | undefined;
+  readonly onSaveQueueAsPlaylist?: ((tracks: readonly Track[]) => void) | undefined;
   readonly onOpenQueue: () => void;
+  readonly onPlayWhenEmpty?: (() => void) | undefined;
 }
 
 /**
@@ -54,7 +57,9 @@ export function PlaybackChrome({
   onToggleVibe,
   onEditMetadata,
   onAddToPlaylist,
+  onSaveQueueAsPlaylist,
   onOpenQueue,
+  onPlayWhenEmpty,
 }: PlaybackChromeProps): React.JSX.Element {
   const [desktopExpandedOpen, setDesktopExpandedOpen] = useState(false);
   const hasCurrentTrack = player.currentTrack !== null;
@@ -95,6 +100,7 @@ export function PlaybackChrome({
         onEditMetadata={onEditMetadata}
         onAddToPlaylist={onAddToPlaylist}
         onOpenQueue={onOpenQueue}
+        onPlayWhenEmpty={onPlayWhenEmpty}
         expandedPlayerOpen={desktopExpandedOpen}
         onToggleExpandedPlayer={handleToggleDesktopExpanded}
       />
@@ -114,6 +120,7 @@ export function PlaybackChrome({
         onToggleVibe={onToggleVibe}
         onEditMetadata={onEditMetadata}
         onAddToPlaylist={onAddToPlaylist}
+        onSaveQueueAsPlaylist={onSaveQueueAsPlaylist}
       />
 
       <DesktopLyricsPanel
@@ -133,6 +140,7 @@ export function PlaybackChrome({
         onToggleVibe={onToggleVibe}
         onEditMetadata={onEditMetadata}
         onAddToPlaylist={onAddToPlaylist}
+        onSaveQueueAsPlaylist={onSaveQueueAsPlaylist}
         onOpenQueue={onOpenQueue}
         eqEnabled={eq.enabled}
         eqProfileName={eq.activeProfile.name}
@@ -149,6 +157,12 @@ export function PlaybackChrome({
         isAuthenticated={isAuthenticated}
         isOnline={isOnline}
         onClose={onCloseEq}
+      />
+
+      <QueueUndoToast
+        action={player.undoAction}
+        onUndo={player.undoQueueChange}
+        onDismiss={player.dismissUndoAction}
       />
     </>
   );

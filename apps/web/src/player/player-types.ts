@@ -1,11 +1,27 @@
-import type { PlaybackQueue, Track } from "@hum/domain";
+import type {
+  PlaybackContextSource,
+  PlaybackQueue,
+  PlaybackQueueMetrics,
+  PlaybackQueueState,
+  RadioSeed,
+  Track,
+} from "@hum/domain";
 import type { FlushedPlayEvent } from "./listening-tracker";
 import type { PlaybackDebugLog } from "./playback-log";
+import type { StartRadioOptions } from "./use-queue-autoplay";
+import type { QueueUndoAction } from "./use-queue-undo";
 
 export interface AudioPlayerController {
   readonly queue: PlaybackQueue;
+  readonly queueState: PlaybackQueueState;
   readonly currentTrack: Track | null;
   readonly queuedTracks: readonly Track[];
+  readonly historyTracks: readonly Track[];
+  readonly manualQueueTracks: readonly Track[];
+  readonly contextQueueTracks: readonly Track[];
+  readonly contextSource: PlaybackContextSource | null;
+  readonly queueMetrics: PlaybackQueueMetrics;
+  readonly undoAction: QueueUndoAction | null;
   readonly isPlaying: boolean;
   readonly isBuffering: boolean;
   readonly currentTime: number;
@@ -14,7 +30,18 @@ export interface AudioPlayerController {
   readonly muted: boolean;
   readonly errorMessage: string | null;
   readonly statusNotice: string | null;
-  playTrackFromList(track: Track, contextTracks: readonly Track[]): void;
+  readonly autoplayEnabled: boolean;
+  readonly isLoadingAutoplay: boolean;
+  readonly isStartingRadio: boolean;
+  playTrackFromList(
+    track: Track,
+    contextTracks: readonly Track[],
+    contextSource?: PlaybackContextSource | null,
+  ): void;
+  shuffleTracksFromList(
+    contextTracks: readonly Track[],
+    contextSource?: PlaybackContextSource | null,
+  ): void;
   togglePlayPause(): void;
   playNext(): void;
   playPrevious(): void;
@@ -23,12 +50,17 @@ export interface AudioPlayerController {
   toggleMute(): void;
   toggleShuffle(): void;
   toggleRepeat(): void;
+  toggleAutoplay(): void;
+  startRadio(seed: RadioSeed, options?: StartRadioOptions): Promise<void>;
   jumpToIndex(index: number): void;
   enqueueTrack(track: Track): void;
   playTrackNext(track: Track): void;
   reorderQueue(fromIndex: number, toIndex: number): void;
   removeQueueIndex(index: number): void;
+  clearManualQueue(): void;
   clearQueue(): void;
+  undoQueueChange(): void;
+  dismissUndoAction(): void;
   stopAndClearQueue(): void;
   syncTrack(updated: Track): void;
   getAudioElement(): HTMLAudioElement;
@@ -36,6 +68,8 @@ export interface AudioPlayerController {
 }
 
 export interface UseAudioPlayerOptions {
+  readonly isOnline?: boolean | undefined;
+  readonly isAuthenticated?: boolean | undefined;
   readonly onTrackPlayed?: ((updatedTrack: Track) => void) | undefined;
   readonly resolveOfflineAudioUrl?: ((trackId: string) => Promise<string | null>) | undefined;
   readonly onQueueOfflinePlayEvent?:

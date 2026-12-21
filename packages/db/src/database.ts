@@ -1,6 +1,6 @@
 import { createRequire } from "node:module";
 import type { DatabaseSync, DatabaseSyncOptions, SQLInputValue } from "node:sqlite";
-import { extractPrimaryArtist, isLiveRecordingTrack } from "@hum/domain";
+import { extractPrimaryArtist, isLiveRecordingTrack, normalizeSearchText } from "@hum/domain";
 import { z } from "zod";
 import { HumDatabaseError } from "./errors.js";
 import { type MigrationResult, runMigrations } from "./migrations.js";
@@ -32,6 +32,7 @@ import {
   type PlaylistRepository,
   createPlaylistRepository,
 } from "./repositories/playlist-repository.js";
+import { type SearchRepository, createSearchRepository } from "./repositories/search-repository.js";
 import { type StatsRepository, createStatsRepository } from "./repositories/stats-repository.js";
 import { type TrackRepository, createTrackRepository } from "./repositories/track-repository.js";
 import { humSchema } from "./schema.js";
@@ -63,6 +64,7 @@ export interface ReadOnlySqliteQueryClient {
 export interface HumDatabase {
   readonly tracks: TrackRepository;
   readonly browse: BrowseRepository;
+  readonly search: SearchRepository;
   readonly libraryRoots: LibraryRootRepository;
   readonly tags: TagRepository;
   readonly smartPlaylists: SmartPlaylistRepository;
@@ -174,6 +176,11 @@ export function openHumDatabase(options: OpenDatabaseOptions): HumDatabase {
         : 0,
   );
 
+  // Register deterministic search-normalization UDF backed by the canonical @hum/domain helper.
+  client.function("hum_normalize_search", { deterministic: true }, (raw: SQLInputValue): string =>
+    typeof raw === "string" ? normalizeSearchText(raw) : "",
+  );
+
   if (parsed.data.autoMigrate ?? true) {
     runMigrations(client);
   }
@@ -181,14 +188,17 @@ export function openHumDatabase(options: OpenDatabaseOptions): HumDatabase {
   const db = createNodeSQLiteDrizzle(client, humSchema);
   const queryClient = createReadOnlyQueryClient(client);
   const tracks = createTrackRepository(db, client);
+  const smartPlaylists = createSmartPlaylistRepository(db);
+  const playlists = createPlaylistRepository(db, client);
 
   return {
     tracks,
     browse: createBrowseRepository(client),
+    search: createSearchRepository({ db, rawClient: client, playlists, smartPlaylists }),
     libraryRoots: createLibraryRootRepository(db),
     tags: createTagRepository(db),
-    smartPlaylists: createSmartPlaylistRepository(db),
-    playlists: createPlaylistRepository(db, client),
+    smartPlaylists,
+    playlists,
     scanRuns: createScanRunRepository(db),
     settings: createSettingsRepository(db),
     artwork: createArtworkRepository(db),

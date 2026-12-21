@@ -19,7 +19,9 @@ import {
   type AudioMetadataReader,
   LibraryIndexerError,
   createLibraryIndexer,
+  extractDiscNumberFromTags,
   extractTrackNumberFromTags,
+  parseDiscNumberValue,
   parseTrackNumberValue,
   readAudioMetadata,
 } from "./index.js";
@@ -1132,7 +1134,7 @@ describe("@hum/library-indexer", () => {
     }
   });
 
-  it("extracts TRACKNUMBER (including '03/12' strings) from .opus / Vorbis comments and backfills unchanged tracks missing trackNumber", async () => {
+  it("extracts TRACKNUMBER and DISCNUMBER (including '03/12' and '2/2') from .opus / Vorbis comments and backfills unchanged tracks", async () => {
     expect(parseTrackNumberValue(3)).toBe(3);
     expect(parseTrackNumberValue("3")).toBe(3);
     expect(parseTrackNumberValue("03/12")).toBe(3);
@@ -1143,6 +1145,12 @@ describe("@hum/library-indexer", () => {
     expect(parseTrackNumberValue("0/12")).toBeNull();
     expect(parseTrackNumberValue("abc")).toBeNull();
     expect(parseTrackNumberValue(10000)).toBeNull();
+
+    expect(parseDiscNumberValue(2)).toBe(2);
+    expect(parseDiscNumberValue("2/2")).toBe(2);
+    expect(parseDiscNumberValue({ no: 3 })).toBe(3);
+    expect(parseDiscNumberValue("0")).toBeNull();
+    expect(parseDiscNumberValue(1000)).toBeNull();
 
     expect(
       extractTrackNumberFromTags({
@@ -1155,6 +1163,18 @@ describe("@hum/library-indexer", () => {
         },
       }),
     ).toBe(3);
+
+    expect(
+      extractDiscNumberFromTags({
+        common: {},
+        native: {
+          vorbis: [
+            { id: "TITLE", value: "Disc Two Track" },
+            { id: "DISCNUMBER", value: "2/2" },
+          ],
+        },
+      }),
+    ).toBe(2);
 
     const root = db.libraryRoots.create({
       name: "Opus Root",
@@ -1172,6 +1192,7 @@ describe("@hum/library-indexer", () => {
           "TITLE=Hells Bells",
           "ARTIST=AC/DC",
           "ALBUM=Back In Black",
+          "DISCNUMBER=2/2",
           "TRACKNUMBER=03/12",
           "DATE=1980",
           "GENRE=Hard Rock",
@@ -1200,22 +1221,24 @@ describe("@hum/library-indexer", () => {
     const track3 = db.tracks.getByLibraryRootAndPath(root.id, "track-03.opus");
     const track10 = db.tracks.getByLibraryRootAndPath(root.id, "track-10.opus");
     expect(track3?.metadata.trackNumber).toBe(3);
+    expect(track3?.metadata.discNumber).toBe(2);
     expect(track10?.metadata.trackNumber).toBe(10);
+    expect(track10?.metadata.discNumber).toBeNull();
 
-    // Simulate a legacy row where trackNumber was previously null and verify one-time backfill restores it
-    // without touching existing non-null trackNumbers.
+    // Simulate a legacy row where trackNumber and discNumber were previously null and verify
+    // one-time backfill restores both without mutating the file or clobbering existing values.
     expect(track3).not.toBeNull();
     if (track3) {
-      db.tracks.updateMetadata(track3.id, { trackNumber: null });
+      db.tracks.updateMetadata(track3.id, { trackNumber: null, discNumber: null });
     }
-    db.settings.set(`track_number_backfill_v1:${root.id}`, "0");
+    db.settings.set(`track_disc_number_backfill_v2:${root.id}`, "0");
 
     const backfillScan = await indexer.scanRoot(root.id);
     expect(backfillScan.status).toBe("completed");
     expect(backfillScan.updatedCount).toBe(1);
-    expect(db.tracks.getByLibraryRootAndPath(root.id, "track-03.opus")?.metadata.trackNumber).toBe(
-      3,
-    );
+    const backfilledTrack3 = db.tracks.getByLibraryRootAndPath(root.id, "track-03.opus");
+    expect(backfilledTrack3?.metadata.trackNumber).toBe(3);
+    expect(backfilledTrack3?.metadata.discNumber).toBe(2);
     expect(db.tracks.getByLibraryRootAndPath(root.id, "track-10.opus")?.metadata.trackNumber).toBe(
       10,
     );

@@ -205,7 +205,8 @@ export function attachAudioElementListeners(ctx: AttachAudioListenersContext): (
   ): void {
     // 1. Update tracking refs and MediaSession before touching audio.src so any synchronous
     //    `emptied` event fired by `audio.load()` observes the new track/nonce.
-    ctx.getListeningTracker()?.selectTrack(nextTrackId);
+    const nextTrack = ctx.getTrackById(nextTrackId);
+    ctx.getListeningTracker()?.selectTrack(nextTrackId, nextTrack?.durationSeconds ?? null);
     const nextNonce = ctx.advanceLoadNonce();
     ctx.setLoadedTrackId(nextTrackId);
     ctx.setOfflineFallbackTriedTrack(null);
@@ -213,7 +214,6 @@ export function attachAudioElementListeners(ctx: AttachAudioListenersContext): (
     ctx.revokeActiveBlobUrl();
     ctx.prewarmScheduler.cancel();
 
-    const nextTrack = ctx.getTrackById(nextTrackId);
     if (nextTrack) {
       ctx.setMediaSessionTrack(nextTrack);
     }
@@ -286,11 +286,12 @@ export function attachAudioElementListeners(ctx: AttachAudioListenersContext): (
       return;
     }
 
+    const prevTrackId = getCurrentTrackId(current.queue);
     const next = advancePlaybackQueue(current, "ended");
     const nextTrackId = getCurrentTrackId(next.queue);
     if (
-      next.queue.currentIndex === current.queue.currentIndex ||
       !nextTrackId ||
+      (nextTrackId === prevTrackId && next.queue.currentIndex === current.queue.currentIndex) ||
       nextTrackId === failedTrackId
     ) {
       logEvent("offline-skip", "stopped:end-of-queue");
@@ -302,7 +303,12 @@ export function attachAudioElementListeners(ctx: AttachAudioListenersContext): (
     const skipCount = ctx.incrementConsecutiveOfflineSkips();
     logEvent("offline-skip", `skip=${skipCount}/${maxSkips} next=${nextTrackId}`);
     ctx.setStatusNotice("Skipped uncached track");
-    ctx.emitPlayEvent(ctx.getListeningTracker()?.flush({ completed: false }) ?? null);
+    ctx.emitPlayEvent(
+      ctx.getListeningTracker()?.flush({
+        completed: false,
+        mediaCurrentTimeSeconds: audio.currentTime,
+      }) ?? null,
+    );
     handoffToTrackSynchronously(next, nextTrackId);
   }
 
@@ -311,7 +317,7 @@ export function attachAudioElementListeners(ctx: AttachAudioListenersContext): (
     ctx.setIsPlaying(true);
     ctx.setIsBuffering(false);
     updateMediaSessionPlaybackState("playing");
-    ctx.getListeningTracker()?.onPlay();
+    ctx.getListeningTracker()?.onPlay(audio.currentTime);
     logEvent("play");
     watchdog.start();
   };
@@ -322,7 +328,7 @@ export function attachAudioElementListeners(ctx: AttachAudioListenersContext): (
     ctx.setIsPlaying(true);
     ctx.setIsBuffering(false);
     updateMediaSessionPlaybackState("playing");
-    ctx.getListeningTracker()?.onPlaying();
+    ctx.getListeningTracker()?.onPlaying(audio.currentTime);
     logEvent("playing");
     watchdog.start();
   };
@@ -334,7 +340,7 @@ export function attachAudioElementListeners(ctx: AttachAudioListenersContext): (
       ctx.setLastKnownTime(audio.currentTime);
     }
     ctx.setIsPlaying(false);
-    ctx.getListeningTracker()?.onPause();
+    ctx.getListeningTracker()?.onPause(audio.currentTime);
     updateMediaSessionPlaybackState(ctx.getLoadedTrackId() ? "paused" : "none");
     logEvent("pause");
   };
@@ -343,6 +349,7 @@ export function attachAudioElementListeners(ctx: AttachAudioListenersContext): (
     if (Number.isFinite(audio.currentTime)) {
       ctx.setLastKnownTime(audio.currentTime);
       watchdog.onProgress(audio.currentTime);
+      ctx.getListeningTracker()?.onTimeUpdate(audio.currentTime, audio.paused, audio.playbackRate);
     }
     ctx.setCurrentTime(audio.currentTime);
     if (Number.isFinite(audio.duration) && audio.duration > 0) {
@@ -353,6 +360,7 @@ export function attachAudioElementListeners(ctx: AttachAudioListenersContext): (
   const handleLoadedMetadata = (): void => {
     if (Number.isFinite(audio.duration) && audio.duration > 0) {
       ctx.setDuration(audio.duration);
+      ctx.getListeningTracker()?.setTrackDuration(audio.duration);
       updateMediaSessionPosition(audio.duration, audio.currentTime, audio.playbackRate);
     }
     ctx.setIsBuffering(false);
@@ -360,16 +368,17 @@ export function attachAudioElementListeners(ctx: AttachAudioListenersContext): (
 
   const handleWaiting = (): void => {
     ctx.setIsBuffering(true);
-    ctx.getListeningTracker()?.onWaiting();
+    ctx.getListeningTracker()?.onWaiting(audio.currentTime);
     logEvent("waiting");
   };
 
   const handleCanPlay = (): void => {
     ctx.setIsBuffering(false);
-    ctx.getListeningTracker()?.onCanPlay();
+    ctx.getListeningTracker()?.onCanPlay(audio.currentTime);
   };
 
   const handleStalled = (): void => {
+    ctx.getListeningTracker()?.onWaiting(audio.currentTime);
     logEvent("stalled");
   };
 
@@ -378,6 +387,7 @@ export function attachAudioElementListeners(ctx: AttachAudioListenersContext): (
   };
 
   const handleEmptied = (): void => {
+    ctx.getListeningTracker()?.onPause(audio.currentTime);
     logEvent("emptied");
   };
 
@@ -415,7 +425,16 @@ export function attachAudioElementListeners(ctx: AttachAudioListenersContext): (
 
     logEvent("ended");
     watchdog.stop();
-    ctx.emitPlayEvent(ctx.getListeningTracker()?.flush({ completed: true }) ?? null);
+    const endedMediaTime =
+      Number.isFinite(audio.duration) && audio.duration > 0
+        ? Math.max(audio.currentTime, audio.duration)
+        : audio.currentTime;
+    ctx.emitPlayEvent(
+      ctx.getListeningTracker()?.flush({
+        completed: true,
+        mediaCurrentTimeSeconds: endedMediaTime,
+      }) ?? null,
+    );
 
     if (current.queue.repeatMode === "one") {
       audio.currentTime = 0;
@@ -427,9 +446,13 @@ export function attachAudioElementListeners(ctx: AttachAudioListenersContext): (
       return;
     }
 
+    const prevTrackId = getCurrentTrackId(current.queue);
     const next = advancePlaybackQueue(current, "ended");
     const nextTrackId = getCurrentTrackId(next.queue);
-    if (next.queue.currentIndex !== current.queue.currentIndex && nextTrackId) {
+    if (
+      nextTrackId &&
+      (nextTrackId !== prevTrackId || next.queue.currentIndex !== current.queue.currentIndex)
+    ) {
       handoffToTrackSynchronously(next, nextTrackId);
     } else {
       isPlayingActive = false;
@@ -444,6 +467,7 @@ export function attachAudioElementListeners(ctx: AttachAudioListenersContext): (
     const errorDetail = audio.error ? `code=${audio.error.code}` : "media-error";
     logEvent("error", errorDetail);
     watchdog.stop();
+    ctx.getListeningTracker()?.onPause(audio.currentTime);
 
     const failedTrackId = ctx.getLoadedTrackId();
     const resolver = ctx.resolveOfflineAudioUrl();
@@ -490,13 +514,22 @@ export function attachAudioElementListeners(ctx: AttachAudioListenersContext): (
   };
 
   const handlePageHide = (): void => {
-    ctx.emitPlayEvent(ctx.getListeningTracker()?.flush({ completed: false }) ?? null, true);
+    ctx.emitPlayEvent(
+      ctx.getListeningTracker()?.flush({
+        completed: false,
+        mediaCurrentTimeSeconds: audio.currentTime,
+      }) ?? null,
+      true,
+    );
   };
 
   const handleVisibilityChange = (): void => {
     const hasTrack = ctx.getLoadedTrackId() !== null;
     const isActive = hasTrack && !audio.paused && !audio.ended;
     isPlayingActive = isActive;
+    if (!isActive) {
+      ctx.getListeningTracker()?.onPause(audio.currentTime);
+    }
     updateMediaSessionPlaybackState(!hasTrack ? "none" : isActive ? "playing" : "paused");
     ctx.setIsPlaying(isActive);
     if (hasTrack && Number.isFinite(audio.duration) && audio.duration > 0) {

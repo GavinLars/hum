@@ -1,4 +1,5 @@
 import type {
+  PlaybackContextSource,
   PlaylistSummary,
   Preference,
   SmartPlaylist,
@@ -9,6 +10,7 @@ import type {
 } from "@hum/domain";
 import { lazy } from "react";
 import type { CreateSmartPlaylistInput } from "../api/client";
+import type { EqualizerController } from "../hooks/use-equalizer";
 import type { LibraryBrowseController } from "../hooks/use-library-browse";
 import type { LibraryRootsController } from "../hooks/use-library-roots";
 import type { LibrarySettingsController } from "../hooks/use-library-settings";
@@ -29,8 +31,8 @@ import { TrackList } from "./TrackList";
 const LazyLibraryBrowseView = lazy(() =>
   import("./LibraryBrowseView").then((m) => ({ default: m.LibraryBrowseView })),
 );
-const LazyLibraryFoldersView = lazy(() =>
-  import("./LibraryFoldersView").then((m) => ({ default: m.LibraryFoldersView })),
+const LazySettingsView = lazy(() =>
+  import("./SettingsView").then((m) => ({ default: m.SettingsView })),
 );
 const LazyRecapView = lazy(() => import("./RecapView").then((m) => ({ default: m.RecapView })));
 const LazyPlaylistsView = lazy(() =>
@@ -39,6 +41,8 @@ const LazyPlaylistsView = lazy(() =>
 
 export interface MainSectionViewProps {
   readonly activeSection: NavigationSection;
+  readonly selectedTag?: string | null | undefined;
+  readonly searchQuery?: string | undefined;
   readonly showBrowseView: boolean;
   readonly showLibraryTrackList: boolean;
   readonly tags: readonly Tag[];
@@ -49,11 +53,19 @@ export interface MainSectionViewProps {
   readonly vibes: VibesController;
   readonly recap: RecapController;
   readonly libraryRoots: LibraryRootsController;
-  readonly librarySettings?: LibrarySettingsController | undefined;
-  readonly onOpenHiddenLiveDrawer?: (() => void) | undefined;
+  readonly librarySettings: LibrarySettingsController;
+  readonly eq: EqualizerController;
+  readonly onOpenEq: () => void;
+  readonly onOpenHiddenLiveDrawer: () => void;
+  readonly onOpenDisliked: () => void;
+  readonly onSelectTagFromSettings: (tagName: string | null) => void;
+  readonly onOpenOfflineBundles: () => void;
   readonly offline: OfflineBundlesController;
   readonly player: AudioPlayerController;
-  readonly onShuffleTracks: (tracks: readonly Track[]) => void;
+  readonly onShuffleTracks: (
+    tracks: readonly Track[],
+    contextSource?: PlaybackContextSource | null,
+  ) => void;
   readonly onPreferenceChange: (track: Track, nextPreference: Preference) => void;
   readonly onToggleVibe?: ((track: Track, vibeId: VibeId) => Promise<void>) | undefined;
   readonly onSelectTagFromTrack: (tagName: string) => void;
@@ -77,6 +89,8 @@ export interface MainSectionViewProps {
 
 export function MainSectionView({
   activeSection,
+  selectedTag = null,
+  searchQuery = "",
   showBrowseView,
   showLibraryTrackList,
   tags,
@@ -88,7 +102,12 @@ export function MainSectionView({
   recap,
   libraryRoots,
   librarySettings,
+  eq,
+  onOpenEq,
   onOpenHiddenLiveDrawer,
+  onOpenDisliked,
+  onSelectTagFromSettings,
+  onOpenOfflineBundles,
   offline,
   player,
   onShuffleTracks,
@@ -110,6 +129,17 @@ export function MainSectionView({
   offlineResetNonce,
 }: MainSectionViewProps): React.JSX.Element {
   const activeTrackId = player.currentTrack?.id ?? null;
+  const trimmedSearch = searchQuery.trim();
+  const libraryContextSource: PlaybackContextSource =
+    activeSection === "liked"
+      ? { kind: "library", label: "Liked Tracks" }
+      : activeSection === "disliked"
+        ? { kind: "library", label: "Disliked Tracks" }
+        : activeSection === "tags" && selectedTag
+          ? { kind: "library", label: `#${selectedTag}` }
+          : trimmedSearch.length > 0
+            ? { kind: "search", label: `Search: “${trimmedSearch}”` }
+            : { kind: "library", label: "Library" };
 
   if (showBrowseView) {
     return (
@@ -123,7 +153,9 @@ export function MainSectionView({
           getBundleForAlbum={offline.getBundleForAlbum}
           onDownloadAlbumOffline={offline.downloadAlbumBundle}
           onDeleteOfflineBundle={offline.deleteBundle}
-          onPlayTrack={(track, contextTracks) => player.playTrackFromList(track, contextTracks)}
+          onPlayTrack={(track, contextTracks, contextSource) =>
+            player.playTrackFromList(track, contextTracks, contextSource)
+          }
           onShuffleTracks={onShuffleTracks}
           onTogglePlayPause={player.togglePlayPause}
           onPreferenceChange={onPreferenceChange}
@@ -131,6 +163,7 @@ export function MainSectionView({
           onEditMetadata={onEditMetadata}
           onPlayTrackNext={player.playTrackNext}
           onEnqueueTrack={player.enqueueTrack}
+          onStartRadio={(seed, options) => void player.startRadio(seed, options)}
           onAddToPlaylist={onAddToPlaylist}
           quickAccessPlaylists={manualPlaylists.playlists}
           getBundleForVibe={offline.getBundleForVibe}
@@ -152,7 +185,9 @@ export function MainSectionView({
         activeTrackId={activeTrackId}
         isPlaying={player.isPlaying}
         isOnline={offline.isOnline}
-        onPlayTrack={(track) => player.playTrackFromList(track, paginatedTracks.tracks)}
+        onPlayTrack={(track) =>
+          player.playTrackFromList(track, paginatedTracks.tracks, libraryContextSource)
+        }
         onTogglePlayPause={player.togglePlayPause}
         onPreferenceChange={onPreferenceChange}
         onToggleVibe={onToggleVibe}
@@ -160,6 +195,12 @@ export function MainSectionView({
         onEditMetadata={onEditMetadata}
         onPlayTrackNext={player.playTrackNext}
         onEnqueueTrack={player.enqueueTrack}
+        onStartRadio={(track) =>
+          void player.startRadio(
+            { kind: "track", trackId: track.id },
+            { seedTrack: track, label: `${track.metadata.title} Radio` },
+          )
+        }
         onAddToPlaylist={onAddToPlaylist}
         onLoadMore={paginatedTracks.loadMore}
       />
@@ -198,7 +239,9 @@ export function MainSectionView({
           onSaveSmartPlaylistAsManual={onSaveSmartPlaylistAsManual}
           onSaveVibeAsManual={onSaveVibeAsManual}
           onDeleteOfflineBundle={offline.deleteBundle}
-          onPlayTrack={(track, contextTracks) => player.playTrackFromList(track, contextTracks)}
+          onPlayTrack={(track, contextTracks, contextSource) =>
+            player.playTrackFromList(track, contextTracks, contextSource)
+          }
           onShuffleTracks={onShuffleTracks}
           onTogglePlayPause={player.togglePlayPause}
           onPreferenceChange={onPreferenceChange}
@@ -221,21 +264,30 @@ export function MainSectionView({
           isOnline={offline.isOnline}
           activeTrackId={activeTrackId}
           isPlaying={player.isPlaying}
-          onPlayTrack={(track, contextTracks) => player.playTrackFromList(track, contextTracks)}
+          onPlayTrack={(track, contextTracks, contextSource) =>
+            player.playTrackFromList(track, contextTracks, contextSource)
+          }
           onTogglePlayPause={player.togglePlayPause}
         />
       </LazyViewBoundary>
     );
   }
 
-  if (activeSection === "library-roots") {
+  if (activeSection === "settings") {
     return (
-      <LazyViewBoundary resetKey="library-roots" label="Library Folders">
-        <LazyLibraryFoldersView
-          controller={libraryRoots}
-          isOnline={offline.isOnline}
+      <LazyViewBoundary resetKey="settings" label="Settings">
+        <LazySettingsView
+          eq={eq}
+          libraryRoots={libraryRoots}
           librarySettings={librarySettings}
+          offline={offline}
+          tags={tags}
+          isOnline={offline.isOnline}
+          onOpenEq={onOpenEq}
           onOpenHiddenLiveDrawer={onOpenHiddenLiveDrawer}
+          onOpenDisliked={onOpenDisliked}
+          onSelectTag={onSelectTagFromSettings}
+          onOpenOfflineBundles={onOpenOfflineBundles}
         />
       </LazyViewBoundary>
     );

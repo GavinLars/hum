@@ -25,6 +25,11 @@
 | **Track Audio Analysis** | `TrackAudioAnalysis` | Read-only FFmpeg acoustic analysis cached in SQLite for a `Track` (`integratedLufs`, `recommendedPreampDb`, and 5-band `autoEqBands`), powering automatic loudness normalization and per-song Auto-EQ. |
 | **Play Event** | `PlayEvent` | A timestamped listening record (`trackId`, `playedAt`, `listenedSeconds`, `completed`) stored in SQLite to power artist play-time totals and Recap stats. |
 | **Scan Run** | `ScanRun` | A recorded execution of the `LibraryIndexer` against one or more `LibraryRoot`s, tracking added, updated, missing, and errored files. |
+| **Content Rating** | `ContentRating` | Advisory classification on a `Track`: `'explicit' \| 'clean' \| 'unknown'`, derived from embedded tags, lyrics scanning, or manual override, and displayed as an `E` badge when `'explicit'`. |
+| **Clean Variant** | `CleanVariant` | A non-destructive clean audio counterpart linked to an explicit `Track` in SQLite—either another owned `Track` (`linkedTrackId`) or an app-managed cached instrumental-stem-spliced audio file (`generatedAudioPath`). Original audio files on disk are never modified. |
+| **Family Mode** | `FamilyMode` | Persisted global listening mode (`familyMode: boolean`) that transparently streams and caches each explicit `Track`'s `CleanVariant` when available, and hides/skips un-cleaned explicit `Track`s (never bleeping or muting to silence). |
+| **Artist Top Track** | `ArtistTopTrack` | Cached real-world popularity ranking for an artist's tracks (fetched from zero-key public APIs such as Deezer/ListenBrainz and matched to owned `Track`s in SQLite) surfaced on Artist pages. |
+| **Radio Seed** | `RadioSeed` | A `Track`, artist, or album used to generate an owned-library Radio or Autoplay continuation queue from genres, `Vibe`s, `TrackAudioAnalysis`, and `Preference` signals. |
 
 ## Naming Rules
 

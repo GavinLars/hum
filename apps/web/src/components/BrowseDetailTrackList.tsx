@@ -1,6 +1,16 @@
 import type { Preference, Track, VibeId } from "@hum/domain";
-import { FolderPlus, ListPlus, ListStart, MoreHorizontal, Pause, Pencil, Play } from "lucide-react";
-import { useState } from "react";
+import {
+  Disc3,
+  FolderPlus,
+  ListPlus,
+  ListStart,
+  MoreHorizontal,
+  Pause,
+  Pencil,
+  Play,
+  Radio,
+} from "lucide-react";
+import { Fragment, useState } from "react";
 import { PreferenceButtons } from "./PreferenceButtons";
 import { TrackActionSheet } from "./TrackActionSheet";
 import { TrackArtwork } from "./TrackArtwork";
@@ -9,6 +19,7 @@ import { formatDuration } from "./format";
 export interface BrowseDetailTrackListProps {
   readonly tracks: readonly Track[];
   readonly showTrackNumbers: boolean;
+  readonly showDiscHeaders?: boolean | undefined;
   readonly showAlbumColumn: boolean;
   readonly activeTrackId: string | null;
   readonly isPlaying: boolean;
@@ -20,12 +31,14 @@ export interface BrowseDetailTrackListProps {
   readonly onEditMetadata: (track: Track) => void;
   readonly onPlayTrackNext: (track: Track) => void;
   readonly onEnqueueTrack: (track: Track) => void;
+  readonly onStartRadio?: ((track: Track) => void) | undefined;
   readonly onAddToPlaylist?: ((track: Track) => void) | undefined;
 }
 
 export function BrowseDetailTrackList({
   tracks,
   showTrackNumbers,
+  showDiscHeaders = false,
   showAlbumColumn,
   activeTrackId,
   isPlaying,
@@ -37,11 +50,18 @@ export function BrowseDetailTrackList({
   onEditMetadata,
   onPlayTrackNext,
   onEnqueueTrack,
+  onStartRadio,
   onAddToPlaylist,
 }: BrowseDetailTrackListProps): React.JSX.Element {
   const [actionSheetTrackId, setActionSheetTrackId] = useState<string | null>(null);
   const actionSheetTrack =
     actionSheetTrackId !== null ? (tracks.find((t) => t.id === actionSheetTrackId) ?? null) : null;
+
+  const distinctDiscCount =
+    showTrackNumbers && showDiscHeaders
+      ? new Set(tracks.map((track) => track.metadata.discNumber ?? 1)).size
+      : 1;
+  const shouldRenderDiscHeaders = showTrackNumbers && showDiscHeaders && distinctDiscCount > 1;
 
   return (
     <>
@@ -51,6 +71,9 @@ export function BrowseDetailTrackList({
           const isCurrentlyPlaying = isCurrent && isPlaying;
           const isDisliked = track.preference === "disliked";
           const displayNumber = track.metadata.trackNumber ?? index + 1;
+          const currentDisc = track.metadata.discNumber ?? 1;
+          const prevDisc = index > 0 ? (tracks[index - 1]?.metadata.discNumber ?? 1) : null;
+          const showDiscDivider = shouldRenderDiscHeaders && currentDisc !== prevDisc;
 
           const activate = (): void => {
             if (isCurrent) {
@@ -61,139 +84,168 @@ export function BrowseDetailTrackList({
           };
 
           return (
-            <li
-              key={track.id}
-              data-track-id={track.id}
-              className={`browse-track-row ${isCurrent ? "browse-track-row--active" : ""} ${isDisliked ? "browse-track-row--disliked" : ""}`}
-              onClick={activate}
-              onKeyDown={(event) => {
-                if (
-                  event.target === event.currentTarget &&
-                  (event.key === "Enter" || event.key === " ")
-                ) {
-                  event.preventDefault();
-                  activate();
-                }
-              }}
-            >
-              <button
-                type="button"
-                className={`browse-track-num-btn ${isCurrent ? "browse-track-num-btn--active" : ""}`}
-                aria-label={
-                  isCurrentlyPlaying
-                    ? `Pause ${track.metadata.title}`
-                    : `Play ${track.metadata.title}`
-                }
+            <Fragment key={track.id}>
+              {showDiscDivider ? (
+                <li className="browse-disc-header" aria-label={`Disc ${currentDisc}`}>
+                  <Disc3 size={14} aria-hidden="true" />
+                  <span>Disc {currentDisc}</span>
+                </li>
+              ) : null}
+              <li
+                data-track-id={track.id}
+                className={`browse-track-row ${isCurrent ? "browse-track-row--active" : ""} ${isDisliked ? "browse-track-row--disliked" : ""}`}
                 onClick={(event) => {
-                  event.stopPropagation();
+                  if (event.detail > 1) {
+                    return;
+                  }
                   activate();
                 }}
+                onKeyDown={(event) => {
+                  if (
+                    event.target === event.currentTarget &&
+                    (event.key === "Enter" || event.key === " ")
+                  ) {
+                    event.preventDefault();
+                    activate();
+                  }
+                }}
               >
-                {isCurrentlyPlaying ? (
-                  <Pause size={14} fill="currentColor" />
-                ) : isCurrent ? (
-                  <Play size={14} fill="currentColor" />
-                ) : showTrackNumbers ? (
-                  <span className="browse-track-num">{displayNumber}</span>
-                ) : (
-                  <Play size={14} fill="currentColor" />
-                )}
-              </button>
+                <button
+                  type="button"
+                  className={`browse-track-num-btn ${isCurrent ? "browse-track-num-btn--active" : ""}`}
+                  aria-label={
+                    isCurrentlyPlaying
+                      ? `Pause ${track.metadata.title}`
+                      : `Play ${track.metadata.title}`
+                  }
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    activate();
+                  }}
+                >
+                  {isCurrentlyPlaying ? (
+                    <Pause size={14} fill="currentColor" />
+                  ) : isCurrent ? (
+                    <Play size={14} fill="currentColor" />
+                  ) : showTrackNumbers ? (
+                    <span className="browse-track-num">{displayNumber}</span>
+                  ) : (
+                    <Play size={14} fill="currentColor" />
+                  )}
+                </button>
 
-              {!showTrackNumbers ? (
-                <TrackArtwork
-                  artworkHash={track.artworkHash}
-                  title={track.metadata.title}
-                  variant="row"
-                  isPlaying={isCurrentlyPlaying}
-                />
-              ) : null}
+                {!showTrackNumbers ? (
+                  <TrackArtwork
+                    artworkHash={track.artworkHash}
+                    title={track.metadata.title}
+                    variant="row"
+                    isPlaying={isCurrentlyPlaying}
+                  />
+                ) : null}
 
-              <div className="browse-track-main">
-                <span className="browse-track-title">{track.metadata.title}</span>
-                <span className="browse-track-sub">
-                  {showAlbumColumn
-                    ? (track.metadata.album ?? track.metadata.artist ?? "Single")
-                    : (track.metadata.artist ?? "Unknown Artist")}
+                <div className="browse-track-main">
+                  <span className="browse-track-title">{track.metadata.title}</span>
+                  <span className="browse-track-sub">
+                    {showAlbumColumn
+                      ? (track.metadata.album ?? track.metadata.artist ?? "Single")
+                      : (track.metadata.artist ?? "Unknown Artist")}
+                  </span>
+                </div>
+
+                <div className="browse-track-pref">
+                  <PreferenceButtons
+                    preference={track.preference}
+                    size="sm"
+                    trackTitle={track.metadata.title}
+                    onChange={(next) => onPreferenceChange(track, next)}
+                  />
+                </div>
+
+                <span className="browse-track-duration">
+                  {formatDuration(track.durationSeconds)}
                 </span>
-              </div>
 
-              <div className="browse-track-pref">
-                <PreferenceButtons
-                  preference={track.preference}
-                  size="sm"
-                  trackTitle={track.metadata.title}
-                  onChange={(next) => onPreferenceChange(track, next)}
-                />
-              </div>
-
-              <span className="browse-track-duration">{formatDuration(track.durationSeconds)}</span>
-
-              <div className="browse-track-actions">
-                <button
-                  type="button"
-                  className="icon-btn"
-                  title="Play Next"
-                  aria-label={`Play ${track.metadata.title} next`}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    onPlayTrackNext(track);
-                  }}
-                >
-                  <ListStart size={15} />
-                </button>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  title="Add to Queue"
-                  aria-label={`Add ${track.metadata.title} to queue`}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    onEnqueueTrack(track);
-                  }}
-                >
-                  <ListPlus size={15} />
-                </button>
-                {onAddToPlaylist ? (
+                <div className="browse-track-actions">
                   <button
                     type="button"
                     className="icon-btn"
-                    title="Add to Playlist"
-                    aria-label={`Add ${track.metadata.title} to playlist`}
+                    title="Play Next"
+                    aria-label={`Play ${track.metadata.title} next`}
                     onClick={(event) => {
                       event.stopPropagation();
-                      onAddToPlaylist(track);
+                      onPlayTrackNext(track);
                     }}
                   >
-                    <FolderPlus size={14} />
+                    <ListStart size={15} />
                   </button>
-                ) : null}
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    title="Add to Queue"
+                    aria-label={`Add ${track.metadata.title} to queue`}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onEnqueueTrack(track);
+                    }}
+                  >
+                    <ListPlus size={15} />
+                  </button>
+                  {onStartRadio ? (
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      title="Start Radio"
+                      disabled={!isOnline}
+                      aria-label={`Start radio from ${track.metadata.title}`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onStartRadio(track);
+                      }}
+                    >
+                      <Radio size={15} />
+                    </button>
+                  ) : null}
+                  {onAddToPlaylist ? (
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      title="Add to Playlist"
+                      aria-label={`Add ${track.metadata.title} to playlist`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onAddToPlaylist(track);
+                      }}
+                    >
+                      <FolderPlus size={14} />
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    title="Edit Track Metadata & Tags"
+                    aria-label={`Edit metadata for ${track.metadata.title}`}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onEditMetadata(track);
+                    }}
+                  >
+                    <Pencil size={14} />
+                  </button>
+                </div>
+
                 <button
                   type="button"
-                  className="icon-btn"
-                  title="Edit Track Metadata & Tags"
-                  aria-label={`Edit metadata for ${track.metadata.title}`}
+                  className="icon-btn track-overflow-btn"
+                  aria-label={`More actions for ${track.metadata.title}`}
                   onClick={(event) => {
                     event.stopPropagation();
-                    onEditMetadata(track);
+                    setActionSheetTrackId(track.id);
                   }}
                 >
-                  <Pencil size={14} />
+                  <MoreHorizontal size={20} />
                 </button>
-              </div>
-
-              <button
-                type="button"
-                className="icon-btn track-overflow-btn"
-                aria-label={`More actions for ${track.metadata.title}`}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  setActionSheetTrackId(track.id);
-                }}
-              >
-                <MoreHorizontal size={20} />
-              </button>
-            </li>
+              </li>
+            </Fragment>
           );
         })}
       </ul>
@@ -205,6 +257,7 @@ export function BrowseDetailTrackList({
         onPreferenceChange={onPreferenceChange}
         onPlayTrackNext={onPlayTrackNext}
         onEnqueueTrack={onEnqueueTrack}
+        onStartRadio={onStartRadio}
         onAddToPlaylist={onAddToPlaylist}
         onToggleVibe={onToggleVibe}
         onEditMetadata={onEditMetadata}

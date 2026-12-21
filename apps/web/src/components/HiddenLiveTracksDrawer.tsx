@@ -1,8 +1,9 @@
 import type { Track } from "@hum/domain";
 import { ArrowLeft, Heart, MicOff, Play, Search, X } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { type HumApiClient, defaultApiClient } from "../api/client";
 import { useDebouncedValue } from "../hooks/use-debounced-value";
+import { useEscapeLayer, useFocusTrap } from "../hooks/use-overlay-dialog";
 import { TrackArtwork } from "./TrackArtwork";
 import { formatDuration } from "./format";
 
@@ -38,23 +39,12 @@ export function HiddenLiveTracksDrawer({
   const [isLoading, setIsLoading] = useState(false);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
 
   const debouncedQuery = useDebouncedValue(searchInput, 200);
 
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [onClose, open]);
+  useEscapeLayer(open, onClose);
+  useFocusTrap(dialogRef, open);
 
   useEffect(() => {
     if (!open || !isOnline) {
@@ -149,6 +139,7 @@ export function HiddenLiveTracksDrawer({
         onClick={onClose}
       />
       <dialog
+        ref={dialogRef}
         open
         className="drawer-panel live-review-drawer"
         aria-modal="true"

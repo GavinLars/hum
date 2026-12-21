@@ -27,13 +27,15 @@ export function TrackArtwork({
   isPlaying = false,
 }: TrackArtworkProps): React.JSX.Element {
   const [failedHash, setFailedHash] = useState<string | null>(null);
+  const [loadedHash, setLoadedHash] = useState<string | null>(null);
   const showImage = artworkHash !== null && failedHash !== artworkHash;
+  const isLoadingImage = showImage && loadedHash !== artworkHash;
   const dimension = VARIANT_DIMENSIONS[variant];
   const isSheet = variant === "sheet" || variant === "hero";
 
   return (
     <div
-      className={`track-artwork track-artwork--${variant}${isPlaying ? " track-artwork--playing" : ""}`}
+      className={`track-artwork track-artwork--${variant}${isPlaying ? " track-artwork--playing" : ""}${isLoadingImage ? " track-artwork--loading" : ""}`}
       aria-hidden={isSheet ? undefined : true}
     >
       {showImage ? (
@@ -44,7 +46,10 @@ export function TrackArtwork({
           height={dimension}
           loading={isSheet ? "eager" : "lazy"}
           decoding="async"
-          className="track-artwork-img"
+          className={`track-artwork-img${isLoadingImage ? " track-artwork-img--loading" : ""}`}
+          onLoad={() => {
+            setLoadedHash(artworkHash);
+          }}
           onError={() => {
             setFailedHash(artworkHash);
           }}

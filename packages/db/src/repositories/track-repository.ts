@@ -106,6 +106,7 @@ const TrackMetadataPatchSchema: z.ZodType<TrackMetadataPatch> = z.strictObject({
   artist: NonEmptyStringSchema.max(500).nullable().optional(),
   album: NonEmptyStringSchema.max(500).nullable().optional(),
   albumArtist: NonEmptyStringSchema.max(500).nullable().optional(),
+  discNumber: z.int().positive().max(999).nullable().optional(),
   trackNumber: z.int().positive().max(9999).nullable().optional(),
   year: z.int().min(1000).max(9999).nullable().optional(),
   genres: z.array(NonEmptyStringSchema.max(100)).max(50).optional(),
@@ -116,6 +117,7 @@ export interface TrackMetadataPatch {
   readonly artist?: string | null | undefined;
   readonly album?: string | null | undefined;
   readonly albumArtist?: string | null | undefined;
+  readonly discNumber?: number | null | undefined;
   readonly trackNumber?: number | null | undefined;
   readonly year?: number | null | undefined;
   readonly genres?: readonly string[] | undefined;
@@ -313,6 +315,7 @@ export function createTrackRepository(
         artist: parsed.metadata.artist,
         album: parsed.metadata.album,
         albumArtist: parsed.metadata.albumArtist,
+        discNumber: parsed.metadata.discNumber ?? null,
         trackNumber: parsed.metadata.trackNumber,
         year: parsed.metadata.year,
         preference: parsed.preference ?? "neutral",
@@ -482,11 +485,6 @@ export function createTrackRepository(
           "EXISTS (SELECT 1 FROM track_genres tg WHERE tg.track_id = t.id AND tg.genre_normalized = ?)",
         );
         filterParams.push(parsed.genre.toLowerCase());
-      }
-      if (parsed.onlyHiddenLive === true) {
-        filterClauses.push(ONLY_HIDDEN_LIVE_SQL);
-      } else if (parsed.hideLiveRecordings === true) {
-        filterClauses.push(EXCLUDE_UNLIKED_LIVE_SQL);
       }
 
       const baseWhereSql = filterClauses.length > 0 ? `WHERE ${filterClauses.join(" AND ")}` : "";
@@ -662,6 +660,9 @@ export function createTrackRepository(
         }
         if (parsedPatch.albumArtist !== undefined) {
           updatePayload.albumArtist = parsedPatch.albumArtist;
+        }
+        if (parsedPatch.discNumber !== undefined) {
+          updatePayload.discNumber = parsedPatch.discNumber;
         }
         if (parsedPatch.trackNumber !== undefined) {
           updatePayload.trackNumber = parsedPatch.trackNumber;

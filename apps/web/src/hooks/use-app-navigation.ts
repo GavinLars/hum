@@ -1,4 +1,11 @@
-import type { VibeId } from "@hum/domain";
+import type {
+  AlbumSummary,
+  ArtistSummary,
+  PlaylistSummary,
+  SmartPlaylist,
+  Vibe,
+  VibeId,
+} from "@hum/domain";
 import { type RefObject, useCallback, useMemo, useState } from "react";
 import type { QuickAccessTarget } from "../components/QuickAccessHub";
 import type { NavigationSection } from "../components/Sidebar";
@@ -31,9 +38,12 @@ export interface UseAppNavigationOptions {
   readonly setSelectedTag: (tagName: string | null) => void;
   readonly closeSmartPlaylistBuilder: () => void;
   readonly resetLibraryBrowseToRoot: () => void;
+  readonly openAlbumByKey: (albumName: string, artist?: string | null) => void;
+  readonly openArtistByName: (artistName: string) => void;
   readonly selectManualPlaylist: (playlistId: string | null) => void;
   readonly selectSmartPlaylist: (playlistId: string | null) => void;
   readonly selectVibe: (vibeId: VibeId | null) => void;
+  readonly onClearSearch?: (() => void) | undefined;
 }
 
 export interface AppNavigationHandlers {
@@ -42,6 +52,11 @@ export interface AppNavigationHandlers {
   readonly handleSelectSidebarPlaylist: (playlistId: string | null) => void;
   readonly handleSelectSidebarSmartPlaylist: (playlistId: string | null) => void;
   readonly handleQuickAccess: (target: QuickAccessTarget) => void;
+  readonly handleOpenAlbumFromSearch: (album: AlbumSummary) => void;
+  readonly handleOpenArtistFromSearch: (artist: ArtistSummary) => void;
+  readonly handleOpenPlaylistFromSearch: (playlist: PlaylistSummary) => void;
+  readonly handleOpenSmartPlaylistFromSearch: (playlist: SmartPlaylist) => void;
+  readonly handleOpenVibeFromSearch: (vibe: Vibe) => void;
 }
 
 export function useAppNavigation({
@@ -50,24 +65,27 @@ export function useAppNavigation({
   setSelectedTag,
   closeSmartPlaylistBuilder,
   resetLibraryBrowseToRoot,
+  openAlbumByKey,
+  openArtistByName,
   selectManualPlaylist,
   selectSmartPlaylist,
   selectVibe,
+  onClearSearch,
 }: UseAppNavigationOptions): AppNavigationHandlers {
   const [offlineResetNonce, setOfflineResetNonce] = useState(0);
 
   const handleSelectSection = useCallback(
     (section: NavigationSection): void => {
+      onClearSearch?.();
       if (section !== "tags") {
         setSelectedTag(null);
       }
       closeSmartPlaylistBuilder();
+      selectManualPlaylist(null);
+      selectSmartPlaylist(null);
+      selectVibe(null);
       if (section === "library") {
         resetLibraryBrowseToRoot();
-      } else if (section === "smart-playlists") {
-        selectManualPlaylist(null);
-        selectSmartPlaylist(null);
-        selectVibe(null);
       } else if (section === "offline") {
         setOfflineResetNonce((prev) => prev + 1);
       }
@@ -77,6 +95,7 @@ export function useAppNavigation({
     [
       closeSmartPlaylistBuilder,
       mainContentRef,
+      onClearSearch,
       resetLibraryBrowseToRoot,
       selectManualPlaylist,
       selectSmartPlaylist,
@@ -88,6 +107,7 @@ export function useAppNavigation({
 
   const handleSelectSidebarPlaylist = useCallback(
     (playlistId: string | null): void => {
+      onClearSearch?.();
       closeSmartPlaylistBuilder();
       selectSmartPlaylist(null);
       selectVibe(null);
@@ -100,6 +120,7 @@ export function useAppNavigation({
     [
       closeSmartPlaylistBuilder,
       mainContentRef,
+      onClearSearch,
       selectManualPlaylist,
       selectSmartPlaylist,
       selectVibe,
@@ -109,6 +130,7 @@ export function useAppNavigation({
 
   const handleSelectSidebarSmartPlaylist = useCallback(
     (playlistId: string | null): void => {
+      onClearSearch?.();
       closeSmartPlaylistBuilder();
       selectManualPlaylist(null);
       selectVibe(null);
@@ -121,6 +143,7 @@ export function useAppNavigation({
     [
       closeSmartPlaylistBuilder,
       mainContentRef,
+      onClearSearch,
       selectManualPlaylist,
       selectSmartPlaylist,
       selectVibe,
@@ -130,6 +153,7 @@ export function useAppNavigation({
 
   const handleQuickAccess = useCallback(
     (target: QuickAccessTarget): void => {
+      onClearSearch?.();
       setSelectedTag(null);
       closeSmartPlaylistBuilder();
       selectSmartPlaylist(null);
@@ -149,6 +173,126 @@ export function useAppNavigation({
     [
       closeSmartPlaylistBuilder,
       mainContentRef,
+      onClearSearch,
+      selectManualPlaylist,
+      selectSmartPlaylist,
+      selectVibe,
+      setActiveSection,
+      setSelectedTag,
+    ],
+  );
+
+  const handleOpenAlbumFromSearch = useCallback(
+    (album: AlbumSummary): void => {
+      onClearSearch?.();
+      setSelectedTag(null);
+      closeSmartPlaylistBuilder();
+      selectManualPlaylist(null);
+      selectSmartPlaylist(null);
+      selectVibe(null);
+      openAlbumByKey(album.album, album.artist);
+      setActiveSection("library");
+      scrollMainContentToTop(mainContentRef.current);
+    },
+    [
+      closeSmartPlaylistBuilder,
+      mainContentRef,
+      onClearSearch,
+      openAlbumByKey,
+      selectManualPlaylist,
+      selectSmartPlaylist,
+      selectVibe,
+      setActiveSection,
+      setSelectedTag,
+    ],
+  );
+
+  const handleOpenArtistFromSearch = useCallback(
+    (artist: ArtistSummary): void => {
+      onClearSearch?.();
+      setSelectedTag(null);
+      closeSmartPlaylistBuilder();
+      selectManualPlaylist(null);
+      selectSmartPlaylist(null);
+      selectVibe(null);
+      openArtistByName(artist.artist);
+      setActiveSection("library");
+      scrollMainContentToTop(mainContentRef.current);
+    },
+    [
+      closeSmartPlaylistBuilder,
+      mainContentRef,
+      onClearSearch,
+      openArtistByName,
+      selectManualPlaylist,
+      selectSmartPlaylist,
+      selectVibe,
+      setActiveSection,
+      setSelectedTag,
+    ],
+  );
+
+  const handleOpenPlaylistFromSearch = useCallback(
+    (playlist: PlaylistSummary): void => {
+      onClearSearch?.();
+      setSelectedTag(null);
+      closeSmartPlaylistBuilder();
+      selectSmartPlaylist(null);
+      selectVibe(null);
+      selectManualPlaylist(playlist.id);
+      setActiveSection("smart-playlists");
+      scrollMainContentToTop(mainContentRef.current);
+    },
+    [
+      closeSmartPlaylistBuilder,
+      mainContentRef,
+      onClearSearch,
+      selectManualPlaylist,
+      selectSmartPlaylist,
+      selectVibe,
+      setActiveSection,
+      setSelectedTag,
+    ],
+  );
+
+  const handleOpenSmartPlaylistFromSearch = useCallback(
+    (playlist: SmartPlaylist): void => {
+      onClearSearch?.();
+      setSelectedTag(null);
+      closeSmartPlaylistBuilder();
+      selectManualPlaylist(null);
+      selectVibe(null);
+      selectSmartPlaylist(playlist.id);
+      setActiveSection("smart-playlists");
+      scrollMainContentToTop(mainContentRef.current);
+    },
+    [
+      closeSmartPlaylistBuilder,
+      mainContentRef,
+      onClearSearch,
+      selectManualPlaylist,
+      selectSmartPlaylist,
+      selectVibe,
+      setActiveSection,
+      setSelectedTag,
+    ],
+  );
+
+  const handleOpenVibeFromSearch = useCallback(
+    (vibe: Vibe): void => {
+      onClearSearch?.();
+      setSelectedTag(null);
+      closeSmartPlaylistBuilder();
+      selectManualPlaylist(null);
+      selectSmartPlaylist(null);
+      selectVibe(vibe.id);
+      setActiveSection("smart-playlists");
+      scrollMainContentToTop(mainContentRef.current);
+    },
+    [
+      closeSmartPlaylistBuilder,
+      mainContentRef,
+      onClearSearch,
       selectManualPlaylist,
       selectSmartPlaylist,
       selectVibe,
@@ -164,8 +308,18 @@ export function useAppNavigation({
       handleSelectSidebarPlaylist,
       handleSelectSidebarSmartPlaylist,
       handleQuickAccess,
+      handleOpenAlbumFromSearch,
+      handleOpenArtistFromSearch,
+      handleOpenPlaylistFromSearch,
+      handleOpenSmartPlaylistFromSearch,
+      handleOpenVibeFromSearch,
     }),
     [
+      handleOpenAlbumFromSearch,
+      handleOpenArtistFromSearch,
+      handleOpenPlaylistFromSearch,
+      handleOpenSmartPlaylistFromSearch,
+      handleOpenVibeFromSearch,
       handleQuickAccess,
       handleSelectSection,
       handleSelectSidebarPlaylist,

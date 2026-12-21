@@ -319,6 +319,48 @@
   color: var(--text-primary);
 }
 
+.browse-section-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.browse-section-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.browse-album-sort-control {
+  width: auto;
+  display: inline-flex;
+}
+
+.browse-album-sort-control .segmented-tab {
+  padding: 5px 12px;
+  font-size: 12px;
+}
+
+.browse-disc-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 8px 12px 6px;
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-secondary);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.browse-disc-header:first-child {
+  margin-top: 0;
+}
+
 .browse-albums-row {
   display: flex;
   gap: 14px;

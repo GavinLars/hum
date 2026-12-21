@@ -203,112 +203,115 @@ function SyncedLyricsLines({
   );
 
   return (
-    <div
-      className="lyrics-scroll"
-      onWheel={markManualScroll}
-      onTouchStart={markManualScroll}
-      aria-label="Synced lyrics"
-    >
-      <div className="lyrics-lines">
-        {lines.map((line, index) => {
-          const isActive = index === activeLineIndex;
-          const isPast = activeLineIndex >= 0 && index < activeLineIndex;
-          const lineStateClass = isActive
-            ? "lyrics-line--active"
-            : isPast
-              ? "lyrics-line--past"
-              : "lyrics-line--upcoming";
+    <>
+      <div
+        className="lyrics-scroll"
+        onWheel={markManualScroll}
+        onTouchStart={markManualScroll}
+        aria-label="Synced lyrics"
+      >
+        <div className="lyrics-lines">
+          {lines.map((line, index) => {
+            const isActive = index === activeLineIndex;
+            const isPast = activeLineIndex >= 0 && index < activeLineIndex;
+            const lineStateClass = isActive
+              ? "lyrics-line--active"
+              : isPast
+                ? "lyrics-line--past"
+                : "lyrics-line--upcoming";
 
-          const lineWords = effectiveLineWords[index];
+            const lineWords = effectiveLineWords[index];
 
-          return (
-            <button
-              key={`${line.startTimeMs}-${index}`}
-              ref={(el) => {
-                lineRefs.current[index] = el;
-              }}
-              type="button"
-              className={`lyrics-line ${lineStateClass}`}
-              aria-current={isActive ? "true" : undefined}
-              onClick={() => handleLineClick(line, index)}
-            >
-              {lineWords && lineWords.length > 0 ? (
-                <span className="lyrics-line-words">
-                  {lineWords.map((word, wordIndex) => {
-                    const progress = isActive
-                      ? computeLyricWordProgress(word, effectiveTimeMs)
-                      : isPast
-                        ? 1
-                        : 0;
-                    const pct = Math.round(progress * 1000) / 10;
-                    const wordStyle: WordProgressStyle = { "--word-progress": `${pct}%` };
-                    const isWordLive = isActive && progress > 0 && progress < 1;
-                    return (
-                      <span
-                        key={`${word.startTimeMs}-${wordIndex}`}
-                        className={`lyrics-word ${isWordLive ? "lyrics-word--live" : ""} ${progress >= 1 ? "lyrics-word--sung" : ""}`}
-                        style={isActive ? wordStyle : undefined}
-                      >
-                        {word.text}
-                      </span>
-                    );
-                  })}
-                </span>
-              ) : (
-                line.text
-              )}
-            </button>
-          );
-        })}
-        <div className="lyrics-source-footer">
-          <span>{footerLabel}</span>
-          <div className="lyrics-footer-actions">
-            <fieldset className="lyrics-offset-control" aria-label="Lyrics sync offset">
+            return (
               <button
+                key={`${line.startTimeMs}-${index}`}
+                ref={(el) => {
+                  lineRefs.current[index] = el;
+                }}
                 type="button"
-                className="lyrics-offset-btn"
-                onClick={() => handleAdjustOffset(-LYRICS_SYNC_OFFSET_STEP_MS)}
-                disabled={syncOffsetMs <= MIN_LYRICS_SYNC_OFFSET_MS}
-                aria-label="Delay lyrics by 0.25 seconds"
-                title="Delay lyrics (-0.25s)"
+                className={`lyrics-line ${lineStateClass}`}
+                aria-current={isActive ? "true" : undefined}
+                onClick={() => handleLineClick(line, index)}
               >
-                -0.25s
+                {lineWords && lineWords.length > 0 ? (
+                  <span className="lyrics-line-words">
+                    {lineWords.map((word, wordIndex) => {
+                      const progress = isActive
+                        ? computeLyricWordProgress(word, effectiveTimeMs)
+                        : isPast
+                          ? 1
+                          : 0;
+                      const pct = Math.round(progress * 1000) / 10;
+                      const wordStyle: WordProgressStyle = { "--word-progress": `${pct}%` };
+                      const isWordLive = isActive && progress > 0 && progress < 1;
+                      return (
+                        <span
+                          key={`${word.startTimeMs}-${wordIndex}`}
+                          className={`lyrics-word ${isWordLive ? "lyrics-word--live" : ""} ${progress >= 1 ? "lyrics-word--sung" : ""}`}
+                          style={isActive ? wordStyle : undefined}
+                        >
+                          {word.text}
+                        </span>
+                      );
+                    })}
+                  </span>
+                ) : (
+                  line.text
+                )}
               </button>
-              <button
-                type="button"
-                className={`lyrics-offset-value ${syncOffsetMs !== 0 ? "lyrics-offset-value--active" : ""}`}
-                onClick={handleResetOffset}
-                disabled={syncOffsetMs === 0}
-                aria-label={
-                  syncOffsetMs === 0
-                    ? "Lyrics sync offset 0.0s"
-                    : `Reset lyrics sync offset from ${formatLyricsSyncOffset(syncOffsetMs)} to 0.0s`
-                }
-                title={syncOffsetMs === 0 ? "Sync offset" : "Click to reset sync offset to 0.0s"}
-              >
-                {formatLyricsSyncOffset(syncOffsetMs)}
-              </button>
-              <button
-                type="button"
-                className="lyrics-offset-btn"
-                onClick={() => handleAdjustOffset(LYRICS_SYNC_OFFSET_STEP_MS)}
-                disabled={syncOffsetMs >= MAX_LYRICS_SYNC_OFFSET_MS}
-                aria-label="Advance lyrics by 0.25 seconds"
-                title="Advance lyrics (+0.25s)"
-              >
-                +0.25s
-              </button>
-            </fieldset>
-            {onOpenFixLyrics ? (
-              <button type="button" className="lyrics-fix-btn" onClick={onOpenFixLyrics}>
-                <SlidersHorizontal size={12} />
-                <span>Fix Lyrics</span>
-              </button>
-            ) : null}
-          </div>
+            );
+          })}
         </div>
       </div>
-    </div>
+
+      <div className="lyrics-source-footer lyrics-source-footer--pinned">
+        <span className="lyrics-source-label">{footerLabel}</span>
+        <div className="lyrics-footer-actions">
+          <fieldset className="lyrics-offset-control" aria-label="Lyrics sync offset">
+            <button
+              type="button"
+              className="lyrics-offset-btn"
+              onClick={() => handleAdjustOffset(-LYRICS_SYNC_OFFSET_STEP_MS)}
+              disabled={syncOffsetMs <= MIN_LYRICS_SYNC_OFFSET_MS}
+              aria-label="Delay lyrics by 0.25 seconds"
+              title="Delay lyrics (-0.25s)"
+            >
+              -0.25s
+            </button>
+            <button
+              type="button"
+              className={`lyrics-offset-value ${syncOffsetMs !== 0 ? "lyrics-offset-value--active" : ""}`}
+              onClick={handleResetOffset}
+              disabled={syncOffsetMs === 0}
+              aria-label={
+                syncOffsetMs === 0
+                  ? "Lyrics sync offset 0.0s"
+                  : `Reset lyrics sync offset from ${formatLyricsSyncOffset(syncOffsetMs)} to 0.0s`
+              }
+              title={syncOffsetMs === 0 ? "Sync offset" : "Click to reset sync offset to 0.0s"}
+            >
+              {syncOffsetMs === 0 ? "0.0s" : `Reset (${formatLyricsSyncOffset(syncOffsetMs)})`}
+            </button>
+            <button
+              type="button"
+              className="lyrics-offset-btn"
+              onClick={() => handleAdjustOffset(LYRICS_SYNC_OFFSET_STEP_MS)}
+              disabled={syncOffsetMs >= MAX_LYRICS_SYNC_OFFSET_MS}
+              aria-label="Advance lyrics by 0.25 seconds"
+              title="Advance lyrics (+0.25s)"
+            >
+              +0.25s
+            </button>
+          </fieldset>
+          {onOpenFixLyrics ? (
+            <button type="button" className="lyrics-fix-btn" onClick={onOpenFixLyrics}>
+              <SlidersHorizontal size={12} />
+              <span>Fix Lyrics</span>
+            </button>
+          ) : null}
+        </div>
+      </div>
+    </>
   );
 }
 
@@ -455,16 +458,16 @@ export function SyncedLyricsView({
       <div className="lyrics-scroll lyrics-scroll--plain" aria-label="Plain lyrics">
         <div className="lyrics-plain-body">
           <div className="lyrics-plain-text">{lyrics.plainLyrics ?? ""}</div>
-          <div className="lyrics-source-footer">
-            <span>{footerLabel}</span>
-            {showFixAction ? (
-              <button type="button" className="lyrics-fix-btn" onClick={openFixModal}>
-                <SlidersHorizontal size={12} />
-                <span>Fix Lyrics</span>
-              </button>
-            ) : null}
-          </div>
         </div>
+      </div>
+      <div className="lyrics-source-footer lyrics-source-footer--pinned">
+        <span className="lyrics-source-label">{footerLabel}</span>
+        {showFixAction ? (
+          <button type="button" className="lyrics-fix-btn" onClick={openFixModal}>
+            <SlidersHorizontal size={12} />
+            <span>Fix Lyrics</span>
+          </button>
+        ) : null}
       </div>
       {fixModal}
     </div>

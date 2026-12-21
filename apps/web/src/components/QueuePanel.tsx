@@ -1,9 +1,20 @@
 import type { Track } from "@hum/domain";
-import { CopyPlus, GripVertical, ListStart, Pause, Play, Trash2, X } from "lucide-react";
-import { type PointerEvent, useEffect, useRef, useState } from "react";
+import {
+  ChevronDown,
+  ChevronRight,
+  CopyPlus,
+  History,
+  Infinity as InfinityIcon,
+  ListMusic,
+  Repeat,
+  Shuffle,
+  Trash2,
+} from "lucide-react";
+import { type PointerEvent, useEffect, useMemo, useRef, useState } from "react";
 import { computeDragAutoScrollDelta } from "../player/drag-auto-scroll";
+import { computeActiveRowScrollTop } from "../player/queue-auto-scroll";
 import type { AudioPlayerController } from "../player/use-audio-player";
-import { formatDuration } from "./format";
+import { QueueTrackRow } from "./QueueTrackRow";
 
 export interface QueuePanelProps {
   readonly player: AudioPlayerController;
@@ -17,6 +28,21 @@ interface DragReorderState {
   readonly pointerId: number;
 }
 
+const USER_SCROLL_COOLDOWN_MS = 4000;
+
+function formatRemainingDuration(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) {
+    return "0m";
+  }
+  const totalMinutes = Math.max(1, Math.round(seconds / 60));
+  if (totalMinutes < 60) {
+    return `${totalMinutes}m`;
+  }
+  const hours = Math.floor(totalMinutes / 60);
+  const mins = totalMinutes % 60;
+  return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
+}
+
 function findDropIndex(listElement: HTMLUListElement | null, clientY: number): number | null {
   if (!listElement) {
     return null;
@@ -26,6 +52,9 @@ function findDropIndex(listElement: HTMLUListElement | null, clientY: number): n
   let bestDistance = Number.POSITIVE_INFINITY;
 
   for (const row of rows) {
+    if (row.dataset.queueSection === "history" || row.dataset.queueSection === "current") {
+      continue;
+    }
     const rawIdx = row.dataset.queueIndex;
     if (rawIdx === undefined) {
       continue;
@@ -50,11 +79,106 @@ export function QueuePanel({
   isOnline = true,
   onSaveAsPlaylist,
 }: QueuePanelProps): React.JSX.Element {
-  const { queuedTracks, queue, isPlaying } = player;
+  const {
+    queuedTracks,
+    historyTracks,
+    currentTrack,
+    manualQueueTracks,
+    contextQueueTracks,
+    contextSource,
+    queueMetrics,
+    queue,
+    isPlaying,
+  } = player;
   const listRef = useRef<HTMLUListElement | null>(null);
+  const activeRowRef = useRef<HTMLLIElement | null>(null);
   const pointerYRef = useRef<number | null>(null);
+  const userScrollingUntilRef = useRef<number>(0);
+  const isProgrammaticScrollRef = useRef<boolean>(false);
   const [dragState, setDragState] = useState<DragReorderState | null>(null);
+  const [historyExpanded, setHistoryExpanded] = useState(false);
   const isDraggingActive = dragState !== null;
+  const currentTrackId = currentTrack?.id ?? null;
+  const hasQueuedTracks = queuedTracks.length > 0;
+
+  // Save current + upcoming tracks (excluding already-played History).
+  const saveableQueueTracks = useMemo(() => {
+    const list: Track[] = [];
+    if (currentTrack) {
+      list.push(currentTrack);
+    }
+    list.push(...manualQueueTracks, ...contextQueueTracks);
+    return list.length > 0 ? list : queuedTracks;
+  }, [contextQueueTracks, currentTrack, manualQueueTracks, queuedTracks]);
+
+  // Track active manual scrolling so auto-scroll never fights the user.
+  useEffect(() => {
+    if (!hasQueuedTracks) {
+      return;
+    }
+    const listEl = listRef.current;
+    if (!listEl) {
+      return;
+    }
+    const markUserScroll = (): void => {
+      userScrollingUntilRef.current = Date.now() + USER_SCROLL_COOLDOWN_MS;
+    };
+    const handleScroll = (): void => {
+      if (isProgrammaticScrollRef.current) {
+        return;
+      }
+      markUserScroll();
+    };
+    listEl.addEventListener("wheel", markUserScroll, { passive: true });
+    listEl.addEventListener("touchmove", markUserScroll, { passive: true });
+    listEl.addEventListener("scroll", handleScroll, { passive: true });
+    return () => {
+      listEl.removeEventListener("wheel", markUserScroll);
+      listEl.removeEventListener("touchmove", markUserScroll);
+      listEl.removeEventListener("scroll", handleScroll);
+    };
+  }, [hasQueuedTracks]);
+
+  // Keep the active Now Playing row scrolled into view when advancing tracks.
+  useEffect(() => {
+    if (!currentTrackId || isDraggingActive) {
+      return;
+    }
+    if (Date.now() < userScrollingUntilRef.current) {
+      return;
+    }
+    const listEl = listRef.current;
+    const rowEl = activeRowRef.current;
+    if (!listEl || !rowEl) {
+      return;
+    }
+    const containerRect = listEl.getBoundingClientRect();
+    const rowRect = rowEl.getBoundingClientRect();
+    const targetTop = computeActiveRowScrollTop({
+      containerScrollTop: listEl.scrollTop,
+      containerTop: containerRect.top,
+      containerHeight: containerRect.height,
+      rowTop: rowRect.top,
+      rowHeight: rowRect.height,
+      paddingPx: 14,
+    });
+    if (targetTop === null) {
+      return;
+    }
+    isProgrammaticScrollRef.current = true;
+    if (typeof listEl.scrollTo === "function") {
+      listEl.scrollTo({ top: targetTop, behavior: "smooth" });
+    } else {
+      listEl.scrollTop = targetTop;
+    }
+    const timer = window.setTimeout(() => {
+      isProgrammaticScrollRef.current = false;
+    }, 380);
+    return () => {
+      window.clearTimeout(timer);
+      isProgrammaticScrollRef.current = false;
+    };
+  }, [currentTrackId, isDraggingActive]);
 
   useEffect(() => {
     if (!isDraggingActive) {
@@ -153,22 +277,67 @@ export function QueuePanel({
     }
   };
 
-  const hasOtherTracksToClear = queuedTracks.length > 1 || queue.currentIndex < 0;
+  const hasOtherTracksToClear =
+    historyTracks.length + manualQueueTracks.length + contextQueueTracks.length > 0;
+  const manualStartIndex = queue.currentIndex + 1;
+  const contextStartIndex = manualStartIndex + manualQueueTracks.length;
+  const contextDurationSeconds = contextQueueTracks.reduce(
+    (sum, track) => sum + (Number.isFinite(track.durationSeconds) ? track.durationSeconds : 0),
+    0,
+  );
+  const contextHeading = contextSource
+    ? `Continue Playing From ${contextSource.label}`
+    : "Continue Playing";
+
+  const upNextSummaryText =
+    queueMetrics.upNextCount > 0
+      ? `${queueMetrics.upNextCount} up next · ${formatRemainingDuration(queueMetrics.upNextDurationSeconds)}`
+      : "No tracks up next";
 
   return (
     <div className="queue-panel">
       <div className="queue-panel-bar">
-        <span className="queue-summary">
-          {queuedTracks.length} {queuedTracks.length === 1 ? "track" : "tracks"} ·{" "}
-          {queue.shuffled ? "Shuffled" : "In order"} · Repeat: {queue.repeatMode}
-        </span>
+        <div className="queue-summary-group">
+          <span className="queue-summary">{upNextSummaryText}</span>
+          <div className="queue-mode-pills">
+            <span
+              className={`queue-mode-pill ${queue.shuffled ? "queue-mode-pill--active" : ""}`}
+              title={queue.shuffled ? "Shuffle is active" : "Playing in order"}
+            >
+              <Shuffle size={11} />
+              <span>{queue.shuffled ? "Shuffled" : "In order"}</span>
+            </span>
+            <span
+              className={`queue-mode-pill ${queue.repeatMode !== "off" ? "queue-mode-pill--active" : ""}`}
+            >
+              <Repeat size={11} />
+              <span>Repeat: {queue.repeatMode}</span>
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={player.autoplayEnabled}
+              className={`queue-mode-pill queue-autoplay-toggle ${player.autoplayEnabled ? "queue-mode-pill--active" : ""}`}
+              title={
+                player.autoplayEnabled
+                  ? "Autoplay on — similar tracks from your library queue automatically"
+                  : "Autoplay off — playback stops at the end of the queue"
+              }
+              onClick={player.toggleAutoplay}
+            >
+              <InfinityIcon size={12} />
+              <span>Autoplay: {player.autoplayEnabled ? "On" : "Off"}</span>
+            </button>
+          </div>
+        </div>
+
         <div className="queue-panel-actions">
           {onSaveAsPlaylist ? (
             <button
               type="button"
-              className="btn-secondary btn-xs"
-              disabled={!isOnline || queuedTracks.length === 0}
-              onClick={() => onSaveAsPlaylist(queuedTracks)}
+              className="btn-secondary btn-xs queue-action-btn"
+              disabled={!isOnline || saveableQueueTracks.length === 0}
+              onClick={() => onSaveAsPlaylist(saveableQueueTracks)}
             >
               <CopyPlus size={14} />
               <span>Save as Playlist</span>
@@ -176,9 +345,9 @@ export function QueuePanel({
           ) : null}
           <button
             type="button"
-            className="btn-ghost"
+            className="btn-ghost btn-xs queue-action-btn"
             disabled={!hasOtherTracksToClear}
-            title="Remove all other tracks while keeping the current track playing"
+            title="Clear queue while keeping the active track playing"
             onClick={player.clearQueue}
           >
             <Trash2 size={14} />
@@ -192,132 +361,196 @@ export function QueuePanel({
         className={`queue-list ${isDraggingActive ? "queue-list--dragging" : ""}`}
         aria-label="Playback Queue"
       >
-        {queuedTracks.map((track, index) => {
-          const isCurrent = index === queue.currentIndex;
-          const canMoveToNext =
-            queue.currentIndex >= 0 &&
-            index !== queue.currentIndex &&
-            index !== queue.currentIndex + 1;
-          const isDragging = dragState !== null && dragState.fromIndex === index;
-          const isDropBefore =
-            dragState !== null && dragState.overIndex === index && dragState.fromIndex > index;
-          const isDropAfter =
-            dragState !== null && dragState.overIndex === index && dragState.fromIndex < index;
-
-          const activateRow = (): void => {
-            if (isCurrent) {
-              player.togglePlayPause();
-            } else {
-              player.jumpToIndex(index);
-            }
-          };
-
-          const rowClasses = [
-            "queue-row",
-            isCurrent ? "queue-row--active" : "",
-            isDragging ? "queue-row--dragging" : "",
-            isDropBefore ? "queue-row--drop-before" : "",
-            isDropAfter ? "queue-row--drop-after" : "",
-          ]
-            .filter(Boolean)
-            .join(" ");
-
-          return (
-            <li
-              key={track.id}
-              data-queue-index={index}
-              data-track-id={track.id}
-              className={rowClasses}
-              onClick={activateRow}
-              onKeyDown={(event) => {
-                if (
-                  event.target === event.currentTarget &&
-                  (event.key === "Enter" || event.key === " ")
-                ) {
-                  event.preventDefault();
-                  activateRow();
-                }
-              }}
+        {historyTracks.length > 0 ? (
+          <li className="queue-section-item">
+            <button
+              type="button"
+              className="queue-history-toggle"
+              aria-expanded={historyExpanded}
+              onClick={() => setHistoryExpanded((prev) => !prev)}
             >
-              <button
-                type="button"
-                className="icon-btn queue-drag-handle"
-                title="Drag to reorder"
-                aria-label={`Reorder ${track.metadata.title} (use Up or Down arrow keys)`}
-                onClick={(event) => event.stopPropagation()}
-                onPointerDown={(event) => handleDragStart(event, index)}
-                onPointerMove={handleDragMove}
-                onPointerUp={(event) => finishDrag(event, true)}
-                onPointerCancel={(event) => finishDrag(event, false)}
-                onKeyDown={(event) => {
-                  if (event.key === "ArrowUp" && index > 0) {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    player.reorderQueue(index, index - 1);
-                  } else if (event.key === "ArrowDown" && index < queuedTracks.length - 1) {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    player.reorderQueue(index, index + 1);
-                  }
-                }}
-              >
-                <GripVertical size={15} />
-              </button>
+              {historyExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+              <History size={13} />
+              <span className="queue-section-title">History</span>
+              <span className="queue-section-count">{historyTracks.length}</span>
+            </button>
+          </li>
+        ) : null}
 
-              <span className="queue-index">
-                {isCurrent && isPlaying ? (
-                  <Pause size={13} fill="currentColor" />
-                ) : isCurrent ? (
-                  <Play size={13} fill="currentColor" />
-                ) : (
-                  index + 1
-                )}
-              </span>
+        {historyExpanded
+          ? historyTracks.map((track, idx) => (
+              <QueueTrackRow
+                key={`history-${track.id}`}
+                track={track}
+                queueIndex={idx}
+                displayPosition={idx + 1}
+                totalLength={queuedTracks.length}
+                section="history"
+                isPlaying={false}
+                canMoveToNext
+                isDragging={false}
+                isDropBefore={false}
+                isDropAfter={false}
+                onActivate={() => player.jumpToIndex(idx)}
+                onDragStart={handleDragStart}
+                onDragMove={handleDragMove}
+                onFinishDrag={finishDrag}
+                onKeyboardReorder={player.reorderQueue}
+                onPlayNext={player.playTrackNext}
+                onRemove={player.removeQueueIndex}
+              />
+            ))
+          : null}
 
-              <div className="queue-meta">
-                <div className="track-title">{track.metadata.title}</div>
-                <div className="track-subline">
-                  {track.metadata.artist ?? "Unknown Artist"}
-                  {track.metadata.album ? ` · ${track.metadata.album}` : ""}
-                </div>
+        {currentTrack ? (
+          <>
+            <li className="queue-section-item">
+              <div className="queue-section-header">
+                <span className="queue-section-title">Now Playing</span>
               </div>
+            </li>
+            <QueueTrackRow
+              key={`current-${currentTrack.id}`}
+              rowRef={activeRowRef}
+              track={currentTrack}
+              queueIndex={queue.currentIndex}
+              displayPosition={1}
+              totalLength={queuedTracks.length}
+              section="current"
+              isPlaying={isPlaying}
+              canMoveToNext={false}
+              isDragging={false}
+              isDropBefore={false}
+              isDropAfter={false}
+              onActivate={player.togglePlayPause}
+              onDragStart={handleDragStart}
+              onDragMove={handleDragMove}
+              onFinishDrag={finishDrag}
+              onKeyboardReorder={player.reorderQueue}
+              onPlayNext={player.playTrackNext}
+              onRemove={player.removeQueueIndex}
+            />
+          </>
+        ) : null}
 
-              <span className="col-duration">{formatDuration(track.durationSeconds)}</span>
-
-              <div className="queue-row-actions">
-                {canMoveToNext ? (
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    title="Move to Next"
-                    aria-label={`Move ${track.metadata.title} to play next`}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      const targetIndex =
-                        index < queue.currentIndex ? queue.currentIndex : queue.currentIndex + 1;
-                      player.reorderQueue(index, targetIndex);
-                    }}
-                  >
-                    <ListStart size={14} />
-                  </button>
-                ) : (
-                  <span className="queue-action-spacer" aria-hidden="true" />
-                )}
+        {manualQueueTracks.length > 0 ? (
+          <>
+            <li className="queue-section-item">
+              <div className="queue-section-header">
+                <div className="queue-section-title-group">
+                  <ListMusic size={13} className="queue-section-accent-icon" />
+                  <span className="queue-section-title">Next in Queue</span>
+                  <span className="queue-section-count">{manualQueueTracks.length}</span>
+                </div>
                 <button
                   type="button"
-                  className="icon-btn"
-                  aria-label={`Remove ${track.metadata.title} from queue`}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    player.removeQueueIndex(index);
-                  }}
+                  className="btn-ghost btn-xs queue-section-clear-btn"
+                  onClick={player.clearManualQueue}
                 >
-                  <X size={14} />
+                  Clear
                 </button>
               </div>
             </li>
-          );
-        })}
+            {manualQueueTracks.map((track, idx) => {
+              const queueIndex = manualStartIndex + idx;
+              const isDragging = dragState !== null && dragState.fromIndex === queueIndex;
+              const isDropBefore =
+                dragState !== null &&
+                dragState.overIndex === queueIndex &&
+                dragState.fromIndex > queueIndex;
+              const isDropAfter =
+                dragState !== null &&
+                dragState.overIndex === queueIndex &&
+                dragState.fromIndex < queueIndex;
+              return (
+                <QueueTrackRow
+                  key={`manual-${track.id}`}
+                  track={track}
+                  queueIndex={queueIndex}
+                  displayPosition={idx + 1}
+                  totalLength={queuedTracks.length}
+                  section="manual"
+                  isPlaying={false}
+                  canMoveToNext={idx > 0}
+                  isDragging={isDragging}
+                  isDropBefore={isDropBefore}
+                  isDropAfter={isDropAfter}
+                  onActivate={() => player.jumpToIndex(queueIndex)}
+                  onDragStart={handleDragStart}
+                  onDragMove={handleDragMove}
+                  onFinishDrag={finishDrag}
+                  onKeyboardReorder={player.reorderQueue}
+                  onPlayNext={player.playTrackNext}
+                  onRemove={player.removeQueueIndex}
+                />
+              );
+            })}
+          </>
+        ) : null}
+
+        {contextQueueTracks.length > 0 ? (
+          <>
+            <li className="queue-section-item">
+              <div className="queue-section-header">
+                <div className="queue-section-title-group">
+                  <span className="queue-section-title queue-section-title--context">
+                    {contextHeading}
+                  </span>
+                  <span className="queue-section-count">{contextQueueTracks.length}</span>
+                </div>
+                <span className="queue-section-duration">
+                  {formatRemainingDuration(contextDurationSeconds)}
+                </span>
+              </div>
+            </li>
+            {contextQueueTracks.map((track, idx) => {
+              const queueIndex = contextStartIndex + idx;
+              const isDragging = dragState !== null && dragState.fromIndex === queueIndex;
+              const isDropBefore =
+                dragState !== null &&
+                dragState.overIndex === queueIndex &&
+                dragState.fromIndex > queueIndex;
+              const isDropAfter =
+                dragState !== null &&
+                dragState.overIndex === queueIndex &&
+                dragState.fromIndex < queueIndex;
+              return (
+                <QueueTrackRow
+                  key={`context-${track.id}`}
+                  track={track}
+                  queueIndex={queueIndex}
+                  displayPosition={idx + 1}
+                  totalLength={queuedTracks.length}
+                  section="context"
+                  isPlaying={false}
+                  canMoveToNext
+                  isDragging={isDragging}
+                  isDropBefore={isDropBefore}
+                  isDropAfter={isDropAfter}
+                  onActivate={() => player.jumpToIndex(queueIndex)}
+                  onDragStart={handleDragStart}
+                  onDragMove={handleDragMove}
+                  onFinishDrag={finishDrag}
+                  onKeyboardReorder={player.reorderQueue}
+                  onPlayNext={player.playTrackNext}
+                  onRemove={player.removeQueueIndex}
+                />
+              );
+            })}
+          </>
+        ) : null}
+
+        {manualQueueTracks.length === 0 && contextQueueTracks.length === 0 ? (
+          <li className="queue-upnext-empty">
+            <span>
+              {player.isLoadingAutoplay
+                ? "Finding similar tracks from your library…"
+                : player.autoplayEnabled && isOnline
+                  ? "Autoplay is on · Similar tracks will queue automatically."
+                  : "End of queue · Turn on Autoplay or use Play Next to keep listening."}
+            </span>
+          </li>
+        ) : null}
       </ul>
     </div>
   );

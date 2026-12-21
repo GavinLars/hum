@@ -1111,6 +1111,7 @@ describe("MusicBrainz metadata enricher & HTTP endpoints", () => {
 
     expect(requestedUrls).toHaveLength(2);
     expect(db.tracks.getById(hellsBells.id)?.metadata.trackNumber).toBe(1);
+    expect(db.tracks.getById(hellsBells.id)?.metadata.discNumber).toBe(1);
     expect(db.tracks.getById(shootToThrill.id)?.metadata.trackNumber).toBe(2);
     expect(db.tracks.getById(backInBlack.id)?.metadata.trackNumber).toBe(6);
 

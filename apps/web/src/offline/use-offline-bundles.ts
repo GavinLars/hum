@@ -24,7 +24,7 @@ import {
 import type { PendingPlayEvent, PendingPreferenceMutation } from "./offline-store";
 import type { OfflineDownloadQuality } from "./profile-selection";
 import { resolveAudioContentType } from "./range-response";
-import { registerHumServiceWorker } from "./sw-register";
+import { ensureOfflineAppShellReady, registerHumServiceWorker } from "./sw-register";
 
 export interface OfflineBundlesController {
   readonly isOnline: boolean;
@@ -195,10 +195,13 @@ export function useOfflineBundles(options: {
     }
   }, [getManager, refreshState]);
 
-  // Register Service Worker once on mount.
+  // Register Service Worker once on mount and warm the offline app shell immediately.
   useEffect(() => {
     void registerHumServiceWorker().then((res) => {
       setSwRegistered(res.registered);
+      if (res.registered) {
+        void ensureOfflineAppShellReady();
+      }
     });
   }, []);
 

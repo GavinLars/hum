@@ -306,12 +306,22 @@ export function createSmartPlaylistRepository(
         updateValues.trackLimit = parsed.limit;
       }
 
-      const res = db
-        .update(smartPlaylistsTable)
-        .set(updateValues)
-        .where(eq(smartPlaylistsTable.id, validId))
-        .run();
-      if (res.changes === 0) {
+      let changedRows = 0;
+      try {
+        const res = db
+          .update(smartPlaylistsTable)
+          .set(updateValues)
+          .where(eq(smartPlaylistsTable.id, validId))
+          .run();
+        changedRows = Number(res.changes);
+      } catch (err) {
+        throw new HumDatabaseError(
+          "CONFLICT",
+          `SmartPlaylist could not be updated: ${err instanceof Error ? err.message : String(err)}`,
+          { cause: err },
+        );
+      }
+      if (changedRows === 0) {
         return null;
       }
       const row = db

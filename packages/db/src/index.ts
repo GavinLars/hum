@@ -48,6 +48,10 @@ export type {
   RemovePlaylistTrackResult,
 } from "./repositories/playlist-repository.js";
 export type {
+  SearchRepository,
+  UniversalSearchInput,
+} from "./repositories/search-repository.js";
+export type {
   GetRecapInput,
   RecordPlayEventResult,
   StatsRepository,

@@ -1,8 +1,9 @@
 import type { Lyrics, LyricsCandidate, Track } from "@hum/domain";
 import { ArrowLeft, Check, Loader2, RefreshCw, Search, Sparkles, X } from "lucide-react";
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { type HumApiClient, defaultApiClient } from "../api/client";
+import { useEscapeLayer, useFocusTrap } from "../hooks/use-overlay-dialog";
 
 export interface FixLyricsModalProps {
   readonly open: boolean;
@@ -67,6 +68,7 @@ export function FixLyricsModal({
   const [refetching, setRefetching] = useState<boolean>(false);
   const [editorText, setEditorText] = useState<string>("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
 
   const loadCandidates = useCallback(
     async (searchQuery?: string, signal?: AbortSignal): Promise<void> => {
@@ -109,21 +111,14 @@ export function FixLyricsModal({
     };
   }, [currentLyrics, loadCandidates, open, track.metadata.artist, track.metadata.title]);
 
-  useEffect(() => {
-    if (!open) {
-      return;
+  const busy = savingId !== null || refetching;
+
+  useEscapeLayer(open, () => {
+    if (!busy) {
+      onClose();
     }
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") {
-        event.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [onClose, open]);
+  });
+  useFocusTrap(dialogRef, open);
 
   if (!open) {
     return null;
@@ -190,22 +185,15 @@ export function FixLyricsModal({
     }
   };
 
-  const busy = savingId !== null || refetching;
-
   const modalContent = (
     <dialog
+      ref={dialogRef}
       open
       className="fix-lyrics-backdrop"
       aria-modal="true"
       aria-label="Fix Lyrics"
-      onClick={(event) => {
+      onMouseDown={(event) => {
         if (event.target === event.currentTarget && !busy) {
-          onClose();
-        }
-      }}
-      onKeyDown={(event) => {
-        if (event.key === "Escape" && !busy) {
-          event.stopPropagation();
           onClose();
         }
       }}

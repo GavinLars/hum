@@ -461,4 +461,169 @@ describe("@hum/db BrowseRepository & Track artist/album filters", () => {
     expect(tylerTracks.totalCount).toBe(1);
     expect(tylerTracks.items[0]?.id).toBe("ttc-1");
   });
+
+  it("sorts multi-disc albums canonically by (COALESCE(disc_number, 1), COALESCE(track_number, 999999), title) with alphabetical override", () => {
+    const db = createMemoryDb();
+    const root = db.libraryRoots.create({
+      id: "root-multidisc",
+      name: "Music",
+      path: "/music",
+      kind: "watched",
+    });
+
+    db.tracks.insertTracksBatch([
+      {
+        id: "d2-t1",
+        libraryRootId: root.id,
+        relativePath: "album/d2-01.opus",
+        contentHash: "h-d2-1",
+        codec: "opus",
+        bitrateKbps: 160,
+        durationSeconds: 200,
+        sizeBytes: 1000,
+        mtimeMs: 1,
+        metadata: {
+          title: "Alpha Disc Two",
+          artist: "The Band",
+          album: "Double LP",
+          albumArtist: "The Band",
+          discNumber: 2,
+          trackNumber: 1,
+          year: 2020,
+          genres: ["Rock"],
+        },
+      },
+      {
+        id: "d1-t2",
+        libraryRootId: root.id,
+        relativePath: "album/d1-02.opus",
+        contentHash: "h-d1-2",
+        codec: "opus",
+        bitrateKbps: 160,
+        durationSeconds: 200,
+        sizeBytes: 1000,
+        mtimeMs: 2,
+        metadata: {
+          title: "B-Side Opener",
+          artist: "The Band",
+          album: "Double LP",
+          albumArtist: "The Band",
+          discNumber: 1,
+          trackNumber: 2,
+          year: 2020,
+          genres: ["Rock"],
+        },
+      },
+      {
+        id: "d1-t1",
+        libraryRootId: root.id,
+        relativePath: "album/d1-01.opus",
+        contentHash: "h-d1-1",
+        codec: "opus",
+        bitrateKbps: 160,
+        durationSeconds: 200,
+        sizeBytes: 1000,
+        mtimeMs: 3,
+        metadata: {
+          title: "Zebra Intro",
+          artist: "The Band",
+          album: "Double LP",
+          albumArtist: "The Band",
+          discNumber: null, // defaults to Disc 1
+          trackNumber: 1,
+          year: 2020,
+          genres: ["Rock"],
+        },
+      },
+      {
+        id: "d1-unnumbered-b",
+        libraryRootId: root.id,
+        relativePath: "album/d1-bonus-b.opus",
+        contentHash: "h-d1-bb",
+        codec: "opus",
+        bitrateKbps: 160,
+        durationSeconds: 200,
+        sizeBytes: 1000,
+        mtimeMs: 4,
+        metadata: {
+          title: "Bonus Track B",
+          artist: "The Band",
+          album: "Double LP",
+          albumArtist: "The Band",
+          discNumber: 1,
+          trackNumber: null, // missing trackNumber falls after numbered Disc 1 tracks, sorted A-Z
+          year: 2020,
+          genres: ["Rock"],
+        },
+      },
+      {
+        id: "d1-unnumbered-a",
+        libraryRootId: root.id,
+        relativePath: "album/d1-bonus-a.opus",
+        contentHash: "h-d1-ba",
+        codec: "opus",
+        bitrateKbps: 160,
+        durationSeconds: 200,
+        sizeBytes: 1000,
+        mtimeMs: 5,
+        metadata: {
+          title: "Bonus Track A",
+          artist: "The Band",
+          album: "Double LP",
+          albumArtist: "The Band",
+          discNumber: null,
+          trackNumber: null,
+          year: 2020,
+          genres: ["Rock"],
+        },
+      },
+      {
+        id: "d2-t2",
+        libraryRootId: root.id,
+        relativePath: "album/d2-02.opus",
+        contentHash: "h-d2-2",
+        codec: "opus",
+        bitrateKbps: 160,
+        durationSeconds: 200,
+        sizeBytes: 1000,
+        mtimeMs: 6,
+        metadata: {
+          title: "Closing Finale",
+          artist: "The Band",
+          album: "Double LP",
+          albumArtist: "The Band",
+          discNumber: 2,
+          trackNumber: 2,
+          year: 2020,
+          genres: ["Rock"],
+        },
+      },
+    ]);
+
+    // Default album query sorts canonically by (discNumber, trackNumber, title).
+    const canonical = db.tracks.list({ album: "Double LP" });
+    expect(canonical.items.map((t) => t.id)).toEqual([
+      "d1-t1",
+      "d1-t2",
+      "d1-unnumbered-a",
+      "d1-unnumbered-b",
+      "d2-t1",
+      "d2-t2",
+    ]);
+
+    // Optional alphabetical override sorts A-Z across all discs.
+    const alphabetical = db.tracks.list({
+      album: "Double LP",
+      sortBy: "title",
+      sortDirection: "asc",
+    });
+    expect(alphabetical.items.map((t) => t.metadata.title)).toEqual([
+      "Alpha Disc Two",
+      "B-Side Opener",
+      "Bonus Track A",
+      "Bonus Track B",
+      "Closing Finale",
+      "Zebra Intro",
+    ]);
+  });
 });

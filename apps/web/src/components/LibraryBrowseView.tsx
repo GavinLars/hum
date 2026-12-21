@@ -2,8 +2,10 @@ import type {
   AlbumSummary,
   ArtistSummary,
   OfflineBundle,
+  PlaybackContextSource,
   PlaylistSummary,
   Preference,
+  RadioSeed,
   Track,
   VibeId,
 } from "@hum/domain";
@@ -12,6 +14,7 @@ import {
   CheckCircle2,
   CloudDownload,
   Play,
+  Radio,
   RefreshCw,
   Shuffle,
   Trash2,
@@ -23,6 +26,7 @@ import {
   getBundleIdForAlbum,
 } from "../offline/offline-manager";
 import type { OfflineDownloadQuality } from "../offline/profile-selection";
+import type { StartRadioOptions } from "../player/use-queue-autoplay";
 import { BrowseDetailTrackList } from "./BrowseDetailTrackList";
 import { QuickAccessHub, type QuickAccessTarget } from "./QuickAccessHub";
 import { TrackArtwork } from "./TrackArtwork";
@@ -41,14 +45,22 @@ export interface LibraryBrowseViewProps {
     quality?: OfflineDownloadQuality,
   ) => Promise<OfflineBundle | null>;
   readonly onDeleteOfflineBundle: (bundleId: string) => Promise<void>;
-  readonly onPlayTrack: (track: Track, contextTracks: readonly Track[]) => void;
-  readonly onShuffleTracks: (tracks: readonly Track[]) => void;
+  readonly onPlayTrack: (
+    track: Track,
+    contextTracks: readonly Track[],
+    contextSource?: PlaybackContextSource | null,
+  ) => void;
+  readonly onShuffleTracks: (
+    tracks: readonly Track[],
+    contextSource?: PlaybackContextSource | null,
+  ) => void;
   readonly onTogglePlayPause: () => void;
   readonly onPreferenceChange: (track: Track, next: Preference) => void;
   readonly onToggleVibe?: ((track: Track, vibeId: VibeId) => Promise<void>) | undefined;
   readonly onEditMetadata: (track: Track) => void;
   readonly onPlayTrackNext: (track: Track) => void;
   readonly onEnqueueTrack: (track: Track) => void;
+  readonly onStartRadio?: ((seed: RadioSeed, options?: StartRadioOptions) => void) | undefined;
   readonly onAddToPlaylist?: ((track: Track) => void) | undefined;
   readonly quickAccessPlaylists?: readonly PlaylistSummary[] | undefined;
   readonly getBundleForVibe?: ((vibeId: VibeId) => OfflineBundle | null) | undefined;
@@ -144,6 +156,7 @@ export function LibraryBrowseView({
   onEditMetadata,
   onPlayTrackNext,
   onEnqueueTrack,
+  onStartRadio,
   onAddToPlaylist,
   quickAccessPlaylists,
   getBundleForVibe,
@@ -179,6 +192,10 @@ export function LibraryBrowseView({
     const albumBundleTarget: AlbumBundleTarget = {
       album: albumTarget.album,
       artist: artistLabel === "Unknown Artist" ? null : artistLabel,
+    };
+    const albumContextSource: PlaybackContextSource = {
+      kind: "album",
+      label: albumTarget.album,
     };
 
     return (
@@ -237,7 +254,7 @@ export function LibraryBrowseView({
                   onClick={() => {
                     const first = tracks[0];
                     if (first) {
-                      onPlayTrack(first, tracks);
+                      onPlayTrack(first, tracks, albumContextSource);
                     }
                   }}
                 >
@@ -248,11 +265,31 @@ export function LibraryBrowseView({
                   type="button"
                   className="btn-secondary"
                   disabled={tracks.length === 0}
-                  onClick={() => onShuffleTracks(tracks)}
+                  onClick={() => onShuffleTracks(tracks, albumContextSource)}
                 >
                   <Shuffle size={15} />
                   <span>Shuffle</span>
                 </button>
+                {onStartRadio ? (
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    disabled={!isOnline || tracks.length === 0}
+                    onClick={() =>
+                      onStartRadio(
+                        {
+                          kind: "album",
+                          album: albumTarget.album,
+                          ...(artistLabel !== "Unknown Artist" ? { albumArtist: artistLabel } : {}),
+                        },
+                        { label: `${albumTarget.album} Radio` },
+                      )
+                    }
+                  >
+                    <Radio size={15} />
+                    <span>Start Radio</span>
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   className="btn-secondary"
@@ -321,22 +358,65 @@ export function LibraryBrowseView({
               <p className="empty-title">No tracks found in this album</p>
             </div>
           ) : (
-            <BrowseDetailTrackList
-              tracks={tracks}
-              showTrackNumbers
-              showAlbumColumn={false}
-              activeTrackId={activeTrackId}
-              isPlaying={isPlaying}
-              isOnline={isOnline}
-              onPlayTrack={onPlayTrack}
-              onTogglePlayPause={onTogglePlayPause}
-              onPreferenceChange={onPreferenceChange}
-              onToggleVibe={onToggleVibe}
-              onEditMetadata={onEditMetadata}
-              onPlayTrackNext={onPlayTrackNext}
-              onEnqueueTrack={onEnqueueTrack}
-              onAddToPlaylist={onAddToPlaylist}
-            />
+            <div className="browse-section">
+              {tracks.length > 1 ? (
+                <div className="browse-section-bar">
+                  <span className="browse-section-label">Tracks</span>
+                  <div
+                    className="segmented-control browse-album-sort-control"
+                    role="tablist"
+                    aria-label="Album track sort order"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      className={`segmented-tab ${browse.albumDetailSort === "canonical" ? "segmented-tab--active" : ""}`}
+                      aria-selected={browse.albumDetailSort === "canonical"}
+                      onClick={() => browse.setAlbumDetailSort("canonical")}
+                    >
+                      Track Order
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      className={`segmented-tab ${browse.albumDetailSort === "title" ? "segmented-tab--active" : ""}`}
+                      aria-selected={browse.albumDetailSort === "title"}
+                      onClick={() => browse.setAlbumDetailSort("title")}
+                    >
+                      A–Z
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+              <BrowseDetailTrackList
+                tracks={tracks}
+                showTrackNumbers
+                showDiscHeaders={browse.albumDetailSort === "canonical"}
+                showAlbumColumn={false}
+                activeTrackId={activeTrackId}
+                isPlaying={isPlaying}
+                isOnline={isOnline}
+                onPlayTrack={(track, contextTracks) =>
+                  onPlayTrack(track, contextTracks, albumContextSource)
+                }
+                onTogglePlayPause={onTogglePlayPause}
+                onPreferenceChange={onPreferenceChange}
+                onToggleVibe={onToggleVibe}
+                onEditMetadata={onEditMetadata}
+                onPlayTrackNext={onPlayTrackNext}
+                onEnqueueTrack={onEnqueueTrack}
+                onStartRadio={
+                  onStartRadio
+                    ? (track) =>
+                        onStartRadio(
+                          { kind: "track", trackId: track.id },
+                          { seedTrack: track, label: `${track.metadata.title} Radio` },
+                        )
+                    : undefined
+                }
+                onAddToPlaylist={onAddToPlaylist}
+              />
+            </div>
           )}
         </div>
       </section>
@@ -346,6 +426,10 @@ export function LibraryBrowseView({
   // Artist Detail View
   if (browse.selectedArtist !== null) {
     const artistSummary = browse.selectedArtist;
+    const artistContextSource: PlaybackContextSource = {
+      kind: "artist",
+      label: artistSummary.artist,
+    };
     const tracks = browse.detailTracks;
     const albums = browse.artistAlbums;
     const heroArtwork =
@@ -390,7 +474,7 @@ export function LibraryBrowseView({
                   type="button"
                   className="btn-primary"
                   disabled={tracks.length === 0}
-                  onClick={() => onShuffleTracks(tracks)}
+                  onClick={() => onShuffleTracks(tracks, artistContextSource)}
                 >
                   <Shuffle size={15} />
                   <span>Shuffle Artist</span>
@@ -402,13 +486,29 @@ export function LibraryBrowseView({
                   onClick={() => {
                     const first = tracks[0];
                     if (first) {
-                      onPlayTrack(first, tracks);
+                      onPlayTrack(first, tracks, artistContextSource);
                     }
                   }}
                 >
                   <Play size={15} fill="currentColor" />
                   <span>Play All</span>
                 </button>
+                {onStartRadio ? (
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    disabled={!isOnline || tracks.length === 0}
+                    onClick={() =>
+                      onStartRadio(
+                        { kind: "artist", artist: artistSummary.artist },
+                        { label: `${artistSummary.artist} Radio` },
+                      )
+                    }
+                  >
+                    <Radio size={15} />
+                    <span>Start Radio</span>
+                  </button>
+                ) : null}
               </div>
             </div>
           </header>
@@ -451,13 +551,24 @@ export function LibraryBrowseView({
                     activeTrackId={activeTrackId}
                     isPlaying={isPlaying}
                     isOnline={isOnline}
-                    onPlayTrack={onPlayTrack}
+                    onPlayTrack={(track, contextTracks) =>
+                      onPlayTrack(track, contextTracks, artistContextSource)
+                    }
                     onTogglePlayPause={onTogglePlayPause}
                     onPreferenceChange={onPreferenceChange}
                     onToggleVibe={onToggleVibe}
                     onEditMetadata={onEditMetadata}
                     onPlayTrackNext={onPlayTrackNext}
                     onEnqueueTrack={onEnqueueTrack}
+                    onStartRadio={
+                      onStartRadio
+                        ? (track) =>
+                            onStartRadio(
+                              { kind: "track", trackId: track.id },
+                              { seedTrack: track, label: `${track.metadata.title} Radio` },
+                            )
+                        : undefined
+                    }
                     onAddToPlaylist={onAddToPlaylist}
                   />
                 )}

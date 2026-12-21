@@ -834,4 +834,46 @@ describe("OfflineBundleManager", () => {
     expect(await manager.getCachedAudioResponse("trk-pl-1")).toBeNull();
     expect(await manager.getCachedAudioResponse("trk-pl-2")).toBeNull();
   });
+
+  it("awaits app-shell readiness verification before marking an OfflineBundle ready", async () => {
+    const track = makeTrack("trk-shell-check", { codec: "mp3", bitrateKbps: 192 });
+    const events: string[] = [];
+
+    const store = createMemoryOfflineStore();
+    const originalPutBundle = store.putBundle.bind(store);
+    store.putBundle = async (bundle) => {
+      events.push(`bundle:${bundle.status}`);
+      await originalPutBundle(bundle);
+    };
+
+    const manager = createOfflineBundleManager({
+      apiClient: createHumApiClient({
+        fetchImpl: async () => new Response("Not Found", { status: 404 }),
+      }),
+      store,
+      audioCache: createMemoryAudioCacheAdapter(),
+      artworkCache: createMemoryAudioCacheAdapter(),
+      fetchImpl: async () =>
+        new Response(new Uint8Array(1024), {
+          status: 200,
+          headers: {
+            "Content-Type": "audio/mpeg",
+            "X-Hum-Stream-Profile": "direct",
+          },
+        }),
+      ensureAppShellReady: async () => {
+        events.push("shell:ready");
+      },
+    });
+
+    const bundle = await manager.downloadAlbumBundle(
+      { album: "Shell Album", artist: "Ambient Artist" },
+      [track],
+    );
+    expect(bundle.status).toBe("ready");
+    const shellReadyIdx = events.indexOf("shell:ready");
+    const bundleReadyIdx = events.lastIndexOf("bundle:ready");
+    expect(shellReadyIdx).toBeGreaterThan(-1);
+    expect(bundleReadyIdx).toBeGreaterThan(shellReadyIdx);
+  });
 });

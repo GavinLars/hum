@@ -64,6 +64,7 @@ export const tracksTable = sqliteTable(
     missing: integer("missing", { mode: "boolean" }).notNull().default(false),
     artworkHash: text("artwork_hash"),
     lastPlayedAt: text("last_played_at"),
+    discNumber: integer("disc_number"),
   },
   (table) => [
     uniqueIndex("idx_tracks_root_relative_path").on(table.libraryRootId, table.relativePath),
@@ -92,6 +93,7 @@ export const tracksTable = sqliteTable(
       sql`${table.bitrateKbps} IS NULL OR ${table.bitrateKbps} >= 0`,
     ),
     check("chk_tracks_track_number", sql`${table.trackNumber} IS NULL OR ${table.trackNumber} > 0`),
+    check("chk_tracks_disc_number", sql`${table.discNumber} IS NULL OR ${table.discNumber} > 0`),
     check(
       "chk_tracks_year",
       sql`${table.year} IS NULL OR (${table.year} >= 1000 AND ${table.year} <= 9999)`,
@@ -156,6 +158,7 @@ export const smartPlaylistsTable = sqliteTable(
     updatedAt: text("updated_at").notNull(),
   },
   (table) => [
+    uniqueIndex("idx_smart_playlists_name_nocase").on(sql`${table.name} COLLATE NOCASE`),
     check(
       "chk_smart_playlists_sort_field",
       sql`${table.sortField} IN ('addedAt', 'playCount', 'title', 'artist', 'random')`,

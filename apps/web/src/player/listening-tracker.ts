@@ -1,8 +1,9 @@
 import {
-  MAX_PLAY_EVENT_SECONDS,
+  PLAY_EVENT_CLIENT_MAX_DURATION_MULTIPLIER,
   PLAY_EVENT_MIN_FLUSH_SECONDS,
   type RecordPlayEventInput,
   type Track,
+  clampPlayEventListenedSeconds,
 } from "@hum/domain";
 import {
   HumApiError,
@@ -25,15 +26,18 @@ export interface ListeningTrackerOptions {
 export interface ListeningTracker {
   getActiveTrackId(): string | null;
   getAccumulatedSeconds(): number;
-  selectTrack(trackId: string | null): FlushedPlayEvent | null;
-  onPlay(): void;
-  onPlaying(): void;
-  onPause(): void;
-  onWaiting(): void;
-  onCanPlay(): void;
+  selectTrack(trackId: string | null, durationSeconds?: number | null): FlushedPlayEvent | null;
+  setTrackDuration(durationSeconds: number | null): void;
+  onPlay(mediaCurrentTimeSeconds?: number): void;
+  onPlaying(mediaCurrentTimeSeconds?: number): void;
+  onPause(mediaCurrentTimeSeconds?: number): void;
+  onWaiting(mediaCurrentTimeSeconds?: number): void;
+  onCanPlay(mediaCurrentTimeSeconds?: number): void;
+  onTimeUpdate(mediaCurrentTimeSeconds: number, paused?: boolean, playbackRate?: number): void;
   flush(options: {
     readonly completed: boolean;
     readonly resetTrack?: boolean | undefined;
+    readonly mediaCurrentTimeSeconds?: number | undefined;
   }): FlushedPlayEvent | null;
 }
 
@@ -41,32 +45,66 @@ function roundToTenth(seconds: number): number {
   return Math.round(seconds * 10) / 10;
 }
 
+function normalizeFiniteNonNegative(value: number | null | undefined): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
 /**
  * Deterministic listening-time accumulator for `<audio>` playback.
- * Counts only active wall-clock playback (excluding paused and buffering intervals)
- * so seeking never double-counts listening time.
+ * Counts only active, unpaused, non-buffering playback elapsed time:
+ * - When media `currentTime` is supplied, advances by `min(wallDelta, mediaDelta / playbackRate)`
+ *   so pauses, OS/tab sleep, stalls, and forward/backward seeks can never inflate totals.
+ * - Clamps each flushed `PlayEvent` cleanly to track duration + reasonable repeat bounds.
  */
 export function createListeningTracker(options: ListeningTrackerOptions = {}): ListeningTracker {
   const now = options.now ?? (() => Date.now());
   const minFlushSeconds = options.minFlushSeconds ?? PLAY_EVENT_MIN_FLUSH_SECONDS;
 
   let activeTrackId: string | null = null;
+  let activeTrackDurationSeconds = 0;
   let accumulatedSeconds = 0;
   let playingSinceMs: number | null = null;
+  let lastMediaTimeSeconds: number | null = null;
+  let hasObservedMediaTime = false;
   let isPlaying = false;
   let isBuffering = false;
 
-  function snapshotElapsed(): void {
+  function accumulateActiveDelta(mediaCurrentTimeSeconds?: number, playbackRate = 1): void {
+    const validMediaTime = normalizeFiniteNonNegative(mediaCurrentTimeSeconds);
     if (playingSinceMs !== null) {
-      const deltaMs = now() - playingSinceMs;
-      if (deltaMs > 0) {
-        accumulatedSeconds += deltaMs / 1000;
+      const wallDeltaSec = Math.max(0, (now() - playingSinceMs) / 1000);
+      if (validMediaTime !== null) {
+        if (lastMediaTimeSeconds !== null) {
+          const mediaDeltaSec = validMediaTime - lastMediaTimeSeconds;
+          if (mediaDeltaSec > 0) {
+            const safeRate =
+              Number.isFinite(playbackRate) && playbackRate > 0
+                ? Math.min(4, Math.max(0.25, playbackRate))
+                : 1;
+            accumulatedSeconds += Math.min(wallDeltaSec, mediaDeltaSec / safeRate);
+          }
+        } else {
+          accumulatedSeconds += wallDeltaSec;
+        }
+        lastMediaTimeSeconds = validMediaTime;
+        hasObservedMediaTime = true;
+      } else if (!hasObservedMediaTime) {
+        // Pure wall-clock fallback for callers/tests that never supply media timestamps.
+        accumulatedSeconds += wallDeltaSec;
       }
       playingSinceMs = null;
+    } else if (validMediaTime !== null) {
+      lastMediaTimeSeconds = validMediaTime;
+      hasObservedMediaTime = true;
     }
   }
 
-  function resumeTimerIfActive(): void {
+  function resumeTimerIfActive(mediaCurrentTimeSeconds?: number): void {
+    const validMediaTime = normalizeFiniteNonNegative(mediaCurrentTimeSeconds);
+    if (validMediaTime !== null) {
+      lastMediaTimeSeconds = validMediaTime;
+      hasObservedMediaTime = true;
+    }
     if (activeTrackId !== null && isPlaying && !isBuffering && playingSinceMs === null) {
       playingSinceMs = now();
     }
@@ -75,20 +113,29 @@ export function createListeningTracker(options: ListeningTrackerOptions = {}): L
   function flush(flushOptions: {
     readonly completed: boolean;
     readonly resetTrack?: boolean | undefined;
+    readonly mediaCurrentTimeSeconds?: number | undefined;
   }): FlushedPlayEvent | null {
-    snapshotElapsed();
+    accumulateActiveDelta(flushOptions.mediaCurrentTimeSeconds);
 
     const trackId = activeTrackId;
-    const rawSeconds = Math.min(accumulatedSeconds, MAX_PLAY_EVENT_SECONDS);
-    const listenedSeconds = roundToTenth(rawSeconds);
+    const clampedSeconds = clampPlayEventListenedSeconds(
+      accumulatedSeconds,
+      activeTrackDurationSeconds,
+      { maxDurationMultiplier: PLAY_EVENT_CLIENT_MAX_DURATION_MULTIPLIER },
+    );
+    const listenedSeconds = roundToTenth(clampedSeconds);
     accumulatedSeconds = 0;
 
     if (flushOptions.resetTrack) {
       activeTrackId = null;
+      activeTrackDurationSeconds = 0;
+      lastMediaTimeSeconds = null;
+      hasObservedMediaTime = false;
       isPlaying = false;
       isBuffering = false;
     } else if (flushOptions.completed) {
       isPlaying = false;
+      lastMediaTimeSeconds = 0;
     }
 
     if (trackId === null) {
@@ -115,44 +162,80 @@ export function createListeningTracker(options: ListeningTrackerOptions = {}): L
     },
 
     getAccumulatedSeconds(): number {
-      const liveDelta = playingSinceMs !== null ? Math.max(0, (now() - playingSinceMs) / 1000) : 0;
+      const liveDelta =
+        playingSinceMs !== null && !hasObservedMediaTime
+          ? Math.max(0, (now() - playingSinceMs) / 1000)
+          : 0;
       return roundToTenth(accumulatedSeconds + liveDelta);
     },
 
-    selectTrack(trackId: string | null): FlushedPlayEvent | null {
+    selectTrack(trackId: string | null, durationSeconds?: number | null): FlushedPlayEvent | null {
       const flushed = activeTrackId !== null ? flush({ completed: false, resetTrack: true }) : null;
       activeTrackId = trackId;
+      activeTrackDurationSeconds = normalizeFiniteNonNegative(durationSeconds) ?? 0;
       accumulatedSeconds = 0;
       playingSinceMs = null;
+      lastMediaTimeSeconds = null;
+      hasObservedMediaTime = false;
       isPlaying = false;
       isBuffering = false;
       return flushed;
     },
 
-    onPlay(): void {
-      isPlaying = true;
-      resumeTimerIfActive();
+    setTrackDuration(durationSeconds: number | null): void {
+      const valid = normalizeFiniteNonNegative(durationSeconds);
+      if (valid !== null && valid > 0) {
+        activeTrackDurationSeconds = valid;
+      }
     },
 
-    onPlaying(): void {
+    onPlay(mediaCurrentTimeSeconds?: number): void {
+      isPlaying = true;
+      resumeTimerIfActive(mediaCurrentTimeSeconds);
+    },
+
+    onPlaying(mediaCurrentTimeSeconds?: number): void {
       isPlaying = true;
       isBuffering = false;
-      resumeTimerIfActive();
+      resumeTimerIfActive(mediaCurrentTimeSeconds);
     },
 
-    onPause(): void {
-      snapshotElapsed();
+    onPause(mediaCurrentTimeSeconds?: number): void {
+      accumulateActiveDelta(mediaCurrentTimeSeconds);
       isPlaying = false;
     },
 
-    onWaiting(): void {
-      snapshotElapsed();
+    onWaiting(mediaCurrentTimeSeconds?: number): void {
+      accumulateActiveDelta(mediaCurrentTimeSeconds);
       isBuffering = true;
     },
 
-    onCanPlay(): void {
+    onCanPlay(mediaCurrentTimeSeconds?: number): void {
       isBuffering = false;
-      resumeTimerIfActive();
+      resumeTimerIfActive(mediaCurrentTimeSeconds);
+    },
+
+    onTimeUpdate(mediaCurrentTimeSeconds: number, paused = false, playbackRate = 1): void {
+      const validMediaTime = normalizeFiniteNonNegative(mediaCurrentTimeSeconds);
+      if (paused) {
+        accumulateActiveDelta(validMediaTime ?? undefined, playbackRate);
+        isPlaying = false;
+        return;
+      }
+      if (!isPlaying || isBuffering) {
+        if (validMediaTime !== null) {
+          lastMediaTimeSeconds = validMediaTime;
+          hasObservedMediaTime = true;
+        }
+        return;
+      }
+      if (validMediaTime === null) {
+        return;
+      }
+      accumulateActiveDelta(validMediaTime, playbackRate);
+      if (activeTrackId !== null && isPlaying && !isBuffering) {
+        playingSinceMs = now();
+      }
     },
 
     flush,

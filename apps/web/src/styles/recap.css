@@ -563,6 +563,13 @@
     padding: 13px 14px;
   }
 
+  .recap-stat-sub {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    line-height: 1.35;
+  }
+
   .recap-stat-value {
     font-size: 22px;
   }

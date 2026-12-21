@@ -378,4 +378,40 @@ describe("@hum/db StatsRepository", () => {
     expect(recapAll.uniqueTracksPlayed).toBe(2);
     expect(recapAll.uniqueArtistsPlayed).toBe(2);
   });
+
+  it("clamps inflated single-play listenedSeconds cleanly against track duration bounds", () => {
+    const db = createTestDb();
+    const root = db.libraryRoots.create({ name: "Music", path: "/music", kind: "watched" });
+
+    const track = db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "clamped.opus",
+      contentHash: "hash-clamped",
+      codec: "opus",
+      bitrateKbps: 160,
+      durationSeconds: 200,
+      sizeBytes: 3_000_000,
+      mtimeMs: 1_700_000_000_000,
+      metadata: {
+        title: "Normal Song Track",
+        artist: "Artist",
+        album: "Album",
+        albumArtist: "Artist",
+        trackNumber: 1,
+        year: 2025,
+        genres: ["Rock"],
+      },
+    });
+
+    // A buggy 16-hour (57,600s) single play event on a 200s track must be clamped to max(200*4, 200+300) = 800s.
+    const recorded = db.stats.recordPlayEvent(track.id, {
+      listenedSeconds: 57_600,
+      completed: true,
+      playedAt: "2026-06-15T12:00:00.000Z",
+    });
+    expect(recorded?.playEvent.listenedSeconds).toBe(800);
+
+    const recap = db.stats.getRecap({ range: "7d", now: new Date("2026-06-15T18:00:00.000Z") });
+    expect(recap.totalListenedSeconds).toBe(800);
+  });
 });

@@ -5,13 +5,15 @@ import {
   ListPlus,
   ListStart,
   Pencil,
+  Radio,
   Sparkles,
   ThumbsDown,
   Trash2,
   X,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useEscapeLayer, useFocusTrap } from "../hooks/use-overlay-dialog";
 import { TrackArtwork } from "./TrackArtwork";
 import { VibePicker } from "./VibePicker";
 
@@ -22,6 +24,7 @@ export interface TrackActionSheetProps {
   readonly onPreferenceChange: (track: Track, next: Preference) => void;
   readonly onPlayTrackNext: (track: Track) => void;
   readonly onEnqueueTrack: (track: Track) => void;
+  readonly onStartRadio?: ((track: Track) => void) | undefined;
   readonly onAddToPlaylist?: ((track: Track) => void) | undefined;
   readonly onToggleVibe?: ((track: Track, vibeId: VibeId) => Promise<void>) | undefined;
   readonly onEditMetadata: (track: Track) => void;
@@ -35,28 +38,23 @@ export function TrackActionSheet({
   onPreferenceChange,
   onPlayTrackNext,
   onEnqueueTrack,
+  onStartRadio,
   onAddToPlaylist,
   onToggleVibe,
   onEditMetadata,
   onRemoveFromPlaylist,
 }: TrackActionSheetProps): React.JSX.Element | null {
   const [vibesExpanded, setVibesExpanded] = useState(false);
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
 
   useEffect(() => {
     if (!track) {
       setVibesExpanded(false);
-      return;
     }
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [onClose, track]);
+  }, [track]);
+
+  useEscapeLayer(track !== null, onClose);
+  useFocusTrap(dialogRef, track !== null);
 
   if (!track) {
     return null;
@@ -74,7 +72,9 @@ export function TrackActionSheet({
         onClick={onClose}
       />
       <dialog
+        ref={dialogRef}
         open
+        aria-modal="true"
         className="track-action-sheet"
         aria-label={`Actions for ${track.metadata.title}`}
       >
@@ -150,6 +150,21 @@ export function TrackActionSheet({
             <ListPlus size={18} />
             <span>Add to Queue</span>
           </button>
+
+          {onStartRadio ? (
+            <button
+              type="button"
+              className="track-action-sheet-item"
+              disabled={!isOnline}
+              onClick={() => {
+                onStartRadio(track);
+                onClose();
+              }}
+            >
+              <Radio size={18} />
+              <span>Start Radio</span>
+            </button>
+          ) : null}
 
           {onAddToPlaylist ? (
             <button

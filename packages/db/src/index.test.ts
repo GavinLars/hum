@@ -507,6 +507,7 @@ describe("@hum/db SQLite Schema, WAL, FTS5 & Repositories", () => {
       artist: "Tycho",
       album: null,
       albumArtist: "Original Artist",
+      discNumber: null,
       trackNumber: 1,
       year: 2024,
       genres: ["Ambient", "Chillwave"],

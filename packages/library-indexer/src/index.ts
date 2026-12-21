@@ -37,7 +37,9 @@ export {
   type AudioMetadataReader,
   type NativeTagEntry,
   type TrackNumberTagSource,
+  extractDiscNumberFromTags,
   extractTrackNumberFromTags,
+  parseDiscNumberValue,
   parseTrackNumberValue,
   readAudioMetadata,
 } from "./metadata-reader.js";

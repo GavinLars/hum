@@ -29,6 +29,7 @@ export interface UseAudioElementLifecycleParams {
   readonly consecutiveOfflineSkipsRef: MutableRefObject<number>;
   readonly loadNonceRef: MutableRefObject<number>;
   readonly lastKnownTimeRef: MutableRefObject<number>;
+  readonly pendingResumeTimeRef: MutableRefObject<number | null>;
   readonly playbackLogRef: MutableRefObject<PlaybackDebugLog>;
   readonly resolveOfflineAudioUrlRef: MutableRefObject<
     ((trackId: string) => Promise<string | null>) | undefined
@@ -76,6 +77,7 @@ export function useAudioElementLifecycle(params: UseAudioElementLifecycleParams)
     consecutiveOfflineSkipsRef,
     loadNonceRef,
     lastKnownTimeRef,
+    pendingResumeTimeRef,
     playbackLogRef,
     resolveOfflineAudioUrlRef,
     queueStateRef,
@@ -218,20 +220,47 @@ export function useAudioElementLifecycle(params: UseAudioElementLifecycleParams)
       return;
     }
 
-    emitPlayEvent(listeningTrackerRef.current?.selectTrack(currentTrack.id) ?? null);
+    emitPlayEvent(
+      listeningTrackerRef.current?.selectTrack(currentTrack.id, currentTrack.durationSeconds) ??
+        null,
+    );
     loadNonceRef.current += 1;
     const currentLoadNonce = loadNonceRef.current;
+    const resumeTime = pendingResumeTimeRef.current;
+    pendingResumeTimeRef.current = null;
+    const clampedResumeTime =
+      resumeTime !== null && Number.isFinite(resumeTime) && resumeTime > 0
+        ? Math.min(
+            resumeTime,
+            currentTrack.durationSeconds > 0 ? currentTrack.durationSeconds : resumeTime,
+          )
+        : 0;
+
     loadedTrackIdRef.current = currentTrack.id;
     offlineFallbackTriedTrackRef.current = null;
-    lastKnownTimeRef.current = 0;
+    lastKnownTimeRef.current = clampedResumeTime;
     revokeActiveBlobUrl();
     setErrorMessage(null);
-    setCurrentTime(0);
+    setCurrentTime(clampedResumeTime);
     setDuration(currentTrack.durationSeconds);
-    setIsBuffering(true);
 
     const shouldAutoPlay = autoPlayNextLoadRef.current;
     autoPlayNextLoadRef.current = false;
+    setIsBuffering(shouldAutoPlay);
+
+    if (clampedResumeTime > 0) {
+      const applyResumeTime = (): void => {
+        if (loadNonceRef.current !== currentLoadNonce) {
+          return;
+        }
+        try {
+          audio.currentTime = clampedResumeTime;
+        } catch {
+          // Ignore if media is not yet seekable; resumeAudioFromSuspension will retry on Play.
+        }
+      };
+      audio.addEventListener("loadedmetadata", applyResumeTime, { once: true });
+    }
 
     loadAudioElementSource({
       audio,
@@ -267,6 +296,7 @@ export function useAudioElementLifecycle(params: UseAudioElementLifecycleParams)
     loadNonceRef,
     loadedTrackIdRef,
     offlineFallbackTriedTrackRef,
+    pendingResumeTimeRef,
     resolveOfflineAudioUrlRef,
     revokeActiveBlobUrl,
     setCurrentTime,

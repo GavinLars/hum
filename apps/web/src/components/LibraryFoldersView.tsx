@@ -30,6 +30,7 @@ export interface LibraryFoldersViewProps {
   readonly isOnline: boolean;
   readonly librarySettings?: LibrarySettingsController | undefined;
   readonly onOpenHiddenLiveDrawer?: (() => void) | undefined;
+  readonly embedded?: boolean | undefined;
 }
 
 export function LibraryFoldersView({
@@ -37,6 +38,7 @@ export function LibraryFoldersView({
   isOnline,
   librarySettings,
   onOpenHiddenLiveDrawer,
+  embedded = false,
 }: LibraryFoldersViewProps): React.JSX.Element {
   const [nameInput, setNameInput] = useState("");
   const [pathInput, setPathInput] = useState("");
@@ -88,7 +90,7 @@ export function LibraryFoldersView({
   };
 
   return (
-    <div className="panel-scroll">
+    <div className={embedded ? "settings-folders-embedded" : "panel-scroll"}>
       <div className="offline-summary-grid">
         <div className="offline-stat-card">
           <div className="offline-stat-label">
@@ -168,6 +170,7 @@ export function LibraryFoldersView({
         isOnline={isOnline}
         librarySettings={librarySettings}
         onOpenHiddenLiveDrawer={onOpenHiddenLiveDrawer}
+        showLiveFilter={!embedded}
       />
 
       <section className="offline-section" aria-label="Registered Library Roots">

@@ -2,6 +2,7 @@ import {
   type OfflineBundle,
   type OfflineDownloadQuality,
   OfflineDownloadQualitySchema,
+  type PlaybackContextSource,
   type Preference,
   type SmartPlaylist,
   type Tag,
@@ -17,6 +18,7 @@ import {
   Play,
   Plus,
   RefreshCw,
+  Shuffle,
   Sparkles,
   Trash2,
   WifiOff,
@@ -64,7 +66,14 @@ export interface SmartPlaylistsViewProps {
     | ((playlist: SmartPlaylist, tracks: readonly Track[]) => void)
     | undefined;
   readonly onDeleteOfflineBundle: (bundleId: string) => Promise<void>;
-  readonly onPlayTrack: (track: Track, contextTracks: readonly Track[]) => void;
+  readonly onPlayTrack: (
+    track: Track,
+    contextTracks: readonly Track[],
+    contextSource?: PlaybackContextSource | null,
+  ) => void;
+  readonly onShuffleTracks?:
+    | ((tracks: readonly Track[], contextSource?: PlaybackContextSource | null) => void)
+    | undefined;
   readonly onTogglePlayPause: () => void;
   readonly onPreferenceChange: (track: Track, next: Preference) => void;
   readonly onToggleVibe?: ((track: Track, vibeId: VibeId) => Promise<void>) | undefined;
@@ -100,6 +109,7 @@ export function SmartPlaylistsView({
   onSaveAsManualPlaylist,
   onDeleteOfflineBundle,
   onPlayTrack,
+  onShuffleTracks,
   onTogglePlayPause,
   onPreferenceChange,
   onToggleVibe,
@@ -242,6 +252,10 @@ export function SmartPlaylistsView({
     isDownloadingThis && activeDownload.totalTracks > 0
       ? Math.round((activeDownload.completedTracks / activeDownload.totalTracks) * 100)
       : 0;
+  const smartPlaylistContextSource: PlaybackContextSource = {
+    kind: "smart-playlist",
+    label: selectedPlaylist.name,
+  };
 
   return (
     <div className="sp-detail-view">
@@ -296,13 +310,25 @@ export function SmartPlaylistsView({
             onClick={() => {
               const first = tracks[0];
               if (first) {
-                onPlayTrack(first, tracks);
+                onPlayTrack(first, tracks, smartPlaylistContextSource);
               }
             }}
           >
             <Play size={14} fill="currentColor" />
             <span>Play</span>
           </button>
+
+          {onShuffleTracks ? (
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={tracks.length === 0}
+              onClick={() => onShuffleTracks(tracks, smartPlaylistContextSource)}
+            >
+              <Shuffle size={14} />
+              <span>Shuffle</span>
+            </button>
+          ) : null}
 
           <select
             className="rule-control sp-quality-select"
@@ -413,7 +439,7 @@ export function SmartPlaylistsView({
         activeTrackId={activeTrackId}
         isPlaying={isPlaying}
         isOnline={isOnline}
-        onPlayTrack={(track) => onPlayTrack(track, tracks)}
+        onPlayTrack={(track) => onPlayTrack(track, tracks, smartPlaylistContextSource)}
         onTogglePlayPause={onTogglePlayPause}
         onPreferenceChange={onPreferenceChange}
         onToggleVibe={onToggleVibe}

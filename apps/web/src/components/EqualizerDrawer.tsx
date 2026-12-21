@@ -24,8 +24,9 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { type CSSProperties, type FormEvent, useEffect, useState } from "react";
+import { type CSSProperties, type FormEvent, useEffect, useRef, useState } from "react";
 import type { EqualizerController } from "../hooks/use-equalizer";
+import { useEscapeLayer, useFocusTrap } from "../hooks/use-overlay-dialog";
 import { EqualizerAutoSection } from "./EqualizerAutoSection";
 
 type EditTarget = "profile" | "track";
@@ -41,8 +42,8 @@ export interface EqualizerDrawerProps {
 }
 
 function formatDb(value: number): string {
-  const normalized = Object.is(value, -0) ? 0 : value;
-  const fixed = Number.isInteger(normalized) ? `${normalized}` : normalized.toFixed(1);
+  const normalized = Object.is(value, -0) || Math.abs(value) < 0.05 ? 0 : value;
+  const fixed = normalized.toFixed(1);
   return normalized > 0 ? `+${fixed} dB` : `${fixed} dB`;
 }
 
@@ -115,6 +116,7 @@ export function EqualizerDrawer({
   const [newProfileName, setNewProfileName] = useState("");
   const [createError, setCreateError] = useState<string | null>(null);
   const [isCreating, setIsCreating] = useState(false);
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
 
   const flushPendingSaves = eq.flushPendingSaves;
   const refreshLibraryAnalysisStatus = eq.refreshLibraryAnalysisStatus;
@@ -135,21 +137,11 @@ export function EqualizerDrawer({
     }
   }, [currentTrack, editTarget]);
 
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") {
-        flushPendingSaves();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [flushPendingSaves, onClose, open]);
+  useEscapeLayer(open, () => {
+    flushPendingSaves();
+    onClose();
+  });
+  useFocusTrap(dialogRef, open);
 
   if (!open) {
     return null;
@@ -265,7 +257,13 @@ export function EqualizerDrawer({
         aria-label="Close Equalizer drawer"
         onClick={handleClose}
       />
-      <dialog open className="drawer-panel eq-drawer-panel" aria-label="EQ & Output Mode">
+      <dialog
+        ref={dialogRef}
+        open
+        aria-modal="true"
+        className="drawer-panel eq-drawer-panel"
+        aria-label="EQ & Output Mode"
+      >
         <div className="drawer-header eq-drawer-header">
           <div className="eq-header-title-group">
             <div className="eq-title-row">
@@ -304,13 +302,13 @@ export function EqualizerDrawer({
         <div
           className={`drawer-body eq-drawer-body ${eq.enabled ? "" : "eq-drawer-body--bypassed"}`}
         >
-          {!eq.enabled ? (
-            <div className="eq-bypass-banner">
-              <span>
-                EQ is off. Audio plays directly with no processing for reliable background playback.
-              </span>
-            </div>
-          ) : null}
+          <div className={`eq-bypass-banner ${eq.enabled ? "eq-bypass-banner--active" : ""}`}>
+            <span>
+              {eq.enabled
+                ? `Live EQ active · ${activeLayerParts.join(" + ")}.`
+                : "EQ is off. Audio plays directly with no processing."}
+            </span>
+          </div>
 
           {eq.errorMessage ? (
             <div className="eq-error-banner" role="alert">
@@ -415,9 +413,12 @@ export function EqualizerDrawer({
                 role="tab"
                 aria-selected={editTarget === "profile"}
                 className={`eq-target-tab ${editTarget === "profile" ? "eq-target-tab--active" : ""}`}
+                title={`Output Profile (${eq.activeProfile.name})`}
                 onClick={() => setEditTarget("profile")}
               >
-                Output Profile ({eq.activeProfile.name})
+                <span className="eq-target-tab-label">
+                  Output Profile ({eq.activeProfile.name})
+                </span>
               </button>
               <button
                 type="button"

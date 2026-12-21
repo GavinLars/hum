@@ -16,6 +16,7 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { type CSSProperties, useEffect, useState } from "react";
+import { useEscapeLayer } from "../hooks/use-overlay-dialog";
 import { useTrackLyrics } from "../hooks/use-track-lyrics";
 import { getCanonicalArtworkCacheKey } from "../offline/sw-constants";
 import type { AudioPlayerController } from "../player/use-audio-player";
@@ -37,6 +38,7 @@ export interface MobileNowPlayingProps {
   readonly onToggleVibe?: ((track: Track, vibeId: VibeId) => Promise<void>) | undefined;
   readonly onEditMetadata: (track: Track) => void;
   readonly onAddToPlaylist?: ((track: Track) => void) | undefined;
+  readonly onSaveQueueAsPlaylist?: ((tracks: readonly Track[]) => void) | undefined;
   readonly onOpenQueue: () => void;
   readonly eqEnabled: boolean;
   readonly eqProfileName: string;
@@ -54,6 +56,7 @@ export function MobileNowPlaying({
   onToggleVibe,
   onEditMetadata,
   onAddToPlaylist,
+  onSaveQueueAsPlaylist,
   onOpenQueue: _onOpenQueue,
   eqEnabled,
   eqProfileName,
@@ -83,20 +86,7 @@ export function MobileNowPlaying({
     getCachedLyrics,
   });
 
-  useEffect(() => {
-    if (!expanded) {
-      return;
-    }
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") {
-        onExpandedChange(false);
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [expanded, onExpandedChange]);
+  useEscapeLayer(expanded, () => onExpandedChange(false));
 
   if (!currentTrack) {
     return null;
@@ -155,6 +145,14 @@ export function MobileNowPlaying({
               ) : (
                 <Play size={18} fill="currentColor" />
               )}
+            </button>
+            <button
+              type="button"
+              className="icon-btn mini-next-btn"
+              onClick={player.playNext}
+              aria-label="Next track"
+            >
+              <SkipForward size={18} fill="currentColor" />
             </button>
           </div>
         </div>
@@ -280,7 +278,18 @@ export function MobileNowPlaying({
                   />
                 </div>
                 <div className="sheet-queue-body">
-                  <QueuePanel player={player} isOnline={isOnline} />
+                  <QueuePanel
+                    player={player}
+                    isOnline={isOnline}
+                    onSaveAsPlaylist={
+                      onSaveQueueAsPlaylist
+                        ? (tracks) => {
+                            onExpandedChange(false);
+                            onSaveQueueAsPlaylist(tracks);
+                          }
+                        : undefined
+                    }
+                  />
                 </div>
               </div>
             ) : (
@@ -426,7 +435,7 @@ export function MobileNowPlaying({
                     onClick={onOpenEq}
                   >
                     <SlidersHorizontal size={16} />
-                    <span>{eqEnabled ? eqProfileName : "EQ"}</span>
+                    <span className="sheet-eq-label">{eqEnabled ? eqProfileName : "EQ"}</span>
                   </button>
                   <button
                     type="button"
@@ -448,7 +457,11 @@ export function MobileNowPlaying({
                     onClick={() => setSheetView((prev) => (prev === "queue" ? "artwork" : "queue"))}
                   >
                     <ListMusic size={16} />
-                    <span>Queue ({queue.trackIds.length})</span>
+                    <span>
+                      {player.queueMetrics.upNextCount > 0
+                        ? `Queue (${player.queueMetrics.upNextCount})`
+                        : "Queue"}
+                    </span>
                   </button>
                 </div>
               </div>
