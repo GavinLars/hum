@@ -1,0 +1,452 @@
+/* Family Mode: Explicit `E` badge, Clean swap pill, Header status pill & Review drawer */
+
+.content-rating-explicit-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  margin-left: 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: rgba(255, 255, 255, 0.88);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  vertical-align: middle;
+}
+
+.content-rating-explicit-badge--compact {
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  margin-left: 5px;
+  font-size: 9px;
+}
+
+.content-rating-clean-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  height: 17px;
+  padding: 0 5px;
+  margin-left: 6px;
+  border-radius: 4px;
+  background: rgba(52, 211, 153, 0.16);
+  border: 1px solid rgba(52, 211, 153, 0.36);
+  color: #6ee7b7;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  vertical-align: middle;
+}
+
+.content-rating-clean-badge--compact {
+  height: 15px;
+  padding: 0 4px;
+  margin-left: 5px;
+  font-size: 9px;
+}
+
+.track-title-with-badge {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.track-title-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+/* Header Family Mode active status pill */
+.family-mode-header-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(52, 211, 153, 0.42);
+  background: rgba(16, 185, 129, 0.16);
+  color: #a7f3d0;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.family-mode-header-pill:hover {
+  background: rgba(16, 185, 129, 0.24);
+  border-color: rgba(52, 211, 153, 0.65);
+}
+
+/* Muted skipped state in manual playlists while Family Mode is active */
+.playlist-track-row--family-skipped {
+  opacity: 0.46;
+}
+
+.family-skipped-pill {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.72);
+  background: rgba(255, 255, 255, 0.1);
+}
+
+/* Content Rating selector inside Track Metadata Drawer */
+.content-rating-selector {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+
+.content-rating-option {
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(255, 255, 255, 0.84);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.content-rating-option:hover {
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.content-rating-option--active {
+  border-color: var(--accent, #fa2d48);
+  background: rgba(250, 45, 72, 0.18);
+  color: #ffffff;
+}
+
+/* Manage Explicit & Clean Tracks Review Drawer */
+.family-review-drawer {
+  width: min(620px, 100vw);
+  max-width: 100vw;
+  display: flex;
+  flex-direction: column;
+}
+
+.family-review-header {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: max(18px, calc(env(safe-area-inset-top) + 12px));
+}
+
+.family-review-header-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.family-review-back-btn {
+  min-height: 44px;
+  padding: 0 14px;
+}
+
+.family-review-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.family-review-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.family-review-title-row .drawer-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.family-review-summary-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.family-review-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.family-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.family-pill--explicit {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.family-pill--clean {
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(52, 211, 153, 0.36);
+  color: #6ee7b7;
+}
+
+.family-pill--pending {
+  background: rgba(245, 158, 11, 0.15);
+  border: 1px solid rgba(251, 191, 36, 0.36);
+  color: #fcd34d;
+}
+
+.family-review-scan-note {
+  margin: 0;
+  font-size: 12px;
+  color: #6ee7b7;
+}
+
+.family-review-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0 20px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.family-review-search-box {
+  width: 100%;
+}
+
+.family-review-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 14px 20px 28px;
+}
+
+.family-review-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.family-review-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.family-review-card--active {
+  border-color: rgba(250, 45, 72, 0.5);
+  background: rgba(250, 45, 72, 0.08);
+}
+
+.family-review-card-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.family-review-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+.family-review-track-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.family-review-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #ffffff;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.family-source-pill {
+  flex-shrink: 0;
+  margin-left: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.72);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.family-review-sub {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.66);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.family-variant-status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.family-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.family-link-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.family-link-picker-input {
+  font-size: 16px;
+}
+
+.family-link-picker-hint {
+  margin: 0;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.64);
+}
+
+.family-link-picker-results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.family-link-picker-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.family-link-picker-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.family-link-picker-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #ffffff;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.family-link-picker-sub {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.64);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.family-release-lookup {
+  padding: 10px;
+  border-radius: 10px;
+  background: rgba(16, 185, 129, 0.08);
+  border: 1px solid rgba(52, 211, 153, 0.24);
+  font-size: 12px;
+}
+
+.family-release-lookup-head {
+  font-weight: 600;
+  color: #6ee7b7;
+  margin-bottom: 6px;
+}
+
+.family-release-lookup-empty {
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.family-release-lookup-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.family-release-lookup-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.family-release-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #6ee7b7;
+  text-decoration: none;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.family-release-link:hover {
+  text-decoration: underline;
+}

@@ -1,9 +1,13 @@
 import {
   type OfflineBundle,
+  type StreamAudioVariant,
+  StreamAudioVariantSchema,
   type StreamProfile,
   StreamProfileSchema,
   type Track,
   type TranscodeFormat,
+  isTrackHiddenInFamilyMode,
+  resolveTrackAudioVariant,
 } from "@hum/domain";
 import { type FetchLike, type HumApiClient, HumApiError } from "../api/client";
 import {
@@ -36,6 +40,7 @@ export interface OfflineBundleDownloadProgress {
 export interface DownloadOfflineBundleOptions {
   readonly quality?: OfflineDownloadQuality | undefined;
   readonly transcodeFormat?: TranscodeFormat | undefined;
+  readonly familyMode?: boolean | undefined;
   readonly signal?: AbortSignal | undefined;
   readonly onProgress?: ((progress: OfflineBundleDownloadProgress) => void) | undefined;
 }
@@ -91,7 +96,8 @@ export async function pruneUnreferencedTracks(
       if (record?.track.artworkHash) {
         candidateArtworkHashes.add(record.track.artworkHash);
       }
-      await audioCache.delete(getCanonicalTrackCacheKey(trackId));
+      await audioCache.delete(getCanonicalTrackCacheKey(trackId, "original"));
+      await audioCache.delete(getCanonicalTrackCacheKey(trackId, "clean"));
       await store.deleteCachedTrack(trackId);
       await store.deleteCachedLyrics(trackId);
     }
@@ -128,11 +134,16 @@ export async function downloadTracksIntoBundle(
   const { bundleId, bundleName, smartPlaylistId, tracks, downloadOptions } = params;
   const quality = downloadOptions.quality ?? "mobile-compact";
   const transcodeFormat: TranscodeFormat = downloadOptions.transcodeFormat ?? "aac";
+  const familyMode = downloadOptions.familyMode ?? false;
+  const bundleAudioVariant: StreamAudioVariant = familyMode ? "clean" : "original";
 
   // Request persistent storage (best effort; reduces iOS PWA cache eviction risk).
   await storagePersistence.requestPersist().catch(() => undefined);
 
-  const trackIds = tracks.map((track) => track.id);
+  const eligibleTracks = familyMode
+    ? tracks.filter((track) => !isTrackHiddenInFamilyMode(track, true))
+    : tracks;
+  const trackIds = eligibleTracks.map((track) => track.id);
   const previousBundle = await store.getBundle(bundleId);
 
   let resolvedBundleProfile: StreamProfile = "direct";
@@ -149,6 +160,7 @@ export async function downloadTracksIntoBundle(
     totalBytes: 0,
     cachedTrackIds: [],
     updatedAt: now(),
+    audioVariant: bundleAudioVariant,
   };
   await store.putBundle(syncingBundle);
 
@@ -156,21 +168,21 @@ export async function downloadTracksIntoBundle(
     bundleId,
     bundleName,
     completedTracks: 0,
-    totalTracks: tracks.length,
+    totalTracks: eligibleTracks.length,
     downloadedBytes: 0,
-    currentTrackTitle: tracks[0]?.metadata.title ?? null,
+    currentTrackTitle: eligibleTracks[0]?.metadata.title ?? null,
   });
 
   let hadError = false;
   let fatalError: Error | null = null;
   const handledArtworkHashes = new Set<string>();
 
-  for (let index = 0; index < tracks.length; index += 1) {
+  for (let index = 0; index < eligibleTracks.length; index += 1) {
     if (downloadOptions.signal?.aborted) {
       hadError = true;
       break;
     }
-    const track = tracks[index];
+    const track = eligibleTracks[index];
     if (!track) {
       continue;
     }
@@ -179,14 +191,18 @@ export async function downloadTracksIntoBundle(
       bundleId,
       bundleName,
       completedTracks: cachedTrackIds.length,
-      totalTracks: tracks.length,
+      totalTracks: eligibleTracks.length,
       downloadedBytes,
       currentTrackTitle: track.metadata.title,
     });
 
     const selected = selectOfflineTrackDownloadProfile(track, quality, transcodeFormat);
-    const streamUrl = apiClient.getTrackStreamUrl(track.id, selected.streamOptions);
-    const cacheKey = getCanonicalTrackCacheKey(track.id);
+    const requestedVariant = resolveTrackAudioVariant(track, familyMode);
+    const streamUrl = apiClient.getTrackStreamUrl(track.id, {
+      ...selected.streamOptions,
+      ...(requestedVariant === "clean" ? { variant: "clean" as const } : {}),
+    });
+    const cacheKey = getCanonicalTrackCacheKey(track.id, requestedVariant);
 
     try {
       const response = await fetchFn(streamUrl, {
@@ -219,6 +235,12 @@ export async function downloadTracksIntoBundle(
       const actualProfile: StreamProfile = headerProfile.success
         ? headerProfile.data
         : selected.profile;
+      const headerVariant = StreamAudioVariantSchema.safeParse(
+        response.headers.get("X-Hum-Audio-Variant"),
+      );
+      const actualVariant: StreamAudioVariant = headerVariant.success
+        ? headerVariant.data
+        : requestedVariant;
       const contentType = resolveAudioContentType(
         audioBytes,
         response.headers.get("Content-Type"),
@@ -236,6 +258,7 @@ export async function downloadTracksIntoBundle(
           "Content-Length": String(audioBytes.byteLength),
           "Accept-Ranges": "bytes",
           "X-Hum-Stream-Profile": actualProfile,
+          "X-Hum-Audio-Variant": actualVariant,
           "X-Hum-Offline-Cached": "1",
         }),
       });
@@ -246,6 +269,7 @@ export async function downloadTracksIntoBundle(
         track,
         cachedBytes: audioBytes.byteLength,
         streamProfile: actualProfile,
+        audioVariant: actualVariant,
         cachedAt: now(),
       });
 
@@ -290,6 +314,7 @@ export async function downloadTracksIntoBundle(
         totalBytes: downloadedBytes,
         cachedTrackIds: [...cachedTrackIds],
         updatedAt: now(),
+        audioVariant: bundleAudioVariant,
       });
     } catch (err: unknown) {
       hadError = true;
@@ -317,6 +342,7 @@ export async function downloadTracksIntoBundle(
     totalBytes: finalTotalBytes,
     cachedTrackIds,
     updatedAt: now(),
+    audioVariant: bundleAudioVariant,
   };
   await store.putBundle(finalBundle);
 
@@ -330,7 +356,7 @@ export async function downloadTracksIntoBundle(
     bundleId,
     bundleName,
     completedTracks: cachedTrackIds.length,
-    totalTracks: tracks.length,
+    totalTracks: eligibleTracks.length,
     downloadedBytes: finalTotalBytes,
     currentTrackTitle: null,
   });

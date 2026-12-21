@@ -1,6 +1,13 @@
 import type { HumDatabase } from "@hum/db";
-import { MAX_LYRICS_TEXT_BYTES, TagNameSchema, parseLrc } from "@hum/domain";
-import type { MediaStreamer } from "@hum/media-streamer";
+import {
+  MAX_LYRICS_TEXT_BYTES,
+  type StreamAudioVariant,
+  TagNameSchema,
+  type Track,
+  detectExplicitLyrics,
+  parseLrc,
+} from "@hum/domain";
+import type { CleanVariantStreamSource, MediaStreamer } from "@hum/media-streamer";
 import { type Context, Hono } from "hono";
 import { ApiError } from "../errors.js";
 import type { LyricsResolver } from "../lyrics-resolver.js";
@@ -27,6 +34,69 @@ export interface TrackRoutesDeps {
   readonly lyricsResolver: LyricsResolver;
 }
 
+function resolveCleanVariantSourceForStream(
+  db: HumDatabase,
+  track: Track,
+  requestedVariant: StreamAudioVariant | undefined,
+): {
+  readonly cleanVariant: CleanVariantStreamSource | null;
+  readonly audioVariant: StreamAudioVariant;
+} {
+  if (requestedVariant === "original") {
+    return { cleanVariant: null, audioVariant: "original" };
+  }
+  const shouldUseClean = requestedVariant === "clean" || db.settings.getFamilyMode();
+  if (!shouldUseClean) {
+    return { cleanVariant: null, audioVariant: "original" };
+  }
+
+  const variant = db.cleanVariants.getByTrackId(track.id);
+  if (!variant) {
+    return { cleanVariant: null, audioVariant: "original" };
+  }
+
+  if (variant.kind === "generated_audio") {
+    return {
+      cleanVariant: {
+        kind: "generated_audio",
+        generatedAudioPath: variant.generatedAudioPath,
+      },
+      audioVariant: "clean",
+    };
+  }
+
+  const linkedTrack = db.tracks.getById(variant.linkedTrackId);
+  if (!linkedTrack || linkedTrack.missing) {
+    return { cleanVariant: null, audioVariant: "original" };
+  }
+  return {
+    cleanVariant: {
+      kind: "linked_track",
+      track: linkedTrack,
+    },
+    audioVariant: "clean",
+  };
+}
+
+function maybeClassifyTrackFromLyrics(
+  db: HumDatabase,
+  track: Track,
+  plainLyrics: string | null,
+  syncedLrc: string | null,
+): void {
+  if ((track.contentRatingSource ?? "unknown") === "manual") {
+    return;
+  }
+  const text = syncedLrc ?? plainLyrics;
+  if (!text) {
+    return;
+  }
+  const detection = detectExplicitLyrics(text);
+  if (detection.isExplicit && track.contentRating !== "explicit") {
+    db.tracks.setContentRating(track.id, "explicit", "lyrics");
+  }
+}
+
 export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRoutesDeps): Hono {
   const routes = new Hono();
 
@@ -36,6 +106,7 @@ export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRo
     const hideLiveRecordings = onlyHiddenLive
       ? false
       : (query.hideLiveRecordings ?? db.settings.getHideLiveRecordings());
+    const familyMode = query.familyMode ?? db.settings.getFamilyMode();
     if (query.q !== undefined && query.q.trim().length > 0) {
       const page = db.tracks.search({
         query: query.q,
@@ -46,6 +117,7 @@ export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRo
         includeMissing: query.includeMissing,
         hideLiveRecordings,
         onlyHiddenLive,
+        familyMode,
       });
       return c.json(page);
     }
@@ -64,6 +136,8 @@ export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRo
       includeMissing: query.includeMissing,
       hideLiveRecordings,
       onlyHiddenLive,
+      familyMode,
+      contentRating: query.contentRating,
     });
     return c.json(page);
   });
@@ -74,6 +148,7 @@ export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRo
     const hideLiveRecordings = onlyHiddenLive
       ? false
       : (query.hideLiveRecordings ?? db.settings.getHideLiveRecordings());
+    const familyMode = query.familyMode ?? db.settings.getFamilyMode();
     const page = db.tracks.search({
       query: query.q,
       limit: query.limit,
@@ -83,6 +158,7 @@ export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRo
       includeMissing: query.includeMissing,
       hideLiveRecordings,
       onlyHiddenLive,
+      familyMode,
     });
     return c.json(page);
   });
@@ -106,6 +182,9 @@ export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRo
     const lyrics = await lyricsResolver.getLyricsForTrack(track, {
       forceRefresh: query.refresh === true,
     });
+    if (lyrics.status === "found") {
+      maybeClassifyTrackFromLyrics(db, track, lyrics.plainLyrics, lyrics.syncedLrc);
+    }
     c.header("Cache-Control", "private, max-age=0, must-revalidate");
     return c.json({ lyrics });
   });
@@ -168,6 +247,7 @@ export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRo
       plainLyrics,
       syncedLrc,
     });
+    maybeClassifyTrackFromLyrics(db, track, lyrics.plainLyrics, lyrics.syncedLrc);
     c.header("Cache-Control", "no-store");
     return c.json({ lyrics });
   });
@@ -229,8 +309,15 @@ export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRo
       throw new ApiError(404, "NOT_FOUND", `Track "${id}" not found`);
     }
 
+    const { cleanVariant, audioVariant } = resolveCleanVariantSourceForStream(
+      db,
+      track,
+      query.variant,
+    );
+
     const result = await mediaStreamer.openStream({
       track,
+      cleanVariant,
       rangeHeader: c.req.header("range"),
       userAgent: c.req.header("user-agent"),
       accept: c.req.header("accept"),
@@ -241,6 +328,7 @@ export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRo
 
     const headers = new Headers(Object.entries(result.headers));
     headers.set("X-Hum-Stream-Profile", result.resolved.profile);
+    headers.set("X-Hum-Audio-Variant", audioVariant);
     headers.set("Cache-Control", "private, max-age=0, must-revalidate");
 
     if (result.status === 416) {
@@ -274,8 +362,15 @@ export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRo
       throw new ApiError(404, "NOT_FOUND", `Track "${id}" not found`);
     }
 
+    const { cleanVariant, audioVariant } = resolveCleanVariantSourceForStream(
+      db,
+      track,
+      query.variant,
+    );
+
     const result = await mediaStreamer.prewarmTrack({
       track,
+      cleanVariant,
       userAgent: c.req.header("user-agent"),
       accept: c.req.header("accept"),
       requestedProfile: query.profile,
@@ -284,6 +379,7 @@ export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRo
     });
 
     c.header("X-Hum-Stream-Profile", result.resolved.profile);
+    c.header("X-Hum-Audio-Variant", audioVariant);
     c.header("Cache-Control", "no-store");
 
     if (result.status === "warming") {

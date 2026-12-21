@@ -24,6 +24,7 @@ import {
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { useEscapeLayer } from "../hooks/use-overlay-dialog";
 import type { AudioPlayerController } from "../player/use-audio-player";
+import { ContentRatingBadge } from "./ContentRatingBadge";
 import { PreferenceButtons } from "./PreferenceButtons";
 import { TrackArtwork } from "./TrackArtwork";
 import { VibePicker } from "./VibePicker";
@@ -140,8 +141,12 @@ export function PlayerBar({
               </span>
             </button>
             <div className="player-bar-meta">
-              <div className="player-bar-title" title={currentTrack.metadata.title}>
-                {currentTrack.metadata.title}
+              <div
+                className="player-bar-title track-title-with-badge"
+                title={currentTrack.metadata.title}
+              >
+                <span className="track-title-text">{currentTrack.metadata.title}</span>
+                <ContentRatingBadge track={currentTrack} compact />
               </div>
               <div className="player-bar-artist">
                 {currentTrack.metadata.artist && onNavigateToArtist && isOnline ? (

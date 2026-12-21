@@ -4,6 +4,7 @@ import type {
   PlaybackQueueMetrics,
   PlaybackQueueState,
   RadioSeed,
+  StreamAudioVariant,
   Track,
 } from "@hum/domain";
 import type { FlushedPlayEvent } from "./listening-tracker";
@@ -70,8 +71,11 @@ export interface AudioPlayerController {
 export interface UseAudioPlayerOptions {
   readonly isOnline?: boolean | undefined;
   readonly isAuthenticated?: boolean | undefined;
+  readonly familyMode?: boolean | undefined;
   readonly onTrackPlayed?: ((updatedTrack: Track) => void) | undefined;
-  readonly resolveOfflineAudioUrl?: ((trackId: string) => Promise<string | null>) | undefined;
+  readonly resolveOfflineAudioUrl?:
+    | ((trackId: string, variant?: StreamAudioVariant) => Promise<string | null>)
+    | undefined;
   readonly onQueueOfflinePlayEvent?:
     | ((event: FlushedPlayEvent) => Promise<void> | void)
     | undefined;

@@ -156,6 +156,23 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
           { status: 200, headers: { "Content-Type": "application/json" } },
         );
       },
+      cleanReleaseMinIntervalMs: 0,
+      cleanReleaseFetch: async () =>
+        new Response(
+          JSON.stringify({
+            results: [
+              {
+                trackName: "Midnight Drift (Clean)",
+                artistName: "Contract Artist",
+                collectionName: "Contract Album (Clean)",
+                releaseDate: "2025-01-01T00:00:00Z",
+                trackViewUrl: "https://music.apple.com/us/album/contract-clean",
+                trackExplicitness: "cleaned",
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
     });
 
     db.libraryRoots.create({
@@ -625,6 +642,41 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
     });
     expect(artistTopTracksCached.cached).toBe(true);
     expect(artistTopTracksCached.origin).toBe("deezer");
+
+    // Family Mode, ContentRating & CleanVariant endpoints (Ticket 049)
+    const markedExplicit = await client.setTrackContentRating(uploaded.track.id, "explicit");
+    expect(markedExplicit.contentRating).toBe("explicit");
+    expect(markedExplicit.contentRatingSource).toBe("manual");
+
+    const scanLyricsRes = await client.scanLyricsForExplicit();
+    expect(scanLyricsRes.skippedManualCount).toBeGreaterThanOrEqual(1);
+
+    const familyStatusInitial = await client.getFamilyModeStatus();
+    expect(familyStatusInitial.explicitTrackCount).toBe(1);
+    expect(familyStatusInitial.uncleanedExplicitTrackCount).toBe(1);
+
+    const familyReview = await client.getFamilyModeReview({ filter: "needs_clean" });
+    expect(familyReview.items.map((item) => item.track.id)).toEqual([uploaded.track.id]);
+
+    const cleanReleaseLookup = await client.lookupTrackCleanReleases(uploaded.track.id);
+    expect(cleanReleaseLookup.source).toBe("itunes");
+    expect(cleanReleaseLookup.found).toBe(true);
+
+    const linkedVariant = await client.setTrackCleanVariant(uploaded.track.id, {
+      kind: "linked_track",
+      linkedTrackId: wavUpload.track.id,
+    });
+    expect(linkedVariant.cleanVariant.kind).toBe("linked_track");
+    expect(linkedVariant.track.cleanVariantKind).toBe("linked_track");
+
+    const fmEnabledSettings = await client.updateLibrarySettings({ familyMode: true });
+    expect(fmEnabledSettings.familyMode).toBe(true);
+    expect(fmEnabledSettings.cleanedTrackCount).toBe(1);
+
+    const unlinkedTrack = await client.deleteTrackCleanVariant(uploaded.track.id);
+    expect(unlinkedTrack.cleanVariantKind).toBeNull();
+
+    await client.updateLibrarySettings({ familyMode: false });
 
     // Logout
     const loggedOut = await client.logout();

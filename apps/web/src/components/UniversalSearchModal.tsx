@@ -23,6 +23,7 @@ import {
 import { useEffect, useRef } from "react";
 import { useEscapeLayer, useFocusTrap } from "../hooks/use-overlay-dialog";
 import { useUniversalSearch } from "../hooks/use-universal-search";
+import { ContentRatingBadge } from "./ContentRatingBadge";
 import { PlaylistCover } from "./PlaylistCover";
 import { TrackArtwork } from "./TrackArtwork";
 import { VibeIconGlyph } from "./VibeIconGlyph";
@@ -354,18 +355,23 @@ export function UniversalSearchModal({
                               <span className="universal-search-kind-pill">
                                 {getTopResultKindLabel(topResult)}
                               </span>
-                              <div className="universal-search-top-title">
-                                {topResult.kind === "track"
-                                  ? topResult.track.metadata.title
-                                  : topResult.kind === "album"
-                                    ? topResult.album.album
-                                    : topResult.kind === "artist"
-                                      ? topResult.artist.artist
-                                      : topResult.kind === "playlist"
-                                        ? topResult.playlist.name
-                                        : topResult.kind === "smartPlaylist"
-                                          ? topResult.smartPlaylist.name
-                                          : topResult.vibe.label}
+                              <div className="universal-search-top-title track-title-with-badge">
+                                <span className="track-title-text">
+                                  {topResult.kind === "track"
+                                    ? topResult.track.metadata.title
+                                    : topResult.kind === "album"
+                                      ? topResult.album.album
+                                      : topResult.kind === "artist"
+                                        ? topResult.artist.artist
+                                        : topResult.kind === "playlist"
+                                          ? topResult.playlist.name
+                                          : topResult.kind === "smartPlaylist"
+                                            ? topResult.smartPlaylist.name
+                                            : topResult.vibe.label}
+                                </span>
+                                {topResult.kind === "track" ? (
+                                  <ContentRatingBadge track={topResult.track} compact />
+                                ) : null}
                               </div>
                               <div className="universal-search-top-sub">
                                 {topResult.kind === "track"
@@ -443,8 +449,9 @@ export function UniversalSearchModal({
                             variant="row"
                           />
                           <div className="universal-search-row-text">
-                            <span className="universal-search-row-title">
-                              {track.metadata.title}
+                            <span className="universal-search-row-title track-title-with-badge">
+                              <span className="track-title-text">{track.metadata.title}</span>
+                              <ContentRatingBadge track={track} compact />
                             </span>
                             <span className="universal-search-row-sub">
                               {track.metadata.artist ?? "Unknown Artist"}

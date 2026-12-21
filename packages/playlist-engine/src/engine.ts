@@ -1,4 +1,4 @@
-import type { RadioRequest, RadioResponse, Track } from "@hum/domain";
+import type { CleanVariantKind, RadioRequest, RadioResponse, Track } from "@hum/domain";
 import type { z } from "zod";
 import {
   type CompileSmartPlaylistOptions,
@@ -9,6 +9,7 @@ import {
 import { PlaylistEngineError } from "./errors.js";
 import { type GenerateRadioOptions, generateOwnedLibraryRadio } from "./radio.js";
 import {
+  RawTrackCleanVariantRowSchema,
   RawTrackGenreRowSchema,
   type RawTrackRow,
   RawTrackRowSchema,
@@ -70,6 +71,7 @@ function hydrateTracks(sqlite: SqliteQueryClient, rows: readonly RawTrackRow[]):
   const trackIds = rows.map((row) => row.id);
   const genresByTrack = new Map<string, string[]>();
   const tagsByTrack = new Map<string, string[]>();
+  const cleanVariantKindByTrack = new Map<string, CleanVariantKind>();
 
   for (let start = 0; start < trackIds.length; start += HYDRATION_CHUNK_SIZE) {
     const chunk = trackIds.slice(start, start + HYDRATION_CHUNK_SIZE);
@@ -104,6 +106,14 @@ function hydrateTracks(sqlite: SqliteQueryClient, rows: readonly RawTrackRow[]):
         tagsByTrack.set(row.track_id, [row.tag_name]);
       }
     }
+
+    const rawVariantRows = sqlite
+      .prepare(`SELECT track_id, kind FROM clean_variants WHERE track_id IN (${placeholders})`)
+      .all(...chunk);
+    const variantRows = parseRows(RawTrackCleanVariantRowSchema, rawVariantRows, "clean_variants");
+    for (const row of variantRows) {
+      cleanVariantKindByTrack.set(row.track_id, row.kind);
+    }
   }
 
   return rows.map((row) => ({
@@ -133,6 +143,9 @@ function hydrateTracks(sqlite: SqliteQueryClient, rows: readonly RawTrackRow[]):
     addedAt: row.added_at,
     updatedAt: row.updated_at,
     missing: row.missing === 1,
+    contentRating: row.content_rating,
+    contentRatingSource: row.content_rating_source,
+    cleanVariantKind: cleanVariantKindByTrack.get(row.id) ?? null,
   }));
 }
 

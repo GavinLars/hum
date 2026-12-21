@@ -1,4 +1,10 @@
-import { ArtworkHashSchema, PreferenceSchema } from "@hum/domain";
+import {
+  ArtworkHashSchema,
+  CleanVariantKindSchema,
+  ContentRatingSchema,
+  ContentRatingSourceSchema,
+  PreferenceSchema,
+} from "@hum/domain";
 import { z } from "zod";
 
 export const RawTrackRowSchema = z.strictObject({
@@ -24,6 +30,8 @@ export const RawTrackRowSchema = z.strictObject({
   added_at: z.string(),
   updated_at: z.string(),
   missing: z.number(),
+  content_rating: ContentRatingSchema,
+  content_rating_source: ContentRatingSourceSchema,
 });
 
 export type RawTrackRow = z.infer<typeof RawTrackRowSchema>;
@@ -41,4 +49,9 @@ export const RawTrackGenreRowSchema = z.strictObject({
 export const RawTrackTagRowSchema = z.strictObject({
   track_id: z.string(),
   tag_name: z.string(),
+});
+
+export const RawTrackCleanVariantRowSchema = z.strictObject({
+  track_id: z.string(),
+  kind: CleanVariantKindSchema,
 });

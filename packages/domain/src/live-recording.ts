@@ -5,6 +5,7 @@ export const HIDE_LIVE_RECORDINGS_SETTING_KEY = "library.hideLiveRecordings";
 
 export const LibrarySettingsSchema = z.strictObject({
   hideLiveRecordings: z.boolean(),
+  familyMode: z.boolean().default(false),
 });
 
 export type LibrarySettings = z.infer<typeof LibrarySettingsSchema>;
@@ -13,6 +14,10 @@ export const LibrarySettingsStatusSchema = z.strictObject({
   hideLiveRecordings: z.boolean(),
   hiddenLiveTrackCount: z.int().nonnegative(),
   likedLiveTrackCount: z.int().nonnegative(),
+  familyMode: z.boolean().default(false),
+  explicitTrackCount: z.int().nonnegative().default(0),
+  cleanedTrackCount: z.int().nonnegative().default(0),
+  uncleanedExplicitTrackCount: z.int().nonnegative().default(0),
 });
 
 export type LibrarySettingsStatus = z.infer<typeof LibrarySettingsStatusSchema>;
@@ -20,6 +25,7 @@ export type LibrarySettingsStatus = z.infer<typeof LibrarySettingsStatusSchema>;
 export const UpdateLibrarySettingsInputSchema = z
   .strictObject({
     hideLiveRecordings: z.boolean().optional(),
+    familyMode: z.boolean().optional(),
   })
   .refine((value) => Object.keys(value).length > 0, {
     message: "At least one library setting field must be provided",

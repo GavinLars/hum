@@ -25,6 +25,12 @@ import {
   type PassphraseAuthService,
   createPassphraseAuth,
 } from "./auth.js";
+import {
+  type CleanReleaseFetchLike,
+  type CleanReleaseFinder,
+  type CleanReleaseSleepFn,
+  createCleanReleaseFinder,
+} from "./clean-release-finder.js";
 import { handleApiError } from "./errors.js";
 import {
   type LyricsFetchLike,
@@ -41,6 +47,7 @@ import { createArtworkRoutes } from "./routes/artwork.js";
 import { createAuthRoutes } from "./routes/auth.js";
 import { createBrowseRoutes } from "./routes/browse.js";
 import { createEqRoutes } from "./routes/eq.js";
+import { createFamilyModeRoutes } from "./routes/family-mode.js";
 import { createLibraryRoutes } from "./routes/library.js";
 import { createMetadataRoutes } from "./routes/metadata.js";
 import { createPlaylistRoutes } from "./routes/playlists.js";
@@ -98,6 +105,18 @@ export interface CreateServerAppOptions {
   readonly maxArtworkBytes?: number | undefined;
   /** Optional transcode cache directory passed to default MediaStreamer. */
   readonly transcodeCacheDir?: string | undefined;
+  /** Optional directory for app-managed CleanVariant audio files (`data/clean-variants/`). */
+  readonly cleanVariantsDir?: string | undefined;
+  /** Optional CleanReleaseFinder override (used in tests). */
+  readonly cleanReleaseFinder?: CleanReleaseFinder | undefined;
+  /** Optional fetch implementation override for CleanReleaseFinder lookups (used in tests). */
+  readonly cleanReleaseFetch?: CleanReleaseFetchLike | undefined;
+  /** Optional per-request timeout in ms for CleanReleaseFinder lookups. */
+  readonly cleanReleaseTimeoutMs?: number | undefined;
+  /** Optional minimum interval between CleanReleaseFinder requests in ms (used in tests). */
+  readonly cleanReleaseMinIntervalMs?: number | undefined;
+  /** Optional sleep override for CleanReleaseFinder backoff (used in tests). */
+  readonly cleanReleaseSleep?: CleanReleaseSleepFn | undefined;
   /** Optional max bytes retained in the default MediaStreamer transcode cache. */
   readonly transcodeCacheMaxBytes?: number | undefined;
   /** Optional FFmpeg path passed to default MediaStreamer. */
@@ -119,6 +138,7 @@ export interface HumServerApp {
   readonly lyricsResolver: LyricsResolver;
   readonly metadataEnricher: MetadataEnricher;
   readonly artistTopTracksService: ArtistTopTracksService;
+  readonly cleanReleaseFinder: CleanReleaseFinder;
   readonly watcherManager: WatcherManager;
 }
 
@@ -155,6 +175,7 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
     createMediaStreamer({
       libraryRoots: (id) => db.libraryRoots.getById(id),
       cacheDir: options.transcodeCacheDir,
+      cleanVariantsDir: options.cleanVariantsDir,
       maxCacheBytes: options.transcodeCacheMaxBytes,
       ffmpegPath: options.ffmpegPath,
     });
@@ -193,6 +214,15 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
       maxRetries: options.popularityMaxRetries,
       sleep: options.popularitySleep,
     });
+  const cleanReleaseFinder =
+    options.cleanReleaseFinder ??
+    createCleanReleaseFinder({
+      serverVersion: SERVER_VERSION,
+      fetchImpl: options.cleanReleaseFetch,
+      timeoutMs: options.cleanReleaseTimeoutMs,
+      minIntervalMs: options.cleanReleaseMinIntervalMs,
+      sleep: options.cleanReleaseSleep,
+    });
   const autoWatch = options.autoWatch ?? false;
   const watcherManager = createWatcherManager({
     db,
@@ -221,6 +251,7 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
   protectedApi.route("/", createArtworkRoutes({ db, indexer, mediaStreamer }));
   protectedApi.route("/", createBrowseRoutes({ db, artistTopTracksService }));
   protectedApi.route("/", createEqRoutes({ db, audioAnalysisRunner }));
+  protectedApi.route("/", createFamilyModeRoutes({ db, mediaStreamer, cleanReleaseFinder }));
   protectedApi.route("/", createMetadataRoutes({ metadataEnricher }));
   protectedApi.route("/", createStatsRoutes({ db }));
   protectedApi.route("/", createTrackRoutes({ db, mediaStreamer, lyricsResolver }));
@@ -262,6 +293,7 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
     lyricsResolver,
     metadataEnricher,
     artistTopTracksService,
+    cleanReleaseFinder,
     watcherManager,
   };
 }

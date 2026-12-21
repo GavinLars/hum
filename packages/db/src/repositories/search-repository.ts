@@ -24,6 +24,7 @@ import type { HumSchema } from "../schema.js";
 import type { SmartPlaylistRepository } from "./other-repositories.js";
 import type { PlaylistRepository } from "./playlist-repository.js";
 import {
+  EXCLUDE_UNCLEANED_EXPLICIT_SQL,
   EXCLUDE_UNLIKED_LIVE_SQL,
   RawTrackRowSchema,
   TRACK_SELECT_COLUMNS,
@@ -40,6 +41,7 @@ const UniversalSearchInputSchema: z.ZodType<UniversalSearchInput> = z.strictObje
     .optional(),
   includeMissing: z.boolean().optional(),
   hideLiveRecordings: z.boolean().optional(),
+  familyMode: z.boolean().optional(),
 });
 
 export interface UniversalSearchInput {
@@ -47,6 +49,7 @@ export interface UniversalSearchInput {
   readonly limit?: number | undefined;
   readonly includeMissing?: boolean | undefined;
   readonly hideLiveRecordings?: boolean | undefined;
+  readonly familyMode?: boolean | undefined;
 }
 
 export interface SearchRepository {
@@ -172,6 +175,7 @@ export function createSearchRepository({
       const limit = parsed.limit ?? DEFAULT_UNIVERSAL_SEARCH_LIMIT;
       const includeMissing = parsed.includeMissing ?? false;
       const hideLiveRecordings = parsed.hideLiveRecordings ?? false;
+      const familyMode = parsed.familyMode ?? false;
       const tokens = tokenizeSearchQuery(trimmedQuery);
 
       if (tokens.length === 0) {
@@ -197,6 +201,9 @@ export function createSearchRepository({
       }
       if (hideLiveRecordings) {
         trackWhere.push(EXCLUDE_UNLIKED_LIVE_SQL);
+      }
+      if (familyMode) {
+        trackWhere.push(EXCLUDE_UNCLEANED_EXPLICIT_SQL);
       }
       const trackTokenMatch = buildTokenLikeClauses(
         "hum_normalize_search(COALESCE(t.title, '') || ' ' || COALESCE(t.artist, '') || ' ' || COALESCE(t.album, '') || ' ' || COALESCE(t.album_artist, ''))",
@@ -248,6 +255,9 @@ export function createSearchRepository({
       if (hideLiveRecordings) {
         albumWhere.push(EXCLUDE_UNLIKED_LIVE_SQL);
       }
+      if (familyMode) {
+        albumWhere.push(EXCLUDE_UNCLEANED_EXPLICIT_SQL);
+      }
       const albumTokenMatch = buildTokenLikeClauses(
         "hum_normalize_search(t.album || ' ' || COALESCE(MAX(NULLIF(TRIM(t.album_artist), '')), MIN(NULLIF(TRIM(t.artist), '')), ''))",
         tokens,
@@ -295,6 +305,9 @@ export function createSearchRepository({
       }
       if (hideLiveRecordings) {
         artistWhere.push(EXCLUDE_UNLIKED_LIVE_SQL);
+      }
+      if (familyMode) {
+        artistWhere.push(EXCLUDE_UNCLEANED_EXPLICIT_SQL);
       }
       const artistTokenMatch = buildTokenLikeClauses(
         "hum_normalize_search(hum_primary_artist(t.artist, t.album_artist))",

@@ -1,6 +1,9 @@
 import type {
   ArtistTopTrackCacheSource,
   ArtworkMimeType,
+  CleanVariantKind,
+  ContentRating,
+  ContentRatingSource,
   LibraryRootKind,
   LyricsSource,
   LyricsStatus,
@@ -66,6 +69,11 @@ export const tracksTable = sqliteTable(
     artworkHash: text("artwork_hash"),
     lastPlayedAt: text("last_played_at"),
     discNumber: integer("disc_number"),
+    contentRating: text("content_rating").$type<ContentRating>().notNull().default("unknown"),
+    contentRatingSource: text("content_rating_source")
+      .$type<ContentRatingSource>()
+      .notNull()
+      .default("unknown"),
   },
   (table) => [
     uniqueIndex("idx_tracks_root_relative_path").on(table.libraryRootId, table.relativePath),
@@ -84,6 +92,7 @@ export const tracksTable = sqliteTable(
     ),
     index("idx_tracks_play_count_id").on(table.playCount, table.id),
     index("idx_tracks_missing").on(table.missing),
+    index("idx_tracks_content_rating").on(table.contentRating),
     check("chk_tracks_preference", sql`${table.preference} IN ('liked', 'neutral', 'disliked')`),
     check("chk_tracks_play_count", sql`${table.playCount} >= 0`),
     check("chk_tracks_size_bytes", sql`${table.sizeBytes} >= 0`),
@@ -100,6 +109,14 @@ export const tracksTable = sqliteTable(
       sql`${table.year} IS NULL OR (${table.year} >= 1000 AND ${table.year} <= 9999)`,
     ),
     check("chk_tracks_missing", sql`${table.missing} IN (0, 1)`),
+    check(
+      "chk_tracks_content_rating",
+      sql`${table.contentRating} IN ('explicit', 'clean', 'unknown')`,
+    ),
+    check(
+      "chk_tracks_content_rating_source",
+      sql`${table.contentRatingSource} IN ('tag', 'lyrics', 'manual', 'unknown')`,
+    ),
   ],
 );
 
@@ -441,6 +458,30 @@ export const artistTopTracksTable = sqliteTable(
   ],
 );
 
+export const cleanVariantsTable = sqliteTable(
+  "clean_variants",
+  {
+    trackId: text("track_id")
+      .primaryKey()
+      .references(() => tracksTable.id, { onDelete: "cascade" }),
+    kind: text("kind").$type<CleanVariantKind>().notNull(),
+    linkedTrackId: text("linked_track_id").references(() => tracksTable.id, {
+      onDelete: "cascade",
+    }),
+    generatedAudioPath: text("generated_audio_path"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    index("idx_clean_variants_linked_track_id").on(table.linkedTrackId),
+    check("chk_clean_variants_kind", sql`${table.kind} IN ('linked_track', 'generated_audio')`),
+    check(
+      "chk_clean_variants_payload",
+      sql`(${table.kind} = 'linked_track' AND ${table.linkedTrackId} IS NOT NULL AND ${table.linkedTrackId} != ${table.trackId} AND ${table.generatedAudioPath} IS NULL) OR (${table.kind} = 'generated_audio' AND ${table.generatedAudioPath} IS NOT NULL AND TRIM(${table.generatedAudioPath}) != '' AND ${table.linkedTrackId} IS NULL)`,
+    ),
+  ],
+);
+
 export const humSchema = {
   libraryRootsTable,
   tracksTable,
@@ -459,6 +500,7 @@ export const humSchema = {
   trackAudioAnalysisTable,
   playEventsTable,
   artistTopTracksTable,
+  cleanVariantsTable,
 };
 
 export type HumSchema = typeof humSchema;

@@ -34,6 +34,7 @@ const MAX_COLLISION_ATTEMPTS = 8;
 const MAX_ERROR_MESSAGE_LENGTH = 2000;
 const ARTWORK_BACKFILL_SETTING_PREFIX = "artwork_backfill_v1:";
 const TRACK_DISC_NUMBER_BACKFILL_SETTING_PREFIX = "track_disc_number_backfill_v2:";
+const CONTENT_RATING_BACKFILL_SETTING_PREFIX = "content_rating_backfill_v1:";
 
 export interface LibraryIndexerStore {
   readonly tracks: TrackRepository;
@@ -188,6 +189,8 @@ export function createLibraryIndexer(options: LibraryIndexerOptions): LibraryInd
       const needsArtworkBackfill = store.settings.get(backfillKey) !== "1";
       const trackDiscNumberBackfillKey = `${TRACK_DISC_NUMBER_BACKFILL_SETTING_PREFIX}${root.id}`;
       const needsTrackDiscNumberBackfill = store.settings.get(trackDiscNumberBackfillKey) !== "1";
+      const contentRatingBackfillKey = `${CONTENT_RATING_BACKFILL_SETTING_PREFIX}${root.id}`;
+      const needsContentRatingBackfill = store.settings.get(contentRatingBackfillKey) !== "1";
 
       const seenPaths = new Set<string>(discoveredFiles.map((file) => file.relativePath));
       const claimedMovedTrackIds = new Set<string>();
@@ -208,7 +211,14 @@ export function createLibraryIndexer(options: LibraryIndexerOptions): LibraryInd
             needsTrackDiscNumberBackfill && existing.metadata.trackNumber === null;
           const shouldBackfillDiscNumber =
             needsTrackDiscNumberBackfill && (existing.metadata.discNumber ?? null) === null;
-          if (shouldBackfillArtwork || shouldBackfillTrackNumber || shouldBackfillDiscNumber) {
+          const shouldBackfillContentRating =
+            needsContentRatingBackfill && (existing.contentRatingSource ?? "unknown") === "unknown";
+          if (
+            shouldBackfillArtwork ||
+            shouldBackfillTrackNumber ||
+            shouldBackfillDiscNumber ||
+            shouldBackfillContentRating
+          ) {
             try {
               const audioInfo = await readMetadata(file.absolutePath, {
                 relativePath: file.relativePath,
@@ -243,6 +253,14 @@ export function createLibraryIndexer(options: LibraryIndexerOptions): LibraryInd
                 store.tracks.updateMetadata(existing.id, metadataPatch);
                 didBackfill = true;
               }
+              if (
+                shouldBackfillContentRating &&
+                audioInfo.contentRating !== undefined &&
+                audioInfo.contentRating !== "unknown"
+              ) {
+                store.tracks.setContentRating(existing.id, audioInfo.contentRating, "tag");
+                didBackfill = true;
+              }
               if (didBackfill) {
                 updatedCount += 1;
               }
@@ -262,6 +280,10 @@ export function createLibraryIndexer(options: LibraryIndexerOptions): LibraryInd
           });
           const artworkHash = await persistExtractedArtwork(audioInfo.artwork);
 
+          const extractedRating = audioInfo.contentRating;
+          const extractedRatingSource =
+            extractedRating !== undefined && extractedRating !== "unknown" ? "tag" : undefined;
+
           if (existing !== undefined) {
             store.tracks.upsertTrack({
               libraryRootId: root.id,
@@ -275,6 +297,8 @@ export function createLibraryIndexer(options: LibraryIndexerOptions): LibraryInd
               mtimeMs: file.mtimeMs,
               metadata: audioInfo.metadata,
               missing: false,
+              contentRating: extractedRating,
+              contentRatingSource: extractedRatingSource,
             });
             updatedCount += 1;
             continue;
@@ -307,6 +331,8 @@ export function createLibraryIndexer(options: LibraryIndexerOptions): LibraryInd
               playCount: movedFrom.playCount,
               addedAt: movedFrom.addedAt,
               missing: false,
+              contentRating: movedFrom.contentRating ?? extractedRating,
+              contentRatingSource: movedFrom.contentRatingSource ?? extractedRatingSource,
             });
             if (!movedFrom.missing) {
               store.tracks.setMissing(movedFrom.id, true);
@@ -325,6 +351,8 @@ export function createLibraryIndexer(options: LibraryIndexerOptions): LibraryInd
               mtimeMs: file.mtimeMs,
               metadata: audioInfo.metadata,
               missing: false,
+              contentRating: extractedRating,
+              contentRatingSource: extractedRatingSource,
             });
             addedCount += 1;
           }
@@ -349,6 +377,9 @@ export function createLibraryIndexer(options: LibraryIndexerOptions): LibraryInd
       }
       if (needsTrackDiscNumberBackfill && backfillErrorCount === 0) {
         store.settings.set(trackDiscNumberBackfillKey, "1");
+      }
+      if (needsContentRatingBackfill && backfillErrorCount === 0) {
+        store.settings.set(contentRatingBackfillKey, "1");
       }
 
       const finished = store.scanRuns.finish(scanRun.id, {
@@ -573,6 +604,11 @@ export function createLibraryIndexer(options: LibraryIndexerOptions): LibraryInd
         mtimeMs: fileStats.mtimeMs,
         metadata: audioInfo.metadata,
         missing: false,
+        contentRating: audioInfo.contentRating,
+        contentRatingSource:
+          audioInfo.contentRating !== undefined && audioInfo.contentRating !== "unknown"
+            ? "tag"
+            : undefined,
       });
 
       return {

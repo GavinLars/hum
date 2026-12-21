@@ -11,6 +11,7 @@ import {
   Radio,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { ContentRatingBadge } from "./ContentRatingBadge";
 import { PreferenceButtons } from "./PreferenceButtons";
 import { TrackActionSheet } from "./TrackActionSheet";
 import { TrackArtwork } from "./TrackArtwork";
@@ -222,7 +223,10 @@ export function TrackList({
                     isPlaying={isCurrentlyPlaying}
                   />
                   <div className="track-title-meta">
-                    <div className="track-title">{track.metadata.title}</div>
+                    <div className="track-title track-title-with-badge">
+                      <span className="track-title-text">{track.metadata.title}</span>
+                      <ContentRatingBadge track={track} />
+                    </div>
                     <div className="track-subline">
                       {track.metadata.artist && onNavigateToArtist && isOnline ? (
                         <button

@@ -1,4 +1,5 @@
 import {
+  type CleanVariantKind,
   DEFAULT_RADIO_LIMIT,
   EXCLUDED_SEASONAL_GENRE_TERMS,
   type RadioRequest,
@@ -21,6 +22,7 @@ import {
   selectSpacedRadioCandidates,
 } from "./radio-scoring.js";
 import {
+  RawTrackCleanVariantRowSchema,
   RawTrackGenreRowSchema,
   type RawTrackRow,
   RawTrackRowSchema,
@@ -33,6 +35,8 @@ const HYDRATION_CHUNK_SIZE = 500;
 export interface GenerateRadioOptions {
   /** When true, hides un-liked live recordings matching the global Hide Live Recordings setting. */
   readonly hideLiveRecordings?: boolean | undefined;
+  /** When true, excludes un-cleaned explicit tracks matching the global FamilyMode setting. */
+  readonly familyMode?: boolean | undefined;
 }
 
 const RawAudioAnalysisRowSchema = z.strictObject({
@@ -79,6 +83,7 @@ function hydrateTrackRows(
   const genresByTrack = new Map<string, string[]>();
   const tagsByTrack = new Map<string, string[]>();
   const audioByTrackId = new Map<string, RadioAudioProfile>();
+  const cleanVariantKindByTrack = new Map<string, CleanVariantKind>();
 
   for (let start = 0; start < trackIds.length; start += HYDRATION_CHUNK_SIZE) {
     const chunk = trackIds.slice(start, start + HYDRATION_CHUNK_SIZE);
@@ -127,6 +132,17 @@ function hydrateTrackRows(
         bands: [row.hz60, row.hz230, row.hz910, row.hz3600, row.hz14000],
       });
     }
+
+    const rawVariantRows = sqlite
+      .prepare(`SELECT track_id, kind FROM clean_variants WHERE track_id IN (${placeholders})`)
+      .all(...chunk);
+    for (const row of parseStrictRows(
+      RawTrackCleanVariantRowSchema,
+      rawVariantRows,
+      "clean_variants",
+    )) {
+      cleanVariantKindByTrack.set(row.track_id, row.kind);
+    }
   }
 
   const tracks: Track[] = rows.map((row) => ({
@@ -156,6 +172,9 @@ function hydrateTrackRows(
     addedAt: row.added_at,
     updatedAt: row.updated_at,
     missing: row.missing === 1,
+    contentRating: row.content_rating,
+    contentRatingSource: row.content_rating_source,
+    cleanVariantKind: cleanVariantKindByTrack.get(row.id) ?? null,
   }));
 
   return { tracks, audioByTrackId };
@@ -212,12 +231,20 @@ function fetchCandidateTrackRows(
   excludeTrackIds: readonly string[],
   isSeasonalSeed: boolean,
   hideLiveRecordings: boolean,
+  familyMode: boolean,
 ): RawTrackRow[] {
   const conditions: string[] = ["t.missing = 0", "t.preference != 'disliked'"];
   const params: (string | number)[] = [];
 
   if (hideLiveRecordings) {
     conditions.push("(t.preference = 'liked' OR hum_is_live_recording(t.title, t.album) = 0)");
+  }
+
+  if (familyMode) {
+    conditions.push(
+      "(t.content_rating != ? OR EXISTS (SELECT 1 FROM clean_variants cv WHERE cv.track_id = t.id))",
+    );
+    params.push("explicit");
   }
 
   if (excludeTrackIds.length > 0) {
@@ -262,6 +289,7 @@ export function generateOwnedLibraryRadio(
   const limit = request.limit ?? DEFAULT_RADIO_LIMIT;
   const mode = request.mode ?? "balanced";
   const hideLiveRecordings = options?.hideLiveRecordings ?? false;
+  const familyMode = options?.familyMode ?? false;
 
   try {
     const seedRows = fetchSeedTrackRows(sqlite, request);
@@ -282,6 +310,7 @@ export function generateOwnedLibraryRadio(
       [...excludeSet],
       seedProfile.isSeasonalSeed,
       hideLiveRecordings,
+      familyMode,
     );
     const hydratedCandidates = hydrateTrackRows(sqlite, candidateRows);
 

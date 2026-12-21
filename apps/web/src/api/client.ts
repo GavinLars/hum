@@ -1,7 +1,9 @@
 import {
+  type ContentRating,
   type GenreSummary,
   type Preference,
   type SortDirection,
+  type StreamAudioVariant,
   type StreamProfile,
   type Tag,
   TagSchema,
@@ -30,6 +32,13 @@ import {
 } from "./browse-types.js";
 import { type EqApiClientMethods, createEqApiMethods } from "./eq-types.js";
 import {
+  type FamilyModeApiClientMethods,
+  type FamilyModeReviewParams,
+  type SetTrackCleanVariantResponse,
+  buildFamilyModeReviewQueryString,
+  createFamilyModeApiMethods,
+} from "./family-mode-types.js";
+import {
   type CreateLibraryRootInput,
   type LibraryAdminApiClientMethods,
   type UploadTrackResult,
@@ -56,6 +65,11 @@ export type {
   UpdateListeningProfileInput,
   UpsertTrackEqOverrideInput,
 } from "./eq-types.js";
+export {
+  type FamilyModeReviewParams,
+  type SetTrackCleanVariantResponse,
+  buildFamilyModeReviewQueryString,
+};
 export type { CreateLibraryRootInput, UploadTrackResult };
 export type { StartMetadataEnrichmentRequestOptions } from "./metadata-types.js";
 export type {
@@ -153,6 +167,8 @@ export interface ListTracksParams {
   readonly libraryRootId?: string | undefined;
   readonly hideLiveRecordings?: boolean | undefined;
   readonly onlyHiddenLive?: boolean | undefined;
+  readonly familyMode?: boolean | undefined;
+  readonly contentRating?: ContentRating | undefined;
 }
 
 export interface TrackMetadataUpdate {
@@ -170,6 +186,7 @@ export interface StreamUrlOptions {
   readonly profile?: StreamProfile | undefined;
   readonly maxBitrateKbps?: number | undefined;
   readonly format?: TranscodeFormat | undefined;
+  readonly variant?: StreamAudioVariant | undefined;
 }
 
 export interface ArtworkUrlOptions {
@@ -212,6 +229,7 @@ export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
 
 export interface HumApiClient
   extends EqApiClientMethods,
+    FamilyModeApiClientMethods,
     LibraryAdminApiClientMethods,
     LyricsApiClientMethods,
     MetadataApiClientMethods,
@@ -325,6 +343,12 @@ export function buildListTracksQueryString(params: ListTracksParams = {}): strin
   if (params.onlyHiddenLive !== undefined) {
     search.set("onlyHiddenLive", String(params.onlyHiddenLive));
   }
+  if (params.familyMode !== undefined) {
+    search.set("familyMode", String(params.familyMode));
+  }
+  if (params.contentRating !== undefined) {
+    search.set("contentRating", params.contentRating);
+  }
   const query = search.toString();
   return query.length > 0 ? `?${query}` : "";
 }
@@ -339,6 +363,9 @@ function buildStreamOptionsQueryString(streamOptions: StreamUrlOptions = {}): st
   }
   if (streamOptions.format !== undefined) {
     params.set("format", streamOptions.format);
+  }
+  if (streamOptions.variant !== undefined) {
+    params.set("variant", streamOptions.variant);
   }
   const qs = params.toString();
   return qs.length > 0 ? `?${qs}` : "";
@@ -377,6 +404,7 @@ export function createHumApiClient(
 
   return {
     ...createEqApiMethods(requestJson, requestVoid),
+    ...createFamilyModeApiMethods(requestJson),
     ...createLibraryAdminApiMethods(requestJson, requestVoid),
     ...createLyricsApiMethods(requestJson),
     ...createMetadataApiMethods(requestJson),

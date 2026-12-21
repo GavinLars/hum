@@ -50,6 +50,19 @@ export {
   SESSION_COOKIE_NAME,
   createPassphraseAuth,
 } from "./auth.js";
+export {
+  type CleanReleaseFetchLike,
+  type CleanReleaseFinder,
+  type CleanReleaseFinderOptions,
+  type CleanReleaseSleepFn,
+  DEFAULT_CLEAN_RELEASE_BASE_BACKOFF_MS,
+  DEFAULT_CLEAN_RELEASE_MAX_RETRIES,
+  DEFAULT_CLEAN_RELEASE_MIN_INTERVAL_MS,
+  DEFAULT_CLEAN_RELEASE_TIMEOUT_MS,
+  DEFAULT_ITUNES_SEARCH_BASE_URL,
+  DEFAULT_MUSICBRAINZ_CLEAN_BASE_URL,
+  createCleanReleaseFinder,
+} from "./clean-release-finder.js";
 export { ApiError, type ApiErrorBody, type ApiErrorCode } from "./errors.js";
 export {
   DEFAULT_LRCLIB_BASE_URL,
@@ -90,6 +103,7 @@ export interface ServerConfig {
   readonly secureCookies: boolean;
   readonly artworkCacheDir?: string | undefined;
   readonly transcodeCacheDir?: string | undefined;
+  readonly cleanVariantsDir?: string | undefined;
   readonly transcodeCacheMaxBytes: number;
   readonly ffmpegPath?: string | undefined;
   readonly staticAssetsDir?: string | undefined;
@@ -116,6 +130,11 @@ function resolveDefaultTranscodeCacheDir(): string {
   return path.resolve(currentDir, "../../../data/transcode-cache");
 }
 
+function resolveDefaultCleanVariantsDir(): string {
+  const currentDir = path.dirname(fileURLToPath(import.meta.url));
+  return path.resolve(currentDir, "../../../data/clean-variants");
+}
+
 export function loadServerConfig(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): ServerConfig {
@@ -139,6 +158,9 @@ export function loadServerConfig(
   const transcodeCacheDir =
     env.HUM_TRANSCODE_CACHE_DIR?.trim() ||
     (dbPath !== ":memory:" ? resolveDefaultTranscodeCacheDir() : undefined);
+  const cleanVariantsDir =
+    env.HUM_CLEAN_VARIANTS_DIR?.trim() ||
+    (dbPath !== ":memory:" ? resolveDefaultCleanVariantsDir() : undefined);
   const rawMaxCacheBytes = env.HUM_TRANSCODE_CACHE_MAX_BYTES?.trim();
   const parsedMaxCacheBytes =
     rawMaxCacheBytes && /^\d+$/.test(rawMaxCacheBytes)
@@ -163,6 +185,7 @@ export function loadServerConfig(
     secureCookies,
     artworkCacheDir,
     transcodeCacheDir,
+    cleanVariantsDir,
     transcodeCacheMaxBytes,
     ffmpegPath,
     staticAssetsDir,
@@ -204,6 +227,12 @@ export function startServer(
     artworkCacheDir: overrides.artworkCacheDir ?? config.artworkCacheDir,
     maxArtworkBytes: overrides.maxArtworkBytes,
     transcodeCacheDir: overrides.transcodeCacheDir ?? config.transcodeCacheDir,
+    cleanVariantsDir: overrides.cleanVariantsDir ?? config.cleanVariantsDir,
+    cleanReleaseFinder: overrides.cleanReleaseFinder,
+    cleanReleaseFetch: overrides.cleanReleaseFetch,
+    cleanReleaseTimeoutMs: overrides.cleanReleaseTimeoutMs,
+    cleanReleaseMinIntervalMs: overrides.cleanReleaseMinIntervalMs,
+    cleanReleaseSleep: overrides.cleanReleaseSleep,
     transcodeCacheMaxBytes: overrides.transcodeCacheMaxBytes ?? config.transcodeCacheMaxBytes,
     ffmpegPath: overrides.ffmpegPath ?? config.ffmpegPath,
     staticAssetsDir: overrides.staticAssetsDir ?? config.staticAssetsDir,

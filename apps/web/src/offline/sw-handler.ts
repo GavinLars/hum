@@ -44,9 +44,12 @@ export interface ServiceWorkerHandlers {
 export function createServiceWorkerHandlers(deps: ServiceWorkerHandlerDeps): ServiceWorkerHandlers {
   async function handleTrackStreamRequest(request: Request, url: URL): Promise<Response> {
     const cache = await deps.caches.open(OFFLINE_AUDIO_CACHE_NAME);
-    const canonicalUrl = `${url.origin}${url.pathname}`;
-    const cached =
-      (await cache.match(canonicalUrl)) ?? (await cache.match(request, { ignoreSearch: true }));
+    const requestedVariant = url.searchParams.get("variant") === "clean" ? "clean" : "original";
+    const canonicalUrl =
+      requestedVariant === "clean"
+        ? `${url.origin}${url.pathname}?variant=clean`
+        : `${url.origin}${url.pathname}`;
+    const cached = await cache.match(canonicalUrl);
 
     if (cached && cached.headers.get("Content-Length") !== "0") {
       return buildRangedAudioResponse(cached, request);

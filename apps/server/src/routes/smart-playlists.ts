@@ -34,13 +34,14 @@ export function createSmartPlaylistRoutes({ db, playlistEngine }: SmartPlaylistR
   routes.post("/smart-playlists/preview", async (c) => {
     const body = await parseJsonBody(c, PreviewSmartPlaylistBodySchema);
     const hideLiveRecordings = body.hideLiveRecordings ?? db.settings.getHideLiveRecordings();
+    const familyMode = body.familyMode ?? db.settings.getFamilyMode();
     const items = playlistEngine.evaluate(
       {
         ruleGroup: body.ruleGroup,
         sortOrder: body.sortOrder,
         limit: body.limit,
       },
-      { includeMissing: body.includeMissing, hideLiveRecordings },
+      { includeMissing: body.includeMissing, hideLiveRecordings, familyMode },
     );
     return c.json({
       items,
@@ -85,13 +86,14 @@ export function createSmartPlaylistRoutes({ db, playlistEngine }: SmartPlaylistR
     }
 
     const hideLiveRecordings = query.hideLiveRecordings ?? db.settings.getHideLiveRecordings();
+    const familyMode = query.familyMode ?? db.settings.getFamilyMode();
     const items = playlistEngine.evaluate(
       {
         ruleGroup: smartPlaylist.ruleGroup,
         sortOrder: smartPlaylist.sortOrder,
         limit: smartPlaylist.limit,
       },
-      { includeMissing: query.includeMissing, hideLiveRecordings },
+      { includeMissing: query.includeMissing, hideLiveRecordings, familyMode },
     );
     return c.json({
       smartPlaylist,

@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import type { EqualizerController } from "../hooks/use-equalizer";
+import type { FamilyModeController } from "../hooks/use-family-mode";
 import type { LibraryRootsController } from "../hooks/use-library-roots";
 import type { LibrarySettingsController } from "../hooks/use-library-settings";
 import {
@@ -33,6 +34,7 @@ export interface SettingsViewProps {
   readonly eq: EqualizerController;
   readonly libraryRoots: LibraryRootsController;
   readonly librarySettings: LibrarySettingsController;
+  readonly familyMode: FamilyModeController;
   readonly offline: OfflineBundlesController;
   readonly tags: readonly Tag[];
   readonly isOnline: boolean;
@@ -52,6 +54,7 @@ export function SettingsView({
   eq,
   libraryRoots,
   librarySettings,
+  familyMode,
   offline,
   tags,
   isOnline,
@@ -170,23 +173,50 @@ export function SettingsView({
             </div>
           </div>
 
-          <div className="settings-row settings-row--placeholder">
+          <div className="settings-row">
             <div className="settings-row-copy">
               <div className="settings-row-title-line">
                 <ShieldCheck size={15} className="settings-inline-icon" />
                 <span className="settings-row-title">Family Mode</span>
-                <span className="offline-pill offline-pill--cached">Coming Soon</span>
+                <span
+                  className={`offline-pill ${
+                    familyMode.enabled ? "offline-pill--ready" : "offline-pill--cached"
+                  }`}
+                >
+                  {familyMode.enabled ? "Active" : "Off"}
+                </span>
               </div>
               <div className="settings-row-sub">
-                Automatically play clean versions of explicit Tracks and hide un-cleaned explicit
-                Tracks when listening with family.
+                {familyMode.enabled
+                  ? `Playing clean versions for ${familyMode.cleanedTrackCount.toLocaleString()} explicit ${
+                      familyMode.cleanedTrackCount === 1 ? "track" : "tracks"
+                    } and hiding ${familyMode.uncleanedExplicitTrackCount.toLocaleString()} un-cleaned explicit ${
+                      familyMode.uncleanedExplicitTrackCount === 1 ? "track" : "tracks"
+                    }.`
+                  : `${familyMode.explicitTrackCount.toLocaleString()} explicit ${
+                      familyMode.explicitTrackCount === 1 ? "track" : "tracks"
+                    } detected (${familyMode.cleanedTrackCount.toLocaleString()} clean ready).`}
               </div>
             </div>
-            <div className="settings-row-control">
-              <label className="settings-switch settings-switch--disabled">
-                <input type="checkbox" checked={false} disabled aria-label="Family Mode" />
-                <span>Off</span>
+            <div className="settings-row-control settings-row-control--wrap">
+              <label className="settings-switch">
+                <input
+                  type="checkbox"
+                  checked={familyMode.enabled}
+                  disabled={!isOnline || familyMode.isUpdating}
+                  aria-label="Family Mode"
+                  onChange={(event) => void familyMode.setEnabled(event.target.checked)}
+                />
+                <span>{familyMode.enabled ? "On" : "Off"}</span>
               </label>
+              <button
+                type="button"
+                className="btn-secondary btn-xs"
+                disabled={!isOnline}
+                onClick={familyMode.openDrawer}
+              >
+                Manage Explicit &amp; Clean
+              </button>
             </div>
           </div>
         </div>

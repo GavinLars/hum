@@ -67,14 +67,14 @@ export function parseSafeRelativeTrackSegments(relativePath: string): readonly s
   return segments;
 }
 
-async function resolveRootDirectory(root: LibraryRoot): Promise<string> {
+async function resolveDirectoryBoundary(dirPath: string, label: string): Promise<string> {
   let rootRealPath: string;
   try {
-    rootRealPath = await realpath(root.path);
+    rootRealPath = await realpath(dirPath);
   } catch (err) {
     throw new MediaStreamerError(
       "ROOT_NOT_FOUND",
-      `LibraryRoot "${root.id}" path does not exist or is inaccessible: "${root.path}"`,
+      `${label} path does not exist or is inaccessible: "${dirPath}"`,
       { cause: err },
     );
   }
@@ -83,17 +83,15 @@ async function resolveRootDirectory(root: LibraryRoot): Promise<string> {
   try {
     rootStat = await stat(rootRealPath);
   } catch (err) {
-    throw new MediaStreamerError(
-      "IO_ERROR",
-      `Failed to stat LibraryRoot "${root.id}" at "${rootRealPath}"`,
-      { cause: err },
-    );
+    throw new MediaStreamerError("IO_ERROR", `Failed to stat ${label} at "${rootRealPath}"`, {
+      cause: err,
+    });
   }
 
   if (!rootStat.isDirectory()) {
     throw new MediaStreamerError(
       "VALIDATION_ERROR",
-      `LibraryRoot "${root.id}" is not a directory: "${rootRealPath}"`,
+      `${label} is not a directory: "${rootRealPath}"`,
     );
   }
 
@@ -135,16 +133,13 @@ async function assertAncestorsContained(
   }
 }
 
-/**
- * Canonicalizes and validates that a Track's audio file is a regular file strictly
- * contained within its registered LibraryRoot (blocking traversal and symlink escapes).
- */
-export async function resolveContainedTrackFile(
-  root: LibraryRoot,
+async function resolveContainedFileInBoundary(
+  boundaryDirPath: string,
+  boundaryLabel: string,
   relativePath: string,
 ): Promise<ContainedTrackFile> {
   const segments = parseSafeRelativeTrackSegments(relativePath);
-  const rootRealPath = await resolveRootDirectory(root);
+  const rootRealPath = await resolveDirectoryBoundary(boundaryDirPath, boundaryLabel);
 
   const lexicalCandidate = assertPathContained(
     rootRealPath,
@@ -160,7 +155,7 @@ export async function resolveContainedTrackFile(
     fileRealPath = await realpath(lexicalCandidate);
   } catch (err) {
     if (isErrnoWithCode(err, "ENOENT") || isErrnoWithCode(err, "ENOTDIR")) {
-      // Check for a dangling symlink at the leaf that points outside the LibraryRoot.
+      // Check for a dangling symlink at the leaf that points outside the boundary.
       try {
         const linkInfo = await lstat(lexicalCandidate);
         if (linkInfo.isSymbolicLink()) {
@@ -175,13 +170,13 @@ export async function resolveContainedTrackFile(
       }
       throw new MediaStreamerError(
         "TRACK_FILE_NOT_FOUND",
-        `Track file does not exist in LibraryRoot "${root.id}": "${relativePath}"`,
+        `Audio file does not exist in ${boundaryLabel}: "${relativePath}"`,
         { cause: err },
       );
     }
     throw new MediaStreamerError(
       "IO_ERROR",
-      `Failed to canonicalize Track file "${relativePath}" in LibraryRoot "${root.id}"`,
+      `Failed to canonicalize audio file "${relativePath}" in ${boundaryLabel}`,
       { cause: err },
     );
   }
@@ -195,13 +190,13 @@ export async function resolveContainedTrackFile(
     if (isErrnoWithCode(err, "ENOENT")) {
       throw new MediaStreamerError(
         "TRACK_FILE_NOT_FOUND",
-        `Track file disappeared in LibraryRoot "${root.id}": "${relativePath}"`,
+        `Audio file disappeared in ${boundaryLabel}: "${relativePath}"`,
         { cause: err },
       );
     }
     throw new MediaStreamerError(
       "IO_ERROR",
-      `Failed to stat Track file "${relativePath}" in LibraryRoot "${root.id}"`,
+      `Failed to stat audio file "${relativePath}" in ${boundaryLabel}`,
       { cause: err },
     );
   }
@@ -209,7 +204,7 @@ export async function resolveContainedTrackFile(
   if (!fileStat.isFile()) {
     throw new MediaStreamerError(
       "VALIDATION_ERROR",
-      `Track path is not a regular file: "${relativePath}"`,
+      `Audio path is not a regular file: "${relativePath}"`,
     );
   }
 
@@ -219,4 +214,30 @@ export async function resolveContainedTrackFile(
     sizeBytes: fileStat.size,
     mtimeMs: fileStat.mtimeMs,
   };
+}
+
+/**
+ * Canonicalizes and validates that a Track's audio file is a regular file strictly
+ * contained within its registered LibraryRoot (blocking traversal and symlink escapes).
+ */
+export async function resolveContainedTrackFile(
+  root: LibraryRoot,
+  relativePath: string,
+): Promise<ContainedTrackFile> {
+  return resolveContainedFileInBoundary(root.path, `LibraryRoot "${root.id}"`, relativePath);
+}
+
+/**
+ * Canonicalizes and validates that a generated CleanVariant audio file is a regular file
+ * strictly contained within the app-managed `data/clean-variants/` directory.
+ */
+export async function resolveContainedCleanVariantFile(
+  cleanVariantsDir: string,
+  generatedAudioPath: string,
+): Promise<ContainedTrackFile> {
+  return resolveContainedFileInBoundary(
+    cleanVariantsDir,
+    "CleanVariants directory",
+    generatedAudioPath,
+  );
 }

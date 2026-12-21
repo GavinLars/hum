@@ -1,6 +1,7 @@
 import type { Track } from "@hum/domain";
 import { GripVertical, ListStart, Pause, Play, X } from "lucide-react";
 import type { PointerEvent, Ref } from "react";
+import { ContentRatingBadge } from "./ContentRatingBadge";
 import { TrackArtwork } from "./TrackArtwork";
 import { formatDuration } from "./format";
 
@@ -140,7 +141,10 @@ export function QueueTrackRow({
       </span>
 
       <div className="queue-meta">
-        <div className="track-title">{track.metadata.title}</div>
+        <div className="track-title track-title-with-badge">
+          <span className="track-title-text">{track.metadata.title}</span>
+          <ContentRatingBadge track={track} compact />
+        </div>
         <div className="track-subline">
           {track.metadata.artist && onNavigateToArtist && isOnline ? (
             <button

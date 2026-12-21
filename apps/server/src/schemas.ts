@@ -3,9 +3,12 @@ import {
   AddPlaylistTracksInputSchema,
   AlbumListSortFieldSchema,
   ArtistListSortFieldSchema,
+  CleanVariantInputSchema,
+  ContentRatingSchema,
   CreatePlaylistInputSchema,
   EqBandsSchema,
   EqGainDbSchema,
+  FamilyModeReviewFilterSchema,
   LibraryRootKindSchema,
   ListeningProfileNameSchema,
   MAX_ARTIST_TOP_TRACKS_LIMIT,
@@ -20,6 +23,7 @@ import {
   SaveTrackLyricsInputSchema,
   SortDirectionSchema,
   SortOrderSchema,
+  StreamAudioVariantSchema,
   StreamProfileSchema,
   TagNameSchema,
   TrackListSortFieldSchema,
@@ -79,6 +83,8 @@ export const ListTracksQuerySchema = z.strictObject({
   includeMissing: QueryBooleanSchema.optional(),
   hideLiveRecordings: QueryBooleanSchema.optional(),
   onlyHiddenLive: QueryBooleanSchema.optional(),
+  familyMode: QueryBooleanSchema.optional(),
+  contentRating: ContentRatingSchema.optional(),
 });
 
 export const ListAlbumsQuerySchema = z.strictObject({
@@ -90,6 +96,7 @@ export const ListAlbumsQuerySchema = z.strictObject({
   cursor: z.string().min(1).optional(),
   includeMissing: QueryBooleanSchema.optional(),
   hideLiveRecordings: QueryBooleanSchema.optional(),
+  familyMode: QueryBooleanSchema.optional(),
 });
 
 export const ListArtistsQuerySchema = z.strictObject({
@@ -100,11 +107,13 @@ export const ListArtistsQuerySchema = z.strictObject({
   cursor: z.string().min(1).optional(),
   includeMissing: QueryBooleanSchema.optional(),
   hideLiveRecordings: QueryBooleanSchema.optional(),
+  familyMode: QueryBooleanSchema.optional(),
 });
 
 export const ListGenresQuerySchema = z.strictObject({
   includeMissing: QueryBooleanSchema.optional(),
   hideLiveRecordings: QueryBooleanSchema.optional(),
+  familyMode: QueryBooleanSchema.optional(),
 });
 
 export const GetArtistTopTracksQuerySchema = z.strictObject({
@@ -112,6 +121,7 @@ export const GetArtistTopTracksQuerySchema = z.strictObject({
   limit: createQueryIntSchema(1, MAX_ARTIST_TOP_TRACKS_LIMIT, "limit").optional(),
   refresh: QueryBooleanSchema.optional(),
   hideLiveRecordings: QueryBooleanSchema.optional(),
+  familyMode: QueryBooleanSchema.optional(),
 });
 
 export const SearchTracksQuerySchema = z.strictObject({
@@ -123,6 +133,7 @@ export const SearchTracksQuerySchema = z.strictObject({
   includeMissing: QueryBooleanSchema.optional(),
   hideLiveRecordings: QueryBooleanSchema.optional(),
   onlyHiddenLive: QueryBooleanSchema.optional(),
+  familyMode: QueryBooleanSchema.optional(),
 });
 
 export const UniversalSearchQuerySchema = z.strictObject({
@@ -130,6 +141,7 @@ export const UniversalSearchQuerySchema = z.strictObject({
   limit: createQueryIntSchema(1, MAX_UNIVERSAL_SEARCH_LIMIT, "limit").optional(),
   includeMissing: QueryBooleanSchema.optional(),
   hideLiveRecordings: QueryBooleanSchema.optional(),
+  familyMode: QueryBooleanSchema.optional(),
 });
 
 export const PatchLibrarySettingsBodySchema = UpdateLibrarySettingsInputSchema;
@@ -188,6 +200,7 @@ export const UpdateSmartPlaylistBodySchema = z
 export const EvaluateSmartPlaylistQuerySchema = z.strictObject({
   includeMissing: QueryBooleanSchema.optional(),
   hideLiveRecordings: QueryBooleanSchema.optional(),
+  familyMode: QueryBooleanSchema.optional(),
 });
 
 export const PreviewSmartPlaylistBodySchema = z.strictObject({
@@ -196,7 +209,20 @@ export const PreviewSmartPlaylistBodySchema = z.strictObject({
   limit: z.int().positive().max(MAX_SMART_PLAYLIST_LIMIT).nullable(),
   includeMissing: z.boolean().optional(),
   hideLiveRecordings: z.boolean().optional(),
+  familyMode: z.boolean().optional(),
 });
+
+export const FamilyModeReviewQuerySchema = z.strictObject({
+  filter: FamilyModeReviewFilterSchema.optional(),
+  q: z.string().max(200).optional(),
+  limit: createQueryIntSchema(1, 500, "limit").optional(),
+});
+
+export const SetContentRatingBodySchema = z.strictObject({
+  contentRating: ContentRatingSchema,
+});
+
+export const PutCleanVariantBodySchema = CleanVariantInputSchema;
 
 export const CreatePlaylistBodySchema = CreatePlaylistInputSchema;
 export const UpdatePlaylistBodySchema = UpdatePlaylistInputSchema;
@@ -211,6 +237,7 @@ export const StreamTrackQuerySchema = z.strictObject({
     "maxBitrateKbps",
   ).optional(),
   format: TranscodeFormatSchema.optional(),
+  variant: StreamAudioVariantSchema.optional(),
 });
 
 export const CreateListeningProfileBodySchema = z.strictObject({

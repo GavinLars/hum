@@ -876,4 +876,85 @@ describe("OfflineBundleManager", () => {
     expect(shellReadyIdx).toBeGreaterThan(-1);
     expect(bundleReadyIdx).toBeGreaterThan(shellReadyIdx);
   });
+
+  it("keys OfflineBundle cached audio by variant (clean vs original), filters un-cleaned explicit tracks in FamilyMode, and prunes both keys on delete", async () => {
+    const cleanTrack = makeTrack("trk-fm-clean", {
+      codec: "mp3",
+      bitrateKbps: 192,
+      contentRating: "clean",
+    });
+    const explicitCleaned = makeTrack("trk-fm-swapped", {
+      codec: "mp3",
+      bitrateKbps: 192,
+      contentRating: "explicit",
+      cleanVariantKind: "linked_track",
+    });
+    const explicitUncleaned = makeTrack("trk-fm-blocked", {
+      codec: "mp3",
+      bitrateKbps: 192,
+      contentRating: "explicit",
+      cleanVariantKind: null,
+    });
+
+    const requestedUrls: string[] = [];
+    const audioCache = createMemoryAudioCacheAdapter();
+    const store = createMemoryOfflineStore();
+
+    const manager = createOfflineBundleManager({
+      apiClient: createHumApiClient({
+        fetchImpl: async () => new Response("Not Found", { status: 404 }),
+      }),
+      store,
+      audioCache,
+      artworkCache: createMemoryAudioCacheAdapter(),
+      fetchImpl: async (url) => {
+        requestedUrls.push(url);
+        const isCleanReq = url.includes("variant=clean");
+        const bytes = new TextEncoder().encode(isCleanReq ? "CLEAN-BYTES" : "ORIG-BYTES");
+        return new Response(bytes, {
+          status: 200,
+          headers: {
+            "Content-Type": "audio/mpeg",
+            "X-Hum-Stream-Profile": "direct",
+            "X-Hum-Audio-Variant": isCleanReq ? "clean" : "original",
+          },
+        });
+      },
+    });
+
+    const bundle = await manager.downloadAlbumBundle(
+      { album: "Family Album", artist: "Artist" },
+      [cleanTrack, explicitCleaned, explicitUncleaned],
+      { familyMode: true },
+    );
+
+    expect(bundle.status).toBe("ready");
+    expect(bundle.audioVariant).toBe("clean");
+    // Un-cleaned explicit track is excluded from FamilyMode OfflineBundle
+    expect(bundle.trackIds).toEqual([cleanTrack.id, explicitCleaned.id]);
+    expect(
+      requestedUrls.some((u) => u.includes("trk-fm-swapped/stream") && u.includes("variant=clean")),
+    ).toBe(true);
+    expect(requestedUrls.some((u) => u.includes("trk-fm-blocked"))).toBe(false);
+
+    // Swapped track is stored strictly under the `?variant=clean` cache key
+    expect(
+      await audioCache.match(getCanonicalTrackCacheKey(explicitCleaned.id, "clean")),
+    ).toBeDefined();
+    expect(
+      await audioCache.match(getCanonicalTrackCacheKey(explicitCleaned.id, "original")),
+    ).toBeUndefined();
+    const cachedCleanRes = await manager.getCachedAudioResponse(explicitCleaned.id, "clean");
+    expect(await cachedCleanRes?.text()).toBe("CLEAN-BYTES");
+    expect(await manager.getCachedAudioResponse(explicitCleaned.id, "original")).toBeNull();
+
+    // Deleting bundle prunes both original and clean cache keys
+    await manager.deleteBundle(bundle.id);
+    expect(
+      await audioCache.match(getCanonicalTrackCacheKey(explicitCleaned.id, "clean")),
+    ).toBeUndefined();
+    expect(
+      await audioCache.match(getCanonicalTrackCacheKey(cleanTrack.id, "original")),
+    ).toBeUndefined();
+  });
 });

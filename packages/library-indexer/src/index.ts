@@ -18,6 +18,10 @@ export {
   type StoredArtwork,
   createArtworkCache,
 } from "./artwork-cache.js";
+export {
+  type ContentRatingTagSource,
+  extractContentRatingFromTags,
+} from "./content-rating.js";
 export { LibraryIndexerError, type LibraryIndexerErrorCode } from "./errors.js";
 export {
   createLibraryIndexer,

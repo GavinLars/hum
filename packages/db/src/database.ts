@@ -14,6 +14,10 @@ import {
   createArtworkRepository,
 } from "./repositories/artwork-repository.js";
 import { type BrowseRepository, createBrowseRepository } from "./repositories/browse-repository.js";
+import {
+  type CleanVariantRepository,
+  createCleanVariantRepository,
+} from "./repositories/clean-variant-repository.js";
 import { type EqRepository, createEqRepository } from "./repositories/eq-repository.js";
 import { type LyricsRepository, createLyricsRepository } from "./repositories/lyrics-repository.js";
 import {
@@ -81,6 +85,7 @@ export interface HumDatabase {
   readonly stats: StatsRepository;
   readonly metadataEnrichment: MetadataEnrichmentRepository;
   readonly artistTopTracks: ArtistTopTracksRepository;
+  readonly cleanVariants: CleanVariantRepository;
   /** Narrow read-only SQLite query seam for query engines such as `@hum/playlist-engine`. */
   readonly queryClient: ReadOnlySqliteQueryClient;
   migrate(): MigrationResult;
@@ -212,6 +217,7 @@ export function openHumDatabase(options: OpenDatabaseOptions): HumDatabase {
     stats: createStatsRepository(db, client, tracks),
     metadataEnrichment: createMetadataEnrichmentRepository(db, client),
     artistTopTracks: createArtistTopTracksRepository(db, client),
+    cleanVariants: createCleanVariantRepository(db, client),
     queryClient,
 
     migrate(): MigrationResult {

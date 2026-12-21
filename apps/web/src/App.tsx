@@ -19,6 +19,7 @@ import {
 import { useAuthBootstrap } from "./hooks/use-auth-bootstrap";
 import { useDebouncedValue } from "./hooks/use-debounced-value";
 import { useEqualizer } from "./hooks/use-equalizer";
+import { FamilyModeContext, useFamilyMode } from "./hooks/use-family-mode";
 import { useFileUploads } from "./hooks/use-file-uploads";
 import { useGlobalShortcuts } from "./hooks/use-global-shortcuts";
 import { useLibraryBrowse } from "./hooks/use-library-browse";
@@ -83,9 +84,11 @@ export function App(): React.JSX.Element {
     refreshRecapRef.current();
   }, []);
 
+  const familyModeEnabledRef = useRef(false);
   const offline = useOfflineBundles({
     apiClient: defaultApiClient,
     enabled: isAuthenticated,
+    getFamilyMode: () => familyModeEnabledRef.current,
     onPreferencesSynced: handlePreferencesSynced,
     onPlayEventsSynced: handlePlayEventsSynced,
   });
@@ -173,6 +176,15 @@ export function App(): React.JSX.Element {
   });
   refreshLibrarySettingsRef.current = librarySettings.refresh;
   hideLiveRecordingsRef.current = librarySettings.hideLiveRecordings;
+  familyModeEnabledRef.current = librarySettings.familyMode;
+
+  const familyMode = useFamilyMode({
+    isAuthenticated,
+    isOnline: offline.isOnline,
+    librarySettings,
+    onTrackUpdated: (updated) => syncTrackRef.current(updated),
+    onLibraryChanged: handleLibraryChanged,
+  });
 
   const libraryRoots = useLibraryRoots({
     isAuthenticated,
@@ -193,6 +205,7 @@ export function App(): React.JSX.Element {
   const player = useAudioPlayer(defaultApiClient, {
     isOnline: offline.isOnline,
     isAuthenticated,
+    familyMode: familyMode.enabled,
     onTrackPlayed: handleTrackPlayed,
     resolveOfflineAudioUrl: offline.resolveOfflineAudioBlobUrl,
     onQueueOfflinePlayEvent: offline.queuePlayEvent,
@@ -270,7 +283,8 @@ export function App(): React.JSX.Element {
     setEqOpen(false);
     setHiddenLiveDrawerOpen(false);
     setUniversalSearchOpen(false);
-  }, []);
+    familyMode.closeDrawer();
+  }, [familyMode.closeDrawer]);
 
   const {
     offlineResetNonce,
@@ -446,218 +460,226 @@ export function App(): React.JSX.Element {
   });
 
   return (
-    <div
-      className={`app-shell ${player.isPlaying ? "app-shell--playing" : ""} ${player.currentTrack ? "app-shell--has-track" : ""} ${desktopLyricsOpen && player.currentTrack ? "app-shell--lyrics-open" : ""}`}
-      onDragEnter={uploads.dragHandlers.onDragEnter}
-      onDragOver={uploads.dragHandlers.onDragOver}
-      onDragLeave={uploads.dragHandlers.onDragLeave}
-      onDrop={uploads.dragHandlers.onDrop}
-    >
-      <div className="ambient-backdrop" aria-hidden="true" />
+    <FamilyModeContext.Provider value={familyMode.enabled}>
+      <div
+        className={`app-shell ${player.isPlaying ? "app-shell--playing" : ""} ${player.currentTrack ? "app-shell--has-track" : ""} ${desktopLyricsOpen && player.currentTrack ? "app-shell--lyrics-open" : ""}`}
+        onDragEnter={uploads.dragHandlers.onDragEnter}
+        onDragOver={uploads.dragHandlers.onDragOver}
+        onDragLeave={uploads.dragHandlers.onDragLeave}
+        onDrop={uploads.dragHandlers.onDrop}
+      >
+        <div className="ambient-backdrop" aria-hidden="true" />
 
-      <input
-        ref={uploads.fileInputRef}
-        type="file"
-        multiple
-        accept="audio/*,.mp3,.flac,.m4a,.aac,.ogg,.opus,.wav"
-        className="sr-only"
-        onChange={uploads.handleFileInputChange}
-      />
-
-      <Sidebar
-        activeSection={activeSection}
-        selectedTag={selectedTag}
-        selectedPlaylistId={manualPlaylists.selectedPlaylistId}
-        selectedSmartPlaylistId={smartPlaylists.selectedPlaylistId}
-        tags={tags}
-        playlists={manualPlaylists.playlists}
-        smartPlaylists={smartPlaylists.smartPlaylists}
-        libraryRootCount={libraryRoots.libraryRoots.length}
-        queueCount={player.queueMetrics.upNextCount}
-        offlineBundleCount={offline.bundles.length}
-        pendingPreferenceCount={offline.pendingPreferences.length}
-        isOnline={offline.isOnline}
-        authEnabled={authState.status === "ready" ? authState.authEnabled : false}
-        onSelectSection={handleSelectSection}
-        onSelectTag={setSelectedTag}
-        onSelectPlaylist={handleSelectSidebarPlaylist}
-        onSelectSmartPlaylist={handleSelectSidebarSmartPlaylist}
-        onCreatePlaylist={playlistModals.openCreate}
-        onCreateSmartPlaylist={() => {
-          setSelectedTag(null);
-          vibes.selectVibe(null);
-          manualPlaylists.selectPlaylist(null);
-          smartPlaylists.openCreate();
-          setActiveSection("smart-playlists");
-        }}
-        onOpenUniversalSearch={() => setUniversalSearchOpen(true)}
-        onTriggerUpload={uploads.triggerFilePicker}
-        onLogout={auth.logout}
-      />
-
-      <main ref={mainContentRef} className="main-content">
-        <AppHeader
-          activeSection={activeSection}
-          sectionHeading={sectionHeading}
-          headerTrackCount={headerTrackCount}
-          headerCountUnit={headerCountUnit}
-          showLibraryTrackList={showLibraryTrackList}
-          showLibraryBrowseSwitcher={showLibraryBrowseSwitcher}
-          libraryBrowseMode={libraryBrowse.mode}
-          isBrowseDetailOpen={isBrowseDetailOpen}
-          albumSortBy={libraryBrowse.albumSortBy}
-          albumSortDirection={libraryBrowse.albumSortDirection}
-          artistSortBy={libraryBrowse.artistSortBy}
-          artistSortDirection={libraryBrowse.artistSortDirection}
-          searchInputRef={searchInputRef}
-          searchInput={searchInput}
-          debouncedSearch={debouncedSearch}
-          sortBy={sortBy}
-          sortDirection={sortDirection}
-          isOnline={offline.isOnline}
-          pendingPreferenceCount={offline.pendingPreferences.length}
-          isSyncingPreferences={offline.isSyncingPreferences}
-          tags={tags}
-          selectedTag={selectedTag}
-          errorBannerMessage={errorBannerMessage}
-          onLibraryBrowseModeChange={libraryBrowse.setMode}
-          onAlbumSortByChange={libraryBrowse.setAlbumSortBy}
-          onToggleAlbumSortDirection={libraryBrowse.toggleAlbumSortDirection}
-          onArtistSortByChange={libraryBrowse.setArtistSortBy}
-          onToggleArtistSortDirection={libraryBrowse.toggleArtistSortDirection}
-          onSearchInputChange={setSearchInput}
-          onSortByChange={setSortBy}
-          onToggleSortDirection={() =>
-            setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))
-          }
-          onTriggerUpload={uploads.triggerFilePicker}
-          onOpenOfflineBundles={() => handleSelectSection("offline")}
-          onOpenUniversalSearch={() => setUniversalSearchOpen(true)}
-          onOpenSettings={() => handleSelectSection("settings")}
-          onSyncPendingPreferences={() => void offline.syncPendingPreferences()}
-          onSelectTag={setSelectedTag}
-          librarySettings={librarySettings}
-          onOpenHiddenLiveDrawer={() => setHiddenLiveDrawerOpen(true)}
-          onDismissError={() => {
-            setActionError(null);
-            paginatedTracks.refresh();
-            libraryBrowse.refresh();
-          }}
+        <input
+          ref={uploads.fileInputRef}
+          type="file"
+          multiple
+          accept="audio/*,.mp3,.flac,.m4a,.aac,.ogg,.opus,.wav"
+          className="sr-only"
+          onChange={uploads.handleFileInputChange}
         />
 
-        <MainSectionView
+        <Sidebar
           activeSection={activeSection}
           selectedTag={selectedTag}
-          searchQuery={debouncedSearch}
-          showBrowseView={showBrowseView}
-          showLibraryTrackList={showLibraryTrackList}
+          selectedPlaylistId={manualPlaylists.selectedPlaylistId}
+          selectedSmartPlaylistId={smartPlaylists.selectedPlaylistId}
           tags={tags}
-          paginatedTracks={paginatedTracks}
-          libraryBrowse={libraryBrowse}
-          manualPlaylists={manualPlaylists}
-          smartPlaylists={smartPlaylists}
-          vibes={vibes}
-          recap={recap}
-          libraryRoots={libraryRoots}
-          librarySettings={librarySettings}
-          eq={eq}
-          onOpenEq={() => setEqOpen(true)}
-          onOpenHiddenLiveDrawer={() => setHiddenLiveDrawerOpen(true)}
-          onOpenDisliked={() => handleSelectSection("disliked")}
-          onSelectTagFromSettings={(tagName) => {
-            setSelectedTag(tagName);
-            setActiveSection("tags");
+          playlists={manualPlaylists.playlists}
+          smartPlaylists={smartPlaylists.smartPlaylists}
+          libraryRootCount={libraryRoots.libraryRoots.length}
+          queueCount={player.queueMetrics.upNextCount}
+          offlineBundleCount={offline.bundles.length}
+          pendingPreferenceCount={offline.pendingPreferences.length}
+          isOnline={offline.isOnline}
+          authEnabled={authState.status === "ready" ? authState.authEnabled : false}
+          onSelectSection={handleSelectSection}
+          onSelectTag={setSelectedTag}
+          onSelectPlaylist={handleSelectSidebarPlaylist}
+          onSelectSmartPlaylist={handleSelectSidebarSmartPlaylist}
+          onCreatePlaylist={playlistModals.openCreate}
+          onCreateSmartPlaylist={() => {
+            setSelectedTag(null);
+            vibes.selectVibe(null);
+            manualPlaylists.selectPlaylist(null);
+            smartPlaylists.openCreate();
+            setActiveSection("smart-playlists");
           }}
-          onOpenOfflineBundles={() => handleSelectSection("offline")}
-          offline={offline}
+          onOpenUniversalSearch={() => setUniversalSearchOpen(true)}
+          onTriggerUpload={uploads.triggerFilePicker}
+          onLogout={auth.logout}
+        />
+
+        <main ref={mainContentRef} className="main-content">
+          <AppHeader
+            activeSection={activeSection}
+            sectionHeading={sectionHeading}
+            headerTrackCount={headerTrackCount}
+            headerCountUnit={headerCountUnit}
+            showLibraryTrackList={showLibraryTrackList}
+            showLibraryBrowseSwitcher={showLibraryBrowseSwitcher}
+            libraryBrowseMode={libraryBrowse.mode}
+            isBrowseDetailOpen={isBrowseDetailOpen}
+            albumSortBy={libraryBrowse.albumSortBy}
+            albumSortDirection={libraryBrowse.albumSortDirection}
+            artistSortBy={libraryBrowse.artistSortBy}
+            artistSortDirection={libraryBrowse.artistSortDirection}
+            searchInputRef={searchInputRef}
+            searchInput={searchInput}
+            debouncedSearch={debouncedSearch}
+            sortBy={sortBy}
+            sortDirection={sortDirection}
+            isOnline={offline.isOnline}
+            pendingPreferenceCount={offline.pendingPreferences.length}
+            isSyncingPreferences={offline.isSyncingPreferences}
+            tags={tags}
+            selectedTag={selectedTag}
+            errorBannerMessage={errorBannerMessage}
+            onLibraryBrowseModeChange={libraryBrowse.setMode}
+            onAlbumSortByChange={libraryBrowse.setAlbumSortBy}
+            onToggleAlbumSortDirection={libraryBrowse.toggleAlbumSortDirection}
+            onArtistSortByChange={libraryBrowse.setArtistSortBy}
+            onToggleArtistSortDirection={libraryBrowse.toggleArtistSortDirection}
+            onSearchInputChange={setSearchInput}
+            onSortByChange={setSortBy}
+            onToggleSortDirection={() =>
+              setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))
+            }
+            onTriggerUpload={uploads.triggerFilePicker}
+            onOpenOfflineBundles={() => handleSelectSection("offline")}
+            onOpenUniversalSearch={() => setUniversalSearchOpen(true)}
+            onOpenSettings={() => handleSelectSection("settings")}
+            onSyncPendingPreferences={() => void offline.syncPendingPreferences()}
+            onSelectTag={setSelectedTag}
+            librarySettings={librarySettings}
+            onOpenHiddenLiveDrawer={() => setHiddenLiveDrawerOpen(true)}
+            onOpenFamilyModeDrawer={familyMode.openDrawer}
+            onDismissError={() => {
+              setActionError(null);
+              paginatedTracks.refresh();
+              libraryBrowse.refresh();
+            }}
+          />
+
+          <MainSectionView
+            activeSection={activeSection}
+            selectedTag={selectedTag}
+            searchQuery={debouncedSearch}
+            showBrowseView={showBrowseView}
+            showLibraryTrackList={showLibraryTrackList}
+            tags={tags}
+            paginatedTracks={paginatedTracks}
+            libraryBrowse={libraryBrowse}
+            manualPlaylists={manualPlaylists}
+            smartPlaylists={smartPlaylists}
+            vibes={vibes}
+            recap={recap}
+            libraryRoots={libraryRoots}
+            librarySettings={librarySettings}
+            familyMode={familyMode}
+            eq={eq}
+            onOpenEq={() => setEqOpen(true)}
+            onOpenHiddenLiveDrawer={() => setHiddenLiveDrawerOpen(true)}
+            onOpenDisliked={() => handleSelectSection("disliked")}
+            onSelectTagFromSettings={(tagName) => {
+              setSelectedTag(tagName);
+              setActiveSection("tags");
+            }}
+            onOpenOfflineBundles={() => handleSelectSection("offline")}
+            offline={offline}
+            player={player}
+            onShuffleTracks={handleShuffleTracks}
+            onPreferenceChange={handlePreferenceChange}
+            onToggleVibe={handleToggleVibe}
+            onSelectTagFromTrack={handleSelectTagFromTrack}
+            onEditMetadata={setEditingTrack}
+            onAddToPlaylist={playlistModals.openAddToPlaylist}
+            onOpenCreateManualPlaylist={playlistModals.openCreate}
+            onOpenEditManualPlaylist={playlistModals.openEdit}
+            onDeleteManualPlaylist={handleDeleteManualPlaylist}
+            onSaveSmartPlaylist={handleSaveSmartPlaylist}
+            onDeleteSmartPlaylist={handleDeleteSmartPlaylist}
+            onSaveSmartPlaylistAsManual={playlistModals.openSaveSmartPlaylist}
+            onSaveVibeAsManual={playlistModals.openSaveVibe}
+            onSaveQueueAsManual={playlistModals.openSaveQueue}
+            showQuickAccess={debouncedSearch.trim().length === 0}
+            offlineResetNonce={offlineResetNonce}
+            onQuickAccess={handleQuickAccess}
+            onNavigateToArtist={handleNavigateToArtist}
+            onNavigateToAlbum={handleNavigateToAlbum}
+          />
+        </main>
+
+        <PlaybackChrome
           player={player}
-          onShuffleTracks={handleShuffleTracks}
+          eq={eq}
+          isOnline={offline.isOnline}
+          isAuthenticated={isAuthenticated}
+          mobileSheetExpanded={mobileSheetExpanded}
+          desktopLyricsOpen={desktopLyricsOpen}
+          eqOpen={eqOpen}
+          getCachedLyrics={offline.getCachedLyrics}
+          onMobileSheetExpandedChange={setMobileSheetExpanded}
+          onToggleDesktopLyrics={() => setDesktopLyricsOpen((prev) => !prev)}
+          onCloseDesktopLyrics={() => setDesktopLyricsOpen(false)}
+          onToggleEq={() => setEqOpen((prev) => !prev)}
+          onOpenEq={() => setEqOpen(true)}
+          onCloseEq={() => setEqOpen(false)}
           onPreferenceChange={handlePreferenceChange}
           onToggleVibe={handleToggleVibe}
-          onSelectTagFromTrack={handleSelectTagFromTrack}
           onEditMetadata={setEditingTrack}
           onAddToPlaylist={playlistModals.openAddToPlaylist}
-          onOpenCreateManualPlaylist={playlistModals.openCreate}
-          onOpenEditManualPlaylist={playlistModals.openEdit}
-          onDeleteManualPlaylist={handleDeleteManualPlaylist}
-          onSaveSmartPlaylist={handleSaveSmartPlaylist}
-          onDeleteSmartPlaylist={handleDeleteSmartPlaylist}
-          onSaveSmartPlaylistAsManual={playlistModals.openSaveSmartPlaylist}
-          onSaveVibeAsManual={playlistModals.openSaveVibe}
-          onSaveQueueAsManual={playlistModals.openSaveQueue}
-          showQuickAccess={debouncedSearch.trim().length === 0}
-          offlineResetNonce={offlineResetNonce}
-          onQuickAccess={handleQuickAccess}
+          onSaveQueueAsPlaylist={playlistModals.openSaveQueue}
+          onOpenQueue={() => handleSelectSection("queue")}
+          onPlayWhenEmpty={handlePlayWhenEmpty}
           onNavigateToArtist={handleNavigateToArtist}
           onNavigateToAlbum={handleNavigateToAlbum}
         />
-      </main>
 
-      <PlaybackChrome
-        player={player}
-        eq={eq}
-        isOnline={offline.isOnline}
-        isAuthenticated={isAuthenticated}
-        mobileSheetExpanded={mobileSheetExpanded}
-        desktopLyricsOpen={desktopLyricsOpen}
-        eqOpen={eqOpen}
-        getCachedLyrics={offline.getCachedLyrics}
-        onMobileSheetExpandedChange={setMobileSheetExpanded}
-        onToggleDesktopLyrics={() => setDesktopLyricsOpen((prev) => !prev)}
-        onCloseDesktopLyrics={() => setDesktopLyricsOpen(false)}
-        onToggleEq={() => setEqOpen((prev) => !prev)}
-        onOpenEq={() => setEqOpen(true)}
-        onCloseEq={() => setEqOpen(false)}
-        onPreferenceChange={handlePreferenceChange}
-        onToggleVibe={handleToggleVibe}
-        onEditMetadata={setEditingTrack}
-        onAddToPlaylist={playlistModals.openAddToPlaylist}
-        onSaveQueueAsPlaylist={playlistModals.openSaveQueue}
-        onOpenQueue={() => handleSelectSection("queue")}
-        onPlayWhenEmpty={handlePlayWhenEmpty}
-        onNavigateToArtist={handleNavigateToArtist}
-        onNavigateToAlbum={handleNavigateToAlbum}
-      />
+        <MobileTabBar
+          activeSection={activeSection}
+          offlineBundleCount={offline.bundles.length}
+          isOnline={offline.isOnline}
+          onSelectSection={handleSelectSection}
+          onClearTag={() => setSelectedTag(null)}
+        />
 
-      <MobileTabBar
-        activeSection={activeSection}
-        offlineBundleCount={offline.bundles.length}
-        isOnline={offline.isOnline}
-        onSelectSection={handleSelectSection}
-        onClearTag={() => setSelectedTag(null)}
-      />
-
-      <AppOverlays
-        editingTrack={editingTrack}
-        hiddenLiveDrawerOpen={hiddenLiveDrawerOpen}
-        universalSearchOpen={universalSearchOpen}
-        isAuthenticated={isAuthenticated}
-        isOnline={offline.isOnline}
-        activeTrackId={player.currentTrack?.id ?? null}
-        librarySettings={librarySettings}
-        manualPlaylists={manualPlaylists}
-        playlistModals={playlistModals}
-        uploads={uploads}
-        onCloseMetadataDrawer={() => setEditingTrack(null)}
-        onCloseHiddenLiveDrawer={() => setHiddenLiveDrawerOpen(false)}
-        onCloseUniversalSearch={() => setUniversalSearchOpen(false)}
-        onSaveMetadata={handleSaveMetadata}
-        onAttachTag={handleAttachTag}
-        onDetachTag={handleDetachTag}
-        onToggleVibe={handleToggleVibe}
-        onPreferenceChange={handlePreferenceChange}
-        onLikeAndKeepLiveTrack={handleLikeAndKeepLiveTrack}
-        onPlayTrack={(track, contextTracks, contextSource) =>
-          player.playTrackFromList(track, contextTracks, contextSource)
-        }
-        onPlayTrackNext={player.playTrackNext}
-        onEnqueueTrack={player.enqueueTrack}
-        onOpenAlbumFromSearch={handleOpenAlbumFromSearch}
-        onOpenArtistFromSearch={handleOpenArtistFromSearch}
-        onOpenPlaylistFromSearch={handleOpenPlaylistFromSearch}
-        onOpenSmartPlaylistFromSearch={handleOpenSmartPlaylistFromSearch}
-        onOpenVibeFromSearch={handleOpenVibeFromSearch}
-      />
-    </div>
+        <AppOverlays
+          editingTrack={editingTrack}
+          hiddenLiveDrawerOpen={hiddenLiveDrawerOpen}
+          universalSearchOpen={universalSearchOpen}
+          isAuthenticated={isAuthenticated}
+          isOnline={offline.isOnline}
+          activeTrackId={player.currentTrack?.id ?? null}
+          librarySettings={librarySettings}
+          familyMode={familyMode}
+          manualPlaylists={manualPlaylists}
+          playlistModals={playlistModals}
+          uploads={uploads}
+          onCloseMetadataDrawer={() => setEditingTrack(null)}
+          onCloseHiddenLiveDrawer={() => setHiddenLiveDrawerOpen(false)}
+          onCloseUniversalSearch={() => setUniversalSearchOpen(false)}
+          onSaveMetadata={handleSaveMetadata}
+          onAttachTag={handleAttachTag}
+          onDetachTag={handleDetachTag}
+          onToggleVibe={handleToggleVibe}
+          onPreferenceChange={handlePreferenceChange}
+          onSetContentRating={async (trackId, rating) => {
+            await familyMode.setTrackContentRating(trackId, rating);
+          }}
+          onLikeAndKeepLiveTrack={handleLikeAndKeepLiveTrack}
+          onPlayTrack={(track, contextTracks, contextSource) =>
+            player.playTrackFromList(track, contextTracks, contextSource)
+          }
+          onPlayTrackNext={player.playTrackNext}
+          onEnqueueTrack={player.enqueueTrack}
+          onOpenAlbumFromSearch={handleOpenAlbumFromSearch}
+          onOpenArtistFromSearch={handleOpenArtistFromSearch}
+          onOpenPlaylistFromSearch={handleOpenPlaylistFromSearch}
+          onOpenSmartPlaylistFromSearch={handleOpenSmartPlaylistFromSearch}
+          onOpenVibeFromSearch={handleOpenVibeFromSearch}
+        />
+      </div>
+    </FamilyModeContext.Provider>
   );
 }

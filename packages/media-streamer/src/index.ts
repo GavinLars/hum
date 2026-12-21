@@ -11,6 +11,11 @@ export {
 } from "./audio-analyzer.js";
 export { MediaStreamerError, type MediaStreamerErrorCode } from "./errors.js";
 export {
+  type ContainedTrackFile,
+  resolveContainedCleanVariantFile,
+  resolveContainedTrackFile,
+} from "./path-containment.js";
+export {
   DEFAULT_TRANSCODE_BITRATE_KBPS,
   type DirectStreamNegotiationReason,
   FFMPEG_ALLOWED_INPUT_FORMATS,
@@ -30,6 +35,7 @@ export {
 } from "./profile.js";
 export {
   type AnalyzeTrackInput,
+  type CleanVariantStreamSource,
   type FullStreamHeaders,
   type LibraryRootLookup,
   type MediaStreamer,

@@ -20,6 +20,7 @@ import { useEscapeLayer } from "../hooks/use-overlay-dialog";
 import { useTrackLyrics } from "../hooks/use-track-lyrics";
 import { getCanonicalArtworkCacheKey } from "../offline/sw-constants";
 import type { AudioPlayerController } from "../player/use-audio-player";
+import { ContentRatingBadge } from "./ContentRatingBadge";
 import { PreferenceButtons } from "./PreferenceButtons";
 import { QueuePanel } from "./QueuePanel";
 import { SyncedLyricsView } from "./SyncedLyricsView";
@@ -131,7 +132,10 @@ export function MobileNowPlaying({
                 onClick={() => onExpandedChange(true)}
                 aria-label={`Open Now Playing for ${currentTrack.metadata.title}`}
               >
-                <span className="mini-player-title">{currentTrack.metadata.title}</span>
+                <span className="mini-player-title track-title-with-badge">
+                  <span className="track-title-text">{currentTrack.metadata.title}</span>
+                  <ContentRatingBadge track={currentTrack} compact />
+                </span>
               </button>
               <div className="mini-player-artist">
                 {player.statusNotice ? (
@@ -367,7 +371,10 @@ export function MobileNowPlaying({
                 <>
                   <div className="sheet-meta-row">
                     <div className="sheet-meta-text">
-                      <h2 className="sheet-title">{currentTrack.metadata.title}</h2>
+                      <h2 className="sheet-title track-title-with-badge">
+                        <span className="track-title-text">{currentTrack.metadata.title}</span>
+                        <ContentRatingBadge track={currentTrack} />
+                      </h2>
                       <p className="sheet-artist">
                         {currentTrack.metadata.artist && onNavigateToArtist && isOnline ? (
                           <button

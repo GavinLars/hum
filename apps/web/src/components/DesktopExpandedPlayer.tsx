@@ -28,6 +28,7 @@ import {
   writeExpandedPlayerLayout,
 } from "../player/expanded-player-layout";
 import type { AudioPlayerController } from "../player/use-audio-player";
+import { ContentRatingBadge } from "./ContentRatingBadge";
 import { FixLyricsModal } from "./FixLyricsModal";
 import { PreferenceButtons } from "./PreferenceButtons";
 import { QueuePanel } from "./QueuePanel";
@@ -241,8 +242,12 @@ export function DesktopExpandedPlayer({
 
             <div className="desktop-expanded-meta-row">
               <div className="desktop-expanded-meta-text">
-                <h2 className="desktop-expanded-title" title={currentTrack.metadata.title}>
-                  {currentTrack.metadata.title}
+                <h2
+                  className="desktop-expanded-title track-title-with-badge"
+                  title={currentTrack.metadata.title}
+                >
+                  <span className="track-title-text">{currentTrack.metadata.title}</span>
+                  <ContentRatingBadge track={currentTrack} />
                 </h2>
                 <p className="desktop-expanded-artist">
                   {currentTrack.metadata.artist && onNavigateToArtist && isOnline ? (

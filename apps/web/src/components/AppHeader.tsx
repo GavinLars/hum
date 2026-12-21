@@ -18,6 +18,7 @@ import {
   RefreshCw,
   Search,
   Settings,
+  ShieldCheck,
   Upload,
   WifiOff,
   X,
@@ -190,6 +191,7 @@ export interface AppHeaderProps {
   readonly onDismissError: () => void;
   readonly librarySettings?: LibrarySettingsController | undefined;
   readonly onOpenHiddenLiveDrawer?: (() => void) | undefined;
+  readonly onOpenFamilyModeDrawer?: (() => void) | undefined;
 }
 
 export function AppHeader({
@@ -233,6 +235,7 @@ export function AppHeader({
   onDismissError,
   librarySettings,
   onOpenHiddenLiveDrawer,
+  onOpenFamilyModeDrawer,
 }: AppHeaderProps): React.JSX.Element {
   const isAlbumsGrid = showLibraryBrowseSwitcher && libraryBrowseMode === "albums";
   const isArtistsGrid = showLibraryBrowseSwitcher && libraryBrowseMode === "artists";
@@ -261,6 +264,19 @@ export function AppHeader({
           </div>
 
           <div className="top-bar-utility-actions">
+            {librarySettings?.familyMode ? (
+              <button
+                type="button"
+                className="family-mode-header-pill"
+                disabled={!isOnline}
+                onClick={onOpenFamilyModeDrawer ?? onOpenSettings}
+                aria-label="Family Mode active — manage explicit and clean tracks"
+                title="Family Mode is active — click to manage explicit and clean tracks"
+              >
+                <ShieldCheck size={13} />
+                <span>Family Mode</span>
+              </button>
+            ) : null}
             <button
               type="button"
               className="icon-btn top-bar-utility-btn"

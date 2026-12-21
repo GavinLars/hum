@@ -133,6 +133,7 @@ describe("LibrarySettings schemas", () => {
     expect(HIDE_LIVE_RECORDINGS_SETTING_KEY).toBe("library.hideLiveRecordings");
     expect(LibrarySettingsSchema.parse({ hideLiveRecordings: true })).toEqual({
       hideLiveRecordings: true,
+      familyMode: false,
     });
     expect(
       LibrarySettingsStatusSchema.parse({
@@ -144,10 +145,15 @@ describe("LibrarySettings schemas", () => {
       hideLiveRecordings: true,
       hiddenLiveTrackCount: 142,
       likedLiveTrackCount: 3,
+      familyMode: false,
+      explicitTrackCount: 0,
+      cleanedTrackCount: 0,
+      uncleanedExplicitTrackCount: 0,
     });
     expect(UpdateLibrarySettingsInputSchema.safeParse({}).success).toBe(false);
     expect(UpdateLibrarySettingsInputSchema.safeParse({ hideLiveRecordings: false }).success).toBe(
       true,
     );
+    expect(UpdateLibrarySettingsInputSchema.safeParse({ familyMode: true }).success).toBe(true);
   });
 });

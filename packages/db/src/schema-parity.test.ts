@@ -335,6 +335,64 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
           VALUES ('bad', 1, 'bad', 'Bad', 'not_found', '2026-12-21T00:00:00.000Z');
         `),
       ).toThrow();
+
+      // Confirm 0014_family_mode_and_clean_variants added content_rating/source columns with defaults
+      // and created clean_variants with strict CHECK constraints on upgraded DBs.
+      const legacyRatingRow = legacyClient
+        .prepare(
+          "SELECT content_rating, content_rating_source FROM tracks WHERE id = 'legacy-track'",
+        )
+        .get();
+      expect(legacyRatingRow).toEqual({
+        content_rating: "unknown",
+        content_rating_source: "unknown",
+      });
+
+      legacyClient.exec(`
+        UPDATE tracks
+        SET content_rating = 'explicit', content_rating_source = 'tag'
+        WHERE id = 'legacy-track';
+        INSERT INTO tracks (
+          id, library_root_id, relative_path, content_hash, codec, duration_seconds,
+          size_bytes, mtime_ms, title, added_at, updated_at, content_rating, content_rating_source
+        ) VALUES (
+          'legacy-clean-track', 'legacy-root', 'demo-clean.opus', 'hash-clean', 'opus', 180,
+          1024, 1700000000000, 'Legacy Track (Clean)', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z',
+          'clean', 'manual'
+        );
+        INSERT INTO clean_variants (track_id, kind, linked_track_id, generated_audio_path, created_at, updated_at)
+        VALUES ('legacy-track', 'linked_track', 'legacy-clean-track', NULL, '2026-12-21T00:00:00.000Z', '2026-12-21T00:00:00.000Z');
+      `);
+
+      const variantRow = legacyClient
+        .prepare(
+          "SELECT track_id, kind, linked_track_id, generated_audio_path FROM clean_variants WHERE track_id = 'legacy-track'",
+        )
+        .get();
+      expect(variantRow).toEqual({
+        track_id: "legacy-track",
+        kind: "linked_track",
+        linked_track_id: "legacy-clean-track",
+        generated_audio_path: null,
+      });
+
+      // Reject invalid content_rating enum values
+      expect(() =>
+        legacyClient.exec("UPDATE tracks SET content_rating = 'pg13' WHERE id = 'legacy-track';"),
+      ).toThrow();
+      // Reject self-referencing linked_track_id or mixed generated_audio_path payloads
+      expect(() =>
+        legacyClient.exec(`
+          INSERT INTO clean_variants (track_id, kind, linked_track_id, generated_audio_path, created_at, updated_at)
+          VALUES ('legacy-clean-track', 'linked_track', 'legacy-clean-track', NULL, '2026-12-21T00:00:00.000Z', '2026-12-21T00:00:00.000Z');
+        `),
+      ).toThrow();
+      expect(() =>
+        legacyClient.exec(`
+          INSERT INTO clean_variants (track_id, kind, linked_track_id, generated_audio_path, created_at, updated_at)
+          VALUES ('legacy-clean-track', 'generated_audio', 'legacy-track', 'clean.opus', '2026-12-21T00:00:00.000Z', '2026-12-21T00:00:00.000Z');
+        `),
+      ).toThrow();
     } finally {
       legacyClient.close();
     }

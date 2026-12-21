@@ -1,6 +1,7 @@
 import type {
   AlbumSummary,
   ArtistSummary,
+  ContentRating,
   PlaybackContextSource,
   PlaylistSummary,
   Preference,
@@ -9,17 +10,24 @@ import type {
   Vibe,
   VibeId,
 } from "@hum/domain";
+import { lazy } from "react";
 import type { TrackMetadataUpdate } from "../api/client";
+import type { FamilyModeController } from "../hooks/use-family-mode";
 import type { FileUploadsController } from "../hooks/use-file-uploads";
 import type { LibrarySettingsController } from "../hooks/use-library-settings";
 import type { PlaylistModalsController } from "../hooks/use-playlist-modals";
 import type { PlaylistsController } from "../hooks/use-playlists";
 import { AddToPlaylistModal } from "./AddToPlaylistModal";
 import { HiddenLiveTracksDrawer } from "./HiddenLiveTracksDrawer";
+import { LazyViewBoundary } from "./LazyViewBoundary";
 import { PlaylistEditorModal } from "./PlaylistEditorModal";
 import { TrackMetadataDrawer } from "./TrackMetadataDrawer";
 import { UniversalSearchModal } from "./UniversalSearchModal";
 import { UploadDropzone } from "./UploadDropzone";
+
+const LazyFamilyModeReviewDrawer = lazy(() =>
+  import("./FamilyModeReviewDrawer").then((m) => ({ default: m.FamilyModeReviewDrawer })),
+);
 
 export interface AppOverlaysProps {
   readonly editingTrack: Track | null;
@@ -29,6 +37,7 @@ export interface AppOverlaysProps {
   readonly isOnline: boolean;
   readonly activeTrackId: string | null;
   readonly librarySettings: LibrarySettingsController;
+  readonly familyMode: FamilyModeController;
   readonly manualPlaylists: PlaylistsController;
   readonly playlistModals: PlaylistModalsController;
   readonly uploads: FileUploadsController;
@@ -40,6 +49,7 @@ export interface AppOverlaysProps {
   readonly onDetachTag: (trackId: string, tagName: string) => Promise<void>;
   readonly onToggleVibe: (track: Track, vibeId: VibeId) => Promise<void>;
   readonly onPreferenceChange: (track: Track, next: Preference) => void;
+  readonly onSetContentRating?: (trackId: string, rating: ContentRating) => Promise<void>;
   readonly onLikeAndKeepLiveTrack: (track: Track) => void;
   readonly onPlayTrack: (
     track: Track,
@@ -63,6 +73,7 @@ export function AppOverlays({
   isOnline,
   activeTrackId,
   librarySettings,
+  familyMode,
   manualPlaylists,
   playlistModals,
   uploads,
@@ -74,6 +85,7 @@ export function AppOverlays({
   onDetachTag,
   onToggleVibe,
   onPreferenceChange,
+  onSetContentRating,
   onLikeAndKeepLiveTrack,
   onPlayTrack,
   onPlayTrackNext,
@@ -109,7 +121,26 @@ export function AppOverlays({
         onDetachTag={onDetachTag}
         onToggleVibe={onToggleVibe}
         onPreferenceChange={onPreferenceChange}
+        onSetContentRating={onSetContentRating}
       />
+
+      {familyMode.drawerOpen ? (
+        <LazyViewBoundary resetKey="family-mode-drawer" label="Family Mode Review">
+          <LazyFamilyModeReviewDrawer
+            open={familyMode.drawerOpen}
+            isOnline={isOnline}
+            familyMode={familyMode}
+            activeTrackId={activeTrackId}
+            onClose={familyMode.closeDrawer}
+            onPlayTrack={(track, contextTracks) =>
+              onPlayTrack(track, contextTracks, {
+                kind: "library",
+                label: "Explicit Tracks Review",
+              })
+            }
+          />
+        </LazyViewBoundary>
+      ) : null}
 
       <HiddenLiveTracksDrawer
         open={hiddenLiveDrawerOpen}

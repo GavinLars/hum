@@ -31,6 +31,10 @@ export type {
   ListGenresInput,
 } from "./repositories/browse-repository.js";
 export type {
+  CleanVariantRepository,
+  ListExplicitReviewInput,
+} from "./repositories/clean-variant-repository.js";
+export type {
   CreateListeningProfileInput,
   EqRepository,
   TrackAudioAnalysisCounts,

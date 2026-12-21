@@ -432,4 +432,68 @@ describe("Service Worker fetch & cache contract", () => {
     await handlers.handleActivate();
     expect(await cacheStorage.keys()).toContain(OFFLINE_ARTWORK_CACHE_NAME);
   });
+
+  it("isolates ?variant=clean cached audio from original audio so FamilyMode never falls back to explicit bytes", async () => {
+    const cacheStorage = createMemorySwCacheStorage(origin);
+    const audioCache = await cacheStorage.open(OFFLINE_AUDIO_CACHE_NAME);
+    const explicitBytes = new TextEncoder().encode("EXPLICIT-BYTES");
+    const cleanBytes = new TextEncoder().encode("CLEAN-VARIANT-BYTES");
+
+    await audioCache.put(
+      getCanonicalTrackCacheKey("trk-explicit", "original"),
+      new Response(explicitBytes, {
+        status: 200,
+        headers: {
+          "Content-Type": "audio/mpeg",
+          "Content-Length": String(explicitBytes.byteLength),
+        },
+      }),
+    );
+
+    const networkFetch = vi.fn(
+      async () =>
+        new Response(cleanBytes, {
+          status: 200,
+          headers: { "Content-Type": "audio/mpeg" },
+        }),
+    );
+
+    const handlers = createServiceWorkerHandlers({
+      caches: cacheStorage,
+      fetchImpl: networkFetch,
+      origin,
+    });
+
+    // Requesting ?variant=clean when only original is cached MUST NOT return explicit cached bytes
+    const missCleanRes = await handlers.handleFetch(
+      new Request(`${origin}/api/tracks/trk-explicit/stream?variant=clean`),
+    );
+    expect(networkFetch).toHaveBeenCalledTimes(1);
+    expect(await missCleanRes?.text()).toBe("CLEAN-VARIANT-BYTES");
+
+    // Once ?variant=clean is cached, SW serves clean bytes offline while original still serves original
+    await audioCache.put(
+      getCanonicalTrackCacheKey("trk-explicit", "clean"),
+      new Response(cleanBytes, {
+        status: 200,
+        headers: {
+          "Content-Type": "audio/mpeg",
+          "Content-Length": String(cleanBytes.byteLength),
+        },
+      }),
+    );
+
+    networkFetch.mockClear();
+    const hitCleanRes = await handlers.handleFetch(
+      new Request(`${origin}/api/tracks/trk-explicit/stream?variant=clean`),
+    );
+    expect(networkFetch).not.toHaveBeenCalled();
+    expect(await hitCleanRes?.text()).toBe("CLEAN-VARIANT-BYTES");
+
+    const hitOriginalRes = await handlers.handleFetch(
+      new Request(`${origin}/api/tracks/trk-explicit/stream?profile=transcoded&format=aac`),
+    );
+    expect(networkFetch).not.toHaveBeenCalled();
+    expect(await hitOriginalRes?.text()).toBe("EXPLICIT-BYTES");
+  });
 });

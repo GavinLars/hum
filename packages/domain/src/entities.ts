@@ -179,6 +179,9 @@ export interface Track {
   readonly addedAt: string;
   readonly updatedAt: string;
   readonly missing: boolean;
+  readonly contentRating?: "explicit" | "clean" | "unknown" | undefined;
+  readonly contentRatingSource?: "tag" | "lyrics" | "manual" | "unknown" | undefined;
+  readonly cleanVariantKind?: "linked_track" | "generated_audio" | null | undefined;
 }
 
 export const TrackSchema: z.ZodType<Track> = z.strictObject({
@@ -199,6 +202,9 @@ export const TrackSchema: z.ZodType<Track> = z.strictObject({
   addedAt: IsoDateTimeSchema,
   updatedAt: IsoDateTimeSchema,
   missing: z.boolean(),
+  contentRating: z.enum(["explicit", "clean", "unknown"]).optional(),
+  contentRatingSource: z.enum(["tag", "lyrics", "manual", "unknown"]).optional(),
+  cleanVariantKind: z.enum(["linked_track", "generated_audio"]).nullable().optional(),
 });
 
 /**
@@ -341,6 +347,7 @@ export interface OfflineBundle {
   readonly totalBytes: number;
   readonly cachedTrackIds: readonly string[];
   readonly updatedAt: string;
+  readonly audioVariant?: "original" | "clean" | undefined;
 }
 
 export const OfflineBundleSchema: z.ZodType<OfflineBundle> = z
@@ -354,6 +361,7 @@ export const OfflineBundleSchema: z.ZodType<OfflineBundle> = z
     totalBytes: z.int().nonnegative(),
     cachedTrackIds: z.array(NonEmptyStringSchema),
     updatedAt: IsoDateTimeSchema,
+    audioVariant: z.enum(["original", "clean"]).optional(),
   })
   .refine((bundle) => {
     const trackSet = new Set(bundle.trackIds);

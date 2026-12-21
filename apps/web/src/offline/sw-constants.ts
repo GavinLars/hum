@@ -1,3 +1,5 @@
+import type { StreamAudioVariant } from "@hum/domain";
+
 export const APP_SHELL_CACHE_PREFIX = "hum-app-shell-";
 export const APP_SHELL_CACHE_NAME = `${APP_SHELL_CACHE_PREFIX}v2`;
 export const OFFLINE_AUDIO_CACHE_NAME = "hum-offline-audio-v1";
@@ -90,8 +92,12 @@ export function extractAppShellAssetUrlsFromHtml(html: string, origin: string): 
 export const TRACK_STREAM_PATH_PATTERN = /^\/api\/tracks\/[^/]+\/stream$/;
 export const ARTWORK_PATH_PATTERN = /^\/api\/artwork\/[0-9a-f]{64}$/;
 
-export function getCanonicalTrackCacheKey(trackId: string): string {
-  return `/api/tracks/${encodeURIComponent(trackId)}/stream`;
+export function getCanonicalTrackCacheKey(
+  trackId: string,
+  variant: StreamAudioVariant = "original",
+): string {
+  const base = `/api/tracks/${encodeURIComponent(trackId)}/stream`;
+  return variant === "clean" ? `${base}?variant=clean` : base;
 }
 
 export function getCanonicalArtworkCacheKey(artworkHash: string): string {

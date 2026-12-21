@@ -1,4 +1,4 @@
-import type { PlaybackContextSource, Track } from "@hum/domain";
+import { type PlaybackContextSource, type Track, isTrackHiddenInFamilyMode } from "@hum/domain";
 import { type MutableRefObject, useCallback } from "react";
 import type { AudioElementLike } from "./audio-events";
 import type { FlushedPlayEvent, ListeningTracker } from "./listening-tracker";
@@ -43,6 +43,7 @@ export interface UseQueueActionsParams {
   readonly consecutiveOfflineSkipsRef: MutableRefObject<number>;
   readonly listeningTrackerRef: MutableRefObject<ListeningTracker | null>;
   readonly isPlayingRef: MutableRefObject<boolean>;
+  readonly familyModeRef: MutableRefObject<boolean>;
   readonly prewarmScheduler: QueuePrewarmScheduler;
   readonly undo: QueueUndoController;
   readonly registerContextTracks: (tracks: readonly Track[], primary?: Track) => void;
@@ -89,6 +90,7 @@ export function useQueueActions(params: UseQueueActionsParams): QueueActionHandl
     consecutiveOfflineSkipsRef,
     listeningTrackerRef,
     isPlayingRef,
+    familyModeRef,
     prewarmScheduler,
     undo,
     registerContextTracks,
@@ -151,18 +153,44 @@ export function useQueueActions(params: UseQueueActionsParams): QueueActionHandl
       contextTracks: readonly Track[],
       contextSource?: PlaybackContextSource | null,
     ): void => {
+      const familyMode = familyModeRef.current;
+      const playableContext = familyMode
+        ? contextTracks.filter((item) => !isTrackHiddenInFamilyMode(item, true))
+        : contextTracks;
+
+      let effectiveTrack = track;
+      let skippedTarget = false;
+      if (isTrackHiddenInFamilyMode(track, familyMode)) {
+        skippedTarget = true;
+        const clickedIndex = contextTracks.findIndex((item) => item.id === track.id);
+        const nextAfter =
+          clickedIndex >= 0
+            ? contextTracks
+                .slice(clickedIndex + 1)
+                .find((item) => !isTrackHiddenInFamilyMode(item, true))
+            : undefined;
+        const fallback = nextAfter ?? playableContext[0];
+        if (!fallback) {
+          setStatusNotice("Skipped explicit track — no clean version available in Family Mode");
+          return;
+        }
+        effectiveTrack = fallback;
+      }
+
       consecutiveOfflineSkipsRef.current = 0;
       setErrorMessage(null);
-      setStatusNotice(null);
-      registerContextTracks(contextTracks, track);
+      setStatusNotice(
+        skippedTarget ? `Skipped explicit track “${track.metadata.title}” in Family Mode` : null,
+      );
+      registerContextTracks(playableContext, effectiveTrack);
 
-      const contextIds = contextTracks.map((item) => item.id);
-      if (!contextIds.includes(track.id)) {
-        contextIds.unshift(track.id);
+      const contextIds = playableContext.map((item) => item.id);
+      if (!contextIds.includes(effectiveTrack.id)) {
+        contextIds.unshift(effectiveTrack.id);
       }
 
       const previousState = queueStateRef.current;
-      const nextState = startPlaybackQueue(contextIds, track.id, previousState, {
+      const nextState = startPlaybackQueue(contextIds, effectiveTrack.id, previousState, {
         contextSource: contextSource ?? null,
       });
       applyContextStart(nextState, previousState);
@@ -170,6 +198,7 @@ export function useQueueActions(params: UseQueueActionsParams): QueueActionHandl
     [
       applyContextStart,
       consecutiveOfflineSkipsRef,
+      familyModeRef,
       queueStateRef,
       registerContextTracks,
       setErrorMessage,
@@ -179,17 +208,23 @@ export function useQueueActions(params: UseQueueActionsParams): QueueActionHandl
 
   const shuffleTracksFromList = useCallback(
     (contextTracks: readonly Track[], contextSource?: PlaybackContextSource | null): void => {
-      if (contextTracks.length === 0) {
+      const playableContext = familyModeRef.current
+        ? contextTracks.filter((item) => !isTrackHiddenInFamilyMode(item, true))
+        : contextTracks;
+      if (playableContext.length === 0) {
+        if (contextTracks.length > 0 && familyModeRef.current) {
+          setStatusNotice("No Family Mode playable tracks in this list");
+        }
         return;
       }
       consecutiveOfflineSkipsRef.current = 0;
       setErrorMessage(null);
       setStatusNotice(null);
-      registerContextTracks(contextTracks);
+      registerContextTracks(playableContext);
 
       const previousState = queueStateRef.current;
       const nextState = startShuffledPlaybackQueue(
-        contextTracks.map((item) => item.id),
+        playableContext.map((item) => item.id),
         previousState,
         { contextSource: contextSource ?? null },
       );
@@ -198,6 +233,7 @@ export function useQueueActions(params: UseQueueActionsParams): QueueActionHandl
     [
       applyContextStart,
       consecutiveOfflineSkipsRef,
+      familyModeRef,
       queueStateRef,
       registerContextTracks,
       setErrorMessage,
@@ -247,6 +283,10 @@ export function useQueueActions(params: UseQueueActionsParams): QueueActionHandl
 
   const enqueueTrack = useCallback(
     (track: Track): void => {
+      if (isTrackHiddenInFamilyMode(track, familyModeRef.current)) {
+        setStatusNotice(`Skipped explicit track “${track.metadata.title}” in Family Mode`);
+        return;
+      }
       registerContextTracks([], track);
       const prev = queueStateRef.current;
       if (prev.queue.trackIds.length === 0) {
@@ -258,11 +298,22 @@ export function useQueueActions(params: UseQueueActionsParams): QueueActionHandl
         setStatusNotice(`Added “${track.metadata.title}” to Queue`);
       }
     },
-    [autoPlayNextLoadRef, commitQueueState, queueStateRef, registerContextTracks, setStatusNotice],
+    [
+      autoPlayNextLoadRef,
+      commitQueueState,
+      familyModeRef,
+      queueStateRef,
+      registerContextTracks,
+      setStatusNotice,
+    ],
   );
 
   const playTrackNext = useCallback(
     (track: Track): void => {
+      if (isTrackHiddenInFamilyMode(track, familyModeRef.current)) {
+        setStatusNotice(`Skipped explicit track “${track.metadata.title}” in Family Mode`);
+        return;
+      }
       setErrorMessage(null);
       registerContextTracks([], track);
       const prev = queueStateRef.current;
@@ -280,6 +331,7 @@ export function useQueueActions(params: UseQueueActionsParams): QueueActionHandl
     [
       autoPlayNextLoadRef,
       commitQueueState,
+      familyModeRef,
       queueStateRef,
       registerContextTracks,
       setErrorMessage,

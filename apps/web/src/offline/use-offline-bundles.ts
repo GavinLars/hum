@@ -4,6 +4,7 @@ import type {
   PlaylistSummary,
   Preference,
   SmartPlaylist,
+  StreamAudioVariant,
   Track,
   Vibe,
   VibeId,
@@ -68,7 +69,7 @@ export interface OfflineBundlesController {
   syncPendingPreferences(): Promise<void>;
   syncPendingPlayEvents(): Promise<void>;
   requestPersistentStorage(): Promise<void>;
-  resolveOfflineAudioBlobUrl(trackId: string): Promise<string | null>;
+  resolveOfflineAudioBlobUrl(trackId: string, variant?: StreamAudioVariant): Promise<string | null>;
   getCachedLyrics(trackId: string): Promise<Lyrics | null>;
   clearError(): void;
 }
@@ -83,10 +84,13 @@ const DEFAULT_STORAGE_INFO: StoragePersistenceInfo = {
 export function useOfflineBundles(options: {
   readonly apiClient?: HumApiClient | undefined;
   readonly enabled: boolean;
+  readonly getFamilyMode?: (() => boolean) | undefined;
   readonly onPreferencesSynced?: ((tracks: readonly Track[]) => void) | undefined;
   readonly onPlayEventsSynced?: ((tracks: readonly Track[]) => void) | undefined;
 }): OfflineBundlesController {
   const apiClient = options.apiClient ?? defaultApiClient;
+  const getFamilyModeRef = useRef(options.getFamilyMode);
+  getFamilyModeRef.current = options.getFamilyMode;
   const onPreferencesSyncedRef = useRef(options.onPreferencesSynced);
   onPreferencesSyncedRef.current = options.onPreferencesSynced;
   const onPlayEventsSyncedRef = useRef(options.onPlayEventsSynced);
@@ -252,6 +256,7 @@ export function useOfflineBundles(options: {
       try {
         const result = await manager.downloadSmartPlaylist(playlist, {
           quality,
+          familyMode: getFamilyModeRef.current?.() ?? false,
           onProgress: (progress) => {
             setActiveDownload(progress);
           },
@@ -279,6 +284,7 @@ export function useOfflineBundles(options: {
       try {
         const result = await manager.downloadPlaylist(playlist, {
           quality,
+          familyMode: getFamilyModeRef.current?.() ?? false,
           onProgress: (progress) => {
             setActiveDownload(progress);
           },
@@ -307,6 +313,7 @@ export function useOfflineBundles(options: {
       try {
         const result = await manager.downloadAlbumBundle(albumSummary, tracks, {
           quality,
+          familyMode: getFamilyModeRef.current?.() ?? false,
           onProgress: (progress) => {
             setActiveDownload(progress);
           },
@@ -335,6 +342,7 @@ export function useOfflineBundles(options: {
       try {
         const result = await manager.downloadVibeBundle(vibe, tracks, {
           quality,
+          familyMode: getFamilyModeRef.current?.() ?? false,
           onProgress: (progress) => {
             setActiveDownload(progress);
           },
@@ -432,9 +440,9 @@ export function useOfflineBundles(options: {
   }, [getManager]);
 
   const resolveOfflineAudioBlobUrl = useCallback(
-    async (trackId: string): Promise<string | null> => {
+    async (trackId: string, variant?: StreamAudioVariant): Promise<string | null> => {
       try {
-        const cached = await getManager().getCachedAudioResponse(trackId);
+        const cached = await getManager().getCachedAudioResponse(trackId, variant);
         if (!cached) {
           return null;
         }

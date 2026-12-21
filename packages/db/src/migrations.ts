@@ -170,6 +170,26 @@ CREATE INDEX IF NOT EXISTS idx_artist_top_tracks_artist_fetched
   ON artist_top_tracks(artist_key, fetched_at);
 `;
 
+const FAMILY_MODE_CLEAN_VARIANTS_MIGRATION_SQL = `
+CREATE INDEX IF NOT EXISTS idx_tracks_content_rating ON tracks(content_rating);
+
+CREATE TABLE IF NOT EXISTS clean_variants (
+  track_id TEXT PRIMARY KEY NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('linked_track', 'generated_audio')),
+  linked_track_id TEXT REFERENCES tracks(id) ON DELETE CASCADE,
+  generated_audio_path TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  CHECK (
+    (kind = 'linked_track' AND linked_track_id IS NOT NULL AND linked_track_id != track_id AND generated_audio_path IS NULL)
+    OR (kind = 'generated_audio' AND generated_audio_path IS NOT NULL AND TRIM(generated_audio_path) != '' AND linked_track_id IS NULL)
+  )
+);
+
+CREATE INDEX IF NOT EXISTS idx_clean_variants_linked_track_id
+  ON clean_variants(linked_track_id);
+`;
+
 function seedBuiltInListeningProfiles(client: DatabaseSync, now: string): void {
   const insertProfile = client.prepare(`
     INSERT OR IGNORE INTO listening_profiles (
@@ -473,6 +493,28 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_smart_playlists_name_nocase
     id: "0013_artist_top_tracks",
     description: "Create artist_top_tracks table for cached real-world artist popularity rankings",
     sql: ARTIST_TOP_TRACKS_MIGRATION_SQL,
+  },
+  {
+    id: "0014_family_mode_and_clean_variants",
+    description:
+      "Add content_rating and content_rating_source columns on tracks and create clean_variants table for FamilyMode",
+    sql: FAMILY_MODE_CLEAN_VARIANTS_MIGRATION_SQL,
+    apply(client: DatabaseSync): void {
+      const columns = client.prepare('PRAGMA table_info("tracks")').all();
+      const hasContentRating = columns.some((row) => row.name === "content_rating");
+      if (!hasContentRating) {
+        client.exec(
+          "ALTER TABLE tracks ADD COLUMN content_rating TEXT NOT NULL DEFAULT 'unknown' CHECK (content_rating IN ('explicit', 'clean', 'unknown'));",
+        );
+      }
+      const hasContentRatingSource = columns.some((row) => row.name === "content_rating_source");
+      if (!hasContentRatingSource) {
+        client.exec(
+          "ALTER TABLE tracks ADD COLUMN content_rating_source TEXT NOT NULL DEFAULT 'unknown' CHECK (content_rating_source IN ('tag', 'lyrics', 'manual', 'unknown'));",
+        );
+      }
+      client.exec(FAMILY_MODE_CLEAN_VARIANTS_MIGRATION_SQL);
+    },
   },
 ];
 

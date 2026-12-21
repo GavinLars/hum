@@ -12,10 +12,15 @@ export interface LibrarySettingsController {
   readonly hideLiveRecordings: boolean;
   readonly hiddenLiveTrackCount: number;
   readonly likedLiveTrackCount: number;
+  readonly familyMode: boolean;
+  readonly explicitTrackCount: number;
+  readonly cleanedTrackCount: number;
+  readonly uncleanedExplicitTrackCount: number;
   readonly isLoading: boolean;
   readonly isUpdating: boolean;
   readonly errorMessage: string | null;
   setHideLiveRecordings(enabled: boolean): Promise<void>;
+  setFamilyMode(enabled: boolean): Promise<void>;
   refresh(): void;
   clearError(): void;
 }
@@ -29,10 +34,35 @@ export function useLibrarySettings(options: UseLibrarySettingsOptions): LibraryS
   const [hideLiveRecordings, setHideLiveRecordingsState] = useState(false);
   const [hiddenLiveTrackCount, setHiddenLiveTrackCount] = useState(0);
   const [likedLiveTrackCount, setLikedLiveTrackCount] = useState(0);
+  const [familyMode, setFamilyModeState] = useState(false);
+  const [explicitTrackCount, setExplicitTrackCount] = useState(0);
+  const [cleanedTrackCount, setCleanedTrackCount] = useState(0);
+  const [uncleanedExplicitTrackCount, setUncleanedExplicitTrackCount] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
   const [isUpdating, setIsUpdating] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [refreshNonce, setRefreshNonce] = useState(0);
+
+  const applyStatus = useCallback(
+    (status: {
+      readonly hideLiveRecordings: boolean;
+      readonly hiddenLiveTrackCount: number;
+      readonly likedLiveTrackCount: number;
+      readonly familyMode: boolean;
+      readonly explicitTrackCount: number;
+      readonly cleanedTrackCount: number;
+      readonly uncleanedExplicitTrackCount: number;
+    }): void => {
+      setHideLiveRecordingsState(status.hideLiveRecordings);
+      setHiddenLiveTrackCount(status.hiddenLiveTrackCount);
+      setLikedLiveTrackCount(status.likedLiveTrackCount);
+      setFamilyModeState(status.familyMode);
+      setExplicitTrackCount(status.explicitTrackCount);
+      setCleanedTrackCount(status.cleanedTrackCount);
+      setUncleanedExplicitTrackCount(status.uncleanedExplicitTrackCount);
+    },
+    [],
+  );
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: refreshNonce intentionally retriggers loading settings.
   useEffect(() => {
@@ -50,9 +80,7 @@ export function useLibrarySettings(options: UseLibrarySettingsOptions): LibraryS
         if (cancelled) {
           return;
         }
-        setHideLiveRecordingsState(status.hideLiveRecordings);
-        setHiddenLiveTrackCount(status.hiddenLiveTrackCount);
-        setLikedLiveTrackCount(status.likedLiveTrackCount);
+        applyStatus(status);
         setErrorMessage(null);
       })
       .catch((err: unknown) => {
@@ -71,7 +99,7 @@ export function useLibrarySettings(options: UseLibrarySettingsOptions): LibraryS
       cancelled = true;
       controller.abort();
     };
-  }, [apiClient, isAuthenticated, isOnline, refreshNonce]);
+  }, [apiClient, applyStatus, isAuthenticated, isOnline, refreshNonce]);
 
   const setHideLiveRecordings = useCallback(
     async (enabled: boolean): Promise<void> => {
@@ -82,9 +110,7 @@ export function useLibrarySettings(options: UseLibrarySettingsOptions): LibraryS
       setErrorMessage(null);
       try {
         const status = await apiClient.updateLibrarySettings({ hideLiveRecordings: enabled });
-        setHideLiveRecordingsState(status.hideLiveRecordings);
-        setHiddenLiveTrackCount(status.hiddenLiveTrackCount);
-        setLikedLiveTrackCount(status.likedLiveTrackCount);
+        applyStatus(status);
         onSettingsChangedRef.current?.();
       } catch (err: unknown) {
         setErrorMessage(err instanceof Error ? err.message : "Failed to update live filter");
@@ -92,7 +118,27 @@ export function useLibrarySettings(options: UseLibrarySettingsOptions): LibraryS
         setIsUpdating(false);
       }
     },
-    [apiClient, isAuthenticated, isOnline],
+    [apiClient, applyStatus, isAuthenticated, isOnline],
+  );
+
+  const setFamilyMode = useCallback(
+    async (enabled: boolean): Promise<void> => {
+      if (!isAuthenticated || !isOnline) {
+        return;
+      }
+      setIsUpdating(true);
+      setErrorMessage(null);
+      try {
+        const status = await apiClient.updateLibrarySettings({ familyMode: enabled });
+        applyStatus(status);
+        onSettingsChangedRef.current?.();
+      } catch (err: unknown) {
+        setErrorMessage(err instanceof Error ? err.message : "Failed to update Family Mode");
+      } finally {
+        setIsUpdating(false);
+      }
+    },
+    [apiClient, applyStatus, isAuthenticated, isOnline],
   );
 
   const refresh = useCallback((): void => {
@@ -108,23 +154,33 @@ export function useLibrarySettings(options: UseLibrarySettingsOptions): LibraryS
       hideLiveRecordings,
       hiddenLiveTrackCount,
       likedLiveTrackCount,
+      familyMode,
+      explicitTrackCount,
+      cleanedTrackCount,
+      uncleanedExplicitTrackCount,
       isLoading,
       isUpdating,
       errorMessage,
       setHideLiveRecordings,
+      setFamilyMode,
       refresh,
       clearError,
     }),
     [
+      cleanedTrackCount,
       clearError,
       errorMessage,
+      explicitTrackCount,
+      familyMode,
       hiddenLiveTrackCount,
       hideLiveRecordings,
       isLoading,
       isUpdating,
       likedLiveTrackCount,
       refresh,
+      setFamilyMode,
       setHideLiveRecordings,
+      uncleanedExplicitTrackCount,
     ],
   );
 }

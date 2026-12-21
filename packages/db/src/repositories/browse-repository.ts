@@ -17,7 +17,7 @@ import {
 import { z } from "zod";
 import { decodeBrowseCursor, encodeBrowseCursor } from "../cursor.js";
 import { HumDatabaseError } from "../errors.js";
-import { EXCLUDE_UNLIKED_LIVE_SQL } from "./track-query-helpers.js";
+import { EXCLUDE_UNCLEANED_EXPLICIT_SQL, EXCLUDE_UNLIKED_LIVE_SQL } from "./track-query-helpers.js";
 import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from "./track-repository.js";
 
 const NonEmptyStringSchema = z.string().trim().min(1);
@@ -36,6 +36,7 @@ const ListAlbumsInputSchema: z.ZodType<ListAlbumsInput> = z.strictObject({
   cursor: z.string().min(1).optional(),
   includeMissing: z.boolean().optional(),
   hideLiveRecordings: z.boolean().optional(),
+  familyMode: z.boolean().optional(),
 });
 
 export interface ListAlbumsInput {
@@ -47,6 +48,7 @@ export interface ListAlbumsInput {
   readonly cursor?: string | undefined;
   readonly includeMissing?: boolean | undefined;
   readonly hideLiveRecordings?: boolean | undefined;
+  readonly familyMode?: boolean | undefined;
 }
 
 export interface AlbumPage {
@@ -63,6 +65,7 @@ const ListArtistsInputSchema: z.ZodType<ListArtistsInput> = z.strictObject({
   cursor: z.string().min(1).optional(),
   includeMissing: z.boolean().optional(),
   hideLiveRecordings: z.boolean().optional(),
+  familyMode: z.boolean().optional(),
 });
 
 export interface ListArtistsInput {
@@ -73,6 +76,7 @@ export interface ListArtistsInput {
   readonly cursor?: string | undefined;
   readonly includeMissing?: boolean | undefined;
   readonly hideLiveRecordings?: boolean | undefined;
+  readonly familyMode?: boolean | undefined;
 }
 
 export interface ArtistPage {
@@ -84,11 +88,13 @@ export interface ArtistPage {
 const ListGenresInputSchema: z.ZodType<ListGenresInput> = z.strictObject({
   includeMissing: z.boolean().optional(),
   hideLiveRecordings: z.boolean().optional(),
+  familyMode: z.boolean().optional(),
 });
 
 export interface ListGenresInput {
   readonly includeMissing?: boolean | undefined;
   readonly hideLiveRecordings?: boolean | undefined;
+  readonly familyMode?: boolean | undefined;
 }
 
 const ListArtistAppearancesInputSchema: z.ZodType<ListArtistAppearancesInput> = z.strictObject({
@@ -96,6 +102,7 @@ const ListArtistAppearancesInputSchema: z.ZodType<ListArtistAppearancesInput> = 
   limit: PageLimitSchema.optional(),
   includeMissing: z.boolean().optional(),
   hideLiveRecordings: z.boolean().optional(),
+  familyMode: z.boolean().optional(),
 });
 
 export interface ListArtistAppearancesInput {
@@ -103,6 +110,7 @@ export interface ListArtistAppearancesInput {
   readonly limit?: number | undefined;
   readonly includeMissing?: boolean | undefined;
   readonly hideLiveRecordings?: boolean | undefined;
+  readonly familyMode?: boolean | undefined;
 }
 
 export interface BrowseRepository {
@@ -273,6 +281,9 @@ export function createBrowseRepository(rawClient: DatabaseSync): BrowseRepositor
       if (parsed.hideLiveRecordings === true) {
         whereClauses.push(EXCLUDE_UNLIKED_LIVE_SQL);
       }
+      if (parsed.familyMode === true) {
+        whereClauses.push(EXCLUDE_UNCLEANED_EXPLICIT_SQL);
+      }
       if (artistFilter !== null) {
         whereClauses.push("hum_primary_artist(t.artist, t.album_artist) = ? COLLATE NOCASE");
         params.push(extractPrimaryArtist(artistFilter) || artistFilter);
@@ -374,6 +385,9 @@ export function createBrowseRepository(rawClient: DatabaseSync): BrowseRepositor
       if (parsed.hideLiveRecordings === true) {
         whereClauses.push(EXCLUDE_UNLIKED_LIVE_SQL);
       }
+      if (parsed.familyMode === true) {
+        whereClauses.push(EXCLUDE_UNCLEANED_EXPLICIT_SQL);
+      }
       if (normalizedQuery.length > 0) {
         whereClauses.push(
           "LOWER(hum_primary_artist(t.artist, t.album_artist)) LIKE LOWER(?) ESCAPE '\\'",
@@ -448,6 +462,9 @@ export function createBrowseRepository(rawClient: DatabaseSync): BrowseRepositor
       if (parsed.hideLiveRecordings === true) {
         whereClauses.push(EXCLUDE_UNLIKED_LIVE_SQL);
       }
+      if (parsed.familyMode === true) {
+        whereClauses.push(EXCLUDE_UNCLEANED_EXPLICIT_SQL);
+      }
       const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(" AND ")}` : "";
 
       const rawRows = rawClient
@@ -499,6 +516,9 @@ export function createBrowseRepository(rawClient: DatabaseSync): BrowseRepositor
       if (parsed.hideLiveRecordings === true) {
         whereClauses.push(EXCLUDE_UNLIKED_LIVE_SQL);
       }
+      if (parsed.familyMode === true) {
+        whereClauses.push(EXCLUDE_UNCLEANED_EXPLICIT_SQL);
+      }
 
       const rawRows = rawClient
         .prepare(
@@ -539,6 +559,9 @@ export function createBrowseRepository(rawClient: DatabaseSync): BrowseRepositor
       }
       if (parsed.hideLiveRecordings === true) {
         albumWhereClauses.push(EXCLUDE_UNLIKED_LIVE_SQL);
+      }
+      if (parsed.familyMode === true) {
+        albumWhereClauses.push(EXCLUDE_UNCLEANED_EXPLICIT_SQL);
       }
 
       const albumRawRows = rawClient

@@ -40,6 +40,7 @@ export interface GetArtistTopTracksOptions {
   readonly limit?: number | undefined;
   readonly refresh?: boolean | undefined;
   readonly hideLiveRecordings?: boolean | undefined;
+  readonly familyMode?: boolean | undefined;
 }
 
 export interface ArtistTopTracksService {
@@ -65,6 +66,7 @@ function listAllOwnedTracksForArtist(
   db: HumDatabase,
   artist: string,
   hideLiveRecordings: boolean,
+  familyMode: boolean,
 ): readonly Track[] {
   const tracks: Track[] = [];
   let cursor: string | undefined;
@@ -76,6 +78,7 @@ function listAllOwnedTracksForArtist(
       limit: 200,
       cursor,
       hideLiveRecordings,
+      familyMode,
     });
     tracks.push(...page.items);
     if (!page.nextCursor) {
@@ -135,10 +138,17 @@ export function createArtistTopTracksService(
         Math.max(1, Math.trunc(input.limit ?? DEFAULT_ARTIST_TOP_TRACKS_LIMIT)),
       );
       const hideLiveRecordings = input.hideLiveRecordings ?? db.settings.getHideLiveRecordings();
-      const ownedTracks = listAllOwnedTracksForArtist(db, canonicalArtist, hideLiveRecordings);
+      const familyMode = input.familyMode ?? db.settings.getFamilyMode();
+      const ownedTracks = listAllOwnedTracksForArtist(
+        db,
+        canonicalArtist,
+        hideLiveRecordings,
+        familyMode,
+      );
       const appearsOn = db.browse.listArtistAppearances({
         artist: canonicalArtist,
         hideLiveRecordings,
+        familyMode,
       });
 
       if (ownedTracks.length === 0) {

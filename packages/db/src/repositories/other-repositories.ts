@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  FAMILY_MODE_SETTING_KEY,
   HIDE_LIVE_RECORDINGS_SETTING_KEY,
   type LibraryRoot,
   type LibraryRootKind,
@@ -510,6 +511,8 @@ export interface SettingsRepository {
   delete(key: string): boolean;
   getHideLiveRecordings(): boolean;
   setHideLiveRecordings(enabled: boolean): boolean;
+  getFamilyMode(): boolean;
+  setFamilyMode(enabled: boolean): boolean;
 }
 
 export function createSettingsRepository(db: NodeSQLiteDatabase<HumSchema>): SettingsRepository {
@@ -550,6 +553,16 @@ export function createSettingsRepository(db: NodeSQLiteDatabase<HumSchema>): Set
     setHideLiveRecordings(enabled: boolean): boolean {
       const validEnabled = parseOrThrow(z.boolean(), enabled, "Invalid hideLiveRecordings flag");
       setSetting(HIDE_LIVE_RECORDINGS_SETTING_KEY, validEnabled ? "true" : "false");
+      return validEnabled;
+    },
+
+    getFamilyMode(): boolean {
+      return getSetting(FAMILY_MODE_SETTING_KEY) === "true";
+    },
+
+    setFamilyMode(enabled: boolean): boolean {
+      const validEnabled = parseOrThrow(z.boolean(), enabled, "Invalid familyMode flag");
+      setSetting(FAMILY_MODE_SETTING_KEY, validEnabled ? "true" : "false");
       return validEnabled;
     },
   };

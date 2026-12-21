@@ -1,11 +1,20 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
-import { ArtworkHashSchema, PreferenceSchema, type SortDirection, type Track } from "@hum/domain";
+import {
+  ArtworkHashSchema,
+  type CleanVariantKind,
+  ContentRatingSchema,
+  ContentRatingSourceSchema,
+  PreferenceSchema,
+  type SortDirection,
+  type Track,
+} from "@hum/domain";
 import { asc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { type ListCursorPayload, type TrackListSortField, encodeListCursor } from "../cursor.js";
 import type { NodeSQLiteDatabase } from "../node-sqlite-driver.js";
 import {
   type HumSchema,
+  cleanVariantsTable,
   tagsTable,
   trackGenresTable,
   trackTagsTable,
@@ -40,6 +49,8 @@ export const RawTrackRowSchema = z.strictObject({
   added_at: z.string(),
   updated_at: z.string(),
   missing: z.number(),
+  content_rating: ContentRatingSchema,
+  content_rating_source: ContentRatingSourceSchema,
 });
 
 export const TRACK_SELECT_COLUMNS: string = Object.keys(RawTrackRowSchema.shape)
@@ -76,6 +87,8 @@ export function rawRowToTrackRow(raw: z.infer<typeof RawTrackRowSchema>): TrackR
     addedAt: raw.added_at,
     updatedAt: raw.updated_at,
     missing: raw.missing === 1,
+    contentRating: raw.content_rating,
+    contentRatingSource: raw.content_rating_source,
   };
 }
 
@@ -90,6 +103,7 @@ export function hydrateTrackRows(
   const trackIds = rows.map((row) => row.id);
   const genresByTrack = new Map<string, string[]>();
   const tagsByTrack = new Map<string, string[]>();
+  const cleanVariantKindByTrack = new Map<string, CleanVariantKind>();
 
   for (let start = 0; start < trackIds.length; start += SQLITE_IN_CHUNK_SIZE) {
     const chunk = trackIds.slice(start, start + SQLITE_IN_CHUNK_SIZE);
@@ -133,6 +147,19 @@ export function hydrateTrackRows(
         tagsByTrack.set(row.trackId, [row.tagName]);
       }
     }
+
+    const variantRows = db
+      .select({
+        trackId: cleanVariantsTable.trackId,
+        kind: cleanVariantsTable.kind,
+      })
+      .from(cleanVariantsTable)
+      .where(inArray(cleanVariantsTable.trackId, chunk))
+      .all();
+
+    for (const row of variantRows) {
+      cleanVariantKindByTrack.set(row.trackId, row.kind);
+    }
   }
 
   return rows.map((row) => ({
@@ -162,6 +189,9 @@ export function hydrateTrackRows(
     addedAt: row.addedAt,
     updatedAt: row.updatedAt,
     missing: row.missing,
+    contentRating: row.contentRating,
+    contentRatingSource: row.contentRatingSource,
+    cleanVariantKind: cleanVariantKindByTrack.get(row.id) ?? null,
   }));
 }
 
@@ -301,6 +331,13 @@ export const EXCLUDE_UNLIKED_LIVE_SQL =
 /** SQL predicate matching only live recordings that are currently hidden (i.e. not `liked`). */
 export const ONLY_HIDDEN_LIVE_SQL =
   "(hum_is_live_recording(t.title, t.album) = 1 AND t.preference != 'liked')";
+
+/**
+ * SQL predicate for FamilyMode: excludes explicit Tracks that do NOT have a registered CleanVariant.
+ * Explicit Tracks with a CleanVariant remain visible (their stream transparently swaps server-side).
+ */
+export const EXCLUDE_UNCLEANED_EXPLICIT_SQL =
+  "(t.content_rating != 'explicit' OR EXISTS (SELECT 1 FROM clean_variants cv WHERE cv.track_id = t.id))";
 
 export interface LiveRecordingCounts {
   readonly hiddenLiveTrackCount: number;

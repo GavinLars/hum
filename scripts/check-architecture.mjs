@@ -9,7 +9,7 @@ const DEFAULT_MAX_FILE_LINES = 700;
  * Shrink-only ceiling for legacy files that existed above DEFAULT_MAX_FILE_LINES
  * when this guardrail was introduced. Never add new entries; lower or remove as files split.
  */
-const LEGACY_LINE_LIMITS = new Map([["packages/db/src/repositories/track-repository.ts", 825]]);
+const LEGACY_LINE_LIMITS = new Map();
 const DEFAULT_MAX_CSS_LINES = 1500;
 const WEB_STYLES_DIR = "apps/web/src/styles";
 const WEB_COMPONENTS_PREFIX = "apps/web/src/components/";

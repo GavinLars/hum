@@ -15,7 +15,8 @@ export function createRadioRoutes({ db, playlistEngine }: RadioRoutesDeps): Hono
   routes.post("/radio", async (c) => {
     const body = await parseJsonBody(c, RadioRequestSchema);
     const hideLiveRecordings = db.settings.getHideLiveRecordings();
-    const response = playlistEngine.generateRadio(body, { hideLiveRecordings });
+    const familyMode = db.settings.getFamilyMode();
+    const response = playlistEngine.generateRadio(body, { hideLiveRecordings, familyMode });
     return c.json(response);
   });
 

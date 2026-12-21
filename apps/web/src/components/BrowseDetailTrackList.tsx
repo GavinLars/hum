@@ -11,6 +11,7 @@ import {
   Radio,
 } from "lucide-react";
 import { Fragment, useState } from "react";
+import { ContentRatingBadge } from "./ContentRatingBadge";
 import { PreferenceButtons } from "./PreferenceButtons";
 import { TrackActionSheet } from "./TrackActionSheet";
 import { TrackArtwork } from "./TrackArtwork";
@@ -158,7 +159,10 @@ export function BrowseDetailTrackList({
                 ) : null}
 
                 <div className="browse-track-main">
-                  <span className="browse-track-title">{track.metadata.title}</span>
+                  <span className="browse-track-title track-title-with-badge">
+                    <span className="track-title-text">{track.metadata.title}</span>
+                    <ContentRatingBadge track={track} compact />
+                  </span>
                   <span className="browse-track-sub">
                     {showAlbumColumn ? (
                       track.metadata.album ? (

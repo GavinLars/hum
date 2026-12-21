@@ -39,6 +39,8 @@ export interface CompileSmartPlaylistOptions {
   readonly includeMissing?: boolean | undefined;
   /** Exclude unliked live recordings while always keeping `liked` live tracks. Defaults to false. */
   readonly hideLiveRecordings?: boolean | undefined;
+  /** Exclude un-cleaned explicit tracks while keeping explicit tracks that have a CleanVariant. Defaults to false. */
+  readonly familyMode?: boolean | undefined;
 }
 
 const SmartPlaylistQuerySpecSchema: z.ZodType<SmartPlaylistQuerySpec> = z.strictObject({
@@ -50,6 +52,7 @@ const SmartPlaylistQuerySpecSchema: z.ZodType<SmartPlaylistQuerySpec> = z.strict
 const CompileSmartPlaylistOptionsSchema: z.ZodType<CompileSmartPlaylistOptions> = z.strictObject({
   includeMissing: z.boolean().optional(),
   hideLiveRecordings: z.boolean().optional(),
+  familyMode: z.boolean().optional(),
 });
 
 const LIKE_ESCAPE_CHAR = "\\";
@@ -383,6 +386,13 @@ export function compileSmartPlaylistQuery(
   if (validatedOptions.hideLiveRecordings === true) {
     whereClauses.push("(hum_is_live_recording(t.title, t.album) = ? OR t.preference = ?)");
     params.push(0, "liked");
+  }
+
+  if (validatedOptions.familyMode === true) {
+    whereClauses.push(
+      "(t.content_rating != ? OR EXISTS (SELECT 1 FROM clean_variants cv WHERE cv.track_id = t.id))",
+    );
+    params.push("explicit");
   }
 
   const ruleGroupClause = compileRuleGroup(validatedSpec.ruleGroup, params);

@@ -1,4 +1,4 @@
-import type { Track } from "@hum/domain";
+import { type StreamAudioVariant, type Track, resolveTrackAudioVariant } from "@hum/domain";
 import { type MutableRefObject, useEffect } from "react";
 import type { HumApiClient } from "../api/client";
 import {
@@ -21,6 +21,9 @@ export interface UseAudioElementLifecycleParams {
   readonly apiClientRef: MutableRefObject<HumApiClient>;
   readonly audioRef: MutableRefObject<HTMLAudioElement | null>;
   readonly loadedTrackIdRef: MutableRefObject<string | null>;
+  readonly loadedVariantRef: MutableRefObject<StreamAudioVariant>;
+  readonly familyMode: boolean;
+  readonly familyModeRef: MutableRefObject<boolean>;
   readonly autoPlayNextLoadRef: MutableRefObject<boolean>;
   readonly listeningTrackerRef: MutableRefObject<ListeningTracker | null>;
   readonly activeBlobUrlRef: MutableRefObject<string | null>;
@@ -32,7 +35,7 @@ export interface UseAudioElementLifecycleParams {
   readonly pendingResumeTimeRef: MutableRefObject<number | null>;
   readonly playbackLogRef: MutableRefObject<PlaybackDebugLog>;
   readonly resolveOfflineAudioUrlRef: MutableRefObject<
-    ((trackId: string) => Promise<string | null>) | undefined
+    ((trackId: string, variant?: StreamAudioVariant) => Promise<string | null>) | undefined
   >;
   readonly queueStateRef: MutableRefObject<PlaybackQueueState>;
   readonly tracksByIdRef: MutableRefObject<ReadonlyMap<string, Track>>;
@@ -69,6 +72,9 @@ export function useAudioElementLifecycle(params: UseAudioElementLifecycleParams)
     apiClientRef,
     audioRef,
     loadedTrackIdRef,
+    loadedVariantRef,
+    familyMode,
+    familyModeRef,
     autoPlayNextLoadRef,
     listeningTrackerRef,
     activeBlobUrlRef,
@@ -115,7 +121,15 @@ export function useAudioElementLifecycle(params: UseAudioElementLifecycleParams)
       },
       getQueueState: () => queueStateRef.current,
       getTrackById: (trackId) => tracksByIdRef.current.get(trackId) ?? null,
-      getTrackStreamUrl: (trackId) => apiClientRef.current.getTrackStreamUrl(trackId),
+      getTrackStreamUrl: (trackId) => {
+        const track = tracksByIdRef.current.get(trackId);
+        const variant = track ? resolveTrackAudioVariant(track, familyModeRef.current) : "original";
+        loadedVariantRef.current = variant;
+        return apiClientRef.current.getTrackStreamUrl(
+          trackId,
+          variant === "clean" ? { variant: "clean" } : undefined,
+        );
+      },
       getLoadNonce: () => loadNonceRef.current,
       advanceLoadNonce: () => {
         loadNonceRef.current += 1;
@@ -126,7 +140,19 @@ export function useAudioElementLifecycle(params: UseAudioElementLifecycleParams)
       setOfflineFallbackTriedTrack: (trackId) => {
         offlineFallbackTriedTrackRef.current = trackId;
       },
-      resolveOfflineAudioUrl: () => resolveOfflineAudioUrlRef.current,
+      resolveOfflineAudioUrl: () => {
+        const resolver = resolveOfflineAudioUrlRef.current;
+        if (!resolver) {
+          return undefined;
+        }
+        return (trackId: string): Promise<string | null> => {
+          const track = tracksByIdRef.current.get(trackId);
+          const variant = track
+            ? resolveTrackAudioVariant(track, familyModeRef.current)
+            : "original";
+          return resolver(trackId, variant);
+        };
+      },
       setActiveBlobUrl: (url) => {
         activeBlobUrlRef.current = url;
       },
@@ -167,11 +193,13 @@ export function useAudioElementLifecycle(params: UseAudioElementLifecycleParams)
     commitQueueState,
     consecutiveOfflineSkipsRef,
     emitPlayEvent,
+    familyModeRef,
     getOrCreateAudio,
     lastKnownTimeRef,
     listeningTrackerRef,
     loadNonceRef,
     loadedTrackIdRef,
+    loadedVariantRef,
     offlineFallbackTriedTrackRef,
     playbackLogRef,
     prewarmScheduler,
@@ -216,14 +244,27 @@ export function useAudioElementLifecycle(params: UseAudioElementLifecycleParams)
 
     setMediaSessionTrack(currentTrack);
 
-    if (loadedTrackIdRef.current === currentTrack.id) {
+    const desiredVariant = resolveTrackAudioVariant(currentTrack, familyMode);
+    if (
+      loadedTrackIdRef.current === currentTrack.id &&
+      loadedVariantRef.current === desiredVariant
+    ) {
       return;
     }
 
-    emitPlayEvent(
-      listeningTrackerRef.current?.selectTrack(currentTrack.id, currentTrack.durationSeconds) ??
-        null,
-    );
+    const isVariantHotSwap =
+      loadedTrackIdRef.current === currentTrack.id && loadedVariantRef.current !== desiredVariant;
+    if (isVariantHotSwap) {
+      pendingResumeTimeRef.current = Number.isFinite(audio.currentTime)
+        ? audio.currentTime
+        : lastKnownTimeRef.current;
+      autoPlayNextLoadRef.current = !audio.paused;
+    } else {
+      emitPlayEvent(
+        listeningTrackerRef.current?.selectTrack(currentTrack.id, currentTrack.durationSeconds) ??
+          null,
+      );
+    }
     loadNonceRef.current += 1;
     const currentLoadNonce = loadNonceRef.current;
     const resumeTime = pendingResumeTimeRef.current;
@@ -237,6 +278,7 @@ export function useAudioElementLifecycle(params: UseAudioElementLifecycleParams)
         : 0;
 
     loadedTrackIdRef.current = currentTrack.id;
+    loadedVariantRef.current = desiredVariant;
     offlineFallbackTriedTrackRef.current = null;
     lastKnownTimeRef.current = clampedResumeTime;
     revokeActiveBlobUrl();
@@ -262,12 +304,17 @@ export function useAudioElementLifecycle(params: UseAudioElementLifecycleParams)
       audio.addEventListener("loadedmetadata", applyResumeTime, { once: true });
     }
 
+    const offlineResolver = resolveOfflineAudioUrlRef.current;
     loadAudioElementSource({
       audio,
       trackId: currentTrack.id,
       expectedNonce: currentLoadNonce,
       shouldAutoPlay,
-      getTrackStreamUrl: (trackId) => apiClient.getTrackStreamUrl(trackId),
+      getTrackStreamUrl: (trackId) =>
+        apiClient.getTrackStreamUrl(
+          trackId,
+          desiredVariant === "clean" ? { variant: "clean" } : undefined,
+        ),
       getLoadNonce: () => loadNonceRef.current,
       getLoadedTrackId: () => loadedTrackIdRef.current,
       setOfflineFallbackTriedTrack: (trackId) => {
@@ -280,7 +327,9 @@ export function useAudioElementLifecycle(params: UseAudioElementLifecycleParams)
         activeSourceRef.current = source;
       },
       startPlayback,
-      offlineResolver: resolveOfflineAudioUrlRef.current,
+      offlineResolver: offlineResolver
+        ? (trackId) => offlineResolver(trackId, desiredVariant)
+        : undefined,
       isOfflineWithoutSwController: detectOfflineWithoutSwController,
     });
   }, [
@@ -290,11 +339,13 @@ export function useAudioElementLifecycle(params: UseAudioElementLifecycleParams)
     autoPlayNextLoadRef,
     currentTrack,
     emitPlayEvent,
+    familyMode,
     getOrCreateAudio,
     lastKnownTimeRef,
     listeningTrackerRef,
     loadNonceRef,
     loadedTrackIdRef,
+    loadedVariantRef,
     offlineFallbackTriedTrackRef,
     pendingResumeTimeRef,
     resolveOfflineAudioUrlRef,

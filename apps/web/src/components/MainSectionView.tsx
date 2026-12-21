@@ -11,6 +11,7 @@ import type {
 import { lazy } from "react";
 import type { CreateSmartPlaylistInput } from "../api/client";
 import type { EqualizerController } from "../hooks/use-equalizer";
+import type { FamilyModeController } from "../hooks/use-family-mode";
 import type { LibraryBrowseController } from "../hooks/use-library-browse";
 import type { LibraryRootsController } from "../hooks/use-library-roots";
 import type { LibrarySettingsController } from "../hooks/use-library-settings";
@@ -54,6 +55,7 @@ export interface MainSectionViewProps {
   readonly recap: RecapController;
   readonly libraryRoots: LibraryRootsController;
   readonly librarySettings: LibrarySettingsController;
+  readonly familyMode: FamilyModeController;
   readonly eq: EqualizerController;
   readonly onOpenEq: () => void;
   readonly onOpenHiddenLiveDrawer: () => void;
@@ -104,6 +106,7 @@ export function MainSectionView({
   recap,
   libraryRoots,
   librarySettings,
+  familyMode,
   eq,
   onOpenEq,
   onOpenHiddenLiveDrawer,
@@ -292,6 +295,7 @@ export function MainSectionView({
           eq={eq}
           libraryRoots={libraryRoots}
           librarySettings={librarySettings}
+          familyMode={familyMode}
           offline={offline}
           tags={tags}
           isOnline={offline.isOnline}

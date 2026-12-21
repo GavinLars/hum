@@ -6,6 +6,8 @@ import {
   OfflineBundleSchema,
   type Preference,
   PreferenceSchema,
+  type StreamAudioVariant,
+  StreamAudioVariantSchema,
   type StreamProfile,
   StreamProfileSchema,
   type Track,
@@ -28,6 +30,7 @@ export interface CachedTrackRecord {
   readonly track: Track;
   readonly cachedBytes: number;
   readonly streamProfile: StreamProfile;
+  readonly audioVariant?: StreamAudioVariant | undefined;
   readonly cachedAt: string;
 }
 
@@ -36,6 +39,7 @@ const CachedTrackRecordSchema: z.ZodType<CachedTrackRecord> = z.strictObject({
   track: TrackSchema,
   cachedBytes: z.int().nonnegative(),
   streamProfile: StreamProfileSchema,
+  audioVariant: StreamAudioVariantSchema.optional(),
   cachedAt: z.iso.datetime({ offset: true }),
 });
 

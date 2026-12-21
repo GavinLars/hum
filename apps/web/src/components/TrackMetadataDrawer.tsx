@@ -1,4 +1,11 @@
-import { type Preference, TagNameSchema, type Track, type VibeId } from "@hum/domain";
+import {
+  type ContentRating,
+  ContentRatingSchema,
+  type Preference,
+  TagNameSchema,
+  type Track,
+  type VibeId,
+} from "@hum/domain";
 import { Plus, X } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import type { TrackMetadataUpdate } from "../api/client";
@@ -15,7 +22,16 @@ export interface TrackMetadataDrawerProps {
   readonly onDetachTag: (trackId: string, tagName: string) => Promise<void>;
   readonly onToggleVibe?: ((track: Track, vibeId: VibeId) => Promise<void>) | undefined;
   readonly onPreferenceChange: (track: Track, next: Preference) => void;
+  readonly onSetContentRating?:
+    | ((trackId: string, rating: ContentRating) => Promise<void>)
+    | undefined;
 }
+
+const CONTENT_RATING_LABELS: Readonly<Record<ContentRating, string>> = {
+  explicit: "Explicit (E)",
+  clean: "Clean",
+  unknown: "Unrated",
+};
 
 export function TrackMetadataDrawer({
   track,
@@ -25,6 +41,7 @@ export function TrackMetadataDrawer({
   onDetachTag,
   onToggleVibe,
   onPreferenceChange,
+  onSetContentRating,
 }: TrackMetadataDrawerProps): React.JSX.Element | null {
   const [title, setTitle] = useState("");
   const [artist, setArtist] = useState("");
@@ -198,6 +215,30 @@ export function TrackMetadataDrawer({
               onChange={(next) => onPreferenceChange(track, next)}
             />
           </div>
+
+          {onSetContentRating ? (
+            <div className="drawer-section">
+              <div className="drawer-section-label">Content Rating</div>
+              <fieldset className="content-rating-selector" aria-label="Content Rating">
+                {ContentRatingSchema.options.map((rating) => {
+                  const isActive = (track.contentRating ?? "unknown") === rating;
+                  return (
+                    <button
+                      key={rating}
+                      type="button"
+                      className={`content-rating-option ${
+                        isActive ? "content-rating-option--active" : ""
+                      }`}
+                      aria-pressed={isActive}
+                      onClick={() => void onSetContentRating(track.id, rating)}
+                    >
+                      {CONTENT_RATING_LABELS[rating]}
+                    </button>
+                  );
+                })}
+              </fieldset>
+            </div>
+          ) : null}
 
           <div className="drawer-section">
             <div className="drawer-section-label">Vibes</div>

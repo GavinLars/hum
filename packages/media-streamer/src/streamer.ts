@@ -10,7 +10,11 @@ import {
   analyzeTrackAudio as analyzeAudioFile,
 } from "./audio-analyzer.js";
 import { MediaStreamerError } from "./errors.js";
-import { resolveContainedTrackFile } from "./path-containment.js";
+import {
+  type ContainedTrackFile,
+  resolveContainedCleanVariantFile,
+  resolveContainedTrackFile,
+} from "./path-containment.js";
 import {
   DEFAULT_TRANSCODE_BITRATE_KBPS,
   type ResolvedDirectStream,
@@ -53,9 +57,21 @@ export interface MediaStreamerOptions {
   readonly ffmpegPath?: string | undefined;
   /** Maximum milliseconds allowed for a single FFmpeg transcode. Defaults to 120,000ms. */
   readonly transcodeTimeoutMs?: number | undefined;
+  /** Local directory for app-managed CleanVariant generated audio files (`data/clean-variants/`). */
+  readonly cleanVariantsDir?: string | undefined;
   /** Default target bitrate (kbps) for transcodes without an explicit cap. Defaults to 192. */
   readonly defaultTranscodeBitrateKbps?: number | undefined;
 }
+
+export type CleanVariantStreamSource =
+  | {
+      readonly kind: "linked_track";
+      readonly track: StreamTrackDescriptor;
+    }
+  | {
+      readonly kind: "generated_audio";
+      readonly generatedAudioPath: string;
+    };
 
 export type StreamTrackDescriptor = Pick<
   Track,
@@ -71,6 +87,7 @@ export type StreamTrackDescriptor = Pick<
 
 export interface OpenStreamInput {
   readonly track: StreamTrackDescriptor;
+  readonly cleanVariant?: CleanVariantStreamSource | null | undefined;
   readonly rangeHeader?: string | null | undefined;
   readonly userAgent?: string | undefined;
   readonly accept?: string | undefined;
@@ -177,6 +194,7 @@ export interface MediaStreamer {
   waitForPrewarms(): Promise<void>;
   openSquareArtwork(input: OpenSquareArtworkInput): Promise<OpenSquareArtworkResult>;
   analyzeTrackAudio(track: AnalyzeTrackInput): Promise<TrackAudioAnalysisMeasurement>;
+  validateCleanVariantFile(generatedAudioPath: string): Promise<ContainedTrackFile>;
 }
 
 function buildDirectEtag(contentHash: string, sizeBytes: number, mtimeMs: number): string {
@@ -208,6 +226,38 @@ function createRootResolver(
   };
 }
 
+function inferCodecFromRelativePath(relativePath: string): string {
+  const ext = path.posix.extname(relativePath.replaceAll("\\", "/")).toLowerCase();
+  switch (ext) {
+    case ".opus":
+      return "opus";
+    case ".mp3":
+      return "mp3";
+    case ".m4a":
+    case ".aac":
+      return "aac";
+    case ".flac":
+      return "flac";
+    case ".ogg":
+      return "ogg";
+    case ".wav":
+      return "wav";
+    default:
+      return "opus";
+  }
+}
+
+function buildGeneratedVariantHash(
+  generatedAudioPath: string,
+  sizeBytes: number,
+  mtimeMs: number,
+): string {
+  return `clean-gen-${createHash("sha256")
+    .update(`${generatedAudioPath}:${sizeBytes}:${Math.trunc(mtimeMs)}`)
+    .digest("hex")
+    .slice(0, 32)}`;
+}
+
 /**
  * Creates a MediaStreamer deep module enforcing canonicalized LibraryRoot path containment,
  * HTTP Range byte-slicing (`200`/`206`/`416`), client StreamProfile negotiation, and
@@ -215,6 +265,7 @@ function createRootResolver(
  */
 export function createMediaStreamer(options: MediaStreamerOptions): MediaStreamer {
   const resolveRoot = createRootResolver(options.libraryRoots);
+  const cleanVariantsDir = options.cleanVariantsDir;
   const defaultBitrateKbps =
     options.defaultTranscodeBitrateKbps !== undefined
       ? validateBitrateKbps(options.defaultTranscodeBitrateKbps, "defaultTranscodeBitrateKbps")
@@ -235,6 +286,61 @@ export function createMediaStreamer(options: MediaStreamerOptions): MediaStreame
     ),
   });
 
+  async function validateCleanVariantFile(generatedAudioPath: string): Promise<ContainedTrackFile> {
+    if (!cleanVariantsDir) {
+      throw new MediaStreamerError(
+        "ROOT_NOT_FOUND",
+        "CleanVariants directory is not configured on MediaStreamer",
+      );
+    }
+    return resolveContainedCleanVariantFile(cleanVariantsDir, generatedAudioPath);
+  }
+
+  async function resolveStreamTarget(
+    track: StreamTrackDescriptor,
+    cleanVariant?: CleanVariantStreamSource | null,
+  ): Promise<{
+    readonly containedFile: ContainedTrackFile;
+    readonly streamableTrack: StreamableTrack;
+    readonly contentHash: string;
+  }> {
+    if (cleanVariant?.kind === "generated_audio") {
+      const containedFile = await validateCleanVariantFile(cleanVariant.generatedAudioPath);
+      const codec = inferCodecFromRelativePath(cleanVariant.generatedAudioPath);
+      return {
+        containedFile,
+        streamableTrack: {
+          codec,
+          bitrateKbps: track.bitrateKbps,
+          relativePath: cleanVariant.generatedAudioPath,
+        },
+        contentHash: buildGeneratedVariantHash(
+          cleanVariant.generatedAudioPath,
+          containedFile.sizeBytes,
+          containedFile.mtimeMs,
+        ),
+      };
+    }
+
+    const effectiveTrack = cleanVariant?.kind === "linked_track" ? cleanVariant.track : track;
+    const root = await resolveRoot(effectiveTrack.libraryRootId);
+    if (root === null) {
+      throw new MediaStreamerError(
+        "ROOT_NOT_FOUND",
+        `LibraryRoot "${effectiveTrack.libraryRootId}" is not registered with MediaStreamer`,
+      );
+    }
+    const containedFile = await resolveContainedTrackFile(root, effectiveTrack.relativePath);
+    return {
+      containedFile,
+      streamableTrack: effectiveTrack,
+      contentHash:
+        cleanVariant?.kind === "linked_track"
+          ? `clean-linked-${effectiveTrack.contentHash}`
+          : effectiveTrack.contentHash,
+    };
+  }
+
   function resolveStreamProfile(
     track: StreamableTrack,
     context?: StreamProfileContext,
@@ -246,19 +352,13 @@ export function createMediaStreamer(options: MediaStreamerOptions): MediaStreame
   }
 
   async function openStream(input: OpenStreamInput): Promise<OpenStreamResult> {
-    const { track } = input;
-    const root = await resolveRoot(track.libraryRootId);
-    if (root === null) {
-      throw new MediaStreamerError(
-        "ROOT_NOT_FOUND",
-        `LibraryRoot "${track.libraryRootId}" is not registered with MediaStreamer`,
-      );
-    }
-
     // Always validate canonicalized path containment before profile execution or file reads.
-    const containedFile = await resolveContainedTrackFile(root, track.relativePath);
+    const { containedFile, streamableTrack, contentHash } = await resolveStreamTarget(
+      input.track,
+      input.cleanVariant,
+    );
 
-    const resolved = resolveStreamProfile(track, {
+    const resolved = resolveStreamProfile(streamableTrack, {
       userAgent: input.userAgent,
       accept: input.accept,
       requestedProfile: input.requestedProfile,
@@ -274,12 +374,12 @@ export function createMediaStreamer(options: MediaStreamerOptions): MediaStreame
     if (resolved.profile === "direct") {
       targetFilePath = containedFile.fileRealPath;
       totalSizeBytes = containedFile.sizeBytes;
-      etag = buildDirectEtag(track.contentHash, containedFile.sizeBytes, containedFile.mtimeMs);
+      etag = buildDirectEtag(contentHash, containedFile.sizeBytes, containedFile.mtimeMs);
       cacheHit = false;
     } else {
       const artifact = await transcodeCache.getOrTranscode({
         sourceFileRealPath: containedFile.fileRealPath,
-        contentHash: track.contentHash,
+        contentHash,
         sourceSizeBytes: containedFile.sizeBytes,
         sourceMtimeMs: containedFile.mtimeMs,
         format: resolved.transcodeFormat,
@@ -358,19 +458,13 @@ export function createMediaStreamer(options: MediaStreamerOptions): MediaStreame
   }
 
   async function prewarmTrack(input: PrewarmTrackInput): Promise<PrewarmTrackResult> {
-    const { track } = input;
-    const root = await resolveRoot(track.libraryRootId);
-    if (root === null) {
-      throw new MediaStreamerError(
-        "ROOT_NOT_FOUND",
-        `LibraryRoot "${track.libraryRootId}" is not registered with MediaStreamer`,
-      );
-    }
-
     // Always validate canonicalized path containment before profile execution or background FFmpeg work.
-    const containedFile = await resolveContainedTrackFile(root, track.relativePath);
+    const { containedFile, streamableTrack, contentHash } = await resolveStreamTarget(
+      input.track,
+      input.cleanVariant,
+    );
 
-    const resolved = resolveStreamProfile(track, {
+    const resolved = resolveStreamProfile(streamableTrack, {
       userAgent: input.userAgent,
       accept: input.accept,
       requestedProfile: input.requestedProfile,
@@ -387,7 +481,7 @@ export function createMediaStreamer(options: MediaStreamerOptions): MediaStreame
 
     const result = await transcodeCache.prewarm({
       sourceFileRealPath: containedFile.fileRealPath,
-      contentHash: track.contentHash,
+      contentHash,
       sourceSizeBytes: containedFile.sizeBytes,
       sourceMtimeMs: containedFile.mtimeMs,
       format: resolved.transcodeFormat,
@@ -447,5 +541,6 @@ export function createMediaStreamer(options: MediaStreamerOptions): MediaStreame
     waitForPrewarms,
     openSquareArtwork,
     analyzeTrackAudio,
+    validateCleanVariantFile,
   };
 }

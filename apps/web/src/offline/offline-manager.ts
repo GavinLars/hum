@@ -4,6 +4,7 @@ import type {
   PlaylistSummary,
   Preference,
   SmartPlaylist,
+  StreamAudioVariant,
   Track,
   Vibe,
 } from "@hum/domain";
@@ -107,7 +108,7 @@ export interface OfflineBundleManager {
   getBundleTracks(bundleId: string): Promise<readonly Track[]>;
   listCachedTracks(): Promise<readonly CachedTrackRecord[]>;
   getCachedTrackIds(): Promise<ReadonlySet<string>>;
-  getCachedAudioResponse(trackId: string): Promise<Response | null>;
+  getCachedAudioResponse(trackId: string, variant?: StreamAudioVariant): Promise<Response | null>;
   getCachedArtworkResponse(
     artworkHash: string,
     options?: { readonly square?: boolean | undefined },
@@ -227,8 +228,11 @@ export function createOfflineBundleManager(
       return new Set(records.map((r) => r.id));
     },
 
-    async getCachedAudioResponse(trackId: string): Promise<Response | null> {
-      const matched = await audioCache.match(getCanonicalTrackCacheKey(trackId));
+    async getCachedAudioResponse(
+      trackId: string,
+      variant: StreamAudioVariant = "original",
+    ): Promise<Response | null> {
+      const matched = await audioCache.match(getCanonicalTrackCacheKey(trackId, variant));
       return matched ?? null;
     },
 

@@ -1,11 +1,12 @@
 import path from "node:path";
-import type { TrackMetadata } from "@hum/domain";
+import type { ContentRating, TrackMetadata } from "@hum/domain";
 import { parseFile } from "music-metadata";
 import {
   DEFAULT_MAX_ARTWORK_BYTES,
   type ExtractedArtwork,
   validateExtractedArtwork,
 } from "./artwork-cache.js";
+import { extractContentRatingFromTags } from "./content-rating.js";
 import { LibraryIndexerError } from "./errors.js";
 import type { SupportedAudioExtension } from "./path-safety.js";
 
@@ -15,6 +16,7 @@ export interface AudioFileMetadata {
   readonly durationSeconds: number;
   readonly metadata: TrackMetadata;
   readonly artwork?: ExtractedArtwork | null | undefined;
+  readonly contentRating?: ContentRating | undefined;
 }
 
 export interface AudioMetadataReadContext {
@@ -297,6 +299,12 @@ export async function readAudioMetadata(
         ? format.duration
         : 0;
 
+    const contentRating = extractContentRatingFromTags({
+      title,
+      album,
+      native: parsed.native,
+    });
+
     return {
       codec: normalizeCodec(format.codec, format.container, context.extension),
       bitrateKbps,
@@ -312,6 +320,7 @@ export async function readAudioMetadata(
         genres: cleanGenres(common.genres),
       },
       artwork,
+      contentRating,
     };
   } catch (err) {
     throw new LibraryIndexerError(

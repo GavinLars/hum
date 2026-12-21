@@ -1,4 +1,4 @@
-import type { Preference, Track } from "@hum/domain";
+import { type Preference, type Track, isTrackHiddenInFamilyMode } from "@hum/domain";
 import {
   ArrowDown,
   ArrowUp,
@@ -13,6 +13,8 @@ import {
   X,
 } from "lucide-react";
 import type { PointerEvent } from "react";
+import { useFamilyModeActive } from "../hooks/use-family-mode";
+import { ContentRatingBadge } from "./ContentRatingBadge";
 import { PreferenceButtons } from "./PreferenceButtons";
 import { TrackArtwork } from "./TrackArtwork";
 import { formatDuration } from "./format";
@@ -70,12 +72,15 @@ export function ManualPlaylistTrackRow({
   onNavigateToArtist,
   onNavigateToAlbum,
 }: ManualPlaylistTrackRowProps): React.JSX.Element {
+  const familyMode = useFamilyModeActive();
+  const isFamilySkipped = isTrackHiddenInFamilyMode(track, familyMode);
   const isDisliked = track.preference === "disliked";
   const rowClasses = [
     "browse-track-row",
     "playlist-track-row",
     isCurrent ? "browse-track-row--active" : "",
     isDisliked ? "browse-track-row--disliked" : "",
+    isFamilySkipped ? "playlist-track-row--family-skipped" : "",
     isDragging ? "queue-row--dragging" : "",
     isDropBefore ? "queue-row--drop-before" : "",
     isDropAfter ? "queue-row--drop-after" : "",
@@ -162,7 +167,15 @@ export function ManualPlaylistTrackRow({
       />
 
       <div className="browse-track-main">
-        <span className="browse-track-title">{track.metadata.title}</span>
+        <span className="browse-track-title track-title-with-badge">
+          <span className="track-title-text">{track.metadata.title}</span>
+          <ContentRatingBadge track={track} compact />
+          {isFamilySkipped ? (
+            <span className="family-skipped-pill" title="Skipped while Family Mode is active">
+              Skipped
+            </span>
+          ) : null}
+        </span>
         <span className="browse-track-sub">
           {track.metadata.artist && onNavigateToArtist && isOnline ? (
             <button
