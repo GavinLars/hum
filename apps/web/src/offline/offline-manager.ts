@@ -1,16 +1,19 @@
-import {
-  type Lyrics,
-  type OfflineBundle,
-  type PlaylistSummary,
-  type Preference,
-  type SmartPlaylist,
-  type StreamProfile,
-  StreamProfileSchema,
-  type Track,
-  type TranscodeFormat,
-  type Vibe,
+import type {
+  Lyrics,
+  OfflineBundle,
+  PlaylistSummary,
+  Preference,
+  SmartPlaylist,
+  Track,
+  Vibe,
 } from "@hum/domain";
-import { type FetchLike, type HumApiClient, HumApiError, defaultApiClient } from "../api/client";
+import { type FetchLike, type HumApiClient, defaultApiClient } from "../api/client";
+import {
+  type DownloadOfflineBundleOptions,
+  type OfflineBundleDownloadProgress,
+  downloadTracksIntoBundle,
+  pruneUnreferencedTracks,
+} from "./offline-bundle-downloader";
 import {
   type OfflineAudioCacheAdapter,
   type StoragePersistenceAdapter,
@@ -33,14 +36,8 @@ import {
   type AlbumBundleTarget,
   flushPendingQueue,
   formatAlbumBundleName,
-  isQuotaExceededError,
   updateCachedTrackSnapshot,
 } from "./offline-sync-helpers";
-import {
-  type OfflineDownloadQuality,
-  selectOfflineTrackDownloadProfile,
-} from "./profile-selection";
-import { resolveAudioContentType } from "./range-response";
 import {
   OFFLINE_ARTWORK_CACHE_NAME,
   OFFLINE_AUDIO_CACHE_NAME,
@@ -60,7 +57,9 @@ export {
   OFFLINE_ARTWORK_CACHE_NAME,
   OFFLINE_AUDIO_CACHE_NAME,
   type AlbumBundleTarget,
+  type DownloadOfflineBundleOptions,
   type OfflineAudioCacheAdapter,
+  type OfflineBundleDownloadProgress,
   type StoragePersistenceAdapter,
   type StoragePersistenceInfo,
   createBrowserArtworkCacheAdapter,
@@ -78,22 +77,6 @@ export {
   isPlaylistBundleId,
   isVibeBundleId,
 };
-
-export interface OfflineBundleDownloadProgress {
-  readonly bundleId: string;
-  readonly bundleName: string;
-  readonly completedTracks: number;
-  readonly totalTracks: number;
-  readonly downloadedBytes: number;
-  readonly currentTrackTitle: string | null;
-}
-
-export interface DownloadOfflineBundleOptions {
-  readonly quality?: OfflineDownloadQuality | undefined;
-  readonly transcodeFormat?: TranscodeFormat | undefined;
-  readonly signal?: AbortSignal | undefined;
-  readonly onProgress?: ((progress: OfflineBundleDownloadProgress) => void) | undefined;
-}
 
 export type DownloadSmartPlaylistOptions = DownloadOfflineBundleOptions;
 
@@ -187,281 +170,21 @@ export function createOfflineBundleManager(
   const fetchFn: FetchLike = options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
   const now = options.now ?? (() => new Date().toISOString());
 
-  async function recomputeBundleBytes(trackIds: readonly string[]): Promise<number> {
-    let total = 0;
-    for (const trackId of trackIds) {
-      const record = await store.getCachedTrack(trackId);
-      if (record) {
-        total += record.cachedBytes;
-      }
-    }
-    return total;
-  }
-
-  async function pruneUnreferencedTracks(candidateTrackIds: readonly string[]): Promise<void> {
-    if (candidateTrackIds.length === 0) {
-      return;
-    }
-    const remainingBundles = await store.listBundles();
-    const referenced = new Set<string>();
-    for (const bundle of remainingBundles) {
-      for (const id of bundle.trackIds) {
-        referenced.add(id);
-      }
-      for (const id of bundle.cachedTrackIds) {
-        referenced.add(id);
-      }
-    }
-
-    const candidateArtworkHashes = new Set<string>();
-    for (const trackId of candidateTrackIds) {
-      if (!referenced.has(trackId)) {
-        const record = await store.getCachedTrack(trackId);
-        if (record?.track.artworkHash) {
-          candidateArtworkHashes.add(record.track.artworkHash);
-        }
-        await audioCache.delete(getCanonicalTrackCacheKey(trackId));
-        await store.deleteCachedTrack(trackId);
-        await store.deleteCachedLyrics(trackId);
-      }
-    }
-
-    if (candidateArtworkHashes.size > 0) {
-      const remainingTracks = await store.listCachedTracks();
-      const referencedArtworkHashes = new Set<string>();
-      for (const record of remainingTracks) {
-        if (record.track.artworkHash) {
-          referencedArtworkHashes.add(record.track.artworkHash);
-        }
-      }
-      for (const hash of candidateArtworkHashes) {
-        if (!referencedArtworkHashes.has(hash)) {
-          await artworkCache.delete(getCanonicalArtworkCacheKey(hash));
-          await artworkCache.delete(getCanonicalSquareArtworkCacheKey(hash));
-        }
-      }
-    }
-  }
+  const downloaderDeps = {
+    apiClient,
+    store,
+    audioCache,
+    artworkCache,
+    storagePersistence,
+    fetchFn,
+    now,
+  };
 
   async function cacheArtworkIfMissing(
     artworkHash: string,
     signal: AbortSignal | undefined,
   ): Promise<void> {
     await cacheArtworkVariantsIfMissing(artworkCache, apiClient, fetchFn, artworkHash, signal);
-  }
-
-  async function downloadTracksIntoBundle(params: {
-    readonly bundleId: string;
-    readonly bundleName: string;
-    readonly smartPlaylistId: string | null;
-    readonly tracks: readonly Track[];
-    readonly downloadOptions: DownloadOfflineBundleOptions;
-  }): Promise<OfflineBundle> {
-    const { bundleId, bundleName, smartPlaylistId, tracks, downloadOptions } = params;
-    const quality = downloadOptions.quality ?? "mobile-compact";
-    const transcodeFormat: TranscodeFormat = downloadOptions.transcodeFormat ?? "aac";
-
-    // Request persistent storage (best effort; reduces iOS PWA cache eviction risk).
-    await storagePersistence.requestPersist().catch(() => undefined);
-
-    const trackIds = tracks.map((track) => track.id);
-    const previousBundle = await store.getBundle(bundleId);
-
-    let resolvedBundleProfile: StreamProfile = "direct";
-    const cachedTrackIds: string[] = [];
-    let downloadedBytes = 0;
-
-    const syncingBundle: OfflineBundle = {
-      id: bundleId,
-      name: bundleName,
-      smartPlaylistId,
-      trackIds,
-      streamProfile: resolvedBundleProfile,
-      status: "syncing",
-      totalBytes: 0,
-      cachedTrackIds: [],
-      updatedAt: now(),
-    };
-    await store.putBundle(syncingBundle);
-
-    downloadOptions.onProgress?.({
-      bundleId,
-      bundleName,
-      completedTracks: 0,
-      totalTracks: tracks.length,
-      downloadedBytes: 0,
-      currentTrackTitle: tracks[0]?.metadata.title ?? null,
-    });
-
-    let hadError = false;
-    let fatalError: Error | null = null;
-    const handledArtworkHashes = new Set<string>();
-
-    for (let index = 0; index < tracks.length; index += 1) {
-      if (downloadOptions.signal?.aborted) {
-        hadError = true;
-        break;
-      }
-      const track = tracks[index];
-      if (!track) {
-        continue;
-      }
-
-      downloadOptions.onProgress?.({
-        bundleId,
-        bundleName,
-        completedTracks: cachedTrackIds.length,
-        totalTracks: tracks.length,
-        downloadedBytes,
-        currentTrackTitle: track.metadata.title,
-      });
-
-      const selected = selectOfflineTrackDownloadProfile(track, quality, transcodeFormat);
-      const streamUrl = apiClient.getTrackStreamUrl(track.id, selected.streamOptions);
-      const cacheKey = getCanonicalTrackCacheKey(track.id);
-
-      try {
-        const response = await fetchFn(streamUrl, {
-          method: "GET",
-          credentials: "same-origin",
-          ...(downloadOptions.signal ? { signal: downloadOptions.signal } : {}),
-        });
-        if (response.status === 401) {
-          hadError = true;
-          fatalError = new HumApiError(
-            401,
-            "UNAUTHORIZED",
-            "Session expired while downloading Offline Bundle. Sign in again to resume.",
-          );
-          break;
-        }
-        if (!response.ok) {
-          hadError = true;
-          continue;
-        }
-
-        const audioBytes = await response.arrayBuffer();
-        if (audioBytes.byteLength === 0) {
-          hadError = true;
-          continue;
-        }
-        const headerProfile = StreamProfileSchema.safeParse(
-          response.headers.get("X-Hum-Stream-Profile"),
-        );
-        const actualProfile: StreamProfile = headerProfile.success
-          ? headerProfile.data
-          : selected.profile;
-        const contentType = resolveAudioContentType(
-          audioBytes,
-          response.headers.get("Content-Type"),
-          actualProfile,
-        );
-
-        if (actualProfile === "transcoded") {
-          resolvedBundleProfile = "transcoded";
-        }
-
-        const cacheResponse = new Response(audioBytes, {
-          status: 200,
-          headers: new Headers({
-            "Content-Type": contentType,
-            "Content-Length": String(audioBytes.byteLength),
-            "Accept-Ranges": "bytes",
-            "X-Hum-Stream-Profile": actualProfile,
-            "X-Hum-Offline-Cached": "1",
-          }),
-        });
-
-        await audioCache.put(cacheKey, cacheResponse);
-        await store.putCachedTrack({
-          id: track.id,
-          track,
-          cachedBytes: audioBytes.byteLength,
-          streamProfile: actualProfile,
-          cachedAt: now(),
-        });
-
-        if (track.artworkHash && !handledArtworkHashes.has(track.artworkHash)) {
-          handledArtworkHashes.add(track.artworkHash);
-          try {
-            await cacheArtworkIfMissing(track.artworkHash, downloadOptions.signal);
-          } catch (artErr: unknown) {
-            if (isQuotaExceededError(artErr)) {
-              throw artErr;
-            }
-            // Non-fatal artwork fetch failure should not block audio caching.
-          }
-        }
-
-        try {
-          const lyrics = await apiClient.getTrackLyrics(track.id, downloadOptions.signal);
-          await store.putCachedLyrics(lyrics);
-        } catch (lyricsErr: unknown) {
-          if (isQuotaExceededError(lyricsErr)) {
-            throw lyricsErr;
-          }
-          // Non-fatal lyrics fetch failure should not block audio caching.
-        }
-
-        cachedTrackIds.push(track.id);
-        downloadedBytes += audioBytes.byteLength;
-
-        await store.putBundle({
-          id: bundleId,
-          name: bundleName,
-          smartPlaylistId,
-          trackIds,
-          streamProfile: resolvedBundleProfile,
-          status: "syncing",
-          totalBytes: downloadedBytes,
-          cachedTrackIds: [...cachedTrackIds],
-          updatedAt: now(),
-        });
-      } catch (err: unknown) {
-        hadError = true;
-        if (isQuotaExceededError(err)) {
-          fatalError = new Error(
-            "Device storage quota exceeded while caching Offline Bundle. Evict an existing bundle or free device space.",
-          );
-          break;
-        }
-      }
-    }
-
-    const finalTotalBytes = await recomputeBundleBytes(cachedTrackIds);
-    const finalBundle: OfflineBundle = {
-      id: bundleId,
-      name: bundleName,
-      smartPlaylistId,
-      trackIds,
-      streamProfile: resolvedBundleProfile,
-      status: hadError ? "error" : "ready",
-      totalBytes: finalTotalBytes,
-      cachedTrackIds,
-      updatedAt: now(),
-    };
-    await store.putBundle(finalBundle);
-
-    // Evict tracks that used to belong to this bundle if no other bundle references them.
-    if (previousBundle) {
-      const removedFromBundle = previousBundle.trackIds.filter((id) => !trackIds.includes(id));
-      await pruneUnreferencedTracks(removedFromBundle);
-    }
-
-    downloadOptions.onProgress?.({
-      bundleId,
-      bundleName,
-      completedTracks: cachedTrackIds.length,
-      totalTracks: tracks.length,
-      downloadedBytes: finalTotalBytes,
-      currentTrackTitle: null,
-    });
-
-    if (fatalError) {
-      throw fatalError;
-    }
-
-    return finalBundle;
   }
 
   return {
@@ -529,7 +252,7 @@ export function createOfflineBundleManager(
         playlist.id,
         downloadOptions.signal,
       );
-      return downloadTracksIntoBundle({
+      return downloadTracksIntoBundle(downloaderDeps, {
         bundleId: getBundleIdForSmartPlaylist(playlist.id),
         bundleName: playlist.name,
         smartPlaylistId: playlist.id,
@@ -548,7 +271,7 @@ export function createOfflineBundleManager(
           () => undefined,
         );
       }
-      return downloadTracksIntoBundle({
+      return downloadTracksIntoBundle(downloaderDeps, {
         bundleId: getBundleIdForPlaylist(playlist.id),
         bundleName: detail.playlist.name,
         smartPlaylistId: null,
@@ -564,7 +287,7 @@ export function createOfflineBundleManager(
     ): Promise<OfflineBundle> {
       const artistKey =
         albumSummary.artist ?? tracks[0]?.metadata.albumArtist ?? tracks[0]?.metadata.artist ?? "";
-      return downloadTracksIntoBundle({
+      return downloadTracksIntoBundle(downloaderDeps, {
         bundleId: getBundleIdForAlbum(artistKey, albumSummary.album),
         bundleName: formatAlbumBundleName(albumSummary),
         smartPlaylistId: null,
@@ -578,7 +301,7 @@ export function createOfflineBundleManager(
       tracks: readonly Track[],
       downloadOptions: DownloadOfflineBundleOptions = {},
     ): Promise<OfflineBundle> {
-      return downloadTracksIntoBundle({
+      return downloadTracksIntoBundle(downloaderDeps, {
         bundleId: getBundleIdForVibe(vibe.id),
         bundleName: `${vibe.label} Vibe`,
         smartPlaylistId: null,
@@ -594,7 +317,7 @@ export function createOfflineBundleManager(
       }
       await store.deleteBundle(bundleId);
       const candidateIds = Array.from(new Set([...existing.trackIds, ...existing.cachedTrackIds]));
-      await pruneUnreferencedTracks(candidateIds);
+      await pruneUnreferencedTracks(downloaderDeps, candidateIds);
     },
 
     async queuePreference(

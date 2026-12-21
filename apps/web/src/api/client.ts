@@ -1,18 +1,6 @@
 import {
   type GenreSummary,
-  type LibraryRoot,
-  type LibraryRootKind,
-  LibraryRootSchema,
-  type LibrarySettingsStatus,
-  LibrarySettingsStatusSchema,
-  type Lyrics,
-  type LyricsCandidate,
-  LyricsCandidateSchema,
-  LyricsSchema,
   type Preference,
-  type SaveTrackLyricsInput,
-  type ScanRun,
-  ScanRunSchema,
   type SortDirection,
   type StreamProfile,
   type Tag,
@@ -23,7 +11,6 @@ import {
   TrackSchema,
   type TranscodeFormat,
   TranscodeFormatSchema,
-  type UpdateLibrarySettingsInput,
 } from "@hum/domain";
 import { z } from "zod";
 import {
@@ -38,6 +25,13 @@ import {
   buildListArtistsQueryString,
 } from "./browse-types.js";
 import { type EqApiClientMethods, createEqApiMethods } from "./eq-types.js";
+import {
+  type CreateLibraryRootInput,
+  type LibraryAdminApiClientMethods,
+  type UploadTrackResult,
+  createLibraryAdminApiMethods,
+} from "./library-admin-types.js";
+import { type LyricsApiClientMethods, createLyricsApiMethods } from "./lyrics-types.js";
 import { type MetadataApiClientMethods, createMetadataApiMethods } from "./metadata-types.js";
 import { type PlaylistApiClientMethods, createPlaylistApiMethods } from "./playlist-types.js";
 import {
@@ -51,6 +45,7 @@ export type {
   UpdateListeningProfileInput,
   UpsertTrackEqOverrideInput,
 } from "./eq-types.js";
+export type { CreateLibraryRootInput, UploadTrackResult };
 export type { StartMetadataEnrichmentRequestOptions } from "./metadata-types.js";
 export type {
   AddPlaylistTracksResponse,
@@ -106,44 +101,9 @@ const TrackEnvelopeSchema = z.strictObject({
   track: TrackSchema,
 });
 
-const LyricsEnvelopeSchema = z.strictObject({
-  lyrics: LyricsSchema,
-});
-
-const LyricsCandidatesEnvelopeSchema = z.strictObject({
-  candidates: z.array(LyricsCandidateSchema),
-});
-
-const UploadTrackResponseSchema = z.strictObject({
-  track: TrackSchema,
-  relativePath: z.string(),
-});
-
 const TagsListResponseSchema = z.strictObject({
   items: z.array(TagSchema),
 });
-
-const LibraryRootsResponseSchema = z.strictObject({
-  items: z.array(LibraryRootSchema),
-});
-
-const LibraryRootEnvelopeSchema = z.strictObject({
-  libraryRoot: LibraryRootSchema,
-});
-
-const ScanRunsListResponseSchema = z.strictObject({
-  items: z.array(ScanRunSchema),
-});
-
-const TriggerScanResponseSchema = z.strictObject({
-  scanRuns: z.array(ScanRunSchema),
-});
-
-export interface CreateLibraryRootInput {
-  readonly name: string;
-  readonly path: string;
-  readonly kind: LibraryRootKind;
-}
 
 const ApiErrorEnvelopeSchema = z.object({
   error: z.object({
@@ -188,11 +148,6 @@ export interface TrackMetadataUpdate {
   readonly trackNumber?: number | null | undefined;
   readonly year?: number | null | undefined;
   readonly genres?: readonly string[] | undefined;
-}
-
-export interface UploadTrackResult {
-  readonly track: Track;
-  readonly relativePath: string;
 }
 
 export interface StreamUrlOptions {
@@ -241,6 +196,8 @@ export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
 
 export interface HumApiClient
   extends EqApiClientMethods,
+    LibraryAdminApiClientMethods,
+    LyricsApiClientMethods,
     MetadataApiClientMethods,
     PlaylistApiClientMethods,
     SmartPlaylistApiClientMethods,
@@ -257,31 +214,12 @@ export interface HumApiClient
   attachTrackTag(trackId: string, tagName: string): Promise<Track>;
   detachTrackTag(trackId: string, tagName: string): Promise<Track>;
   recordTrackPlay(trackId: string): Promise<Track>;
-  getTrackLyrics(
-    trackId: string,
-    signal?: AbortSignal,
-    options?: { readonly refresh?: boolean | undefined },
-  ): Promise<Lyrics>;
-  getTrackLyricsCandidates(
-    trackId: string,
-    query?: string,
-    signal?: AbortSignal,
-  ): Promise<readonly LyricsCandidate[]>;
-  saveTrackLyrics(trackId: string, input: SaveTrackLyricsInput): Promise<Lyrics>;
   prewarmTrack(
     trackId: string,
     options?: StreamUrlOptions,
     signal?: AbortSignal,
   ): Promise<PrewarmTrackResponse>;
   listTags(signal?: AbortSignal): Promise<readonly Tag[]>;
-  listLibraryRoots(signal?: AbortSignal): Promise<readonly LibraryRoot[]>;
-  createLibraryRoot(input: CreateLibraryRootInput): Promise<LibraryRoot>;
-  deleteLibraryRoot(id: string): Promise<void>;
-  listScanRuns(limit?: number, signal?: AbortSignal): Promise<readonly ScanRun[]>;
-  triggerScan(libraryRootId?: string): Promise<readonly ScanRun[]>;
-  getLibrarySettings(signal?: AbortSignal): Promise<LibrarySettingsStatus>;
-  updateLibrarySettings(patch: UpdateLibrarySettingsInput): Promise<LibrarySettingsStatus>;
-  uploadTrackFile(file: File, libraryRootId?: string): Promise<UploadTrackResult>;
   getTrackStreamUrl(trackId: string, options?: StreamUrlOptions): string;
   getArtworkUrl(artworkHash: string, options?: ArtworkUrlOptions): string;
 }
@@ -417,6 +355,8 @@ export function createHumApiClient(
 
   return {
     ...createEqApiMethods(requestJson, requestVoid),
+    ...createLibraryAdminApiMethods(requestJson, requestVoid),
+    ...createLyricsApiMethods(requestJson),
     ...createMetadataApiMethods(requestJson),
     ...createPlaylistApiMethods(requestJson, requestVoid),
     ...createSmartPlaylistApiMethods(requestJson, requestVoid),
@@ -535,56 +475,6 @@ export function createHumApiClient(
       return result.track;
     },
 
-    async getTrackLyrics(
-      trackId: string,
-      signal?: AbortSignal,
-      options?: { readonly refresh?: boolean | undefined },
-    ): Promise<Lyrics> {
-      const suffix = options?.refresh === true ? "?refresh=true" : "";
-      const result = await requestJson(
-        `/api/tracks/${encodeURIComponent(trackId)}/lyrics${suffix}`,
-        LyricsEnvelopeSchema,
-        {
-          method: "GET",
-          ...(signal ? { signal } : {}),
-        },
-      );
-      return result.lyrics;
-    },
-
-    async getTrackLyricsCandidates(
-      trackId: string,
-      query?: string,
-      signal?: AbortSignal,
-    ): Promise<readonly LyricsCandidate[]> {
-      const trimmed = query?.trim() ?? "";
-      const suffix = trimmed.length > 0 ? `?q=${encodeURIComponent(trimmed)}` : "";
-      const result = await requestJson(
-        `/api/tracks/${encodeURIComponent(trackId)}/lyrics/candidates${suffix}`,
-        LyricsCandidatesEnvelopeSchema,
-        {
-          method: "GET",
-          ...(signal ? { signal } : {}),
-        },
-      );
-      return result.candidates;
-    },
-
-    async saveTrackLyrics(trackId: string, input: SaveTrackLyricsInput): Promise<Lyrics> {
-      const result = await requestJson(
-        `/api/tracks/${encodeURIComponent(trackId)}/lyrics`,
-        LyricsEnvelopeSchema,
-        {
-          method: "PUT",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify(input),
-        },
-      );
-      return result.lyrics;
-    },
-
     prewarmTrack(
       trackId: string,
       streamOptions: StreamUrlOptions = {},
@@ -607,78 +497,6 @@ export function createHumApiClient(
         ...(signal ? { signal } : {}),
       });
       return result.items;
-    },
-
-    async listLibraryRoots(signal?: AbortSignal): Promise<readonly LibraryRoot[]> {
-      const result = await requestJson("/api/library-roots", LibraryRootsResponseSchema, {
-        method: "GET",
-        ...(signal ? { signal } : {}),
-      });
-      return result.items;
-    },
-
-    async createLibraryRoot(input: CreateLibraryRootInput): Promise<LibraryRoot> {
-      const result = await requestJson("/api/library-roots", LibraryRootEnvelopeSchema, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(input),
-      });
-      return result.libraryRoot;
-    },
-
-    deleteLibraryRoot(id: string): Promise<void> {
-      return requestVoid(`/api/library-roots/${encodeURIComponent(id)}`, {
-        method: "DELETE",
-      });
-    },
-
-    async listScanRuns(limit?: number, signal?: AbortSignal): Promise<readonly ScanRun[]> {
-      const query = limit !== undefined ? `?limit=${encodeURIComponent(String(limit))}` : "";
-      const result = await requestJson(`/api/scans${query}`, ScanRunsListResponseSchema, {
-        method: "GET",
-        ...(signal ? { signal } : {}),
-      });
-      return result.items;
-    },
-
-    async triggerScan(libraryRootId?: string): Promise<readonly ScanRun[]> {
-      const body =
-        libraryRootId !== undefined && libraryRootId.trim().length > 0
-          ? { libraryRootId: libraryRootId.trim() }
-          : {};
-      const result = await requestJson("/api/scans", TriggerScanResponseSchema, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      return result.scanRuns;
-    },
-
-    getLibrarySettings(signal?: AbortSignal): Promise<LibrarySettingsStatus> {
-      return requestJson("/api/settings", LibrarySettingsStatusSchema, {
-        method: "GET",
-        ...(signal ? { signal } : {}),
-      });
-    },
-
-    updateLibrarySettings(patch: UpdateLibrarySettingsInput): Promise<LibrarySettingsStatus> {
-      return requestJson("/api/settings", LibrarySettingsStatusSchema, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(patch),
-      });
-    },
-
-    uploadTrackFile(file: File, libraryRootId?: string): Promise<UploadTrackResult> {
-      const formData = new FormData();
-      formData.append("file", file);
-      if (libraryRootId !== undefined && libraryRootId.trim().length > 0) {
-        formData.append("libraryRootId", libraryRootId.trim());
-      }
-      return requestJson("/api/uploads", UploadTrackResponseSchema, {
-        method: "POST",
-        body: formData,
-      });
     },
 
     getTrackStreamUrl(trackId: string, streamOptions: StreamUrlOptions = {}): string {

@@ -11,7 +11,6 @@ const DEFAULT_MAX_FILE_LINES = 700;
  */
 const LEGACY_LINE_LIMITS = new Map([["packages/db/src/repositories/track-repository.ts", 825]]);
 const DEFAULT_MAX_CSS_LINES = 1500;
-const LEGACY_CSS_LINE_LIMITS = new Map([["apps/web/src/styles/app.css", 8200]]);
 const WEB_STYLES_DIR = "apps/web/src/styles";
 const WEB_COMPONENTS_PREFIX = "apps/web/src/components/";
 const CONSUMER_COPY_JSX_ATTRS = new Set(["aria-label", "title", "placeholder"]);
@@ -366,7 +365,7 @@ async function checkStylesheetCeilings(errors) {
     const relPosixPath = toPosixRelative(fullPath);
     const content = await readFile(fullPath, "utf8");
     const lineCount = content.split(/\r?\n/).length;
-    const maxLines = LEGACY_CSS_LINE_LIMITS.get(relPosixPath) ?? DEFAULT_MAX_CSS_LINES;
+    const maxLines = DEFAULT_MAX_CSS_LINES;
     if (lineCount > maxLines) {
       errors.push(
         `${relPosixPath}: ${lineCount} lines exceeds the ${maxLines}-line stylesheet ceiling; split new styles into focused domain CSS modules`,

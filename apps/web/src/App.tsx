@@ -1,28 +1,20 @@
-import type {
-  PlaylistSummary,
-  Preference,
-  SmartPlaylist,
-  SortDirection,
-  Tag,
-  Track,
-  TrackListSortField,
-} from "@hum/domain";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { type CreateSmartPlaylistInput, defaultApiClient } from "./api/client";
-import {
-  AppHeader,
-  computeHeaderTrackCount,
-  computeSectionHeading,
-  isLibraryTrackSection,
-} from "./components/AppHeader";
+import type { Preference, SortDirection, Track, TrackListSortField } from "@hum/domain";
+import { useCallback, useMemo, useRef, useState } from "react";
+import { defaultApiClient } from "./api/client";
+import { AppHeader } from "./components/AppHeader";
 import { AppOverlays } from "./components/AppOverlays";
-import { AuthGate } from "./components/AuthGate";
+import { renderAppStatusGate } from "./components/AppStatusGates";
 import { MainSectionView } from "./components/MainSectionView";
 import { MobileTabBar } from "./components/MobileTabBar";
-import { OfflineLocalShell } from "./components/OfflineLocalShell";
 import { PlaybackChrome } from "./components/PlaybackChrome";
 import { type NavigationSection, Sidebar } from "./components/Sidebar";
 import { useAppNavigation } from "./hooks/use-app-navigation";
+import {
+  computeAppViewDerivedState,
+  useAppActionHandlers,
+  useAppTrackSync,
+  useLibraryTags,
+} from "./hooks/use-app-view-helpers";
 import { useAuthBootstrap } from "./hooks/use-auth-bootstrap";
 import { useDebouncedValue } from "./hooks/use-debounced-value";
 import { useEqualizer } from "./hooks/use-equalizer";
@@ -39,7 +31,6 @@ import { useSmartPlaylists } from "./hooks/use-smart-playlists";
 import { useTrackMutations } from "./hooks/use-track-mutations";
 import { useVibes } from "./hooks/use-vibes";
 import { useOfflineBundles } from "./offline/use-offline-bundles";
-import { shuffleArray } from "./player/playback-queue";
 import { useAudioPlayer } from "./player/use-audio-player";
 
 export function App(): React.JSX.Element {
@@ -48,7 +39,6 @@ export function App(): React.JSX.Element {
   const [searchInput, setSearchInput] = useState("");
   const [sortBy, setSortBy] = useState<TrackListSortField>("addedAt");
   const [sortDirection, setSortDirection] = useState<SortDirection>("desc");
-  const [tags, setTags] = useState<readonly Tag[]>([]);
   const [editingTrack, setEditingTrack] = useState<Track | null>(null);
   const [mobileSheetExpanded, setMobileSheetExpanded] = useState(false);
   const [desktopLyricsOpen, setDesktopLyricsOpen] = useState(false);
@@ -92,21 +82,7 @@ export function App(): React.JSX.Element {
     onPlayEventsSynced: handlePlayEventsSynced,
   });
 
-  const refreshTags = useCallback((): void => {
-    if (!isAuthenticated || !offline.isOnline) {
-      return;
-    }
-    void defaultApiClient
-      .listTags()
-      .then((items) => setTags(items))
-      .catch(() => {
-        // Non-fatal; tag list can reload on next mutation.
-      });
-  }, [isAuthenticated, offline.isOnline]);
-
-  useEffect(() => {
-    refreshTags();
-  }, [refreshTags]);
+  const { tags, refreshTags } = useLibraryTags(isAuthenticated, offline.isOnline);
 
   const manualPlaylists = usePlaylists({
     isAuthenticated,
@@ -197,23 +173,14 @@ export function App(): React.JSX.Element {
     onLibraryChanged: handleLibraryChanged,
   });
 
-  const handleTrackPlayed = useCallback(
-    (updated: Track): void => {
-      replacePaginatedTrack(updated);
-      syncManualPlaylistTrack(updated);
-      syncSmartPlaylistTrack(updated);
-      syncVibeTrack(updated);
-      syncBrowseTrack(updated);
-      syncRecapTrackRef.current(updated);
-    },
-    [
-      replacePaginatedTrack,
-      syncBrowseTrack,
-      syncManualPlaylistTrack,
-      syncSmartPlaylistTrack,
-      syncVibeTrack,
-    ],
-  );
+  const { handleTrackPlayed, createSyncTrackEverywhere } = useAppTrackSync({
+    replacePaginatedTrack,
+    syncManualPlaylistTrack,
+    syncSmartPlaylistTrack,
+    syncVibeTrack,
+    syncBrowseTrack,
+    syncRecapTrackRef,
+  });
 
   const player = useAudioPlayer(defaultApiClient, {
     onTrackPlayed: handleTrackPlayed,
@@ -242,27 +209,14 @@ export function App(): React.JSX.Element {
   const queueOfflinePreference = offline.queuePreference;
   const isOnline = offline.isOnline;
 
-  const syncTrackEverywhere = useCallback(
-    (updated: Track): void => {
-      replacePaginatedTrack(updated);
-      syncPlayerTrack(updated);
-      syncManualPlaylistTrack(updated);
-      syncSmartPlaylistTrack(updated);
-      syncVibeTrack(updated);
-      syncBrowseTrack(updated);
-      syncRecapTrackRef.current(updated);
-      setEditingTrack((prev) => (prev?.id === updated.id ? updated : prev));
-      void syncOfflineCachedTrack(updated);
-    },
-    [
-      replacePaginatedTrack,
-      syncBrowseTrack,
-      syncManualPlaylistTrack,
-      syncOfflineCachedTrack,
-      syncPlayerTrack,
-      syncSmartPlaylistTrack,
-      syncVibeTrack,
-    ],
+  const syncTrackEverywhere = useMemo(
+    () =>
+      createSyncTrackEverywhere({
+        syncPlayerTrack,
+        syncOfflineCachedTrack,
+        setEditingTrack,
+      }),
+    [createSyncTrackEverywhere, syncOfflineCachedTrack, syncPlayerTrack],
   );
 
   syncTrackRef.current = syncTrackEverywhere;
@@ -296,34 +250,6 @@ export function App(): React.JSX.Element {
     onActionError: setActionError,
   });
 
-  const saveSmartPlaylist = smartPlaylists.savePlaylist;
-  const deleteSmartPlaylist = smartPlaylists.deletePlaylist;
-
-  const handleSaveSmartPlaylist = useCallback(
-    async (input: CreateSmartPlaylistInput, existingId: string | null): Promise<void> => {
-      await saveSmartPlaylist(input, existingId);
-      setActiveSection("smart-playlists");
-    },
-    [saveSmartPlaylist],
-  );
-
-  const handleDeleteSmartPlaylist = useCallback(
-    async (playlist: SmartPlaylist): Promise<void> => {
-      setActionError(null);
-      try {
-        await deleteSmartPlaylist(playlist);
-      } catch (err: unknown) {
-        setActionError(err instanceof Error ? err.message : "Failed to delete Smart Playlist");
-      }
-    },
-    [deleteSmartPlaylist],
-  );
-
-  const deleteManualPlaylist = manualPlaylists.deletePlaylist;
-  const selectManualPlaylist = manualPlaylists.selectPlaylist;
-  const selectSmartPlaylist = smartPlaylists.selectPlaylist;
-  const selectVibe = vibes.selectVibe;
-
   const {
     offlineResetNonce,
     handleSelectSection,
@@ -336,62 +262,38 @@ export function App(): React.JSX.Element {
     setSelectedTag,
     closeSmartPlaylistBuilder: smartPlaylists.closeBuilder,
     resetLibraryBrowseToRoot: libraryBrowse.resetToRoot,
-    selectManualPlaylist,
-    selectSmartPlaylist,
-    selectVibe,
+    selectManualPlaylist: manualPlaylists.selectPlaylist,
+    selectSmartPlaylist: smartPlaylists.selectPlaylist,
+    selectVibe: vibes.selectVibe,
   });
 
-  const handlePlaylistCreated = useCallback(
-    (created: PlaylistSummary): void => {
-      selectSmartPlaylist(null);
-      selectVibe(null);
-      selectManualPlaylist(created.id);
-      setActiveSection("smart-playlists");
-    },
-    [selectManualPlaylist, selectSmartPlaylist, selectVibe],
-  );
+  const {
+    handleSaveSmartPlaylist,
+    handleDeleteSmartPlaylist,
+    handlePlaylistCreated,
+    handleDeleteManualPlaylist,
+    handleLikeAndKeepLiveTrack,
+    handleSelectTagFromTrack,
+    handleShuffleTracks,
+  } = useAppActionHandlers({
+    saveSmartPlaylist: smartPlaylists.savePlaylist,
+    deleteSmartPlaylist: smartPlaylists.deletePlaylist,
+    deleteManualPlaylist: manualPlaylists.deletePlaylist,
+    selectManualPlaylist: manualPlaylists.selectPlaylist,
+    selectSmartPlaylist: smartPlaylists.selectPlaylist,
+    selectVibe: vibes.selectVibe,
+    setActiveSection,
+    setSelectedTag,
+    setActionError,
+    handlePreferenceChange,
+    playTrackFromList: player.playTrackFromList,
+  });
 
   const playlistModals = usePlaylistModals({
     createPlaylist: manualPlaylists.createPlaylist,
     updatePlaylist: manualPlaylists.updatePlaylist,
     onPlaylistCreated: handlePlaylistCreated,
   });
-
-  const handleDeleteManualPlaylist = useCallback(
-    async (playlist: PlaylistSummary): Promise<void> => {
-      setActionError(null);
-      try {
-        await deleteManualPlaylist(playlist);
-      } catch (err: unknown) {
-        setActionError(err instanceof Error ? err.message : "Failed to delete Playlist");
-      }
-    },
-    [deleteManualPlaylist],
-  );
-
-  const handleLikeAndKeepLiveTrack = useCallback(
-    (track: Track): void => {
-      handlePreferenceChange(track, "liked");
-    },
-    [handlePreferenceChange],
-  );
-
-  const handleSelectTagFromTrack = useCallback((tagName: string): void => {
-    setSelectedTag(tagName);
-    setActiveSection("tags");
-  }, []);
-
-  const playTrackFromList = player.playTrackFromList;
-  const handleShuffleTracks = useCallback(
-    (tracks: readonly Track[]): void => {
-      const shuffled = shuffleArray(tracks);
-      const first = shuffled[0];
-      if (first) {
-        playTrackFromList(first, shuffled);
-      }
-    },
-    [playTrackFromList],
-  );
 
   useGlobalShortcuts({
     enabled: isAuthenticated || authState.status === "offline-local",
@@ -401,116 +303,45 @@ export function App(): React.JSX.Element {
     onTogglePlayPause: player.togglePlayPause,
   });
 
-  if (authState.status === "loading") {
-    return (
-      <div className="boot-screen">
-        <div className="pulse-orb" />
-      </div>
-    );
-  }
-
-  if (authState.status === "error") {
-    return (
-      <div className="boot-screen" role="alert">
-        <p className="empty-title">Unable to connect to hum</p>
-        <p className="empty-subtitle">{authState.message}</p>
-        <div className="sp-detail-actions">
-          <button type="button" className="btn-primary" onClick={auth.retry}>
-            Retry
-          </button>
-          {offline.bundles.length > 0 ? (
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => {
-                setActiveSection("offline");
-                auth.enterOfflineLocalMode();
-              }}
-            >
-              Open Offline Bundles ({offline.bundles.length})
-            </button>
-          ) : null}
-        </div>
-      </div>
-    );
-  }
-
-  if (authState.status === "offline-local") {
-    return (
-      <OfflineLocalShell
-        activeSection={activeSection}
-        offline={offline}
-        player={player}
-        eq={eq}
-        mobileSheetExpanded={mobileSheetExpanded}
-        desktopLyricsOpen={desktopLyricsOpen}
-        eqOpen={eqOpen}
-        onMobileSheetExpandedChange={setMobileSheetExpanded}
-        onDesktopLyricsOpenChange={setDesktopLyricsOpen}
-        onEqOpenChange={setEqOpen}
-        onSelectSection={setActiveSection}
-        onReconnect={auth.retry}
-        onPreferenceChange={handlePreferenceChange}
-      />
-    );
-  }
-
-  if (!isAuthenticated) {
-    return <AuthGate onLogin={auth.login} />;
-  }
-
-  const showLibraryTrackList = isLibraryTrackSection(activeSection);
-  const showBrowseView = showLibraryBrowseSwitcher && libraryBrowse.mode !== "tracks";
-  const isBrowseDetailOpen =
-    showBrowseView &&
-    (libraryBrowse.selectedAlbum !== null || libraryBrowse.selectedArtist !== null);
-  const sectionHeading = computeSectionHeading({
+  const statusGate = renderAppStatusGate({
+    auth,
     activeSection,
-    selectedTag,
-    selectedPlaylist: manualPlaylists.selectedPlaylist,
-    selectedSmartPlaylist: smartPlaylists.selectedPlaylist,
-    selectedVibe: vibes.selectedVibe,
-    smartPlaylistBuilderMode: smartPlaylists.builderMode,
+    offline,
+    player,
+    eq,
+    mobileSheetExpanded,
+    desktopLyricsOpen,
+    eqOpen,
+    onMobileSheetExpandedChange: setMobileSheetExpanded,
+    onDesktopLyricsOpenChange: setDesktopLyricsOpen,
+    onEqOpenChange: setEqOpen,
+    onSelectSection: setActiveSection,
+    onPreferenceChange: handlePreferenceChange,
   });
+  if (statusGate !== null) {
+    return statusGate;
+  }
 
-  const headerCountUnit: "track" | "album" | "artist" =
-    showBrowseView && !isBrowseDetailOpen
-      ? libraryBrowse.mode === "albums"
-        ? "album"
-        : "artist"
-      : "track";
-
-  const headerTrackCount = computeHeaderTrackCount({
-    activeSection,
+  const {
+    showLibraryTrackList,
     showBrowseView,
     isBrowseDetailOpen,
-    showLibraryTrackList,
-    libraryBrowseMode: libraryBrowse.mode,
-    albumsTotalCount: libraryBrowse.albumsTotalCount,
-    artistsTotalCount: libraryBrowse.artistsTotalCount,
-    paginatedTotalCount: paginatedTracks.totalCount,
-    smartPlaylistBuilderMode: smartPlaylists.builderMode,
-    hasSelectedSmartPlaylist: smartPlaylists.selectedPlaylist !== null,
-    smartPlaylistTracksCount: smartPlaylists.tracksState.tracks.length,
-    hasSelectedVibe: vibes.selectedVibe !== null,
-    vibeTracksCount: vibes.tracksState.tracks.length,
-    hasSelectedManualPlaylist: manualPlaylists.selectedPlaylist !== null,
-    manualPlaylistTracksCount: manualPlaylists.tracksState.tracks.length,
+    sectionHeading,
+    headerCountUnit,
+    headerTrackCount,
+    errorBannerMessage,
+  } = computeAppViewDerivedState({
+    activeSection,
+    selectedTag,
+    showLibraryBrowseSwitcher,
+    isOnline: offline.isOnline,
+    actionError,
+    libraryBrowse,
+    paginatedTracks,
+    manualPlaylists,
+    smartPlaylists,
+    vibes,
   });
-
-  const browseError =
-    showBrowseView && offline.isOnline
-      ? libraryBrowse.mode === "albums"
-        ? libraryBrowse.albumsError
-        : libraryBrowse.artistsError
-      : null;
-
-  const errorBannerMessage =
-    actionError ??
-    browseError ??
-    (showLibraryTrackList && !showBrowseView && paginatedTracks.errorMessage && offline.isOnline
-      ? paginatedTracks.errorMessage
-      : null);
 
   return (
     <div
@@ -544,7 +375,7 @@ export function App(): React.JSX.Element {
         offlineBundleCount={offline.bundles.length}
         pendingPreferenceCount={offline.pendingPreferences.length}
         isOnline={offline.isOnline}
-        authEnabled={authState.authEnabled}
+        authEnabled={authState.status === "ready" ? authState.authEnabled : false}
         onSelectSection={handleSelectSection}
         onSelectTag={setSelectedTag}
         onSelectPlaylist={handleSelectSidebarPlaylist}
