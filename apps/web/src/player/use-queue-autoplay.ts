@@ -108,18 +108,19 @@ export function useQueueAutoplay(params: UseQueueAutoplayParams): QueueAutoplayC
   const [isLoadingAutoplay, setIsLoadingAutoplay] = useState(false);
   const [isStartingRadio, setIsStartingRadio] = useState(false);
 
+  const autoplayEnabledRef = useRef(autoplayEnabled);
+  autoplayEnabledRef.current = autoplayEnabled;
   const lastPrefetchedKeyRef = useRef<string | null>(null);
   const radioRequestNonceRef = useRef(0);
 
   const toggleAutoplay = useCallback((): void => {
-    setAutoplayEnabled((prev) => {
-      const next = !prev;
-      writeAutoplayEnabled(next);
-      if (next) {
-        lastPrefetchedKeyRef.current = null;
-      }
-      return next;
-    });
+    const next = !autoplayEnabledRef.current;
+    autoplayEnabledRef.current = next;
+    writeAutoplayEnabled(next);
+    if (next) {
+      lastPrefetchedKeyRef.current = null;
+    }
+    setAutoplayEnabled(next);
   }, []);
 
   const currentTrackId = currentTrack?.id ?? null;
@@ -182,7 +183,10 @@ export function useQueueAutoplay(params: UseQueueAutoplayParams): QueueAutoplayC
         }
       })
       .catch(() => {
-        // Non-fatal: playback of the active track continues uninterrupted if offline or transient error.
+        // Non-fatal: allow retry on reconnect/next trigger while active track plays uninterrupted.
+        if (!controller.signal.aborted && lastPrefetchedKeyRef.current === prefetchKey) {
+          lastPrefetchedKeyRef.current = null;
+        }
       })
       .finally(() => {
         if (!controller.signal.aborted) {

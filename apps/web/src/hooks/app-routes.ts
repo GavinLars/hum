@@ -32,15 +32,7 @@ export function encodeRouteSegment(value: string): string {
 export function decodeRouteSegment(raw: string): string {
   try {
     const firstPass = decodeURIComponent(raw);
-    if (
-      firstPass.includes("%2E") ||
-      firstPass.includes("%2e") ||
-      firstPass.includes("%2F") ||
-      firstPass.includes("%2f")
-    ) {
-      return decodeURIComponent(firstPass);
-    }
-    return firstPass;
+    return firstPass.replace(/%2e/gi, ".").replace(/%2f/gi, "/");
   } catch {
     return raw;
   }

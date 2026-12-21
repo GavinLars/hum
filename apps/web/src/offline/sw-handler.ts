@@ -101,32 +101,36 @@ export function createServiceWorkerHandlers(deps: ServiceWorkerHandlerDeps): Ser
   async function handleAppShellRequest(request: Request): Promise<Response> {
     const cache = await deps.caches.open(APP_SHELL_CACHE_NAME);
     const url = new URL(request.url);
+    const isRootHtmlPath = url.pathname === "/" || url.pathname === "/index.html";
     try {
       const networkResponse = await deps.fetchImpl(request);
       if (
         networkResponse.ok &&
         (networkResponse.type === "basic" || networkResponse.type === "default")
       ) {
-        await cache.put(request, networkResponse.clone());
-        if (url.pathname === "/" || url.pathname === "/index.html") {
+        // Normalize SPA navigations onto canonical "/" & "/index.html" keys so deploys never
+        // leave stale per-route HTML snapshots pointing to deleted hashed JS/CSS chunks.
+        if (request.mode === "navigate" || isRootHtmlPath) {
           await cache.put("/", networkResponse.clone());
           await cache.put("/index.html", networkResponse.clone());
+        } else {
+          await cache.put(request, networkResponse.clone());
         }
       }
       return networkResponse;
     } catch (err: unknown) {
+      if (request.mode === "navigate") {
+        const indexFallback = (await cache.match("/")) ?? (await cache.match("/index.html"));
+        if (indexFallback) {
+          return indexFallback;
+        }
+      }
       const cached =
         (await cache.match(request)) ??
         (await cache.match(`${url.pathname}${url.search}`)) ??
         (await cache.match(url.pathname));
       if (cached) {
         return cached;
-      }
-      if (request.mode === "navigate") {
-        const indexFallback = (await cache.match("/")) ?? (await cache.match("/index.html"));
-        if (indexFallback) {
-          return indexFallback;
-        }
       }
       throw err;
     }

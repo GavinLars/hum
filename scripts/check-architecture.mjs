@@ -24,12 +24,16 @@ const FORBIDDEN_CONSUMER_COPY_PATTERNS = [
 
 const RAW_SQL_STRICT_PREFIXES = ["packages/db/src/", "packages/playlist-engine/src/"];
 const ALLOWED_WEB_AUDIO_FILE = "apps/web/src/player/web-audio-eq.ts";
+const ALLOWED_HISTORY_ROUTING_FILE = "apps/web/src/hooks/use-url-routing.ts";
+const ALLOWED_GLOBAL_ESCAPE_FILE = "apps/web/src/hooks/use-overlay-dialog.ts";
+const WEB_MAIN_TSX_PATH = "apps/web/src/main.tsx";
 const FORBIDDEN_WEB_AUDIO_IDENTIFIERS = new Set([
   "AudioContext",
   "webkitAudioContext",
   "createMediaElementSource",
 ]);
 const FORBIDDEN_MEDIA_SESSION_ACTIONS = new Set(["seekbackward", "seekforward"]);
+const EXCLUDED_STATE_SETTER_NAMES = new Set(["setTimeout", "setInterval", "setImmediate"]);
 const WEB_INDEX_HTML_PATH = "apps/web/index.html";
 
 /**
@@ -305,6 +309,157 @@ function checkIosPwaAudioInvariants(relPosixPath, sourceFile, errors) {
   visit(sourceFile);
 }
 
+function checkWebAppRuntimeDiscipline(relPosixPath, sourceFile, errors) {
+  if (!relPosixPath.startsWith("apps/web/src/")) {
+    return;
+  }
+
+  // Collect same-file named function bodies so addEventListener("keydown", handleKeyDown) can be inspected.
+  const namedFunctionBodies = new Map();
+  function indexFunctions(node) {
+    if (ts.isFunctionDeclaration(node) && node.name && node.body) {
+      namedFunctionBodies.set(node.name.text, node.body);
+    } else if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.initializer &&
+      (ts.isArrowFunction(node.initializer) || ts.isFunctionExpression(node.initializer))
+    ) {
+      namedFunctionBodies.set(node.name.text, node.initializer.body);
+    }
+    ts.forEachChild(node, indexFunctions);
+  }
+  indexFunctions(sourceFile);
+
+  function subtreeReferencesEscapeKey(rootNode) {
+    let found = false;
+    function scan(node) {
+      if (found) {
+        return;
+      }
+      if (ts.isStringLiteral(node) && node.text === "Escape") {
+        found = true;
+        return;
+      }
+      ts.forEachChild(node, scan);
+    }
+    scan(rootNode);
+    return found;
+  }
+
+  function checkUpdaterBody(updaterBody, setterName) {
+    function scan(node) {
+      // Do not descend into nested function declarations/expressions inside the updater.
+      if (
+        node !== updaterBody &&
+        (ts.isArrowFunction(node) ||
+          ts.isFunctionExpression(node) ||
+          ts.isFunctionDeclaration(node))
+      ) {
+        return;
+      }
+      if (
+        ts.isBinaryExpression(node) &&
+        node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+        ts.isPropertyAccessExpression(node.left) &&
+        node.left.name.text === "current"
+      ) {
+        const line = getLine(sourceFile, node);
+        errors.push(
+          `${relPosixPath}:${line}: forbidden ref mutation "${node.left.getText(sourceFile)} = ..." inside React state updater "${setterName}(prev => ...)" (runs twice in StrictMode)`,
+        );
+      } else if (ts.isCallExpression(node)) {
+        if (
+          ts.isPropertyAccessExpression(node.expression) &&
+          node.expression.expression.getText(sourceFile).includes("localStorage") &&
+          (node.expression.name.text === "setItem" ||
+            node.expression.name.text === "removeItem" ||
+            node.expression.name.text === "clear")
+        ) {
+          const line = getLine(sourceFile, node);
+          errors.push(
+            `${relPosixPath}:${line}: forbidden localStorage mutation inside React state updater "${setterName}(prev => ...)"`,
+          );
+        } else if (
+          ts.isIdentifier(node.expression) &&
+          /^(write|save|persist)[A-Z]/.test(node.expression.text)
+        ) {
+          const line = getLine(sourceFile, node);
+          errors.push(
+            `${relPosixPath}:${line}: forbidden storage side effect "${node.expression.text}()" inside React state updater "${setterName}(prev => ...)"`,
+          );
+        }
+      }
+      ts.forEachChild(node, scan);
+    }
+    scan(updaterBody);
+  }
+
+  function visit(node) {
+    if (ts.isCallExpression(node)) {
+      // 1. History API containment: only use-url-routing.ts may call pushState / replaceState.
+      if (
+        relPosixPath !== ALLOWED_HISTORY_ROUTING_FILE &&
+        ts.isPropertyAccessExpression(node.expression) &&
+        (node.expression.name.text === "pushState" || node.expression.name.text === "replaceState")
+      ) {
+        const line = getLine(sourceFile, node);
+        errors.push(
+          `${relPosixPath}:${line}: forbidden direct history.${node.expression.name.text}() outside ${ALLOWED_HISTORY_ROUTING_FILE} (route changes must flow through useUrlRouting)`,
+        );
+      }
+
+      // 2. Single-layer Escape stack: forbid global window/document keydown Escape listeners outside use-overlay-dialog.ts.
+      if (
+        relPosixPath !== ALLOWED_GLOBAL_ESCAPE_FILE &&
+        ts.isPropertyAccessExpression(node.expression) &&
+        node.expression.name.text === "addEventListener" &&
+        ts.isIdentifier(node.expression.expression) &&
+        (node.expression.expression.text === "window" ||
+          node.expression.expression.text === "document")
+      ) {
+        const eventArg = node.arguments[0];
+        const listenerArg = node.arguments[1];
+        if (
+          eventArg &&
+          ts.isStringLiteral(eventArg) &&
+          eventArg.text === "keydown" &&
+          listenerArg
+        ) {
+          let bodyToInspect = null;
+          if (ts.isArrowFunction(listenerArg) || ts.isFunctionExpression(listenerArg)) {
+            bodyToInspect = listenerArg.body;
+          } else if (ts.isIdentifier(listenerArg)) {
+            bodyToInspect = namedFunctionBodies.get(listenerArg.text) ?? null;
+          }
+          if (bodyToInspect && subtreeReferencesEscapeKey(bodyToInspect)) {
+            const line = getLine(sourceFile, node);
+            errors.push(
+              `${relPosixPath}:${line}: forbidden global Escape keydown listener outside ${ALLOWED_GLOBAL_ESCAPE_FILE} (use useEscapeLayer so Escape dismisses only the topmost overlay)`,
+            );
+          }
+        }
+      }
+
+      // 3. React setState(prev => ...) purity: forbid ref/storage side effects inside functional updaters.
+      if (
+        ts.isIdentifier(node.expression) &&
+        /^set[A-Z]/.test(node.expression.text) &&
+        !EXCLUDED_STATE_SETTER_NAMES.has(node.expression.text)
+      ) {
+        const updaterArg = node.arguments[0];
+        if (updaterArg && (ts.isArrowFunction(updaterArg) || ts.isFunctionExpression(updaterArg))) {
+          checkUpdaterBody(updaterArg.body, node.expression.text);
+        }
+      }
+    }
+
+    ts.forEachChild(node, visit);
+  }
+
+  visit(sourceFile);
+}
+
 function checkConsumerCopyLeaks(relPosixPath, sourceFile, errors) {
   if (!relPosixPath.startsWith(WEB_COMPONENTS_PREFIX) || !relPosixPath.endsWith(".tsx")) {
     return;
@@ -324,20 +479,47 @@ function checkConsumerCopyLeaks(relPosixPath, sourceFile, errors) {
     }
   }
 
+  function inspectRenderedStringExpr(expr) {
+    if (ts.isStringLiteral(expr) || ts.isNoSubstitutionTemplateLiteral(expr)) {
+      inspectCopyText(expr.text, expr);
+    } else if (ts.isTemplateExpression(expr)) {
+      inspectCopyText(expr.head.text, expr.head);
+      for (const span of expr.templateSpans) {
+        inspectCopyText(span.literal.text, span.literal);
+      }
+    } else if (ts.isConditionalExpression(expr)) {
+      inspectRenderedStringExpr(expr.whenTrue);
+      inspectRenderedStringExpr(expr.whenFalse);
+    } else if (ts.isBinaryExpression(expr)) {
+      const op = expr.operatorToken.kind;
+      if (
+        op === ts.SyntaxKind.AmpersandAmpersandToken ||
+        op === ts.SyntaxKind.BarBarToken ||
+        op === ts.SyntaxKind.QuestionQuestionToken
+      ) {
+        inspectRenderedStringExpr(expr.right);
+      }
+    } else if (ts.isParenthesizedExpression(expr)) {
+      inspectRenderedStringExpr(expr.expression);
+    }
+  }
+
   function visit(node) {
     if (ts.isJsxText(node)) {
       inspectCopyText(node.getText(sourceFile), node);
+    } else if (
+      ts.isJsxExpression(node) &&
+      node.expression &&
+      node.parent &&
+      (ts.isJsxElement(node.parent) || ts.isJsxFragment(node.parent))
+    ) {
+      inspectRenderedStringExpr(node.expression);
     } else if (ts.isJsxAttribute(node) && ts.isIdentifier(node.name)) {
       if (CONSUMER_COPY_JSX_ATTRS.has(node.name.text) && node.initializer) {
         if (ts.isStringLiteral(node.initializer)) {
           inspectCopyText(node.initializer.text, node.initializer);
-        } else if (
-          ts.isJsxExpression(node.initializer) &&
-          node.initializer.expression &&
-          (ts.isStringLiteral(node.initializer.expression) ||
-            ts.isNoSubstitutionTemplateLiteral(node.initializer.expression))
-        ) {
-          inspectCopyText(node.initializer.expression.text, node.initializer.expression);
+        } else if (ts.isJsxExpression(node.initializer) && node.initializer.expression) {
+          inspectRenderedStringExpr(node.initializer.expression);
         }
       }
     }
@@ -356,11 +538,13 @@ async function checkStylesheetCeilings(errors) {
   }
 
   let cssCount = 0;
+  const existingCssNames = new Set();
   for (const entry of entries) {
     if (!entry.isFile() || !entry.name.endsWith(".css")) {
       continue;
     }
     cssCount += 1;
+    existingCssNames.add(entry.name);
     const fullPath = path.join(WEB_STYLES_DIR, entry.name);
     const relPosixPath = toPosixRelative(fullPath);
     const content = await readFile(fullPath, "utf8");
@@ -372,6 +556,51 @@ async function checkStylesheetCeilings(errors) {
       );
     }
   }
+
+  // Verify CSS manifest parity between app.css / main.tsx imports and files in apps/web/src/styles/.
+  const importedCssNames = new Set();
+  try {
+    const appCss = await readFile(path.join(WEB_STYLES_DIR, "app.css"), "utf8");
+    for (const match of appCss.matchAll(/@import\s+["']\.\/([^"']+\.css)["']\s*;/g)) {
+      const target = match[1];
+      if (target) {
+        importedCssNames.add(target);
+        if (!existingCssNames.has(target)) {
+          errors.push(
+            `${WEB_STYLES_DIR}/app.css: broken @import "./${target}" (stylesheet not found in ${WEB_STYLES_DIR})`,
+          );
+        }
+      }
+    }
+  } catch {
+    errors.push(`${WEB_STYLES_DIR}/app.css: missing root stylesheet entry`);
+  }
+
+  try {
+    const mainTsx = await readFile(WEB_MAIN_TSX_PATH, "utf8");
+    for (const match of mainTsx.matchAll(/import\s+["']\.\/styles\/([^"']+\.css)["']\s*;/g)) {
+      const target = match[1];
+      if (target) {
+        importedCssNames.add(target);
+        if (!existingCssNames.has(target)) {
+          errors.push(
+            `${WEB_MAIN_TSX_PATH}: broken CSS import "./styles/${target}" (stylesheet not found in ${WEB_STYLES_DIR})`,
+          );
+        }
+      }
+    }
+  } catch {
+    errors.push(`${WEB_MAIN_TSX_PATH}: missing web entrypoint`);
+  }
+
+  for (const cssName of existingCssNames) {
+    if (!importedCssNames.has(cssName)) {
+      errors.push(
+        `${WEB_STYLES_DIR}/${cssName}: orphaned stylesheet is not imported by app.css or main.tsx`,
+      );
+    }
+  }
+
   return cssCount;
 }
 
@@ -437,6 +666,7 @@ async function main() {
           checkStrictSqlProjection(relPosixPath, sourceFile, errors);
           checkGlossaryTerms(relPosixPath, sourceFile, errors);
           checkIosPwaAudioInvariants(relPosixPath, sourceFile, errors);
+          checkWebAppRuntimeDiscipline(relPosixPath, sourceFile, errors);
           checkConsumerCopyLeaks(relPosixPath, sourceFile, errors);
 
           const lineCount = content.split(/\r?\n/).length;
@@ -464,7 +694,7 @@ async function main() {
   }
 
   console.log(
-    `arch:check passed (${checkedCount} TS files, ${cssCount} CSS files: no deep imports, no raw SELECT *, canonical glossary terms, clean consumer copy, iOS PWA audio/viewport guards, within file-size ceilings).`,
+    `arch:check passed (${checkedCount} TS files, ${cssCount} CSS files: no deep imports, no raw SELECT *, canonical glossary terms, clean consumer copy, iOS PWA audio/viewport guards, routing/Escape/state-updater discipline, CSS manifest parity, within file-size ceilings).`,
   );
 }
 

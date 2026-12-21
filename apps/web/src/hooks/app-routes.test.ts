@@ -68,6 +68,20 @@ describe("app-routes", () => {
       album: "Vol. 2 / Live",
       artist: "Dr. Dre",
     });
+
+    // Regression: literal '%' combined with '.' or '/' must not throw URIError on decode.
+    const pctAlbumUrl = formatAppRoute({
+      kind: "album",
+      album: "Vol. 1 (50% / 50%)",
+      artist: "100% R.E.M.",
+    });
+    const parsedPctUrl = new URL(pctAlbumUrl, "http://localhost");
+    expect(decodeURIComponent(parsedPctUrl.pathname)).not.toContain(".");
+    expect(parseAppRoute(parsedPctUrl.pathname, parsedPctUrl.search)).toEqual({
+      kind: "album",
+      album: "Vol. 1 (50% / 50%)",
+      artist: "100% R.E.M.",
+    });
   });
 
   it("derives AppRoute from view state and maps back to NavigationSection", () => {

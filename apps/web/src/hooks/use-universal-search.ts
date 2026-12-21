@@ -106,6 +106,8 @@ export function useUniversalSearch({
   const [recentSearches, setRecentSearches] = useState<readonly string[]>(() =>
     readRecentSearches(),
   );
+  const recentSearchesRef = useRef(recentSearches);
+  recentSearchesRef.current = recentSearches;
 
   const debouncedQuery = useDebouncedValue(query, 160);
   const requestIdRef = useRef(0);
@@ -174,25 +176,24 @@ export function useUniversalSearch({
   }, []);
 
   const recordRecentSearch = useCallback((value: string): void => {
-    setRecentSearches((prev) => {
-      const next = appendRecentSearch(prev, value);
-      writeRecentSearches(next);
-      return next;
-    });
+    const next = appendRecentSearch(recentSearchesRef.current, value);
+    recentSearchesRef.current = next;
+    writeRecentSearches(next);
+    setRecentSearches(next);
   }, []);
 
   const removeRecentSearch = useCallback((value: string): void => {
     const key = value.trim().toLowerCase();
-    setRecentSearches((prev) => {
-      const next = prev.filter((item) => item.toLowerCase() !== key);
-      writeRecentSearches(next);
-      return next;
-    });
+    const next = recentSearchesRef.current.filter((item) => item.toLowerCase() !== key);
+    recentSearchesRef.current = next;
+    writeRecentSearches(next);
+    setRecentSearches(next);
   }, []);
 
   const clearRecentSearches = useCallback((): void => {
-    setRecentSearches([]);
+    recentSearchesRef.current = [];
     writeRecentSearches([]);
+    setRecentSearches([]);
   }, []);
 
   return useMemo(

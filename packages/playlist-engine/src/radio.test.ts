@@ -421,4 +421,54 @@ describe("PlaylistEngine generateRadio (owned-library RadioSeed)", () => {
       PlaylistEngineError,
     );
   });
+
+  it("scans past the 250-item fast window to avoid back-to-back artists when one artist dominates top candidates", () => {
+    const db = createMemoryDb();
+    const fixtures: SeedFixtureTrack[] = [
+      {
+        id: "seed-dominant",
+        title: "Dominant Seed",
+        artist: "Mega Artist",
+        album: "Mega Album",
+        year: 2022,
+        genres: ["Synth-Pop"],
+        tags: ["late-night", "analog-synth"],
+        preference: "liked",
+      },
+    ];
+    for (let i = 0; i < 260; i += 1) {
+      fixtures.push({
+        id: `mega-${String(i).padStart(3, "0")}`,
+        title: `Mega Track ${i}`,
+        artist: "Mega Artist",
+        album: "Mega Anthology",
+        year: 2022,
+        genres: ["Synth-Pop"],
+        tags: ["late-night", "analog-synth"],
+        preference: "liked",
+      });
+    }
+    fixtures.push({
+      id: "alt-artist-1",
+      title: "Other Artist Track",
+      artist: "Different Artist",
+      album: "Other Album",
+      year: 1970,
+      genres: ["Folk"],
+      preference: "neutral",
+    });
+
+    populateLibrary(db, fixtures);
+    const engine = createPlaylistEngine({ sqlite: db.queryClient });
+    const result = engine.generateRadio({
+      seed: { kind: "track", trackId: "seed-dominant" },
+      limit: 3,
+      mode: "balanced",
+    });
+
+    expect(result.tracks).toHaveLength(3);
+    // Track 0 is Mega Artist; Track 1 must pull Different Artist from past index 250 rather than repeating Mega Artist back-to-back.
+    expect(result.tracks[0]?.metadata.artist).toBe("Mega Artist");
+    expect(result.tracks[1]?.metadata.artist).toBe("Different Artist");
+  });
 });

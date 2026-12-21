@@ -311,6 +311,49 @@ describe("Service Worker fetch & cache contract", () => {
     expect(manifestRes?.status).toBe(200);
   });
 
+  it("normalizes SPA route navigations onto the canonical root shell so offline reloads never serve stale per-route HTML after a deploy", async () => {
+    const cacheStorage = createMemorySwCacheStorage(origin);
+    let buildVersion = "v1";
+    let online = true;
+
+    const networkFetch = vi.fn(async () => {
+      if (!online) {
+        throw new TypeError("Failed to fetch (offline)");
+      }
+      return new Response(`<script src="/assets/index-${buildVersion}.js"></script>`, {
+        status: 200,
+        headers: { "Content-Type": "text/html; charset=utf-8" },
+      });
+    });
+
+    const handlers = createServiceWorkerHandlers({
+      caches: cacheStorage,
+      fetchImpl: networkFetch,
+      origin,
+    });
+
+    const makeNavRequest = (routePath: string): Request => {
+      const req = new Request(`${origin}${routePath}`, { method: "GET" });
+      Object.defineProperty(req, "mode", { value: "navigate" });
+      return req;
+    };
+
+    // Visit /settings while on build v1.
+    const v1Settings = await handlers.handleFetch(makeNavRequest("/settings"));
+    expect(await v1Settings?.text()).toContain("index-v1.js");
+
+    // Server deploys build v2 and user refreshes "/" online.
+    buildVersion = "v2";
+    const v2Root = await handlers.handleFetch(makeNavRequest("/"));
+    expect(await v2Root?.text()).toContain("index-v2.js");
+
+    // Go offline and reload /settings — must serve the fresh v2 shell, never stale v1 HTML.
+    online = false;
+    const offlineSettings = await handlers.handleFetch(makeNavRequest("/settings"));
+    expect(offlineSettings?.status).toBe(200);
+    expect(await offlineSettings?.text()).toContain("index-v2.js");
+  });
+
   it("serves cached OfflineBundle artwork from OFFLINE_ARTWORK_CACHE_NAME for GET and HEAD and preserves it on activate", async () => {
     const cacheStorage = createMemorySwCacheStorage(origin);
     const networkFetch = vi.fn(async () => new Response("network", { status: 200 }));

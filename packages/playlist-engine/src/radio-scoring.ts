@@ -32,6 +32,7 @@ export interface RadioSeedProfile {
   readonly genreWeights: ReadonlyMap<string, number>;
   readonly topGenres: readonly string[];
   readonly vibes: ReadonlySet<VibeId>;
+  readonly vibeTagNames: ReadonlySet<string>;
   readonly tags: ReadonlySet<string>;
   readonly medianYear: number | null;
   readonly audioProfile: RadioAudioProfile | null;
@@ -131,6 +132,7 @@ export function buildRadioSeedProfile(
   const seedArtistNames = new Set<string>();
   const rawGenreCounts = new Map<string, { display: string; count: number }>();
   const vibes = new Set<VibeId>();
+  const vibeTagNames = new Set<string>();
   const tags = new Set<string>();
   const years: number[] = [];
   const audioProfiles: RadioAudioProfile[] = [];
@@ -172,6 +174,7 @@ export function buildRadioSeedProfile(
     }
     for (const vibeId of getTrackVibeIds(track.tags)) {
       vibes.add(vibeId);
+      vibeTagNames.add(vibeId);
     }
     for (const tag of track.tags) {
       tags.add(tag);
@@ -232,6 +235,7 @@ export function buildRadioSeedProfile(
     genreWeights,
     topGenres,
     vibes,
+    vibeTagNames,
     tags,
     medianYear: computeMedian(years),
     audioProfile: averageAudioProfiles(audioProfiles),
@@ -306,7 +310,7 @@ function computeVibeAndTagScore(candidate: RadioCandidate, seedProfile: RadioSee
   if (seedProfile.tags.size > 0 && candidate.track.tags.length > 0) {
     let sharedCustomTags = 0;
     for (const tag of candidate.track.tags) {
-      if (seedProfile.tags.has(tag) && !seedProfile.vibes.has(tag as VibeId)) {
+      if (seedProfile.tags.has(tag) && !seedProfile.vibeTagNames.has(tag)) {
         sharedCustomTags += 1;
       }
     }
@@ -460,15 +464,18 @@ export function selectSpacedRadioCandidates(
   while (selected.length < limit && remaining.length > 0) {
     const prevArtist = recentArtists[recentArtists.length - 1] ?? null;
 
-    // Look ahead within top window for speed on large libraries while preserving quality.
-    const scanWindow = Math.min(remaining.length, 250);
+    // Look ahead within top 250 window for speed, falling back to full scan before relaxing spacing.
+    const fastWindow = Math.min(remaining.length, 250);
     let bestIdx = -1;
-    let bestEffectiveScore = Number.NEGATIVE_INFINITY;
 
-    const pickFromWindow = (enforceNoBackToBack: boolean, enforceArtistCap: boolean): number => {
+    const pickFromWindow = (
+      enforceNoBackToBack: boolean,
+      enforceArtistCap: boolean,
+      windowSize: number,
+    ): number => {
       let chosenIdx = -1;
       let chosenScore = Number.NEGATIVE_INFINITY;
-      for (let i = 0; i < scanWindow; i += 1) {
+      for (let i = 0; i < windowSize; i += 1) {
         const entry = remaining[i];
         if (!entry) {
           continue;
@@ -507,12 +514,18 @@ export function selectSpacedRadioCandidates(
       return chosenIdx;
     };
 
-    bestIdx = pickFromWindow(true, true);
-    if (bestIdx === -1) {
-      bestIdx = pickFromWindow(true, false);
+    bestIdx = pickFromWindow(true, true, fastWindow);
+    if (bestIdx === -1 && remaining.length > fastWindow) {
+      bestIdx = pickFromWindow(true, true, remaining.length);
     }
     if (bestIdx === -1) {
-      bestIdx = pickFromWindow(false, false);
+      bestIdx = pickFromWindow(true, false, fastWindow);
+    }
+    if (bestIdx === -1 && remaining.length > fastWindow) {
+      bestIdx = pickFromWindow(true, false, remaining.length);
+    }
+    if (bestIdx === -1) {
+      bestIdx = pickFromWindow(false, false, fastWindow);
     }
     if (bestIdx === -1) {
       break;
@@ -531,8 +544,6 @@ export function selectSpacedRadioCandidates(
         recentArtists.shift();
       }
     }
-    bestEffectiveScore = picked.totalScore;
-    void bestEffectiveScore;
   }
 
   return selected;
