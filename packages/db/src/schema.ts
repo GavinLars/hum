@@ -10,6 +10,7 @@ import type {
   PlaylistCoverPreset,
   PlaylistCoverStyle,
   Preference,
+  ProfileAvatarColor,
   ScanRunStatus,
   SortDirection,
   SortField,
@@ -163,6 +164,75 @@ export const trackTagsTable = sqliteTable(
   ],
 );
 
+export const profilesTable = sqliteTable(
+  "profiles",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    avatarColor: text("avatar_color").$type<ProfileAvatarColor>().notNull().default("indigo"),
+    pinHash: text("pin_hash"),
+    isDefault: integer("is_default", { mode: "boolean" }).notNull().default(false),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("idx_profiles_name_nocase").on(sql`${table.name} COLLATE NOCASE`),
+    check(
+      "chk_profiles_avatar_color",
+      sql`${table.avatarColor} IN ('indigo', 'emerald', 'rose', 'amber', 'sky', 'violet', 'teal', 'coral')`,
+    ),
+    check("chk_profiles_is_default", sql`${table.isDefault} IN (0, 1)`),
+  ],
+);
+
+export const profileTrackPreferencesTable = sqliteTable(
+  "profile_track_preferences",
+  {
+    profileId: text("profile_id")
+      .notNull()
+      .references(() => profilesTable.id, { onDelete: "cascade" }),
+    trackId: text("track_id")
+      .notNull()
+      .references(() => tracksTable.id, { onDelete: "cascade" }),
+    preference: text("preference").$type<Preference>().notNull().default("neutral"),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.profileId, table.trackId] }),
+    index("idx_profile_track_preferences_track_id").on(table.trackId),
+    index("idx_profile_track_preferences_profile_pref").on(table.profileId, table.preference),
+    check(
+      "chk_profile_track_preferences_preference",
+      sql`${table.preference} IN ('liked', 'neutral', 'disliked')`,
+    ),
+  ],
+);
+
+export const profileSettingsTable = sqliteTable(
+  "profile_settings",
+  {
+    profileId: text("profile_id")
+      .primaryKey()
+      .references(() => profilesTable.id, { onDelete: "cascade" }),
+    familyMode: integer("family_mode", { mode: "boolean" }).notNull().default(false),
+    hideLiveRecordings: integer("hide_live_recordings", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    crossfadeSeconds: integer("crossfade_seconds").notNull().default(0),
+    smartCrossfade: integer("smart_crossfade", { mode: "boolean" }).notNull().default(true),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    check("chk_profile_settings_family_mode", sql`${table.familyMode} IN (0, 1)`),
+    check("chk_profile_settings_hide_live_recordings", sql`${table.hideLiveRecordings} IN (0, 1)`),
+    check(
+      "chk_profile_settings_crossfade_seconds",
+      sql`${table.crossfadeSeconds} >= 0 AND ${table.crossfadeSeconds} <= 10`,
+    ),
+    check("chk_profile_settings_smart_crossfade", sql`${table.smartCrossfade} IN (0, 1)`),
+  ],
+);
+
 export const smartPlaylistsTable = sqliteTable(
   "smart_playlists",
   {
@@ -174,9 +244,16 @@ export const smartPlaylistsTable = sqliteTable(
     trackLimit: integer("track_limit"),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
+    profileId: text("profile_id")
+      .notNull()
+      .default("default")
+      .references(() => profilesTable.id, { onDelete: "cascade" }),
   },
   (table) => [
-    uniqueIndex("idx_smart_playlists_name_nocase").on(sql`${table.name} COLLATE NOCASE`),
+    uniqueIndex("idx_smart_playlists_profile_name_nocase").on(
+      table.profileId,
+      sql`${table.name} COLLATE NOCASE`,
+    ),
     check(
       "chk_smart_playlists_sort_field",
       sql`${table.sortField} IN ('addedAt', 'playCount', 'title', 'artist', 'random')`,
@@ -279,9 +356,16 @@ export const listeningProfilesTable = sqliteTable(
     preampDb: real("preamp_db").notNull().default(0),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
+    profileId: text("profile_id")
+      .notNull()
+      .default("default")
+      .references(() => profilesTable.id, { onDelete: "cascade" }),
   },
   (table) => [
-    uniqueIndex("idx_listening_profiles_name").on(sql`${table.name} COLLATE NOCASE`),
+    uniqueIndex("idx_listening_profiles_profile_name").on(
+      table.profileId,
+      sql`${table.name} COLLATE NOCASE`,
+    ),
     check("chk_listening_profiles_is_built_in", sql`${table.isBuiltIn} IN (0, 1)`),
     check("chk_listening_profiles_hz_60", sql`${table.hz60} >= -12 AND ${table.hz60} <= 12`),
     check("chk_listening_profiles_hz_230", sql`${table.hz230} >= -12 AND ${table.hz230} <= 12`),
@@ -301,8 +385,12 @@ export const listeningProfilesTable = sqliteTable(
 export const trackEqOverridesTable = sqliteTable(
   "track_eq_overrides",
   {
+    profileId: text("profile_id")
+      .notNull()
+      .default("default")
+      .references(() => profilesTable.id, { onDelete: "cascade" }),
     trackId: text("track_id")
-      .primaryKey()
+      .notNull()
       .references(() => tracksTable.id, { onDelete: "cascade" }),
     hz60: real("hz_60").notNull().default(0),
     hz230: real("hz_230").notNull().default(0),
@@ -313,6 +401,8 @@ export const trackEqOverridesTable = sqliteTable(
     updatedAt: text("updated_at").notNull(),
   },
   (table) => [
+    primaryKey({ columns: [table.profileId, table.trackId] }),
+    index("idx_track_eq_overrides_track_id").on(table.trackId),
     check("chk_track_eq_overrides_hz_60", sql`${table.hz60} >= -12 AND ${table.hz60} <= 12`),
     check("chk_track_eq_overrides_hz_230", sql`${table.hz230} >= -12 AND ${table.hz230} <= 12`),
     check("chk_track_eq_overrides_hz_910", sql`${table.hz910} >= -12 AND ${table.hz910} <= 12`),
@@ -372,10 +462,20 @@ export const playEventsTable = sqliteTable(
     playedAt: text("played_at").notNull(),
     listenedSeconds: real("listened_seconds").notNull(),
     completed: integer("completed", { mode: "boolean" }).notNull().default(false),
+    profileId: text("profile_id")
+      .notNull()
+      .default("default")
+      .references(() => profilesTable.id, { onDelete: "cascade" }),
   },
   (table) => [
     index("idx_play_events_played_at").on(table.playedAt),
     index("idx_play_events_track_id").on(table.trackId),
+    index("idx_play_events_profile_played_at").on(table.profileId, table.playedAt),
+    index("idx_play_events_profile_track_played").on(
+      table.profileId,
+      table.trackId,
+      table.playedAt,
+    ),
     check("chk_play_events_listened_seconds", sql`${table.listenedSeconds} > 0`),
     check("chk_play_events_completed", sql`${table.completed} IN (0, 1)`),
   ],
@@ -392,8 +492,13 @@ export const playlistsTable = sqliteTable(
     coverImageHash: text("cover_image_hash"),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
+    profileId: text("profile_id")
+      .notNull()
+      .default("default")
+      .references(() => profilesTable.id, { onDelete: "cascade" }),
   },
   (table) => [
+    index("idx_playlists_profile_id").on(table.profileId),
     check(
       "chk_playlists_cover_style",
       sql`${table.coverStyle} IN ('mosaic', 'gradient', 'custom')`,
@@ -488,6 +593,9 @@ export const humSchema = {
   trackGenresTable,
   tagsTable,
   trackTagsTable,
+  profilesTable,
+  profileTrackPreferencesTable,
+  profileSettingsTable,
   smartPlaylistsTable,
   playlistsTable,
   playlistTracksTable,

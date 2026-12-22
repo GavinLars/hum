@@ -27,6 +27,7 @@ import {
   loadPlaylistTrackPositions,
   parsePlaylistValue,
 } from "./playlist-query-helpers.js";
+import { resolveProfileId } from "./profile-repository.js";
 
 const NonEmptyStringSchema = z.string().trim().min(1);
 
@@ -45,16 +46,28 @@ export type RemovePlaylistTrackResult =
   | { readonly status: "removed"; readonly playlist: PlaylistSummary };
 
 export interface PlaylistRepository {
-  list(): readonly PlaylistSummary[];
-  getById(id: string): PlaylistDetail | null;
-  getSummaryById(id: string): PlaylistSummary | null;
-  create(input: CreatePlaylistInput): PlaylistSummary;
-  update(id: string, patch: UpdatePlaylistInput): PlaylistSummary | null;
-  setCoverImageHash(id: string, coverImageHash: ArtworkHash): PlaylistSummary | null;
-  delete(id: string): boolean;
-  addTracks(playlistId: string, trackIds: readonly string[]): AddPlaylistTracksOutcome | null;
-  removeTrack(playlistId: string, trackId: string): RemovePlaylistTrackResult;
-  reorderTracks(playlistId: string, orderedTrackIds: readonly string[]): PlaylistDetail | null;
+  list(profileId?: string): readonly PlaylistSummary[];
+  getById(id: string, profileId?: string): PlaylistDetail | null;
+  getSummaryById(id: string, profileId?: string): PlaylistSummary | null;
+  create(input: CreatePlaylistInput, profileId?: string): PlaylistSummary;
+  update(id: string, patch: UpdatePlaylistInput, profileId?: string): PlaylistSummary | null;
+  setCoverImageHash(
+    id: string,
+    coverImageHash: ArtworkHash,
+    profileId?: string,
+  ): PlaylistSummary | null;
+  delete(id: string, profileId?: string): boolean;
+  addTracks(
+    playlistId: string,
+    trackIds: readonly string[],
+    profileId?: string,
+  ): AddPlaylistTracksOutcome | null;
+  removeTrack(playlistId: string, trackId: string, profileId?: string): RemovePlaylistTrackResult;
+  reorderTracks(
+    playlistId: string,
+    orderedTrackIds: readonly string[],
+    profileId?: string,
+  ): PlaylistDetail | null;
 }
 
 export function createPlaylistRepository(
@@ -75,34 +88,45 @@ export function createPlaylistRepository(
     }
   }
 
-  function findPlaylistRow(id: string): PlaylistRow | null {
-    return db.select().from(playlistsTable).where(eq(playlistsTable.id, id)).get() ?? null;
+  function findPlaylistRow(id: string, profileId: string): PlaylistRow | null {
+    return (
+      db
+        .select()
+        .from(playlistsTable)
+        .where(and(eq(playlistsTable.id, id), eq(playlistsTable.profileId, profileId)))
+        .get() ?? null
+    );
   }
 
   return {
-    list(): readonly PlaylistSummary[] {
+    list(profileId?: string): readonly PlaylistSummary[] {
+      const validProfileId = resolveProfileId(profileId);
       const rows = db
         .select()
         .from(playlistsTable)
+        .where(eq(playlistsTable.profileId, validProfileId))
         .orderBy(desc(playlistsTable.updatedAt), asc(playlistsTable.name), asc(playlistsTable.id))
         .all();
-      return loadAllPlaylistSummaries(rawClient, rows);
+      return loadAllPlaylistSummaries(rawClient, rows, validProfileId);
     },
 
-    getById(id: string): PlaylistDetail | null {
+    getById(id: string, profileId?: string): PlaylistDetail | null {
       const validId = parsePlaylistValue(NonEmptyStringSchema, id, "Invalid Playlist id");
-      const row = findPlaylistRow(validId);
-      return row ? loadPlaylistDetailForRow(db, rawClient, row) : null;
+      const validProfileId = resolveProfileId(profileId);
+      const row = findPlaylistRow(validId, validProfileId);
+      return row ? loadPlaylistDetailForRow(db, rawClient, row, validProfileId) : null;
     },
 
-    getSummaryById(id: string): PlaylistSummary | null {
+    getSummaryById(id: string, profileId?: string): PlaylistSummary | null {
       const validId = parsePlaylistValue(NonEmptyStringSchema, id, "Invalid Playlist id");
-      const row = findPlaylistRow(validId);
+      const validProfileId = resolveProfileId(profileId);
+      const row = findPlaylistRow(validId, validProfileId);
       return row ? loadPlaylistSummaryForRow(rawClient, row) : null;
     },
 
-    create(input: CreatePlaylistInput): PlaylistSummary {
+    create(input: CreatePlaylistInput, profileId?: string): PlaylistSummary {
       const parsed = parsePlaylistValue(CreatePlaylistInputSchema, input, "Invalid Playlist input");
+      const validProfileId = resolveProfileId(profileId);
       const nowIso = new Date().toISOString();
       const id = randomUUID();
 
@@ -116,44 +140,61 @@ export function createPlaylistRepository(
         }
       }
 
-      return withTransaction(() => {
-        assertTracksExist(db, uniqueTrackIds);
+      try {
+        return withTransaction(() => {
+          assertTracksExist(db, uniqueTrackIds);
 
-        const row: PlaylistRow = {
-          id,
-          name: parsed.name,
-          description: parsed.description ?? "",
-          coverStyle: parsed.coverStyle ?? "mosaic",
-          coverPreset: parsed.coverPreset ?? null,
-          coverImageHash: null,
-          createdAt: nowIso,
-          updatedAt: nowIso,
-        };
+          const row: PlaylistRow = {
+            id,
+            profileId: validProfileId,
+            name: parsed.name,
+            description: parsed.description ?? "",
+            coverStyle: parsed.coverStyle ?? "mosaic",
+            coverPreset: parsed.coverPreset ?? null,
+            coverImageHash: null,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          };
 
-        db.insert(playlistsTable).values(row).run();
+          db.insert(playlistsTable).values(row).run();
 
-        if (uniqueTrackIds.length > 0) {
-          const insertTrack = rawClient.prepare(
-            "INSERT INTO playlist_tracks (playlist_id, track_id, position, added_at) VALUES (?, ?, ?, ?)",
-          );
-          for (let position = 0; position < uniqueTrackIds.length; position += 1) {
-            const trackId = uniqueTrackIds[position];
-            if (trackId !== undefined) {
-              insertTrack.run(id, trackId, position, nowIso);
+          if (uniqueTrackIds.length > 0) {
+            const insertTrack = rawClient.prepare(
+              "INSERT INTO playlist_tracks (playlist_id, track_id, position, added_at) VALUES (?, ?, ?, ?)",
+            );
+            for (let position = 0; position < uniqueTrackIds.length; position += 1) {
+              const trackId = uniqueTrackIds[position];
+              if (trackId !== undefined) {
+                insertTrack.run(id, trackId, position, nowIso);
+              }
             }
           }
-        }
 
-        return loadPlaylistSummaryForRow(rawClient, row);
-      });
+          return loadPlaylistSummaryForRow(rawClient, row);
+        });
+      } catch (err: unknown) {
+        if (err instanceof HumDatabaseError) {
+          throw err;
+        }
+        const message = err instanceof Error ? err.message : String(err);
+        if (/FOREIGN KEY constraint failed/i.test(message)) {
+          throw new HumDatabaseError("NOT_FOUND", `Profile "${validProfileId}" does not exist`, {
+            cause: err,
+          });
+        }
+        throw new HumDatabaseError("CONFLICT", `Playlist could not be created: ${message}`, {
+          cause: err,
+        });
+      }
     },
 
-    update(id: string, patch: UpdatePlaylistInput): PlaylistSummary | null {
+    update(id: string, patch: UpdatePlaylistInput, profileId?: string): PlaylistSummary | null {
       const validId = parsePlaylistValue(NonEmptyStringSchema, id, "Invalid Playlist id");
+      const validProfileId = resolveProfileId(profileId);
       const parsed = parsePlaylistValue(UpdatePlaylistInputSchema, patch, "Invalid Playlist patch");
 
       return withTransaction(() => {
-        const existing = findPlaylistRow(validId);
+        const existing = findPlaylistRow(validId, validProfileId);
         if (!existing) {
           return null;
         }
@@ -186,7 +227,7 @@ export function createPlaylistRepository(
             coverPreset: nextCoverPreset,
             updatedAt,
           })
-          .where(eq(playlistsTable.id, validId))
+          .where(and(eq(playlistsTable.id, validId), eq(playlistsTable.profileId, validProfileId)))
           .run();
 
         return loadPlaylistSummaryForRow(rawClient, {
@@ -200,8 +241,13 @@ export function createPlaylistRepository(
       });
     },
 
-    setCoverImageHash(id: string, coverImageHash: ArtworkHash): PlaylistSummary | null {
+    setCoverImageHash(
+      id: string,
+      coverImageHash: ArtworkHash,
+      profileId?: string,
+    ): PlaylistSummary | null {
       const validId = parsePlaylistValue(NonEmptyStringSchema, id, "Invalid Playlist id");
+      const validProfileId = resolveProfileId(profileId);
       const validHash = parsePlaylistValue(
         ArtworkHashSchema,
         coverImageHash,
@@ -209,7 +255,7 @@ export function createPlaylistRepository(
       );
 
       return withTransaction(() => {
-        const existing = findPlaylistRow(validId);
+        const existing = findPlaylistRow(validId, validProfileId);
         if (!existing) {
           return null;
         }
@@ -221,7 +267,7 @@ export function createPlaylistRepository(
             coverImageHash: validHash,
             updatedAt,
           })
-          .where(eq(playlistsTable.id, validId))
+          .where(and(eq(playlistsTable.id, validId), eq(playlistsTable.profileId, validProfileId)))
           .run();
 
         return loadPlaylistSummaryForRow(rawClient, {
@@ -233,18 +279,27 @@ export function createPlaylistRepository(
       });
     },
 
-    delete(id: string): boolean {
+    delete(id: string, profileId?: string): boolean {
       const validId = parsePlaylistValue(NonEmptyStringSchema, id, "Invalid Playlist id");
-      const res = db.delete(playlistsTable).where(eq(playlistsTable.id, validId)).run();
+      const validProfileId = resolveProfileId(profileId);
+      const res = db
+        .delete(playlistsTable)
+        .where(and(eq(playlistsTable.id, validId), eq(playlistsTable.profileId, validProfileId)))
+        .run();
       return res.changes > 0;
     },
 
-    addTracks(playlistId: string, trackIds: readonly string[]): AddPlaylistTracksOutcome | null {
+    addTracks(
+      playlistId: string,
+      trackIds: readonly string[],
+      profileId?: string,
+    ): AddPlaylistTracksOutcome | null {
       const validPlaylistId = parsePlaylistValue(
         NonEmptyStringSchema,
         playlistId,
         "Invalid Playlist id",
       );
+      const validProfileId = resolveProfileId(profileId);
       const parsed = parsePlaylistValue(
         AddPlaylistTracksInputSchema,
         { trackIds },
@@ -252,7 +307,7 @@ export function createPlaylistRepository(
       );
 
       return withTransaction(() => {
-        const existingPlaylist = findPlaylistRow(validPlaylistId);
+        const existingPlaylist = findPlaylistRow(validPlaylistId, validProfileId);
         if (!existingPlaylist) {
           return null;
         }
@@ -296,7 +351,12 @@ export function createPlaylistRepository(
         if (addedCount > 0) {
           db.update(playlistsTable)
             .set({ updatedAt: nowIso })
-            .where(eq(playlistsTable.id, validPlaylistId))
+            .where(
+              and(
+                eq(playlistsTable.id, validPlaylistId),
+                eq(playlistsTable.profileId, validProfileId),
+              ),
+            )
             .run();
           updatedPlaylist = { ...existingPlaylist, updatedAt: nowIso };
         }
@@ -309,16 +369,21 @@ export function createPlaylistRepository(
       });
     },
 
-    removeTrack(playlistId: string, trackId: string): RemovePlaylistTrackResult {
+    removeTrack(
+      playlistId: string,
+      trackId: string,
+      profileId?: string,
+    ): RemovePlaylistTrackResult {
       const validPlaylistId = parsePlaylistValue(
         NonEmptyStringSchema,
         playlistId,
         "Invalid Playlist id",
       );
+      const validProfileId = resolveProfileId(profileId);
       const validTrackId = parsePlaylistValue(NonEmptyStringSchema, trackId, "Invalid Track id");
 
       return withTransaction(() => {
-        const existingPlaylist = findPlaylistRow(validPlaylistId);
+        const existingPlaylist = findPlaylistRow(validPlaylistId, validProfileId);
         if (!existingPlaylist) {
           return { status: "playlist_not_found" };
         }
@@ -352,7 +417,12 @@ export function createPlaylistRepository(
         const updatedAt = new Date().toISOString();
         db.update(playlistsTable)
           .set({ updatedAt })
-          .where(eq(playlistsTable.id, validPlaylistId))
+          .where(
+            and(
+              eq(playlistsTable.id, validPlaylistId),
+              eq(playlistsTable.profileId, validProfileId),
+            ),
+          )
           .run();
 
         return {
@@ -362,12 +432,17 @@ export function createPlaylistRepository(
       });
     },
 
-    reorderTracks(playlistId: string, orderedTrackIds: readonly string[]): PlaylistDetail | null {
+    reorderTracks(
+      playlistId: string,
+      orderedTrackIds: readonly string[],
+      profileId?: string,
+    ): PlaylistDetail | null {
       const validPlaylistId = parsePlaylistValue(
         NonEmptyStringSchema,
         playlistId,
         "Invalid Playlist id",
       );
+      const validProfileId = resolveProfileId(profileId);
       const parsed = parsePlaylistValue(
         ReorderPlaylistTracksInputSchema,
         { trackIds: orderedTrackIds },
@@ -375,7 +450,7 @@ export function createPlaylistRepository(
       );
 
       return withTransaction(() => {
-        const existingPlaylist = findPlaylistRow(validPlaylistId);
+        const existingPlaylist = findPlaylistRow(validPlaylistId, validProfileId);
         if (!existingPlaylist) {
           return null;
         }
@@ -405,10 +480,20 @@ export function createPlaylistRepository(
         const updatedAt = new Date().toISOString();
         db.update(playlistsTable)
           .set({ updatedAt })
-          .where(eq(playlistsTable.id, validPlaylistId))
+          .where(
+            and(
+              eq(playlistsTable.id, validPlaylistId),
+              eq(playlistsTable.profileId, validProfileId),
+            ),
+          )
           .run();
 
-        return loadPlaylistDetailForRow(db, rawClient, { ...existingPlaylist, updatedAt });
+        return loadPlaylistDetailForRow(
+          db,
+          rawClient,
+          { ...existingPlaylist, updatedAt },
+          validProfileId,
+        );
       });
     },
   };

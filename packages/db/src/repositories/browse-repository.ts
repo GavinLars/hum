@@ -17,7 +17,12 @@ import {
 import { z } from "zod";
 import { decodeBrowseCursor, encodeBrowseCursor } from "../cursor.js";
 import { HumDatabaseError } from "../errors.js";
-import { EXCLUDE_UNCLEANED_EXPLICIT_SQL, EXCLUDE_UNLIKED_LIVE_SQL } from "./track-query-helpers.js";
+import { resolveProfileId } from "./profile-repository.js";
+import {
+  EXCLUDE_UNCLEANED_EXPLICIT_SQL,
+  EXCLUDE_UNLIKED_LIVE_SQL,
+  buildProfilePreferenceJoinSql,
+} from "./track-query-helpers.js";
 import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from "./track-repository.js";
 
 const NonEmptyStringSchema = z.string().trim().min(1);
@@ -37,6 +42,7 @@ const ListAlbumsInputSchema: z.ZodType<ListAlbumsInput> = z.strictObject({
   includeMissing: z.boolean().optional(),
   hideLiveRecordings: z.boolean().optional(),
   familyMode: z.boolean().optional(),
+  profileId: NonEmptyStringSchema.max(200).optional(),
 });
 
 export interface ListAlbumsInput {
@@ -49,6 +55,7 @@ export interface ListAlbumsInput {
   readonly includeMissing?: boolean | undefined;
   readonly hideLiveRecordings?: boolean | undefined;
   readonly familyMode?: boolean | undefined;
+  readonly profileId?: string | undefined;
 }
 
 export interface AlbumPage {
@@ -66,6 +73,7 @@ const ListArtistsInputSchema: z.ZodType<ListArtistsInput> = z.strictObject({
   includeMissing: z.boolean().optional(),
   hideLiveRecordings: z.boolean().optional(),
   familyMode: z.boolean().optional(),
+  profileId: NonEmptyStringSchema.max(200).optional(),
 });
 
 export interface ListArtistsInput {
@@ -77,6 +85,7 @@ export interface ListArtistsInput {
   readonly includeMissing?: boolean | undefined;
   readonly hideLiveRecordings?: boolean | undefined;
   readonly familyMode?: boolean | undefined;
+  readonly profileId?: string | undefined;
 }
 
 export interface ArtistPage {
@@ -89,12 +98,14 @@ const ListGenresInputSchema: z.ZodType<ListGenresInput> = z.strictObject({
   includeMissing: z.boolean().optional(),
   hideLiveRecordings: z.boolean().optional(),
   familyMode: z.boolean().optional(),
+  profileId: NonEmptyStringSchema.max(200).optional(),
 });
 
 export interface ListGenresInput {
   readonly includeMissing?: boolean | undefined;
   readonly hideLiveRecordings?: boolean | undefined;
   readonly familyMode?: boolean | undefined;
+  readonly profileId?: string | undefined;
 }
 
 const ListArtistAppearancesInputSchema: z.ZodType<ListArtistAppearancesInput> = z.strictObject({
@@ -103,6 +114,7 @@ const ListArtistAppearancesInputSchema: z.ZodType<ListArtistAppearancesInput> = 
   includeMissing: z.boolean().optional(),
   hideLiveRecordings: z.boolean().optional(),
   familyMode: z.boolean().optional(),
+  profileId: NonEmptyStringSchema.max(200).optional(),
 });
 
 export interface ListArtistAppearancesInput {
@@ -111,6 +123,7 @@ export interface ListArtistAppearancesInput {
   readonly includeMissing?: boolean | undefined;
   readonly hideLiveRecordings?: boolean | undefined;
   readonly familyMode?: boolean | undefined;
+  readonly profileId?: string | undefined;
 }
 
 export interface BrowseRepository {
@@ -274,6 +287,11 @@ export function createBrowseRepository(rawClient: DatabaseSync): BrowseRepositor
 
       const whereClauses: string[] = ["t.album IS NOT NULL", "TRIM(t.album) != ''"];
       const params: SQLInputValue[] = [];
+      const needsPrefJoin = parsed.hideLiveRecordings === true;
+      const prefJoinSql = needsPrefJoin ? buildProfilePreferenceJoinSql() : "";
+      if (needsPrefJoin) {
+        params.push(resolveProfileId(parsed.profileId));
+      }
 
       if (!includeMissing) {
         whereClauses.push("t.missing = 0");
@@ -304,6 +322,7 @@ export function createBrowseRepository(rawClient: DatabaseSync): BrowseRepositor
           `SELECT COUNT(*) AS total FROM (
              SELECT t.album
              FROM tracks t
+             ${prefJoinSql}
              ${whereSql}
              GROUP BY t.album
              ${havingSql}
@@ -317,6 +336,7 @@ export function createBrowseRepository(rawClient: DatabaseSync): BrowseRepositor
         .prepare(
           `SELECT ${ALBUM_SELECT_SQL}
            FROM tracks t
+           ${prefJoinSql}
            ${whereSql}
            GROUP BY t.album
            ${havingSql}
@@ -378,6 +398,11 @@ export function createBrowseRepository(rawClient: DatabaseSync): BrowseRepositor
 
       const whereClauses: string[] = ["hum_primary_artist(t.artist, t.album_artist) != ''"];
       const params: SQLInputValue[] = [];
+      const needsPrefJoin = parsed.hideLiveRecordings === true;
+      const prefJoinSql = needsPrefJoin ? buildProfilePreferenceJoinSql() : "";
+      if (needsPrefJoin) {
+        params.push(resolveProfileId(parsed.profileId));
+      }
 
       if (!includeMissing) {
         whereClauses.push("t.missing = 0");
@@ -402,6 +427,7 @@ export function createBrowseRepository(rawClient: DatabaseSync): BrowseRepositor
           `SELECT COUNT(*) AS total FROM (
              SELECT 1
              FROM tracks t
+             ${prefJoinSql}
              ${whereSql}
              GROUP BY hum_primary_artist(t.artist, t.album_artist) COLLATE NOCASE
            ) AS grouped_artists`,
@@ -414,6 +440,7 @@ export function createBrowseRepository(rawClient: DatabaseSync): BrowseRepositor
         .prepare(
           `SELECT ${ARTIST_SELECT_SQL}
            FROM tracks t
+           ${prefJoinSql}
            ${whereSql}
            GROUP BY hum_primary_artist(t.artist, t.album_artist) COLLATE NOCASE
            ORDER BY ${orderBySql}
@@ -456,6 +483,12 @@ export function createBrowseRepository(rawClient: DatabaseSync): BrowseRepositor
       const parsed = parseOrThrow(ListGenresInputSchema, input, "Invalid Genre list query");
       const includeMissing = parsed.includeMissing ?? false;
       const whereClauses: string[] = [];
+      const params: SQLInputValue[] = [];
+      const needsPrefJoin = parsed.hideLiveRecordings === true;
+      const prefJoinSql = needsPrefJoin ? buildProfilePreferenceJoinSql() : "";
+      if (needsPrefJoin) {
+        params.push(resolveProfileId(parsed.profileId));
+      }
       if (!includeMissing) {
         whereClauses.push("t.missing = 0");
       }
@@ -472,11 +505,12 @@ export function createBrowseRepository(rawClient: DatabaseSync): BrowseRepositor
           `SELECT ${GENRE_SELECT_SQL}
            FROM track_genres tg
            INNER JOIN tracks t ON t.id = tg.track_id
+           ${prefJoinSql}
            ${whereSql}
            GROUP BY tg.genre_normalized
            ORDER BY track_count DESC, genre COLLATE NOCASE ASC`,
         )
-        .all();
+        .all(...params);
 
       return rawRows.map((raw) => {
         const row = parseOrThrow(RawGenreSummaryRowSchema, raw, "Corrupt GenreSummary row");
@@ -501,6 +535,9 @@ export function createBrowseRepository(rawClient: DatabaseSync): BrowseRepositor
 
       const limit = parsed.limit ?? 24;
       const includeMissing = parsed.includeMissing ?? false;
+      const needsPrefJoin = parsed.hideLiveRecordings === true;
+      const prefJoinSql = needsPrefJoin ? buildProfilePreferenceJoinSql() : "";
+      const profileId = needsPrefJoin ? resolveProfileId(parsed.profileId) : null;
       const whereClauses: string[] = [
         "t.album IS NOT NULL",
         "TRIM(t.album) != ''",
@@ -508,7 +545,10 @@ export function createBrowseRepository(rawClient: DatabaseSync): BrowseRepositor
         "hum_primary_artist(t.artist, t.album_artist) != ? COLLATE NOCASE",
         "LOWER(t.artist) LIKE LOWER(?) ESCAPE '\\'",
       ];
-      const params: SQLInputValue[] = [targetPrimary, escapeLikePattern(targetPrimary)];
+      const params: SQLInputValue[] =
+        profileId !== null
+          ? [profileId, targetPrimary, escapeLikePattern(targetPrimary)]
+          : [targetPrimary, escapeLikePattern(targetPrimary)];
 
       if (!includeMissing) {
         whereClauses.push("t.missing = 0");
@@ -524,6 +564,7 @@ export function createBrowseRepository(rawClient: DatabaseSync): BrowseRepositor
         .prepare(
           `SELECT ${APPEARANCE_CANDIDATE_SELECT_SQL}
            FROM tracks t
+           ${prefJoinSql}
            WHERE ${whereClauses.join(" AND ")}`,
         )
         .all(...params);
@@ -548,7 +589,8 @@ export function createBrowseRepository(rawClient: DatabaseSync): BrowseRepositor
       }
 
       const albumPlaceholders = Array.from(matchedAlbumKeys, () => "?").join(", ");
-      const albumParams: SQLInputValue[] = [...matchedAlbumKeys];
+      const albumParams: SQLInputValue[] =
+        profileId !== null ? [profileId, ...matchedAlbumKeys] : [...matchedAlbumKeys];
       const albumWhereClauses: string[] = [
         "t.album IS NOT NULL",
         "TRIM(t.album) != ''",
@@ -568,6 +610,7 @@ export function createBrowseRepository(rawClient: DatabaseSync): BrowseRepositor
         .prepare(
           `SELECT ${ALBUM_SELECT_SQL}
            FROM tracks t
+           ${prefJoinSql}
            WHERE ${albumWhereClauses.join(" AND ")}
            GROUP BY t.album
            ORDER BY (year IS NULL) ASC, year DESC, album COLLATE NOCASE ASC

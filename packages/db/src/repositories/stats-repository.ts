@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import {
   ArtworkHashSchema,
+  DEFAULT_PROFILE_ID,
   type ListeningRecap,
   PLAY_EVENT_COUNT_MIN_RATIO,
   PLAY_EVENT_COUNT_MIN_SECONDS,
@@ -25,6 +26,7 @@ import { z } from "zod";
 import { HumDatabaseError } from "../errors.js";
 import type { NodeSQLiteDatabase } from "../node-sqlite-driver.js";
 import { type HumSchema, playEventsTable, tracksTable } from "../schema.js";
+import { resolveProfileId } from "./profile-repository.js";
 import type { TrackRepository } from "./track-repository.js";
 
 const DEFAULT_RECAP_LIMIT = 10;
@@ -43,16 +45,22 @@ export interface GetRecapInput {
   readonly range?: RecapRange | undefined;
   readonly limit?: number | undefined;
   readonly now?: Date | undefined;
+  readonly profileId?: string | undefined;
 }
 
 const GetRecapInputSchema = z.strictObject({
   range: RecapRangeSchema.optional(),
   limit: z.int().min(1).max(MAX_RECAP_LIMIT).optional(),
   now: z.date().optional(),
+  profileId: NonEmptyStringSchema.max(200).optional(),
 });
 
 export interface StatsRepository {
-  recordPlayEvent(trackId: string, input: RecordPlayEventInput): RecordPlayEventResult | null;
+  recordPlayEvent(
+    trackId: string,
+    input: RecordPlayEventInput,
+    profileId?: string,
+  ): RecordPlayEventResult | null;
   getRecap(input?: GetRecapInput): ListeningRecap;
 }
 
@@ -218,8 +226,13 @@ export function createStatsRepository(
   tracks: TrackRepository,
 ): StatsRepository {
   return {
-    recordPlayEvent(trackId: string, input: RecordPlayEventInput): RecordPlayEventResult | null {
+    recordPlayEvent(
+      trackId: string,
+      input: RecordPlayEventInput,
+      profileId?: string,
+    ): RecordPlayEventResult | null {
       const validTrackId = parseOrThrow(NonEmptyStringSchema, trackId, "Invalid Track id");
+      const validProfileId = resolveProfileId(profileId);
       const parsedInput = parseOrThrow(
         RecordPlayEventInputSchema,
         input,
@@ -232,80 +245,92 @@ export function createStatsRepository(
       const completed = parsedInput.completed ?? false;
       const id = randomUUID();
 
-      const recorded = db.transaction(() => {
-        const trackRow = db
-          .select({
-            id: tracksTable.id,
-            durationSeconds: tracksTable.durationSeconds,
-            lastPlayedAt: tracksTable.lastPlayedAt,
-          })
-          .from(tracksTable)
-          .where(eq(tracksTable.id, validTrackId))
-          .get();
-
-        if (!trackRow) {
-          return null;
-        }
-
-        const clampedSeconds = clampPlayEventListenedSeconds(
-          parsedInput.listenedSeconds,
-          trackRow.durationSeconds,
-          {
-            maxDurationMultiplier: PLAY_EVENT_SERVER_MAX_DURATION_MULTIPLIER,
-            minOverrunGraceSeconds: 300,
-          },
-        );
-        const listenedSeconds = Math.max(0.01, roundSeconds(clampedSeconds));
-
-        db.insert(playEventsTable)
-          .values({
-            id,
-            trackId: validTrackId,
-            playedAt,
-            listenedSeconds,
-            completed,
-          })
-          .run();
-
-        const countedAsPlay = shouldCountAsTrackPlay(
-          listenedSeconds,
-          trackRow.durationSeconds,
-          completed,
-        );
-
-        if (countedAsPlay) {
-          const nextLastPlayedAt =
-            trackRow.lastPlayedAt === null || playedAt > trackRow.lastPlayedAt
-              ? playedAt
-              : trackRow.lastPlayedAt;
-
-          db.update(tracksTable)
-            .set({
-              playCount: sql`${tracksTable.playCount} + 1`,
-              lastPlayedAt: nextLastPlayedAt,
-              updatedAt: nowIso,
+      let recorded: { readonly playEvent: PlayEvent; readonly countedAsPlay: boolean } | null;
+      try {
+        recorded = db.transaction(() => {
+          const trackRow = db
+            .select({
+              id: tracksTable.id,
+              durationSeconds: tracksTable.durationSeconds,
+              lastPlayedAt: tracksTable.lastPlayedAt,
             })
+            .from(tracksTable)
             .where(eq(tracksTable.id, validTrackId))
-            .run();
-        }
+            .get();
 
-        return {
-          playEvent: {
-            id,
-            trackId: validTrackId,
-            playedAt,
+          if (!trackRow) {
+            return null;
+          }
+
+          const clampedSeconds = clampPlayEventListenedSeconds(
+            parsedInput.listenedSeconds,
+            trackRow.durationSeconds,
+            {
+              maxDurationMultiplier: PLAY_EVENT_SERVER_MAX_DURATION_MULTIPLIER,
+              minOverrunGraceSeconds: 300,
+            },
+          );
+          const listenedSeconds = Math.max(0.01, roundSeconds(clampedSeconds));
+
+          db.insert(playEventsTable)
+            .values({
+              id,
+              profileId: validProfileId,
+              trackId: validTrackId,
+              playedAt,
+              listenedSeconds,
+              completed,
+            })
+            .run();
+
+          const countedAsPlay = shouldCountAsTrackPlay(
             listenedSeconds,
+            trackRow.durationSeconds,
             completed,
-          },
-          countedAsPlay,
-        };
-      });
+          );
+
+          if (countedAsPlay && validProfileId === DEFAULT_PROFILE_ID) {
+            const nextLastPlayedAt =
+              trackRow.lastPlayedAt === null || playedAt > trackRow.lastPlayedAt
+                ? playedAt
+                : trackRow.lastPlayedAt;
+
+            db.update(tracksTable)
+              .set({
+                playCount: sql`${tracksTable.playCount} + 1`,
+                lastPlayedAt: nextLastPlayedAt,
+                updatedAt: nowIso,
+              })
+              .where(eq(tracksTable.id, validTrackId))
+              .run();
+          }
+
+          return {
+            playEvent: {
+              id,
+              trackId: validTrackId,
+              playedAt,
+              listenedSeconds,
+              completed,
+            },
+            countedAsPlay,
+          };
+        });
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        if (/FOREIGN KEY constraint failed/i.test(message)) {
+          throw new HumDatabaseError("NOT_FOUND", `Profile "${validProfileId}" does not exist`, {
+            cause: err,
+          });
+        }
+        throw err;
+      }
 
       if (!recorded) {
         return null;
       }
 
-      const updatedTrack = tracks.getById(validTrackId);
+      const updatedTrack = tracks.getById(validTrackId, validProfileId);
       if (!updatedTrack) {
         throw new HumDatabaseError(
           "NOT_FOUND",
@@ -325,13 +350,14 @@ export function createStatsRepository(
       const range: RecapRange = parsed.range ?? "30d";
       const limit = parsed.limit ?? DEFAULT_RECAP_LIMIT;
       const nowDate = parsed.now ?? new Date();
+      const profileId = resolveProfileId(parsed.profileId);
       const { from, to } = computeRecapRangeBounds(range, nowDate);
 
-      const dateClauses: string[] = ["pe.played_at <= ?"];
-      const dateParams: SQLInputValue[] = [to];
+      const dateClauses: string[] = ["pe.profile_id = ?", "pe.played_at <= ?"];
+      const dateParams: SQLInputValue[] = [profileId, to];
       if (from !== null) {
-        dateClauses.unshift("pe.played_at >= ?");
-        dateParams.unshift(from);
+        dateClauses.push("pe.played_at >= ?");
+        dateParams.push(from);
       }
 
       const baseWhereSql = `WHERE ${dateClauses.join(" AND ")}`;
@@ -398,7 +424,7 @@ export function createStatsRepository(
       const topTracks: RecapTopTrack[] = [];
       for (const raw of rawTopTracks) {
         const row = parseOrThrow(RawTopTrackRowSchema, raw, "Corrupt RecapTopTrack row");
-        const hydratedTrack = tracks.getById(row.track_id);
+        const hydratedTrack = tracks.getById(row.track_id, profileId);
         if (hydratedTrack) {
           topTracks.push({
             track: hydratedTrack,

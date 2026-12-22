@@ -1,12 +1,19 @@
 import type { DatabaseSync } from "node:sqlite";
 import { BUILT_IN_LISTENING_PROFILES } from "@hum/domain";
 import { HumDatabaseError } from "./errors.js";
+import { applyMultiUserProfilesMigration } from "./migrations/0015-multi-user-profiles.js";
 
 export interface MigrationDefinition {
   readonly id: string;
   readonly description: string;
   readonly sql: string;
   readonly apply?: ((client: DatabaseSync) => void) | undefined;
+  /**
+   * When true, temporarily disables `PRAGMA foreign_keys` outside the migration transaction
+   * (SQLite's canonical 12-step table-rebuild pattern) and enforces `PRAGMA foreign_key_check`
+   * before committing, always restoring `PRAGMA foreign_keys = ON` afterward.
+   */
+  readonly disableForeignKeys?: boolean | undefined;
 }
 
 const ARTWORK_MIGRATION_SQL = `
@@ -516,6 +523,14 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_smart_playlists_name_nocase
       client.exec(FAMILY_MODE_CLEAN_VARIANTS_MIGRATION_SQL);
     },
   },
+  {
+    id: "0015_multi_user_profiles",
+    description:
+      "Create profiles, profile_track_preferences, and profile_settings tables and scope personal tables by profile_id with zero-data-loss migration to default Gavin profile",
+    sql: "",
+    disableForeignKeys: true,
+    apply: applyMultiUserProfilesMigration,
+  },
 ];
 
 export function runMigrations(client: DatabaseSync): MigrationResult {
@@ -545,12 +560,25 @@ export function runMigrations(client: DatabaseSync): MigrationResult {
       continue;
     }
 
+    const prevForeignKeys = migration.disableForeignKeys
+      ? client.prepare("PRAGMA foreign_keys").get()?.foreign_keys === 1
+      : false;
+    if (migration.disableForeignKeys) {
+      client.exec("PRAGMA foreign_keys = OFF;");
+    }
+
     client.exec("BEGIN IMMEDIATE");
     try {
       if (migration.apply) {
         migration.apply(client);
       } else {
         client.exec(migration.sql);
+      }
+      if (migration.disableForeignKeys) {
+        const violations = client.prepare("PRAGMA foreign_key_check").all();
+        if (violations.length > 0) {
+          throw new Error(`Foreign key integrity check failed (${violations.length} violation(s))`);
+        }
       }
       insertMigration.run(migration.id, new Date().toISOString());
       client.exec("COMMIT");
@@ -565,6 +593,10 @@ export function runMigrations(client: DatabaseSync): MigrationResult {
         `Failed to apply migration "${migration.id}": ${err instanceof Error ? err.message : String(err)}`,
         { cause: err },
       );
+    } finally {
+      if (migration.disableForeignKeys && prevForeignKeys) {
+        client.exec("PRAGMA foreign_keys = ON;");
+      }
     }
   }
 

@@ -345,6 +345,35 @@ export {
 } from "./playlist.js";
 
 export {
+  BUILT_IN_STARTER_SMART_PLAYLISTS,
+  CrossfadeSecondsSchema,
+  DEFAULT_PROFILE_AVATAR_COLOR,
+  DEFAULT_PROFILE_ID,
+  DEFAULT_PROFILE_NAME,
+  MAX_CROSSFADE_SECONDS,
+  MAX_PROFILE_NAME_LENGTH,
+  MIN_CROSSFADE_SECONDS,
+  PROFILE_AVATAR_COLORS,
+  type CreateProfileInput,
+  CreateProfileInputSchema,
+  type Profile,
+  type ProfileAvatarColor,
+  ProfileAvatarColorSchema,
+  ProfileNameSchema,
+  type ProfilePin,
+  ProfilePinSchema,
+  ProfileSchema,
+  type ProfileSettings,
+  ProfileSettingsSchema,
+  type StarterSmartPlaylistSeed,
+  type UpdateProfileInput,
+  UpdateProfileInputSchema,
+  type UpdateProfileSettingsInput,
+  UpdateProfileSettingsInputSchema,
+  getProfileInitials,
+} from "./profile.js";
+
+export {
   type DateOperator,
   DateOperatorSchema,
   type GenreOperator,

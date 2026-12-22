@@ -14,12 +14,18 @@ import {
   detectExplicitLyrics,
   findOwnedCleanVariantCandidates,
 } from "@hum/domain";
-import { asc, eq, inArray, ne } from "drizzle-orm";
+import { asc, eq, ne } from "drizzle-orm";
 import { z } from "zod";
 import { HumDatabaseError } from "../errors.js";
 import type { NodeSQLiteDatabase } from "../node-sqlite-driver.js";
 import { type HumSchema, cleanVariantsTable, tracksTable } from "../schema.js";
-import { hydrateTrackRows } from "./track-query-helpers.js";
+import { resolveProfileId } from "./profile-repository.js";
+import {
+  RawTrackRowSchema,
+  buildProfileTrackQueryParts,
+  hydrateTrackRows,
+  rawRowToTrackRow,
+} from "./track-query-helpers.js";
 
 const NonEmptyStringSchema = z.string().trim().min(1).max(200);
 
@@ -27,12 +33,14 @@ const ListExplicitReviewInputSchema = z.strictObject({
   filter: FamilyModeReviewFilterSchema.optional(),
   query: z.string().max(200).optional(),
   limit: z.int().min(1).max(500).optional(),
+  profileId: NonEmptyStringSchema.optional(),
 });
 
 export interface ListExplicitReviewInput {
   readonly filter?: FamilyModeReviewFilter | undefined;
   readonly query?: string | undefined;
   readonly limit?: number | undefined;
+  readonly profileId?: string | undefined;
 }
 
 export interface CleanVariantRepository {
@@ -286,19 +294,26 @@ export function createCleanVariantRepository(
       const filter = parsed.filter ?? "all";
       const normalizedQuery = parsed.query?.trim().toLowerCase() ?? "";
       const limit = parsed.limit ?? 200;
+      const profileId = resolveProfileId(parsed.profileId);
+      const parts = buildProfileTrackQueryParts(profileId);
 
-      const explicitRows = db
-        .select()
-        .from(tracksTable)
-        .where(eq(tracksTable.contentRating, "explicit"))
-        .orderBy(asc(tracksTable.artist), asc(tracksTable.title), asc(tracksTable.id))
-        .all()
-        .filter((row) => !row.missing);
+      const rawExplicitRows = rawClient
+        .prepare(
+          `SELECT ${parts.selectColumnsSql}
+           FROM tracks t
+           ${parts.joinsSql}
+           WHERE t.missing = 0 AND t.content_rating = 'explicit'
+           ORDER BY t.artist ASC, t.title ASC, t.id ASC`,
+        )
+        .all(...parts.joinParams);
 
-      if (explicitRows.length === 0) {
+      if (rawExplicitRows.length === 0) {
         return [];
       }
 
+      const explicitRows = rawExplicitRows.map((raw) =>
+        rawRowToTrackRow(parseOrThrow(RawTrackRowSchema, raw, "Corrupt explicit Track row")),
+      );
       const hydratedExplicit = hydrateTrackRows(db, explicitRows);
       const variantRows = db.select().from(cleanVariantsTable).all();
       const variantByTrackId = new Map<string, CleanVariant>();
@@ -314,11 +329,18 @@ export function createCleanVariantRepository(
       const linkedTracksById = new Map<string, Track>();
       if (linkedTrackIds.size > 0) {
         const linkedIdsArray = Array.from(linkedTrackIds);
-        const linkedRows = db
-          .select()
-          .from(tracksTable)
-          .where(inArray(tracksTable.id, linkedIdsArray))
-          .all();
+        const placeholders = linkedIdsArray.map(() => "?").join(", ");
+        const rawLinkedRows = rawClient
+          .prepare(
+            `SELECT ${parts.selectColumnsSql}
+             FROM tracks t
+             ${parts.joinsSql}
+             WHERE t.id IN (${placeholders})`,
+          )
+          .all(...parts.joinParams, ...linkedIdsArray);
+        const linkedRows = rawLinkedRows.map((raw) =>
+          rawRowToTrackRow(parseOrThrow(RawTrackRowSchema, raw, "Corrupt linked Track row")),
+        );
         for (const track of hydrateTrackRows(db, linkedRows)) {
           linkedTracksById.set(track.id, track);
         }

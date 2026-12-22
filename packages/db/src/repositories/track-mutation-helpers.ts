@@ -6,6 +6,7 @@ import {
   ContentRatingSchema,
   type ContentRatingSource,
   ContentRatingSourceSchema,
+  DEFAULT_PROFILE_ID,
   type Preference,
   PreferenceSchema,
   RelativePathSchema,
@@ -24,6 +25,8 @@ import { HumDatabaseError } from "../errors.js";
 import type { NodeSQLiteDatabase } from "../node-sqlite-driver.js";
 import {
   type HumSchema,
+  profileTrackPreferencesTable,
+  profilesTable,
   tagsTable,
   trackGenresTable,
   trackTagsTable,
@@ -33,6 +36,7 @@ import {
   EXCLUDE_UNCLEANED_EXPLICIT_SQL,
   EXCLUDE_UNLIKED_LIVE_SQL,
   ONLY_HIDDEN_LIVE_SQL,
+  PROFILE_PREFERENCE_EXPR,
   normalizeGenres,
 } from "./track-query-helpers.js";
 
@@ -129,6 +133,7 @@ export interface ListTracksInput {
   readonly onlyHiddenLive?: boolean | undefined;
   readonly familyMode?: boolean | undefined;
   readonly contentRating?: ContentRating | undefined;
+  readonly profileId?: string | undefined;
 }
 
 export const ListTracksInputSchema: z.ZodType<ListTracksInput> = z.strictObject({
@@ -147,6 +152,7 @@ export const ListTracksInputSchema: z.ZodType<ListTracksInput> = z.strictObject(
   onlyHiddenLive: z.boolean().optional(),
   familyMode: z.boolean().optional(),
   contentRating: ContentRatingSchema.optional(),
+  profileId: NonEmptyStringSchema.max(200).optional(),
 });
 
 export interface SearchTracksInput {
@@ -159,6 +165,7 @@ export interface SearchTracksInput {
   readonly hideLiveRecordings?: boolean | undefined;
   readonly onlyHiddenLive?: boolean | undefined;
   readonly familyMode?: boolean | undefined;
+  readonly profileId?: string | undefined;
 }
 
 export const SearchTracksInputSchema: z.ZodType<SearchTracksInput> = z.strictObject({
@@ -171,6 +178,7 @@ export const SearchTracksInputSchema: z.ZodType<SearchTracksInput> = z.strictObj
   hideLiveRecordings: z.boolean().optional(),
   onlyHiddenLive: z.boolean().optional(),
   familyMode: z.boolean().optional(),
+  profileId: NonEmptyStringSchema.max(200).optional(),
 });
 
 export interface TrackPage {
@@ -326,6 +334,28 @@ export function upsertSingleTrackInCurrentTx(
 
   replaceTrackGenres(db, id, parsed.metadata.genres);
 
+  if (parsed.preference !== undefined && parsed.preference !== "neutral") {
+    const defaultProfile = db
+      .select({ id: profilesTable.id })
+      .from(profilesTable)
+      .where(eq(profilesTable.id, DEFAULT_PROFILE_ID))
+      .get();
+    if (defaultProfile) {
+      db.insert(profileTrackPreferencesTable)
+        .values({
+          profileId: DEFAULT_PROFILE_ID,
+          trackId: id,
+          preference: parsed.preference,
+          updatedAt,
+        })
+        .onConflictDoUpdate({
+          target: [profileTrackPreferencesTable.profileId, profileTrackPreferencesTable.trackId],
+          set: { preference: parsed.preference, updatedAt },
+        })
+        .run();
+    }
+  }
+
   if (parsed.tags && parsed.tags.length > 0) {
     const uniqueTags = new Set(parsed.tags);
     for (const tagName of uniqueTags) {
@@ -351,7 +381,7 @@ export function buildTrackListFilterClauses(parsed: ListTracksInput): {
     clauses.push("t.missing = 0");
   }
   if (parsed.preference !== undefined) {
-    clauses.push("t.preference = ?");
+    clauses.push(`${PROFILE_PREFERENCE_EXPR} = ?`);
     params.push(parsed.preference);
   }
   if (parsed.libraryRootId !== undefined) {
@@ -408,7 +438,7 @@ export function buildTrackSearchFilterClauses(
     clauses.push("t.missing = 0");
   }
   if (parsed.preference !== undefined) {
-    clauses.push("t.preference = ?");
+    clauses.push(`${PROFILE_PREFERENCE_EXPR} = ?`);
     params.push(parsed.preference);
   }
   if (parsed.libraryRootId !== undefined) {

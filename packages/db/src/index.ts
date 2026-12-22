@@ -63,6 +63,12 @@ export type {
   RemovePlaylistTrackResult,
 } from "./repositories/playlist-repository.js";
 export type {
+  CreateDbProfileInput,
+  ProfileRepository,
+  ProfileSettingsRepository,
+  UpdateDbProfileInput,
+} from "./repositories/profile-repository.js";
+export type {
   SearchRepository,
   UniversalSearchInput,
 } from "./repositories/search-repository.js";

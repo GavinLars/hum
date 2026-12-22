@@ -1,7 +1,5 @@
 import { randomUUID } from "node:crypto";
 import {
-  FAMILY_MODE_SETTING_KEY,
-  HIDE_LIVE_RECORDINGS_SETTING_KEY,
   type LibraryRoot,
   type LibraryRootKind,
   LibraryRootKindSchema,
@@ -15,7 +13,7 @@ import {
   type Tag,
   TagNameSchema,
 } from "@hum/domain";
-import { asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { HumDatabaseError } from "../errors.js";
 import type { NodeSQLiteDatabase } from "../node-sqlite-driver.js";
@@ -27,6 +25,7 @@ import {
   smartPlaylistsTable,
   tagsTable,
 } from "../schema.js";
+import { type ProfileSettingsRepository, resolveProfileId } from "./profile-repository.js";
 
 const NonEmptyStringSchema = z.string().trim().min(1);
 const IsoDateTimeSchema = z.iso.datetime({ offset: true });
@@ -194,11 +193,11 @@ export interface UpdateSmartPlaylistInput {
 }
 
 export interface SmartPlaylistRepository {
-  create(input: CreateSmartPlaylistInput): SmartPlaylist;
-  getById(id: string): SmartPlaylist | null;
-  list(): readonly SmartPlaylist[];
-  update(id: string, patch: UpdateSmartPlaylistInput): SmartPlaylist | null;
-  delete(id: string): boolean;
+  create(input: CreateSmartPlaylistInput, profileId?: string): SmartPlaylist;
+  getById(id: string, profileId?: string): SmartPlaylist | null;
+  list(profileId?: string): readonly SmartPlaylist[];
+  update(id: string, patch: UpdateSmartPlaylistInput, profileId?: string): SmartPlaylist | null;
+  delete(id: string, profileId?: string): boolean;
 }
 
 function hydrateSmartPlaylist(row: typeof smartPlaylistsTable.$inferSelect): SmartPlaylist {
@@ -222,12 +221,13 @@ export function createSmartPlaylistRepository(
   db: NodeSQLiteDatabase<HumSchema>,
 ): SmartPlaylistRepository {
   return {
-    create(input: CreateSmartPlaylistInput): SmartPlaylist {
+    create(input: CreateSmartPlaylistInput, profileId?: string): SmartPlaylist {
       const parsed = parseOrThrow(
         CreateSmartPlaylistInputSchema,
         input,
         "Invalid SmartPlaylist input",
       );
+      const validProfileId = resolveProfileId(profileId);
       const nowIso = new Date().toISOString();
       const id = parsed.id ?? randomUUID();
 
@@ -235,6 +235,7 @@ export function createSmartPlaylistRepository(
         db.insert(smartPlaylistsTable)
           .values({
             id,
+            profileId: validProfileId,
             name: parsed.name,
             ruleGroupJson: JSON.stringify(parsed.ruleGroup),
             sortField: parsed.sortOrder.field,
@@ -245,11 +246,15 @@ export function createSmartPlaylistRepository(
           })
           .run();
       } catch (err) {
-        throw new HumDatabaseError(
-          "CONFLICT",
-          `SmartPlaylist could not be created: ${err instanceof Error ? err.message : String(err)}`,
-          { cause: err },
-        );
+        const message = err instanceof Error ? err.message : String(err);
+        if (/FOREIGN KEY constraint failed/i.test(message)) {
+          throw new HumDatabaseError("NOT_FOUND", `Profile "${validProfileId}" does not exist`, {
+            cause: err,
+          });
+        }
+        throw new HumDatabaseError("CONFLICT", `SmartPlaylist could not be created: ${message}`, {
+          cause: err,
+        });
       }
 
       return {
@@ -263,27 +268,36 @@ export function createSmartPlaylistRepository(
       };
     },
 
-    getById(id: string): SmartPlaylist | null {
+    getById(id: string, profileId?: string): SmartPlaylist | null {
       const validId = parseOrThrow(NonEmptyStringSchema, id, "Invalid SmartPlaylist id");
+      const validProfileId = resolveProfileId(profileId);
       const row = db
         .select()
         .from(smartPlaylistsTable)
-        .where(eq(smartPlaylistsTable.id, validId))
+        .where(
+          and(
+            eq(smartPlaylistsTable.id, validId),
+            eq(smartPlaylistsTable.profileId, validProfileId),
+          ),
+        )
         .get();
       return row ? hydrateSmartPlaylist(row) : null;
     },
 
-    list(): readonly SmartPlaylist[] {
+    list(profileId?: string): readonly SmartPlaylist[] {
+      const validProfileId = resolveProfileId(profileId);
       const rows = db
         .select()
         .from(smartPlaylistsTable)
+        .where(eq(smartPlaylistsTable.profileId, validProfileId))
         .orderBy(asc(smartPlaylistsTable.name), asc(smartPlaylistsTable.id))
         .all();
       return rows.map(hydrateSmartPlaylist);
     },
 
-    update(id: string, patch: UpdateSmartPlaylistInput): SmartPlaylist | null {
+    update(id: string, patch: UpdateSmartPlaylistInput, profileId?: string): SmartPlaylist | null {
       const validId = parseOrThrow(NonEmptyStringSchema, id, "Invalid SmartPlaylist id");
+      const validProfileId = resolveProfileId(profileId);
       const parsed = parseOrThrow(
         UpdateSmartPlaylistInputSchema,
         patch,
@@ -312,7 +326,12 @@ export function createSmartPlaylistRepository(
         const res = db
           .update(smartPlaylistsTable)
           .set(updateValues)
-          .where(eq(smartPlaylistsTable.id, validId))
+          .where(
+            and(
+              eq(smartPlaylistsTable.id, validId),
+              eq(smartPlaylistsTable.profileId, validProfileId),
+            ),
+          )
           .run();
         changedRows = Number(res.changes);
       } catch (err) {
@@ -328,14 +347,28 @@ export function createSmartPlaylistRepository(
       const row = db
         .select()
         .from(smartPlaylistsTable)
-        .where(eq(smartPlaylistsTable.id, validId))
+        .where(
+          and(
+            eq(smartPlaylistsTable.id, validId),
+            eq(smartPlaylistsTable.profileId, validProfileId),
+          ),
+        )
         .get();
       return row ? hydrateSmartPlaylist(row) : null;
     },
 
-    delete(id: string): boolean {
+    delete(id: string, profileId?: string): boolean {
       const validId = parseOrThrow(NonEmptyStringSchema, id, "Invalid SmartPlaylist id");
-      const res = db.delete(smartPlaylistsTable).where(eq(smartPlaylistsTable.id, validId)).run();
+      const validProfileId = resolveProfileId(profileId);
+      const res = db
+        .delete(smartPlaylistsTable)
+        .where(
+          and(
+            eq(smartPlaylistsTable.id, validId),
+            eq(smartPlaylistsTable.profileId, validProfileId),
+          ),
+        )
+        .run();
       return res.changes > 0;
     },
   };
@@ -509,13 +542,16 @@ export interface SettingsRepository {
   get(key: string): string | null;
   set(key: string, value: string): void;
   delete(key: string): boolean;
-  getHideLiveRecordings(): boolean;
-  setHideLiveRecordings(enabled: boolean): boolean;
-  getFamilyMode(): boolean;
-  setFamilyMode(enabled: boolean): boolean;
+  getHideLiveRecordings(profileId?: string): boolean;
+  setHideLiveRecordings(enabled: boolean, profileId?: string): boolean;
+  getFamilyMode(profileId?: string): boolean;
+  setFamilyMode(enabled: boolean, profileId?: string): boolean;
 }
 
-export function createSettingsRepository(db: NodeSQLiteDatabase<HumSchema>): SettingsRepository {
+export function createSettingsRepository(
+  db: NodeSQLiteDatabase<HumSchema>,
+  profileSettings: ProfileSettingsRepository,
+): SettingsRepository {
   function getSetting(key: string): string | null {
     const validKey = parseOrThrow(SettingKeySchema, key, "Invalid setting key");
     const row = db.select().from(settingsTable).where(eq(settingsTable.key, validKey)).get();
@@ -546,24 +582,23 @@ export function createSettingsRepository(db: NodeSQLiteDatabase<HumSchema>): Set
       return res.changes > 0;
     },
 
-    getHideLiveRecordings(): boolean {
-      return getSetting(HIDE_LIVE_RECORDINGS_SETTING_KEY) === "true";
+    getHideLiveRecordings(profileId?: string): boolean {
+      return profileSettings.get(profileId).hideLiveRecordings;
     },
 
-    setHideLiveRecordings(enabled: boolean): boolean {
+    setHideLiveRecordings(enabled: boolean, profileId?: string): boolean {
       const validEnabled = parseOrThrow(z.boolean(), enabled, "Invalid hideLiveRecordings flag");
-      setSetting(HIDE_LIVE_RECORDINGS_SETTING_KEY, validEnabled ? "true" : "false");
-      return validEnabled;
+      return profileSettings.update({ hideLiveRecordings: validEnabled }, profileId)
+        .hideLiveRecordings;
     },
 
-    getFamilyMode(): boolean {
-      return getSetting(FAMILY_MODE_SETTING_KEY) === "true";
+    getFamilyMode(profileId?: string): boolean {
+      return profileSettings.get(profileId).familyMode;
     },
 
-    setFamilyMode(enabled: boolean): boolean {
+    setFamilyMode(enabled: boolean, profileId?: string): boolean {
       const validEnabled = parseOrThrow(z.boolean(), enabled, "Invalid familyMode flag");
-      setSetting(FAMILY_MODE_SETTING_KEY, validEnabled ? "true" : "false");
-      return validEnabled;
+      return profileSettings.update({ familyMode: validEnabled }, profileId).familyMode;
     },
   };
 }

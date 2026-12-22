@@ -1,5 +1,6 @@
 import {
   type CleanVariantKind,
+  DEFAULT_PROFILE_ID,
   DEFAULT_RADIO_LIMIT,
   EXCLUDED_SEASONAL_GENRE_TERMS,
   type RadioRequest,
@@ -22,22 +23,31 @@ import {
   selectSpacedRadioCandidates,
 } from "./radio-scoring.js";
 import {
+  type ProfilePlaylistTrackSql,
   RawTrackCleanVariantRowSchema,
   RawTrackGenreRowSchema,
   type RawTrackRow,
   RawTrackRowSchema,
   RawTrackTagRowSchema,
-  TRACK_SELECT_COLUMNS,
+  buildPlaylistTrackSelectSql,
 } from "./track-row.js";
 
 const HYDRATION_CHUNK_SIZE = 500;
 
 export interface GenerateRadioOptions {
-  /** When true, hides un-liked live recordings matching the global Hide Live Recordings setting. */
+  /** When true, hides un-liked live recordings matching the Profile's Hide Live Recordings setting. */
   readonly hideLiveRecordings?: boolean | undefined;
-  /** When true, excludes un-cleaned explicit tracks matching the global FamilyMode setting. */
+  /** When true, excludes un-cleaned explicit tracks matching the Profile's FamilyMode setting. */
   readonly familyMode?: boolean | undefined;
+  /** Profile ID scoping Preference and PlayEvent counts. Defaults to `DEFAULT_PROFILE_ID`. */
+  readonly profileId?: string | undefined;
 }
+
+const GenerateRadioOptionsSchema: z.ZodType<GenerateRadioOptions> = z.strictObject({
+  hideLiveRecordings: z.boolean().optional(),
+  familyMode: z.boolean().optional(),
+  profileId: z.string().trim().min(1).max(200).optional(),
+});
 
 const RawAudioAnalysisRowSchema = z.strictObject({
   track_id: z.string(),
@@ -184,13 +194,19 @@ function hydrateTrackRows(
   return { tracks, audioByTrackId };
 }
 
-function fetchSeedTrackRows(sqlite: SqliteQueryClient, request: RadioRequest): RawTrackRow[] {
+function fetchSeedTrackRows(
+  sqlite: SqliteQueryClient,
+  request: RadioRequest,
+  parts: ProfilePlaylistTrackSql,
+): RawTrackRow[] {
   const { seed } = request;
   switch (seed.kind) {
     case "track": {
       const raw = sqlite
-        .prepare(`SELECT ${TRACK_SELECT_COLUMNS} FROM tracks t WHERE t.id = ? AND t.missing = 0`)
-        .all(seed.trackId);
+        .prepare(
+          `SELECT ${parts.selectColumnsSql} FROM tracks t ${parts.joinsSql} WHERE t.id = ? AND t.missing = 0`,
+        )
+        .all(...parts.joinParams, seed.trackId);
       const rows = parseStrictRows(RawTrackRowSchema, raw, "tracks");
       if (rows.length === 0) {
         throw new PlaylistEngineError("NOT_FOUND", `Seed Track "${seed.trackId}" not found`);
@@ -200,9 +216,9 @@ function fetchSeedTrackRows(sqlite: SqliteQueryClient, request: RadioRequest): R
     case "artist": {
       const raw = sqlite
         .prepare(
-          `SELECT ${TRACK_SELECT_COLUMNS} FROM tracks t WHERE t.missing = 0 AND t.preference != 'disliked' AND hum_primary_artist(t.artist, t.album_artist) = ? COLLATE NOCASE ORDER BY t.play_count DESC, t.id ASC LIMIT 120`,
+          `SELECT ${parts.selectColumnsSql} FROM tracks t ${parts.joinsSql} WHERE t.missing = 0 AND ${parts.preferenceExpr} != 'disliked' AND hum_primary_artist(t.artist, t.album_artist) = ? COLLATE NOCASE ORDER BY ${parts.playCountExpr} DESC, t.id ASC LIMIT 120`,
         )
-        .all(seed.artist);
+        .all(...parts.joinParams, seed.artist);
       const rows = parseStrictRows(RawTrackRowSchema, raw, "tracks");
       if (rows.length === 0) {
         throw new PlaylistEngineError("NOT_FOUND", `No tracks found for artist "${seed.artist}"`);
@@ -210,15 +226,15 @@ function fetchSeedTrackRows(sqlite: SqliteQueryClient, request: RadioRequest): R
       return rows;
     }
     case "album": {
-      const params: (string | number)[] = [seed.album];
-      let where = "t.missing = 0 AND t.preference != 'disliked' AND t.album = ? COLLATE NOCASE";
+      const params: (string | number)[] = [...parts.joinParams, seed.album];
+      let where = `t.missing = 0 AND ${parts.preferenceExpr} != 'disliked' AND t.album = ? COLLATE NOCASE`;
       if (seed.albumArtist !== undefined && seed.albumArtist.length > 0) {
         where += " AND hum_primary_artist(t.artist, t.album_artist) = ? COLLATE NOCASE";
         params.push(seed.albumArtist);
       }
       const raw = sqlite
         .prepare(
-          `SELECT ${TRACK_SELECT_COLUMNS} FROM tracks t WHERE ${where} ORDER BY COALESCE(t.disc_number, 1) ASC, COALESCE(t.track_number, 9999) ASC, t.id ASC LIMIT 120`,
+          `SELECT ${parts.selectColumnsSql} FROM tracks t ${parts.joinsSql} WHERE ${where} ORDER BY COALESCE(t.disc_number, 1) ASC, COALESCE(t.track_number, 9999) ASC, t.id ASC LIMIT 120`,
         )
         .all(...params);
       const rows = parseStrictRows(RawTrackRowSchema, raw, "tracks");
@@ -232,16 +248,19 @@ function fetchSeedTrackRows(sqlite: SqliteQueryClient, request: RadioRequest): R
 
 function fetchCandidateTrackRows(
   sqlite: SqliteQueryClient,
+  parts: ProfilePlaylistTrackSql,
   excludeTrackIds: readonly string[],
   isSeasonalSeed: boolean,
   hideLiveRecordings: boolean,
   familyMode: boolean,
 ): RawTrackRow[] {
-  const conditions: string[] = ["t.missing = 0", "t.preference != 'disliked'"];
-  const params: (string | number)[] = [];
+  const conditions: string[] = ["t.missing = 0", `${parts.preferenceExpr} != 'disliked'`];
+  const params: (string | number)[] = [...parts.joinParams];
 
   if (hideLiveRecordings) {
-    conditions.push("(t.preference = 'liked' OR hum_is_live_recording(t.title, t.album) = 0)");
+    conditions.push(
+      `(${parts.preferenceExpr} = 'liked' OR hum_is_live_recording(t.title, t.album) = 0)`,
+    );
   }
 
   if (familyMode) {
@@ -267,7 +286,7 @@ function fetchCandidateTrackRows(
     }
   }
 
-  const sql = `SELECT ${TRACK_SELECT_COLUMNS} FROM tracks t WHERE ${conditions.join(" AND ")} ORDER BY t.id ASC`;
+  const sql = `SELECT ${parts.selectColumnsSql} FROM tracks t ${parts.joinsSql} WHERE ${conditions.join(" AND ")} ORDER BY t.id ASC`;
   const raw = sqlite.prepare(sql).all(...params);
   return parseStrictRows(RawTrackRowSchema, raw, "tracks");
 }
@@ -289,14 +308,24 @@ export function generateOwnedLibraryRadio(
     );
   }
 
+  const parsedOptions = GenerateRadioOptionsSchema.safeParse(options ?? {});
+  if (!parsedOptions.success) {
+    throw new PlaylistEngineError(
+      "VALIDATION_ERROR",
+      `Invalid Radio options: ${parsedOptions.error.issues.map((i) => i.message).join("; ")}`,
+    );
+  }
+
   const request = parsed.data;
   const limit = request.limit ?? DEFAULT_RADIO_LIMIT;
   const mode = request.mode ?? "balanced";
-  const hideLiveRecordings = options?.hideLiveRecordings ?? false;
-  const familyMode = options?.familyMode ?? false;
+  const hideLiveRecordings = parsedOptions.data.hideLiveRecordings ?? false;
+  const familyMode = parsedOptions.data.familyMode ?? false;
+  const profileId = parsedOptions.data.profileId ?? DEFAULT_PROFILE_ID;
+  const parts = buildPlaylistTrackSelectSql(profileId);
 
   try {
-    const seedRows = fetchSeedTrackRows(sqlite, request);
+    const seedRows = fetchSeedTrackRows(sqlite, request, parts);
     const hydratedSeed = hydrateTrackRows(sqlite, seedRows);
     const seedProfile = buildRadioSeedProfile(
       request.seed,
@@ -311,6 +340,7 @@ export function generateOwnedLibraryRadio(
 
     const candidateRows = fetchCandidateTrackRows(
       sqlite,
+      parts,
       [...excludeSet],
       seedProfile.isSeasonalSeed,
       hideLiveRecordings,

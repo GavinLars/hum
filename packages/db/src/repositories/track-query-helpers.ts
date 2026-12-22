@@ -4,6 +4,9 @@ import {
   type CleanVariantKind,
   ContentRatingSchema,
   ContentRatingSourceSchema,
+  DEFAULT_PROFILE_ID,
+  PLAY_EVENT_COUNT_MIN_RATIO,
+  PLAY_EVENT_COUNT_MIN_SECONDS,
   PreferenceSchema,
   type SortDirection,
   type Track,
@@ -56,6 +59,77 @@ export const RawTrackRowSchema = z.strictObject({
 export const TRACK_SELECT_COLUMNS: string = Object.keys(RawTrackRowSchema.shape)
   .map((column) => `t.${column}`)
   .join(", ");
+
+export interface ProfileTrackQueryParts {
+  readonly selectColumnsSql: string;
+  readonly joinsSql: string;
+  readonly joinParams: readonly SQLInputValue[];
+  readonly preferenceExpr: string;
+  readonly playCountExpr: string;
+  readonly lastPlayedAtExpr: string;
+}
+
+export const PROFILE_PREFERENCE_EXPR = "COALESCE(ptp.preference, 'neutral')";
+
+export function buildProfilePreferenceJoinSql(): string {
+  return "LEFT JOIN profile_track_preferences ptp ON ptp.track_id = t.id AND ptp.profile_id = ?";
+}
+
+export function buildProfileTrackQueryParts(profileId: string): ProfileTrackQueryParts {
+  const isDefault = profileId === DEFAULT_PROFILE_ID;
+  const preferenceExpr = PROFILE_PREFERENCE_EXPR;
+  const playCountExpr = isDefault
+    ? "MAX(t.play_count, COALESCE(ppe.play_count, 0))"
+    : "COALESCE(ppe.play_count, 0)";
+  const lastPlayedAtExpr = isDefault
+    ? "CASE WHEN ppe.last_played_at IS NULL THEN t.last_played_at WHEN t.last_played_at IS NULL THEN ppe.last_played_at WHEN ppe.last_played_at > t.last_played_at THEN ppe.last_played_at ELSE t.last_played_at END"
+    : "ppe.last_played_at";
+
+  const selectColumnsSql = Object.keys(RawTrackRowSchema.shape)
+    .map((column) => {
+      if (column === "preference") {
+        return `${preferenceExpr} AS preference`;
+      }
+      if (column === "play_count") {
+        return `${playCountExpr} AS play_count`;
+      }
+      if (column === "last_played_at") {
+        return `${lastPlayedAtExpr} AS last_played_at`;
+      }
+      return `t.${column}`;
+    })
+    .join(", ");
+
+  const joinsSql = `${buildProfilePreferenceJoinSql()}
+    LEFT JOIN (
+      SELECT
+        pe.track_id AS track_id,
+        COALESCE(SUM(CASE WHEN pe.completed = 1 OR pe.listened_seconds >= ? OR (pt.duration_seconds > 0 AND pe.listened_seconds >= pt.duration_seconds * ?) THEN 1 ELSE 0 END), 0) AS play_count,
+        MAX(CASE WHEN pe.completed = 1 OR pe.listened_seconds >= ? OR (pt.duration_seconds > 0 AND pe.listened_seconds >= pt.duration_seconds * ?) THEN pe.played_at ELSE NULL END) AS last_played_at
+      FROM play_events pe
+      INNER JOIN tracks pt ON pt.id = pe.track_id
+      WHERE pe.profile_id = ?
+      GROUP BY pe.track_id
+    ) ppe ON ppe.track_id = t.id`;
+
+  const joinParams: readonly SQLInputValue[] = [
+    profileId,
+    PLAY_EVENT_COUNT_MIN_SECONDS,
+    PLAY_EVENT_COUNT_MIN_RATIO,
+    PLAY_EVENT_COUNT_MIN_SECONDS,
+    PLAY_EVENT_COUNT_MIN_RATIO,
+    profileId,
+  ];
+
+  return {
+    selectColumnsSql,
+    joinsSql,
+    joinParams,
+    preferenceExpr,
+    playCountExpr,
+    lastPlayedAtExpr,
+  };
+}
 
 export const RawSearchTrackRowSchema = z.strictObject({
   ...RawTrackRowSchema.shape,
@@ -299,7 +373,10 @@ export function buildListCursorFromRow(
   }
 }
 
-export function buildKeysetWhereClause(cursor: ListCursorPayload): {
+export function buildKeysetWhereClause(
+  cursor: ListCursorPayload,
+  playCountExpr = "t.play_count",
+): {
   clause: string;
   params: SQLInputValue[];
 } {
@@ -328,7 +405,7 @@ export function buildKeysetWhereClause(cursor: ListCursorPayload): {
       };
     case "playCount":
       return {
-        clause: `(t.play_count ${op} ? OR (t.play_count = ? AND t.id ${op} ?))`,
+        clause: `(${playCountExpr} ${op} ? OR (${playCountExpr} = ? AND t.id ${op} ?))`,
         params: [cursor.value, cursor.value, cursor.id],
       };
     case "trackNumber": {
@@ -353,13 +430,13 @@ export function buildKeysetWhereClause(cursor: ListCursorPayload): {
   }
 }
 
-/** SQL predicate that excludes unliked live recordings while always keeping `liked` live tracks. */
+/** SQL predicate that excludes unliked live recordings while always keeping `liked` live tracks (requires `ptp` LEFT JOIN). */
 export const EXCLUDE_UNLIKED_LIVE_SQL =
-  "(hum_is_live_recording(t.title, t.album) = 0 OR t.preference = 'liked')";
+  "(hum_is_live_recording(t.title, t.album) = 0 OR COALESCE(ptp.preference, 'neutral') = 'liked')";
 
-/** SQL predicate matching only live recordings that are currently hidden (i.e. not `liked`). */
+/** SQL predicate matching only live recordings that are currently hidden (i.e. not `liked`; requires `ptp` LEFT JOIN). */
 export const ONLY_HIDDEN_LIVE_SQL =
-  "(hum_is_live_recording(t.title, t.album) = 1 AND t.preference != 'liked')";
+  "(hum_is_live_recording(t.title, t.album) = 1 AND COALESCE(ptp.preference, 'neutral') != 'liked')";
 
 /**
  * SQL predicate for FamilyMode: excludes explicit Tracks that do NOT have an active CleanVariant
@@ -374,23 +451,31 @@ export interface LiveRecordingCounts {
   readonly likedLiveTrackCount: number;
 }
 
-export function queryLiveRecordingCounts(rawClient: DatabaseSync): LiveRecordingCounts {
+export function queryLiveRecordingCounts(
+  rawClient: DatabaseSync,
+  profileId: string = DEFAULT_PROFILE_ID,
+): LiveRecordingCounts {
   const row = rawClient
     .prepare(
       `SELECT
-         COALESCE(SUM(CASE WHEN t.preference != 'liked' THEN 1 ELSE 0 END), 0) AS hidden_count,
-         COALESCE(SUM(CASE WHEN t.preference = 'liked' THEN 1 ELSE 0 END), 0) AS liked_count
+         COALESCE(SUM(CASE WHEN ${PROFILE_PREFERENCE_EXPR} != 'liked' THEN 1 ELSE 0 END), 0) AS hidden_count,
+         COALESCE(SUM(CASE WHEN ${PROFILE_PREFERENCE_EXPR} = 'liked' THEN 1 ELSE 0 END), 0) AS liked_count
        FROM tracks t
+       ${buildProfilePreferenceJoinSql()}
        WHERE t.missing = 0 AND hum_is_live_recording(t.title, t.album) = 1`,
     )
-    .get();
+    .get(profileId);
   return {
     hiddenLiveTrackCount: typeof row?.hidden_count === "number" ? row.hidden_count : 0,
     likedLiveTrackCount: typeof row?.liked_count === "number" ? row.liked_count : 0,
   };
 }
 
-export function buildOrderBySql(sortBy: TrackListSortField, sortDirection: SortDirection): string {
+export function buildOrderBySql(
+  sortBy: TrackListSortField,
+  sortDirection: SortDirection,
+  playCountExpr = "t.play_count",
+): string {
   const dir = sortDirection === "asc" ? "ASC" : "DESC";
   switch (sortBy) {
     case "addedAt":
@@ -400,7 +485,7 @@ export function buildOrderBySql(sortBy: TrackListSortField, sortDirection: SortD
     case "artist":
       return `(t.artist IS NULL) ASC, t.artist COLLATE NOCASE ${dir}, t.id ${dir}`;
     case "playCount":
-      return `t.play_count ${dir}, t.id ${dir}`;
+      return `${playCountExpr} ${dir}, t.id ${dir}`;
     case "trackNumber":
       return `COALESCE(t.disc_number, 1) ${dir}, COALESCE(t.track_number, 999999) ${dir}, t.title COLLATE NOCASE ${dir}, t.id ${dir}`;
   }

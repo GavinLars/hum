@@ -13,6 +13,7 @@ import { z } from "zod";
 import { HumDatabaseError } from "../errors.js";
 import type { NodeSQLiteDatabase } from "../node-sqlite-driver.js";
 import { type HumSchema, artistTopTracksTable } from "../schema.js";
+import { resolveProfileId } from "./profile-repository.js";
 
 const NonEmptyStringSchema = z.string().trim().min(1);
 const IsoDateTimeSchema = z.iso.datetime({ offset: true });
@@ -54,7 +55,10 @@ export interface ArtistTopTracksRepository {
   replaceForArtist(input: ReplaceArtistTopTracksInput): ArtistTopTracksCacheRecord;
   deleteForArtist(artistKey: string): void;
   clearAll(): number;
-  listArtistPlayStats(artistName: string): ReadonlyMap<string, ArtistTrackPlayStat>;
+  listArtistPlayStats(
+    artistName: string,
+    profileId?: string,
+  ): ReadonlyMap<string, ArtistTrackPlayStat>;
 }
 
 const ReplaceFoundInputSchema = z.strictObject({
@@ -286,11 +290,15 @@ export function createArtistTopTracksRepository(
       return typeof result.changes === "number" ? result.changes : 0;
     },
 
-    listArtistPlayStats(artistName: string): ReadonlyMap<string, ArtistTrackPlayStat> {
+    listArtistPlayStats(
+      artistName: string,
+      profileId?: string,
+    ): ReadonlyMap<string, ArtistTrackPlayStat> {
       const primary = extractPrimaryArtist(artistName) || artistName.trim();
       if (primary.length === 0) {
         return new Map();
       }
+      const validProfileId = resolveProfileId(profileId);
 
       const rawRows = rawClient
         .prepare(
@@ -298,10 +306,11 @@ export function createArtistTopTracksRepository(
            FROM tracks t
            INNER JOIN play_events pe ON pe.track_id = t.id
            WHERE t.missing = 0
+             AND pe.profile_id = ?
              AND hum_primary_artist(t.artist, t.album_artist) = ? COLLATE NOCASE
            GROUP BY t.id`,
         )
-        .all(primary);
+        .all(validProfileId, primary);
 
       const stats = new Map<string, ArtistTrackPlayStat>();
       for (const raw of rawRows) {

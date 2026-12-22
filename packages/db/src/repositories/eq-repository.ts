@@ -26,6 +26,7 @@ import {
   trackEqOverridesTable,
   tracksTable,
 } from "../schema.js";
+import { resolveProfileId } from "./profile-repository.js";
 
 const NonEmptyIdSchema = z.string().trim().min(1).max(200);
 
@@ -87,14 +88,22 @@ export interface TrackAudioAnalysisCounts {
 }
 
 export interface EqRepository {
-  listProfiles(): readonly ListeningProfile[];
-  getProfileById(id: string): ListeningProfile | null;
-  createProfile(input: CreateListeningProfileInput): ListeningProfile;
-  updateProfile(id: string, patch: UpdateListeningProfilePatch): ListeningProfile | null;
-  deleteProfile(id: string): boolean;
-  getTrackOverride(trackId: string): TrackEqOverride | null;
-  upsertTrackOverride(trackId: string, input: UpsertTrackEqOverrideInput): TrackEqOverride;
-  deleteTrackOverride(trackId: string): boolean;
+  listProfiles(profileId?: string): readonly ListeningProfile[];
+  getProfileById(id: string, profileId?: string): ListeningProfile | null;
+  createProfile(input: CreateListeningProfileInput, profileId?: string): ListeningProfile;
+  updateProfile(
+    id: string,
+    patch: UpdateListeningProfilePatch,
+    profileId?: string,
+  ): ListeningProfile | null;
+  deleteProfile(id: string, profileId?: string): boolean;
+  getTrackOverride(trackId: string, profileId?: string): TrackEqOverride | null;
+  upsertTrackOverride(
+    trackId: string,
+    input: UpsertTrackEqOverrideInput,
+    profileId?: string,
+  ): TrackEqOverride;
+  deleteTrackOverride(trackId: string, profileId?: string): boolean;
   getTrackAudioAnalysis(trackId: string): TrackAudioAnalysis | null;
   upsertTrackAudioAnalysis(
     trackId: string,
@@ -170,13 +179,18 @@ function rowToTrackAudioAnalysis(
   });
 }
 
+function canonicalBuiltInId(id: string): string {
+  const colonIdx = id.lastIndexOf(":");
+  return colonIdx >= 0 ? id.slice(colonIdx + 1) : id;
+}
+
 function compareProfiles(a: ListeningProfile, b: ListeningProfile): number {
   if (a.isBuiltIn !== b.isBuiltIn) {
     return a.isBuiltIn ? -1 : 1;
   }
   if (a.isBuiltIn && b.isBuiltIn) {
-    const orderA = BUILT_IN_ORDER.get(a.id) ?? Number.MAX_SAFE_INTEGER;
-    const orderB = BUILT_IN_ORDER.get(b.id) ?? Number.MAX_SAFE_INTEGER;
+    const orderA = BUILT_IN_ORDER.get(canonicalBuiltInId(a.id)) ?? Number.MAX_SAFE_INTEGER;
+    const orderB = BUILT_IN_ORDER.get(canonicalBuiltInId(b.id)) ?? Number.MAX_SAFE_INTEGER;
     if (orderA !== orderB) {
       return orderA - orderB;
     }
@@ -186,27 +200,39 @@ function compareProfiles(a: ListeningProfile, b: ListeningProfile): number {
 
 export function createEqRepository(db: NodeSQLiteDatabase<HumSchema>): EqRepository {
   return {
-    listProfiles(): readonly ListeningProfile[] {
-      const rows = db.select().from(listeningProfilesTable).all();
+    listProfiles(profileId?: string): readonly ListeningProfile[] {
+      const validProfileId = resolveProfileId(profileId);
+      const rows = db
+        .select()
+        .from(listeningProfilesTable)
+        .where(eq(listeningProfilesTable.profileId, validProfileId))
+        .all();
       return rows.map(rowToListeningProfile).sort(compareProfiles);
     },
 
-    getProfileById(id: string): ListeningProfile | null {
+    getProfileById(id: string, profileId?: string): ListeningProfile | null {
       const validId = parseOrThrow(NonEmptyIdSchema, id, "Invalid ListeningProfile id");
+      const validProfileId = resolveProfileId(profileId);
       const row = db
         .select()
         .from(listeningProfilesTable)
-        .where(eq(listeningProfilesTable.id, validId))
+        .where(
+          and(
+            eq(listeningProfilesTable.id, validId),
+            eq(listeningProfilesTable.profileId, validProfileId),
+          ),
+        )
         .get();
       return row ? rowToListeningProfile(row) : null;
     },
 
-    createProfile(input: CreateListeningProfileInput): ListeningProfile {
+    createProfile(input: CreateListeningProfileInput, profileId?: string): ListeningProfile {
       const parsed = parseOrThrow(
         CreateListeningProfileInputSchema,
         input,
         "Invalid ListeningProfile input",
       );
+      const validProfileId = resolveProfileId(profileId);
       const id = randomUUID();
       const now = new Date().toISOString();
 
@@ -214,6 +240,7 @@ export function createEqRepository(db: NodeSQLiteDatabase<HumSchema>): EqReposit
         db.insert(listeningProfilesTable)
           .values({
             id,
+            profileId: validProfileId,
             name: parsed.name,
             isBuiltIn: false,
             hz60: parsed.bands.hz60,
@@ -228,6 +255,11 @@ export function createEqRepository(db: NodeSQLiteDatabase<HumSchema>): EqReposit
           .run();
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
+        if (/FOREIGN KEY constraint failed/i.test(message)) {
+          throw new HumDatabaseError("NOT_FOUND", `Profile "${validProfileId}" does not exist`, {
+            cause: err,
+          });
+        }
         if (/UNIQUE constraint failed/i.test(message)) {
           throw new HumDatabaseError(
             "CONFLICT",
@@ -253,8 +285,13 @@ export function createEqRepository(db: NodeSQLiteDatabase<HumSchema>): EqReposit
       return rowToListeningProfile(persisted);
     },
 
-    updateProfile(id: string, patch: UpdateListeningProfilePatch): ListeningProfile | null {
+    updateProfile(
+      id: string,
+      patch: UpdateListeningProfilePatch,
+      profileId?: string,
+    ): ListeningProfile | null {
       const validId = parseOrThrow(NonEmptyIdSchema, id, "Invalid ListeningProfile id");
+      const validProfileId = resolveProfileId(profileId);
       const parsed = parseOrThrow(
         UpdateListeningProfilePatchSchema,
         patch,
@@ -264,7 +301,12 @@ export function createEqRepository(db: NodeSQLiteDatabase<HumSchema>): EqReposit
       const existing = db
         .select()
         .from(listeningProfilesTable)
-        .where(eq(listeningProfilesTable.id, validId))
+        .where(
+          and(
+            eq(listeningProfilesTable.id, validId),
+            eq(listeningProfilesTable.profileId, validProfileId),
+          ),
+        )
         .get();
       if (!existing) {
         return null;
@@ -300,7 +342,12 @@ export function createEqRepository(db: NodeSQLiteDatabase<HumSchema>): EqReposit
             preampDb: nextPreampDb,
             updatedAt: now,
           })
-          .where(eq(listeningProfilesTable.id, validId))
+          .where(
+            and(
+              eq(listeningProfilesTable.id, validId),
+              eq(listeningProfilesTable.profileId, validProfileId),
+            ),
+          )
           .run();
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
@@ -321,13 +368,19 @@ export function createEqRepository(db: NodeSQLiteDatabase<HumSchema>): EqReposit
       const updated = db
         .select()
         .from(listeningProfilesTable)
-        .where(eq(listeningProfilesTable.id, validId))
+        .where(
+          and(
+            eq(listeningProfilesTable.id, validId),
+            eq(listeningProfilesTable.profileId, validProfileId),
+          ),
+        )
         .get();
       return updated ? rowToListeningProfile(updated) : null;
     },
 
-    deleteProfile(id: string): boolean {
+    deleteProfile(id: string, profileId?: string): boolean {
       const validId = parseOrThrow(NonEmptyIdSchema, id, "Invalid ListeningProfile id");
+      const validProfileId = resolveProfileId(profileId);
       const existing = db
         .select({
           id: listeningProfilesTable.id,
@@ -335,7 +388,12 @@ export function createEqRepository(db: NodeSQLiteDatabase<HumSchema>): EqReposit
           isBuiltIn: listeningProfilesTable.isBuiltIn,
         })
         .from(listeningProfilesTable)
-        .where(eq(listeningProfilesTable.id, validId))
+        .where(
+          and(
+            eq(listeningProfilesTable.id, validId),
+            eq(listeningProfilesTable.profileId, validProfileId),
+          ),
+        )
         .get();
       if (!existing) {
         return false;
@@ -346,22 +404,40 @@ export function createEqRepository(db: NodeSQLiteDatabase<HumSchema>): EqReposit
           `Built-in ListeningProfile "${existing.name}" cannot be deleted`,
         );
       }
-      db.delete(listeningProfilesTable).where(eq(listeningProfilesTable.id, validId)).run();
+      db.delete(listeningProfilesTable)
+        .where(
+          and(
+            eq(listeningProfilesTable.id, validId),
+            eq(listeningProfilesTable.profileId, validProfileId),
+          ),
+        )
+        .run();
       return true;
     },
 
-    getTrackOverride(trackId: string): TrackEqOverride | null {
+    getTrackOverride(trackId: string, profileId?: string): TrackEqOverride | null {
       const validTrackId = parseOrThrow(NonEmptyIdSchema, trackId, "Invalid Track id");
+      const validProfileId = resolveProfileId(profileId);
       const row = db
         .select()
         .from(trackEqOverridesTable)
-        .where(eq(trackEqOverridesTable.trackId, validTrackId))
+        .where(
+          and(
+            eq(trackEqOverridesTable.profileId, validProfileId),
+            eq(trackEqOverridesTable.trackId, validTrackId),
+          ),
+        )
         .get();
       return row ? rowToTrackEqOverride(row) : null;
     },
 
-    upsertTrackOverride(trackId: string, input: UpsertTrackEqOverrideInput): TrackEqOverride {
+    upsertTrackOverride(
+      trackId: string,
+      input: UpsertTrackEqOverrideInput,
+      profileId?: string,
+    ): TrackEqOverride {
       const validTrackId = parseOrThrow(NonEmptyIdSchema, trackId, "Invalid Track id");
+      const validProfileId = resolveProfileId(profileId);
       const parsed = parseOrThrow(
         UpsertTrackEqOverrideInputSchema,
         input,
@@ -372,6 +448,7 @@ export function createEqRepository(db: NodeSQLiteDatabase<HumSchema>): EqReposit
       try {
         db.insert(trackEqOverridesTable)
           .values({
+            profileId: validProfileId,
             trackId: validTrackId,
             hz60: parsed.bands.hz60,
             hz230: parsed.bands.hz230,
@@ -382,7 +459,7 @@ export function createEqRepository(db: NodeSQLiteDatabase<HumSchema>): EqReposit
             updatedAt,
           })
           .onConflictDoUpdate({
-            target: trackEqOverridesTable.trackId,
+            target: [trackEqOverridesTable.profileId, trackEqOverridesTable.trackId],
             set: {
               hz60: parsed.bands.hz60,
               hz230: parsed.bands.hz230,
@@ -397,9 +474,11 @@ export function createEqRepository(db: NodeSQLiteDatabase<HumSchema>): EqReposit
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
         if (/FOREIGN KEY constraint failed/i.test(message)) {
-          throw new HumDatabaseError("NOT_FOUND", `Track "${validTrackId}" does not exist`, {
-            cause: err,
-          });
+          throw new HumDatabaseError(
+            "NOT_FOUND",
+            `Track "${validTrackId}" or Profile "${validProfileId}" does not exist`,
+            { cause: err },
+          );
         }
         throw new HumDatabaseError(
           "CONFLICT",
@@ -411,7 +490,12 @@ export function createEqRepository(db: NodeSQLiteDatabase<HumSchema>): EqReposit
       const persisted = db
         .select()
         .from(trackEqOverridesTable)
-        .where(eq(trackEqOverridesTable.trackId, validTrackId))
+        .where(
+          and(
+            eq(trackEqOverridesTable.profileId, validProfileId),
+            eq(trackEqOverridesTable.trackId, validTrackId),
+          ),
+        )
         .get();
       if (!persisted) {
         throw new HumDatabaseError(
@@ -422,17 +506,30 @@ export function createEqRepository(db: NodeSQLiteDatabase<HumSchema>): EqReposit
       return rowToTrackEqOverride(persisted);
     },
 
-    deleteTrackOverride(trackId: string): boolean {
+    deleteTrackOverride(trackId: string, profileId?: string): boolean {
       const validTrackId = parseOrThrow(NonEmptyIdSchema, trackId, "Invalid Track id");
+      const validProfileId = resolveProfileId(profileId);
       const existing = db
         .select({ trackId: trackEqOverridesTable.trackId })
         .from(trackEqOverridesTable)
-        .where(eq(trackEqOverridesTable.trackId, validTrackId))
+        .where(
+          and(
+            eq(trackEqOverridesTable.profileId, validProfileId),
+            eq(trackEqOverridesTable.trackId, validTrackId),
+          ),
+        )
         .get();
       if (!existing) {
         return false;
       }
-      db.delete(trackEqOverridesTable).where(eq(trackEqOverridesTable.trackId, validTrackId)).run();
+      db.delete(trackEqOverridesTable)
+        .where(
+          and(
+            eq(trackEqOverridesTable.profileId, validProfileId),
+            eq(trackEqOverridesTable.trackId, validTrackId),
+          ),
+        )
+        .run();
       return true;
     },
 

@@ -3,6 +3,9 @@ import {
   CleanVariantKindSchema,
   ContentRatingSchema,
   ContentRatingSourceSchema,
+  DEFAULT_PROFILE_ID,
+  PLAY_EVENT_COUNT_MIN_RATIO,
+  PLAY_EVENT_COUNT_MIN_SECONDS,
   PreferenceSchema,
 } from "@hum/domain";
 import { z } from "zod";
@@ -40,6 +43,64 @@ export type RawTrackRow = z.infer<typeof RawTrackRowSchema>;
 export const TRACK_SELECT_COLUMNS: string = Object.keys(RawTrackRowSchema.shape)
   .map((column) => `t.${column}`)
   .join(", ");
+
+export interface ProfilePlaylistTrackSql {
+  readonly selectColumnsSql: string;
+  readonly joinsSql: string;
+  readonly joinParams: readonly (string | number)[];
+  readonly preferenceExpr: string;
+  readonly playCountExpr: string;
+}
+
+export const PLAYLIST_PROFILE_PREFERENCE_EXPR = "COALESCE(ptp.preference, 'neutral')";
+
+export function buildPlaylistTrackSelectSql(
+  profileId: string = DEFAULT_PROFILE_ID,
+): ProfilePlaylistTrackSql {
+  const isDefault = profileId === DEFAULT_PROFILE_ID;
+  const preferenceExpr = PLAYLIST_PROFILE_PREFERENCE_EXPR;
+  const playCountExpr = isDefault
+    ? "MAX(t.play_count, COALESCE(ppe.play_count, 0))"
+    : "COALESCE(ppe.play_count, 0)";
+
+  const selectColumnsSql = Object.keys(RawTrackRowSchema.shape)
+    .map((column) => {
+      if (column === "preference") {
+        return `${preferenceExpr} AS preference`;
+      }
+      if (column === "play_count") {
+        return `${playCountExpr} AS play_count`;
+      }
+      return `t.${column}`;
+    })
+    .join(", ");
+
+  const joinsSql = `LEFT JOIN profile_track_preferences ptp ON ptp.track_id = t.id AND ptp.profile_id = ?
+    LEFT JOIN (
+      SELECT
+        pe.track_id AS track_id,
+        COALESCE(SUM(CASE WHEN pe.completed = 1 OR pe.listened_seconds >= ? OR (pt.duration_seconds > 0 AND pe.listened_seconds >= pt.duration_seconds * ?) THEN 1 ELSE 0 END), 0) AS play_count
+      FROM play_events pe
+      INNER JOIN tracks pt ON pt.id = pe.track_id
+      WHERE pe.profile_id = ?
+      GROUP BY pe.track_id
+    ) ppe ON ppe.track_id = t.id`;
+
+  const joinParams: readonly (string | number)[] = [
+    profileId,
+    PLAY_EVENT_COUNT_MIN_SECONDS,
+    PLAY_EVENT_COUNT_MIN_RATIO,
+    profileId,
+  ];
+
+  return {
+    selectColumnsSql,
+    joinsSql,
+    joinParams,
+    preferenceExpr,
+    playCountExpr,
+  };
+}
 
 export const RawTrackGenreRowSchema = z.strictObject({
   track_id: z.string(),

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import {
   ArtworkHashSchema,
@@ -5,13 +6,15 @@ import {
   ContentRatingSchema,
   type ContentRatingSource,
   ContentRatingSourceSchema,
+  DEFAULT_PROFILE_ID,
+  PLAY_EVENT_COUNT_MIN_SECONDS,
   type Preference,
   PreferenceSchema,
   RelativePathSchema,
   TagNameSchema,
   type Track,
 } from "@hum/domain";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import {
   type TrackListSortField,
   decodeListCursor,
@@ -21,7 +24,15 @@ import {
 import { HumDatabaseError } from "../errors.js";
 import { buildSafeFtsQuery } from "../fts.js";
 import type { NodeSQLiteDatabase } from "../node-sqlite-driver.js";
-import { type HumSchema, tagsTable, trackTagsTable, tracksTable } from "../schema.js";
+import {
+  type HumSchema,
+  playEventsTable,
+  profileTrackPreferencesTable,
+  tagsTable,
+  trackTagsTable,
+  tracksTable,
+} from "../schema.js";
+import { resolveProfileId } from "./profile-repository.js";
 import {
   DEFAULT_PAGE_SIZE,
   type ListTracksInput,
@@ -46,11 +57,11 @@ import {
   type LiveRecordingCounts,
   RawSearchTrackRowSchema,
   RawTrackRowSchema,
-  TRACK_SELECT_COLUMNS,
   type TrackRow,
   buildKeysetWhereClause,
   buildListCursorFromRow,
   buildOrderBySql,
+  buildProfileTrackQueryParts,
   defaultSortDirection,
   hydrateTrackRows,
   queryLiveRecordingCounts,
@@ -70,13 +81,17 @@ export {
 export interface TrackRepository {
   upsertTrack(input: UpsertTrackInput): Track;
   insertTracksBatch(inputs: readonly UpsertTrackInput[]): number;
-  getById(id: string): Track | null;
-  getByLibraryRootAndPath(libraryRootId: string, relativePath: string): Track | null;
-  findByContentHash(contentHash: string): readonly Track[];
+  getById(id: string, profileId?: string): Track | null;
+  getByLibraryRootAndPath(
+    libraryRootId: string,
+    relativePath: string,
+    profileId?: string,
+  ): Track | null;
+  findByContentHash(contentHash: string, profileId?: string): readonly Track[];
   list(input?: ListTracksInput): TrackPage;
   search(input: SearchTracksInput): TrackPage;
   updateMetadata(trackId: string, patch: TrackMetadataPatch): Track | null;
-  setPreference(trackId: string, preference: Preference): Track | null;
+  setPreference(trackId: string, preference: Preference, profileId?: string): Track | null;
   setContentRating(
     trackId: string,
     contentRating: ContentRating,
@@ -84,10 +99,10 @@ export interface TrackRepository {
   ): Track | null;
   attachTag(trackId: string, tagName: string): Track | null;
   detachTag(trackId: string, tagName: string): Track | null;
-  incrementPlayCount(trackId: string): Track | null;
+  incrementPlayCount(trackId: string, profileId?: string): Track | null;
   setMissing(trackId: string, missing: boolean): Track | null;
   setArtworkHash(trackId: string, artworkHash: string | null): Track | null;
-  getLiveRecordingCounts(): LiveRecordingCounts;
+  getLiveRecordingCounts(profileId?: string): LiveRecordingCounts;
 }
 
 export function createTrackRepository(
@@ -98,12 +113,17 @@ export function createTrackRepository(
     return hydrateTrackRows(db, rows);
   }
 
-  function getById(id: string): Track | null {
+  function getById(id: string, profileId?: string): Track | null {
     const validId = parseTrackOrThrow(NonEmptyStringSchema, id, "Invalid Track id");
-    const row = db.select().from(tracksTable).where(eq(tracksTable.id, validId)).get();
-    if (!row) {
+    const validProfileId = resolveProfileId(profileId);
+    const parts = buildProfileTrackQueryParts(validProfileId);
+    const raw = rawClient
+      .prepare(`SELECT ${parts.selectColumnsSql} FROM tracks t ${parts.joinsSql} WHERE t.id = ?`)
+      .get(...parts.joinParams, validId);
+    if (!raw) {
       return null;
     }
+    const row = rawRowToTrackRow(parseTrackOrThrow(RawTrackRowSchema, raw, "Corrupt Track row"));
     const hydrated = hydrateRows([row]);
     return hydrated[0] ?? null;
   }
@@ -159,7 +179,11 @@ export function createTrackRepository(
 
     getById,
 
-    getByLibraryRootAndPath(libraryRootId: string, relativePath: string): Track | null {
+    getByLibraryRootAndPath(
+      libraryRootId: string,
+      relativePath: string,
+      profileId?: string,
+    ): Track | null {
       const validRootId = parseTrackOrThrow(
         NonEmptyStringSchema,
         libraryRootId,
@@ -170,48 +194,59 @@ export function createTrackRepository(
         relativePath,
         "Invalid relativePath",
       );
-      const row = db
-        .select()
-        .from(tracksTable)
-        .where(
-          and(
-            eq(tracksTable.libraryRootId, validRootId),
-            eq(tracksTable.relativePath, validRelPath),
-          ),
+      const validProfileId = resolveProfileId(profileId);
+      const parts = buildProfileTrackQueryParts(validProfileId);
+      const raw = rawClient
+        .prepare(
+          `SELECT ${parts.selectColumnsSql}
+           FROM tracks t
+           ${parts.joinsSql}
+           WHERE t.library_root_id = ? AND t.relative_path = ?`,
         )
-        .get();
-      if (!row) {
+        .get(...parts.joinParams, validRootId, validRelPath);
+      if (!raw) {
         return null;
       }
+      const row = rawRowToTrackRow(parseTrackOrThrow(RawTrackRowSchema, raw, "Corrupt Track row"));
       return hydrateRows([row])[0] ?? null;
     },
 
-    findByContentHash(contentHash: string): readonly Track[] {
+    findByContentHash(contentHash: string, profileId?: string): readonly Track[] {
       const validHash = parseTrackOrThrow(NonEmptyStringSchema, contentHash, "Invalid contentHash");
-      const rows = db
-        .select()
-        .from(tracksTable)
-        .where(eq(tracksTable.contentHash, validHash))
-        .orderBy(desc(tracksTable.addedAt), desc(tracksTable.id))
-        .limit(MAX_PAGE_SIZE)
-        .all();
+      const validProfileId = resolveProfileId(profileId);
+      const parts = buildProfileTrackQueryParts(validProfileId);
+      const rawRows = rawClient
+        .prepare(
+          `SELECT ${parts.selectColumnsSql}
+           FROM tracks t
+           ${parts.joinsSql}
+           WHERE t.content_hash = ?
+           ORDER BY t.added_at DESC, t.id DESC
+           LIMIT ?`,
+        )
+        .all(...parts.joinParams, validHash, MAX_PAGE_SIZE);
+      const rows = rawRows.map((raw) =>
+        rawRowToTrackRow(parseTrackOrThrow(RawTrackRowSchema, raw, "Corrupt Track row")),
+      );
       return hydrateRows(rows);
     },
 
     list(input: ListTracksInput = {}): TrackPage {
       const parsed = parseTrackOrThrow(ListTracksInputSchema, input, "Invalid Track list query");
       const limit = parsed.limit ?? DEFAULT_PAGE_SIZE;
+      const profileId = resolveProfileId(parsed.profileId);
       const defaultSort: TrackListSortField =
         parsed.album !== undefined || parsed.artist !== undefined ? "trackNumber" : "addedAt";
       const sortBy = parsed.sortBy ?? defaultSort;
       const sortDirection = parsed.sortDirection ?? defaultSortDirection(sortBy);
 
+      const parts = buildProfileTrackQueryParts(profileId);
       const { clauses: filterClauses, params: filterParams } = buildTrackListFilterClauses(parsed);
       const baseWhereSql = filterClauses.length > 0 ? `WHERE ${filterClauses.join(" AND ")}` : "";
 
       const countRow = rawClient
-        .prepare(`SELECT COUNT(*) AS total FROM tracks t ${baseWhereSql}`)
-        .get(...filterParams);
+        .prepare(`SELECT COUNT(*) AS total FROM tracks t ${parts.joinsSql} ${baseWhereSql}`)
+        .get(...parts.joinParams, ...filterParams);
       const totalCount = typeof countRow?.total === "number" ? countRow.total : 0;
 
       const pageClauses = [...filterClauses];
@@ -219,19 +254,19 @@ export function createTrackRepository(
 
       if (parsed.cursor !== undefined) {
         const decoded = decodeListCursor(parsed.cursor, sortBy, sortDirection);
-        const keyset = buildKeysetWhereClause(decoded);
+        const keyset = buildKeysetWhereClause(decoded, parts.playCountExpr);
         pageClauses.push(keyset.clause);
         pageParams.push(...keyset.params);
       }
 
       const pageWhereSql = pageClauses.length > 0 ? `WHERE ${pageClauses.join(" AND ")}` : "";
-      const orderBySql = buildOrderBySql(sortBy, sortDirection);
+      const orderBySql = buildOrderBySql(sortBy, sortDirection, parts.playCountExpr);
 
       const rawRows = rawClient
         .prepare(
-          `SELECT ${TRACK_SELECT_COLUMNS} FROM tracks t ${pageWhereSql} ORDER BY ${orderBySql} LIMIT ?`,
+          `SELECT ${parts.selectColumnsSql} FROM tracks t ${parts.joinsSql} ${pageWhereSql} ORDER BY ${orderBySql} LIMIT ?`,
         )
-        .all(...pageParams, limit + 1);
+        .all(...parts.joinParams, ...pageParams, limit + 1);
 
       const hasMore = rawRows.length > limit;
       const pageRawRows = hasMore ? rawRows.slice(0, limit) : rawRows;
@@ -257,6 +292,7 @@ export function createTrackRepository(
         "Invalid Track search query",
       );
       const limit = parsed.limit ?? DEFAULT_PAGE_SIZE;
+      const profileId = resolveProfileId(parsed.profileId);
 
       const ftsQuery = buildSafeFtsQuery(parsed.query);
       if (ftsQuery === null) {
@@ -270,6 +306,7 @@ export function createTrackRepository(
         };
       }
 
+      const parts = buildProfileTrackQueryParts(profileId);
       const { clauses: filterClauses, params: filterParams } = buildTrackSearchFilterClauses(
         ftsQuery,
         parsed,
@@ -281,9 +318,10 @@ export function createTrackRepository(
           `SELECT COUNT(*) AS total
            FROM tracks_fts
            INNER JOIN tracks t ON t.rowid = tracks_fts.rowid
+           ${parts.joinsSql}
            ${baseWhereSql}`,
         )
-        .get(...filterParams);
+        .get(...parts.joinParams, ...filterParams);
       const totalCount = typeof countRow?.total === "number" ? countRow.total : 0;
 
       const pageClauses = [...filterClauses];
@@ -299,14 +337,15 @@ export function createTrackRepository(
 
       const rawRows = rawClient
         .prepare(
-          `SELECT ${TRACK_SELECT_COLUMNS}, bm25(tracks_fts) AS rank
+          `SELECT ${parts.selectColumnsSql}, bm25(tracks_fts) AS rank
            FROM tracks_fts
            INNER JOIN tracks t ON t.rowid = tracks_fts.rowid
+           ${parts.joinsSql}
            ${pageWhereSql}
            ORDER BY bm25(tracks_fts) ASC, t.id ASC
            LIMIT ?`,
         )
-        .all(...pageParams, limit + 1);
+        .all(...parts.joinParams, ...pageParams, limit + 1);
 
       const hasMore = rawRows.length > limit;
       const pageRawRows = hasMore ? rawRows.slice(0, limit) : rawRows;
@@ -390,20 +429,49 @@ export function createTrackRepository(
       return updated ? getById(validId) : null;
     },
 
-    setPreference(trackId: string, preference: Preference): Track | null {
+    setPreference(trackId: string, preference: Preference, profileId?: string): Track | null {
       const validId = parseTrackOrThrow(NonEmptyStringSchema, trackId, "Invalid Track id");
       const validPref = parseTrackOrThrow(PreferenceSchema, preference, "Invalid Preference");
+      const validProfileId = resolveProfileId(profileId);
 
-      const result = db
-        .update(tracksTable)
-        .set({ preference: validPref, updatedAt: new Date().toISOString() })
+      const existing = db
+        .select({ id: tracksTable.id })
+        .from(tracksTable)
         .where(eq(tracksTable.id, validId))
-        .run();
-
-      if (result.changes === 0) {
+        .get();
+      if (!existing) {
         return null;
       }
-      return getById(validId);
+
+      const nowIso = new Date().toISOString();
+      try {
+        db.insert(profileTrackPreferencesTable)
+          .values({
+            profileId: validProfileId,
+            trackId: validId,
+            preference: validPref,
+            updatedAt: nowIso,
+          })
+          .onConflictDoUpdate({
+            target: [profileTrackPreferencesTable.profileId, profileTrackPreferencesTable.trackId],
+            set: { preference: validPref, updatedAt: nowIso },
+          })
+          .run();
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        if (/FOREIGN KEY constraint failed/i.test(message)) {
+          throw new HumDatabaseError("NOT_FOUND", `Profile "${validProfileId}" does not exist`, {
+            cause: err,
+          });
+        }
+        throw new HumDatabaseError(
+          "CONFLICT",
+          `Failed to persist Preference for Track "${validId}": ${message}`,
+          { cause: err },
+        );
+      }
+
+      return getById(validId, validProfileId);
     },
 
     setContentRating(
@@ -502,23 +570,63 @@ export function createTrackRepository(
       return found ? getById(validId) : null;
     },
 
-    incrementPlayCount(trackId: string): Track | null {
+    incrementPlayCount(trackId: string, profileId?: string): Track | null {
       const validId = parseTrackOrThrow(NonEmptyStringSchema, trackId, "Invalid Track id");
+      const validProfileId = resolveProfileId(profileId);
       const nowIso = new Date().toISOString();
-      const result = db
-        .update(tracksTable)
-        .set({
-          playCount: sql`${tracksTable.playCount} + 1`,
-          lastPlayedAt: nowIso,
-          updatedAt: nowIso,
-        })
-        .where(eq(tracksTable.id, validId))
-        .run();
 
-      if (result.changes === 0) {
+      if (validProfileId === DEFAULT_PROFILE_ID) {
+        const result = db
+          .update(tracksTable)
+          .set({
+            playCount: sql`${tracksTable.playCount} + 1`,
+            lastPlayedAt: nowIso,
+            updatedAt: nowIso,
+          })
+          .where(eq(tracksTable.id, validId))
+          .run();
+
+        if (result.changes === 0) {
+          return null;
+        }
+        return getById(validId, validProfileId);
+      }
+
+      const existing = db
+        .select({ id: tracksTable.id, durationSeconds: tracksTable.durationSeconds })
+        .from(tracksTable)
+        .where(eq(tracksTable.id, validId))
+        .get();
+      if (!existing) {
         return null;
       }
-      return getById(validId);
+
+      try {
+        db.insert(playEventsTable)
+          .values({
+            id: randomUUID(),
+            profileId: validProfileId,
+            trackId: validId,
+            playedAt: nowIso,
+            listenedSeconds: Math.max(PLAY_EVENT_COUNT_MIN_SECONDS, existing.durationSeconds || 30),
+            completed: true,
+          })
+          .run();
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        if (/FOREIGN KEY constraint failed/i.test(message)) {
+          throw new HumDatabaseError("NOT_FOUND", `Profile "${validProfileId}" does not exist`, {
+            cause: err,
+          });
+        }
+        throw new HumDatabaseError(
+          "CONFLICT",
+          `Failed to increment playCount for Track "${validId}": ${message}`,
+          { cause: err },
+        );
+      }
+
+      return getById(validId, validProfileId);
     },
 
     setMissing(trackId: string, missing: boolean): Track | null {
@@ -554,8 +662,8 @@ export function createTrackRepository(
       return getById(validId);
     },
 
-    getLiveRecordingCounts(): LiveRecordingCounts {
-      return queryLiveRecordingCounts(rawClient);
+    getLiveRecordingCounts(profileId?: string): LiveRecordingCounts {
+      return queryLiveRecordingCounts(rawClient, resolveProfileId(profileId));
     },
   };
 }

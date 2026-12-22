@@ -41,6 +41,12 @@ import {
   type PlaylistRepository,
   createPlaylistRepository,
 } from "./repositories/playlist-repository.js";
+import {
+  type ProfileRepository,
+  type ProfileSettingsRepository,
+  createProfileRepository,
+  createProfileSettingsRepository,
+} from "./repositories/profile-repository.js";
 import { type SearchRepository, createSearchRepository } from "./repositories/search-repository.js";
 import { type StatsRepository, createStatsRepository } from "./repositories/stats-repository.js";
 import { type TrackRepository, createTrackRepository } from "./repositories/track-repository.js";
@@ -71,6 +77,8 @@ export interface ReadOnlySqliteQueryClient {
 }
 
 export interface HumDatabase {
+  readonly profiles: ProfileRepository;
+  readonly profileSettings: ProfileSettingsRepository;
   readonly tracks: TrackRepository;
   readonly browse: BrowseRepository;
   readonly search: SearchRepository;
@@ -199,11 +207,15 @@ export function openHumDatabase(options: OpenDatabaseOptions): HumDatabase {
 
   const db = createNodeSQLiteDrizzle(client, humSchema);
   const queryClient = createReadOnlyQueryClient(client);
+  const profiles = createProfileRepository(db, client);
+  const profileSettings = createProfileSettingsRepository(db);
   const tracks = createTrackRepository(db, client);
   const smartPlaylists = createSmartPlaylistRepository(db);
   const playlists = createPlaylistRepository(db, client);
 
   return {
+    profiles,
+    profileSettings,
     tracks,
     browse: createBrowseRepository(client),
     search: createSearchRepository({ db, rawClient: client, playlists, smartPlaylists }),
@@ -212,7 +224,7 @@ export function openHumDatabase(options: OpenDatabaseOptions): HumDatabase {
     smartPlaylists,
     playlists,
     scanRuns: createScanRunRepository(db),
-    settings: createSettingsRepository(db),
+    settings: createSettingsRepository(db, profileSettings),
     artwork: createArtworkRepository(db),
     lyrics: createLyricsRepository(db),
     eq: createEqRepository(db),

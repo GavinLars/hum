@@ -23,11 +23,13 @@ import type { NodeSQLiteDatabase } from "../node-sqlite-driver.js";
 import type { HumSchema } from "../schema.js";
 import type { SmartPlaylistRepository } from "./other-repositories.js";
 import type { PlaylistRepository } from "./playlist-repository.js";
+import { resolveProfileId } from "./profile-repository.js";
 import {
   EXCLUDE_UNCLEANED_EXPLICIT_SQL,
   EXCLUDE_UNLIKED_LIVE_SQL,
   RawTrackRowSchema,
-  TRACK_SELECT_COLUMNS,
+  buildProfilePreferenceJoinSql,
+  buildProfileTrackQueryParts,
   hydrateTrackRows,
   rawRowToTrackRow,
 } from "./track-query-helpers.js";
@@ -42,6 +44,7 @@ const UniversalSearchInputSchema: z.ZodType<UniversalSearchInput> = z.strictObje
   includeMissing: z.boolean().optional(),
   hideLiveRecordings: z.boolean().optional(),
   familyMode: z.boolean().optional(),
+  profileId: z.string().trim().min(1).max(200).optional(),
 });
 
 export interface UniversalSearchInput {
@@ -50,6 +53,7 @@ export interface UniversalSearchInput {
   readonly includeMissing?: boolean | undefined;
   readonly hideLiveRecordings?: boolean | undefined;
   readonly familyMode?: boolean | undefined;
+  readonly profileId?: string | undefined;
 }
 
 export interface SearchRepository {
@@ -176,6 +180,7 @@ export function createSearchRepository({
       const includeMissing = parsed.includeMissing ?? false;
       const hideLiveRecordings = parsed.hideLiveRecordings ?? false;
       const familyMode = parsed.familyMode ?? false;
+      const profileId = resolveProfileId(parsed.profileId);
       const tokens = tokenizeSearchQuery(trimmedQuery);
 
       if (tokens.length === 0) {
@@ -192,10 +197,12 @@ export function createSearchRepository({
       }
 
       const candidateLimit = Math.min(limit * 4, 80);
+      const parts = buildProfileTrackQueryParts(profileId);
+      const prefJoinSql = buildProfilePreferenceJoinSql();
 
       // 1. Tracks
       const trackWhere: string[] = [];
-      const trackParams: SQLInputValue[] = [];
+      const trackParams: SQLInputValue[] = [...parts.joinParams];
       if (!includeMissing) {
         trackWhere.push("t.missing = 0");
       }
@@ -214,10 +221,11 @@ export function createSearchRepository({
 
       const rawTrackRows = rawClient
         .prepare(
-          `SELECT ${TRACK_SELECT_COLUMNS}
+          `SELECT ${parts.selectColumnsSql}
            FROM tracks t
+           ${parts.joinsSql}
            WHERE ${trackWhere.join(" AND ")}
-           ORDER BY (t.preference = 'liked') DESC, t.play_count DESC, t.title COLLATE NOCASE ASC
+           ORDER BY (${parts.preferenceExpr} = 'liked') DESC, ${parts.playCountExpr} DESC, t.title COLLATE NOCASE ASC
            LIMIT ?`,
         )
         .all(...trackParams, candidateLimit);
@@ -266,13 +274,14 @@ export function createSearchRepository({
         .prepare(
           `SELECT ${ALBUM_SEARCH_SELECT_SQL}
            FROM tracks t
+           ${prefJoinSql}
            WHERE ${albumWhere.join(" AND ")}
            GROUP BY t.album
            HAVING ${albumTokenMatch.clauseSql}
            ORDER BY track_count DESC, album COLLATE NOCASE ASC
            LIMIT ?`,
         )
-        .all(...albumTokenMatch.params, candidateLimit);
+        .all(profileId, ...albumTokenMatch.params, candidateLimit);
 
       const albums: AlbumSummary[] = rawAlbumRows
         .map((raw) => {
@@ -319,12 +328,13 @@ export function createSearchRepository({
         .prepare(
           `SELECT ${ARTIST_SEARCH_SELECT_SQL}
            FROM tracks t
+           ${prefJoinSql}
            WHERE ${artistWhere.join(" AND ")}
            GROUP BY hum_primary_artist(t.artist, t.album_artist) COLLATE NOCASE
            ORDER BY track_count DESC, artist COLLATE NOCASE ASC
            LIMIT ?`,
         )
-        .all(...artistTokenMatch.params, candidateLimit);
+        .all(profileId, ...artistTokenMatch.params, candidateLimit);
 
       const artists: ArtistSummary[] = rawArtistRows
         .map((raw) => {
@@ -359,11 +369,11 @@ export function createSearchRepository({
         .prepare(
           `SELECT p.id AS id
            FROM playlists p
-           WHERE ${playlistTokenMatch.clauseSql}
+           WHERE p.profile_id = ? AND ${playlistTokenMatch.clauseSql}
            ORDER BY p.updated_at DESC, p.name COLLATE NOCASE ASC
            LIMIT ?`,
         )
-        .all(...playlistTokenMatch.params, candidateLimit);
+        .all(profileId, ...playlistTokenMatch.params, candidateLimit);
 
       const matchedPlaylistIds = new Set(
         rawPlaylistIdRows.map(
@@ -374,7 +384,7 @@ export function createSearchRepository({
         matchedPlaylistIds.size === 0
           ? []
           : playlists
-              .list()
+              .list(profileId)
               .filter((p) => matchedPlaylistIds.has(p.id))
               .sort((a, b) => {
                 const scoreDiff =
@@ -402,11 +412,11 @@ export function createSearchRepository({
         .prepare(
           `SELECT sp.id AS id
            FROM smart_playlists sp
-           WHERE ${smartPlaylistTokenMatch.clauseSql}
+           WHERE sp.profile_id = ? AND ${smartPlaylistTokenMatch.clauseSql}
            ORDER BY sp.name COLLATE NOCASE ASC
            LIMIT ?`,
         )
-        .all(...smartPlaylistTokenMatch.params, candidateLimit);
+        .all(profileId, ...smartPlaylistTokenMatch.params, candidateLimit);
 
       const matchedSmartIds = new Set(
         rawSmartIdRows.map(
@@ -417,7 +427,7 @@ export function createSearchRepository({
         matchedSmartIds.size === 0
           ? []
           : smartPlaylists
-              .list()
+              .list(profileId)
               .filter((sp) => matchedSmartIds.has(sp.id))
               .sort((a, b) => {
                 const scoreDiff =

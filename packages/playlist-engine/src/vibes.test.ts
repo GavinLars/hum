@@ -116,7 +116,7 @@ describe("BUILT_IN_VIBES SQL compilation and evaluation", () => {
         sortOrder: vibe.sortOrder,
         limit: vibe.limit,
       });
-      expect(compiled.sql).toContain("t.preference != ?");
+      expect(compiled.sql).toContain("COALESCE(ptp.preference, 'neutral') != ?");
 
       const matches = engine.evaluate({
         ruleGroup: vibe.ruleGroup,

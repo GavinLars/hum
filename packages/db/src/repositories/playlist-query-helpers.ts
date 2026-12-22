@@ -13,7 +13,7 @@ import type { NodeSQLiteDatabase } from "../node-sqlite-driver.js";
 import { type HumSchema, type playlistsTable, tracksTable } from "../schema.js";
 import {
   RawTrackRowSchema,
-  TRACK_SELECT_COLUMNS,
+  buildProfileTrackQueryParts,
   hydrateTrackRows,
   rawRowToTrackRow,
 } from "./track-query-helpers.js";
@@ -203,6 +203,7 @@ export function loadPlaylistSummaryForRow(
 export function loadAllPlaylistSummaries(
   rawClient: DatabaseSync,
   rows: readonly PlaylistRow[],
+  profileId: string,
 ): readonly PlaylistSummary[] {
   if (rows.length === 0) {
     return [];
@@ -214,10 +215,12 @@ export function loadAllPlaylistSummaries(
       .prepare(`
         SELECT ${PLAYLIST_AGGREGATE_SELECT_SQL}
         FROM playlist_tracks pt
+        INNER JOIN playlists p ON p.id = pt.playlist_id
         INNER JOIN tracks t ON t.id = pt.track_id
+        WHERE p.profile_id = ?
         GROUP BY pt.playlist_id
       `)
-      .all(),
+      .all(profileId),
     "Invalid Playlist aggregate row",
   );
 
@@ -235,12 +238,13 @@ export function loadAllPlaylistSummaries(
       .prepare(`
         SELECT ${PLAYLIST_MOSAIC_SELECT_SQL}
         FROM playlist_tracks pt
+        INNER JOIN playlists p ON p.id = pt.playlist_id
         INNER JOIN tracks t ON t.id = pt.track_id
-        WHERE t.artwork_hash IS NOT NULL
+        WHERE p.profile_id = ? AND t.artwork_hash IS NOT NULL
         GROUP BY pt.playlist_id, t.artwork_hash
         ORDER BY pt.playlist_id ASC, first_position ASC
       `)
-      .all(),
+      .all(profileId),
     "Invalid Playlist mosaic row",
   );
 
@@ -265,18 +269,21 @@ export function loadPlaylistDetailForRow(
   db: NodeSQLiteDatabase<HumSchema>,
   rawClient: DatabaseSync,
   row: PlaylistRow,
+  profileId: string,
 ): { readonly playlist: PlaylistSummary; readonly items: readonly Track[] } {
+  const parts = buildProfileTrackQueryParts(profileId);
   const rawTrackRows = parseRawPlaylistRows(
     RawTrackRowSchema,
     rawClient
       .prepare(`
-        SELECT ${TRACK_SELECT_COLUMNS}
+        SELECT ${parts.selectColumnsSql}
         FROM playlist_tracks pt
         INNER JOIN tracks t ON t.id = pt.track_id
+        ${parts.joinsSql}
         WHERE pt.playlist_id = ?
         ORDER BY pt.position ASC, pt.added_at ASC, pt.track_id ASC
       `)
-      .all(row.id),
+      .all(...parts.joinParams, row.id),
     "Invalid Playlist Track row",
   );
 

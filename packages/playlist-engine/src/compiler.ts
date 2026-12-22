@@ -1,4 +1,5 @@
 import {
+  DEFAULT_PROFILE_ID,
   type DateOperator,
   type GenreOperator,
   MAX_SMART_PLAYLIST_LIMIT,
@@ -19,7 +20,7 @@ import {
 } from "@hum/domain";
 import { z } from "zod";
 import { PlaylistEngineError } from "./errors.js";
-import { TRACK_SELECT_COLUMNS } from "./track-row.js";
+import { buildPlaylistTrackSelectSql } from "./track-row.js";
 
 export type PlaylistQueryParam = string | number | Preference;
 
@@ -41,6 +42,8 @@ export interface CompileSmartPlaylistOptions {
   readonly hideLiveRecordings?: boolean | undefined;
   /** Exclude un-cleaned explicit tracks while keeping explicit tracks that have a CleanVariant. Defaults to false. */
   readonly familyMode?: boolean | undefined;
+  /** Profile ID scoping Preference and PlayEvent counts. Defaults to `DEFAULT_PROFILE_ID`. */
+  readonly profileId?: string | undefined;
 }
 
 const SmartPlaylistQuerySpecSchema: z.ZodType<SmartPlaylistQuerySpec> = z.strictObject({
@@ -53,6 +56,7 @@ const CompileSmartPlaylistOptionsSchema: z.ZodType<CompileSmartPlaylistOptions> 
   includeMissing: z.boolean().optional(),
   hideLiveRecordings: z.boolean().optional(),
   familyMode: z.boolean().optional(),
+  profileId: z.string().trim().min(1).max(200).optional(),
 });
 
 const LIKE_ESCAPE_CHAR = "\\";
@@ -74,6 +78,7 @@ function normalizeIsoTimestampToUtc(value: string): string {
 }
 
 function compilePreferenceCondition(
+  preferenceExpr: string,
   operator: PreferenceOperator,
   value: Preference,
   params: PlaylistQueryParam[],
@@ -81,9 +86,9 @@ function compilePreferenceCondition(
   params.push(value);
   switch (operator) {
     case "equals":
-      return "t.preference = ?";
+      return `${preferenceExpr} = ?`;
     case "not_equals":
-      return "t.preference != ?";
+      return `${preferenceExpr} != ?`;
     default:
       return assertNever(operator);
   }
@@ -170,7 +175,11 @@ function compileTextCondition(
   }
 }
 
-type NumberColumnSql = "t.year" | "t.duration_seconds" | "t.play_count";
+type NumberColumnSql =
+  | "t.year"
+  | "t.duration_seconds"
+  | "MAX(t.play_count, COALESCE(ppe.play_count, 0))"
+  | "COALESCE(ppe.play_count, 0)";
 
 function compileNumberCondition(
   column: NumberColumnSql,
@@ -218,10 +227,23 @@ function compileDateCondition(
   }
 }
 
-function compileCondition(condition: RuleCondition, params: PlaylistQueryParam[]): string {
+function compileCondition(
+  condition: RuleCondition,
+  params: PlaylistQueryParam[],
+  preferenceExpr: string,
+  playCountExpr: Extract<
+    NumberColumnSql,
+    "MAX(t.play_count, COALESCE(ppe.play_count, 0))" | "COALESCE(ppe.play_count, 0)"
+  >,
+): string {
   switch (condition.field) {
     case "preference":
-      return compilePreferenceCondition(condition.operator, condition.value, params);
+      return compilePreferenceCondition(
+        preferenceExpr,
+        condition.operator,
+        condition.value,
+        params,
+      );
     case "genre":
       return compileGenreCondition(condition.operator, condition.value, params);
     case "tag":
@@ -244,7 +266,7 @@ function compileCondition(condition: RuleCondition, params: PlaylistQueryParam[]
       );
     case "playCount":
       return compileNumberCondition(
-        "t.play_count",
+        playCountExpr,
         false,
         condition.operator,
         condition.value,
@@ -268,15 +290,23 @@ function compileCombinatorSql(combinator: RuleCombinator): "AND" | "OR" {
   }
 }
 
-function compileRuleGroup(group: RuleGroup, params: PlaylistQueryParam[]): string | null {
+function compileRuleGroup(
+  group: RuleGroup,
+  params: PlaylistQueryParam[],
+  preferenceExpr: string,
+  playCountExpr: Extract<
+    NumberColumnSql,
+    "MAX(t.play_count, COALESCE(ppe.play_count, 0))" | "COALESCE(ppe.play_count, 0)"
+  >,
+): string | null {
   const clauses: string[] = [];
 
   for (const condition of group.conditions) {
-    clauses.push(compileCondition(condition, params));
+    clauses.push(compileCondition(condition, params, preferenceExpr, playCountExpr));
   }
 
   for (const childGroup of group.groups) {
-    const childClause = compileRuleGroup(childGroup, params);
+    const childClause = compileRuleGroup(childGroup, params, preferenceExpr, playCountExpr);
     if (childClause !== null) {
       clauses.push(childClause);
     }
@@ -306,13 +336,17 @@ function compileSortDirectionSql(direction: SortDirection): "ASC" | "DESC" {
   }
 }
 
-function compileOrderBySql(field: SortField, direction: SortDirection): string {
+function compileOrderBySql(
+  field: SortField,
+  direction: SortDirection,
+  playCountExpr: string,
+): string {
   const dir = compileSortDirectionSql(direction);
   switch (field) {
     case "addedAt":
       return `t.added_at ${dir}, t.id ${dir}`;
     case "playCount":
-      return `t.play_count ${dir}, t.id ${dir}`;
+      return `${playCountExpr} ${dir}, t.id ${dir}`;
     case "title":
       return `t.title COLLATE NOCASE ${dir}, t.id ${dir}`;
     case "artist":
@@ -369,8 +403,17 @@ export function compileSmartPlaylistQuery(
 ): CompiledPlaylistQuery {
   const validatedSpec = parseQuerySpec(spec);
   const validatedOptions = parseCompileOptions(options);
+  const profileId = validatedOptions.profileId ?? DEFAULT_PROFILE_ID;
+  const parts = buildPlaylistTrackSelectSql(profileId);
+  const playCountColumn: Extract<
+    NumberColumnSql,
+    "MAX(t.play_count, COALESCE(ppe.play_count, 0))" | "COALESCE(ppe.play_count, 0)"
+  > =
+    profileId === DEFAULT_PROFILE_ID
+      ? "MAX(t.play_count, COALESCE(ppe.play_count, 0))"
+      : "COALESCE(ppe.play_count, 0)";
 
-  const params: PlaylistQueryParam[] = [];
+  const params: PlaylistQueryParam[] = [...parts.joinParams];
   const whereClauses: string[] = [];
 
   if (validatedOptions.includeMissing !== true) {
@@ -379,12 +422,14 @@ export function compileSmartPlaylistQuery(
   }
 
   if (!ruleGroupTargetsDisliked(validatedSpec.ruleGroup)) {
-    whereClauses.push("t.preference != ?");
+    whereClauses.push(`${parts.preferenceExpr} != ?`);
     params.push("disliked");
   }
 
   if (validatedOptions.hideLiveRecordings === true) {
-    whereClauses.push("(hum_is_live_recording(t.title, t.album) = ? OR t.preference = ?)");
+    whereClauses.push(
+      `(hum_is_live_recording(t.title, t.album) = ? OR ${parts.preferenceExpr} = ?)`,
+    );
     params.push(0, "liked");
   }
 
@@ -395,7 +440,12 @@ export function compileSmartPlaylistQuery(
     params.push("explicit", "explicit");
   }
 
-  const ruleGroupClause = compileRuleGroup(validatedSpec.ruleGroup, params);
+  const ruleGroupClause = compileRuleGroup(
+    validatedSpec.ruleGroup,
+    params,
+    parts.preferenceExpr,
+    playCountColumn,
+  );
   if (ruleGroupClause !== null) {
     whereClauses.push(ruleGroupClause);
   }
@@ -404,6 +454,7 @@ export function compileSmartPlaylistQuery(
   const orderBySql = compileOrderBySql(
     validatedSpec.sortOrder.field,
     validatedSpec.sortOrder.direction,
+    playCountColumn,
   );
 
   let limitSql = "";
@@ -412,7 +463,7 @@ export function compileSmartPlaylistQuery(
     params.push(validatedSpec.limit);
   }
 
-  const sql = `SELECT ${TRACK_SELECT_COLUMNS} FROM tracks t${whereSql} ORDER BY ${orderBySql}${limitSql}`;
+  const sql = `SELECT ${parts.selectColumnsSql} FROM tracks t ${parts.joinsSql}${whereSql} ORDER BY ${orderBySql}${limitSql}`;
 
   return {
     sql,

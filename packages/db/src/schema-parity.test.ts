@@ -247,22 +247,27 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
       assertSchemaMatchesDrizzle(legacyClient, "upgraded legacy DB");
 
       // Confirm 0012_deduplicate_smart_playlists keeps only the single canonical earliest Unheard Gems
-      // and enforces case-insensitive uniqueness on upgraded DBs.
+      // and enforces per-profile case-insensitive uniqueness on upgraded DBs.
       const unheardRows = legacyClient
         .prepare(
-          "SELECT id, name, track_limit FROM smart_playlists WHERE LOWER(TRIM(name)) = 'unheard gems'",
+          "SELECT id, name, track_limit, profile_id FROM smart_playlists WHERE LOWER(TRIM(name)) = 'unheard gems'",
         )
         .all();
       expect(unheardRows).toEqual([
-        { id: "sp-unheard-canonical", name: "Unheard Gems", track_limit: 50 },
+        {
+          id: "sp-unheard-canonical",
+          name: "Unheard Gems",
+          track_limit: 50,
+          profile_id: "default",
+        },
       ]);
       expect(() =>
         legacyClient.exec(`
           INSERT INTO smart_playlists (
-            id, name, rule_group_json, sort_field, sort_direction, track_limit, created_at, updated_at
+            id, name, rule_group_json, sort_field, sort_direction, track_limit, created_at, updated_at, profile_id
           ) VALUES (
             'sp-unheard-dup-2', 'unheard gems', '{"combinator":"and","conditions":[],"groups":[]}',
-            'random', 'desc', NULL, '2026-12-21T00:00:00.000Z', '2026-12-21T00:00:00.000Z'
+            'random', 'desc', NULL, '2026-12-21T00:00:00.000Z', '2026-12-21T00:00:00.000Z', 'default'
           );
         `),
       ).toThrow();
@@ -436,6 +441,225 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
       });
     } finally {
       legacyClient.close();
+    }
+  });
+
+  it("migrates pre-0015 personal data to the default Gavin profile with zero data loss and enforces multi-profile constraints", () => {
+    const client = openInMemorySqlite();
+    try {
+      client.exec(`
+        CREATE TABLE IF NOT EXISTS __hum_migrations (
+          id TEXT PRIMARY KEY NOT NULL,
+          applied_at TEXT NOT NULL
+        );
+      `);
+      const insertMig = client.prepare(
+        "INSERT INTO __hum_migrations (id, applied_at) VALUES (?, ?)",
+      );
+      for (const migration of HUM_MIGRATIONS) {
+        if (migration.id >= "0015_multi_user_profiles") {
+          break;
+        }
+        if (migration.apply) {
+          migration.apply(client);
+        } else {
+          client.exec(migration.sql);
+        }
+        insertMig.run(migration.id, "2026-12-21T00:00:00.000Z");
+      }
+
+      // Seed comprehensive pre-0015 personal data across all personal tables.
+      client.exec(`
+        INSERT INTO library_roots (id, name, path, kind, created_at)
+        VALUES ('root-1', 'Music', '/music', 'watched', '2026-01-01T00:00:00.000Z');
+
+        INSERT INTO tracks (
+          id, library_root_id, relative_path, content_hash, codec, duration_seconds,
+          size_bytes, mtime_ms, title, artist, album, preference, play_count, added_at, updated_at
+        ) VALUES
+          ('trk-liked', 'root-1', 'a.opus', 'h1', 'opus', 200, 1000, 1000, 'Liked Anthem', 'Artist A', 'Album A', 'liked', 5, '2026-01-01T00:00:00.000Z', '2026-06-01T00:00:00.000Z'),
+          ('trk-disliked', 'root-1', 'b.opus', 'h2', 'opus', 180, 1000, 1001, 'Disliked Skip', 'Artist B', 'Album B', 'disliked', 1, '2026-01-01T00:00:00.000Z', '2026-06-02T00:00:00.000Z'),
+          ('trk-neutral', 'root-1', 'c.opus', 'h3', 'opus', 220, 1000, 1002, 'Neutral Cut', 'Artist C', 'Album C', 'neutral', 0, '2026-01-01T00:00:00.000Z', '2026-06-03T00:00:00.000Z');
+
+        INSERT INTO playlists (id, name, description, cover_style, created_at, updated_at)
+        VALUES ('pl-1', 'Gavin Road Trip', 'Highway jams', 'mosaic', '2026-05-01T00:00:00.000Z', '2026-05-02T00:00:00.000Z');
+
+        INSERT INTO playlist_tracks (playlist_id, track_id, position, added_at)
+        VALUES ('pl-1', 'trk-liked', 0, '2026-05-01T00:00:00.000Z');
+
+        INSERT INTO smart_playlists (
+          id, name, rule_group_json, sort_field, sort_direction, track_limit, created_at, updated_at
+        ) VALUES (
+          'sp-1', 'Liked Gems', '{"combinator":"and","conditions":[{"field":"preference","operator":"equals","value":"liked"}],"groups":[]}',
+          'addedAt', 'desc', 50, '2026-05-01T00:00:00.000Z', '2026-05-01T00:00:00.000Z'
+        );
+
+        INSERT INTO play_events (id, track_id, played_at, listened_seconds, completed)
+        VALUES ('pe-1', 'trk-liked', '2026-06-10T12:00:00.000Z', 195, 1);
+
+        INSERT INTO listening_profiles (
+          id, name, is_built_in, hz_60, hz_230, hz_910, hz_3600, hz_14000, preamp_db, created_at, updated_at
+        ) VALUES (
+          'lp-custom', 'Studio Desk', 0, 2, -1, 0, 1.5, 2, -1, '2026-05-01T00:00:00.000Z', '2026-05-01T00:00:00.000Z'
+        );
+
+        INSERT INTO track_eq_overrides (
+          track_id, hz_60, hz_230, hz_910, hz_3600, hz_14000, preamp_db, updated_at
+        ) VALUES (
+          'trk-liked', 3, 0, -0.5, 1, 2, -1.5, '2026-06-05T00:00:00.000Z'
+        );
+
+        INSERT INTO settings (key, value, updated_at) VALUES
+          ('library.familyMode', 'true', '2026-06-01T00:00:00.000Z'),
+          ('library.hideLiveRecordings', 'true', '2026-06-01T00:00:00.000Z');
+      `);
+
+      const result = runMigrations(client);
+      expect(result.appliedIds).toContain("0015_multi_user_profiles");
+      // Foreign key enforcement must remain ON after table-rebuild migration 0015.
+      expect(client.prepare("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
+      assertSchemaMatchesDrizzle(client, "upgraded 0014 -> 0015 DB");
+
+      // Default Gavin profile created
+      const defaultProfile = client
+        .prepare(
+          "SELECT id, name, avatar_color, pin_hash, is_default FROM profiles WHERE id = 'default'",
+        )
+        .get();
+      expect(defaultProfile).toEqual({
+        id: "default",
+        name: "Gavin",
+        avatar_color: "indigo",
+        pin_hash: null,
+        is_default: 1,
+      });
+
+      // Preferences migrated with zero loss (non-neutral rows)
+      const migratedPrefs = client
+        .prepare(
+          "SELECT profile_id, track_id, preference FROM profile_track_preferences ORDER BY track_id ASC",
+        )
+        .all();
+      expect(migratedPrefs).toEqual([
+        { profile_id: "default", track_id: "trk-disliked", preference: "disliked" },
+        { profile_id: "default", track_id: "trk-liked", preference: "liked" },
+      ]);
+
+      // Settings migrated from global settings table into profile_settings
+      const migratedSettings = client
+        .prepare(
+          "SELECT profile_id, family_mode, hide_live_recordings, crossfade_seconds, smart_crossfade FROM profile_settings WHERE profile_id = 'default'",
+        )
+        .get();
+      expect(migratedSettings).toEqual({
+        profile_id: "default",
+        family_mode: 1,
+        hide_live_recordings: 1,
+        crossfade_seconds: 0,
+        smart_crossfade: 1,
+      });
+
+      // Playlists, SmartPlaylists, PlayEvents, ListeningProfiles, TrackEqOverrides all preserved under 'default'
+      expect(
+        client.prepare("SELECT id, profile_id FROM playlists WHERE id = 'pl-1'").get(),
+      ).toEqual({ id: "pl-1", profile_id: "default" });
+      expect(
+        client
+          .prepare(
+            "SELECT playlist_id, track_id, position FROM playlist_tracks WHERE playlist_id = 'pl-1'",
+          )
+          .all(),
+      ).toEqual([{ playlist_id: "pl-1", track_id: "trk-liked", position: 0 }]);
+      expect(
+        client.prepare("SELECT id, profile_id FROM smart_playlists WHERE id = 'sp-1'").get(),
+      ).toEqual({ id: "sp-1", profile_id: "default" });
+      expect(
+        client.prepare("SELECT id, profile_id FROM play_events WHERE id = 'pe-1'").get(),
+      ).toEqual({ id: "pe-1", profile_id: "default" });
+      expect(
+        client
+          .prepare("SELECT id, profile_id FROM listening_profiles WHERE id = 'lp-custom'")
+          .get(),
+      ).toEqual({ id: "lp-custom", profile_id: "default" });
+      expect(
+        client
+          .prepare(
+            "SELECT profile_id, track_id, hz_60, preamp_db FROM track_eq_overrides WHERE track_id = 'trk-liked'",
+          )
+          .get(),
+      ).toEqual({
+        profile_id: "default",
+        track_id: "trk-liked",
+        hz_60: 3,
+        preamp_db: -1.5,
+      });
+
+      // Second profile can hold independent TrackEqOverride, SmartPlaylist name, and ListeningProfile name,
+      // and deleting it cascades cleanly without touching shared tracks.
+      client.exec(`
+        INSERT INTO profiles (id, name, avatar_color, pin_hash, is_default, created_at, updated_at)
+        VALUES ('brother', 'Brother', 'emerald', NULL, 0, '2026-12-22T00:00:00.000Z', '2026-12-22T00:00:00.000Z');
+
+        INSERT INTO track_eq_overrides (profile_id, track_id, hz_60, preamp_db, updated_at)
+        VALUES ('brother', 'trk-liked', -2, 1, '2026-12-22T00:00:00.000Z');
+
+        INSERT INTO smart_playlists (
+          id, name, rule_group_json, sort_field, sort_direction, track_limit, created_at, updated_at, profile_id
+        ) VALUES (
+          'sp-brother', 'Liked Gems', '{"combinator":"and","conditions":[],"groups":[]}',
+          'addedAt', 'desc', 50, '2026-12-22T00:00:00.000Z', '2026-12-22T00:00:00.000Z', 'brother'
+        );
+
+        INSERT INTO listening_profiles (
+          id, name, is_built_in, hz_60, created_at, updated_at, profile_id
+        ) VALUES (
+          'lp-brother', 'Studio Desk', 0, -1, '2026-12-22T00:00:00.000Z', '2026-12-22T00:00:00.000Z', 'brother'
+        );
+
+        INSERT INTO playlists (id, name, description, cover_style, created_at, updated_at, profile_id)
+        VALUES ('pl-brother', 'Brother Mix', '', 'mosaic', '2026-12-22T00:00:00.000Z', '2026-12-22T00:00:00.000Z', 'brother');
+
+        INSERT INTO playlist_tracks (playlist_id, track_id, position, added_at)
+        VALUES ('pl-brother', 'trk-liked', 0, '2026-12-22T00:00:00.000Z');
+      `);
+
+      client.exec("DELETE FROM profiles WHERE id = 'brother';");
+
+      // Brother's personal rows (including chained playlist -> playlist_tracks) cascaded away,
+      // while Gavin's rows and shared tracks remain intact.
+      expect(
+        client
+          .prepare("SELECT COUNT(*) AS c FROM playlist_tracks WHERE playlist_id = 'pl-brother'")
+          .get(),
+      ).toEqual({ c: 0 });
+      expect(
+        client
+          .prepare("SELECT COUNT(*) AS c FROM playlist_tracks WHERE playlist_id = 'pl-1'")
+          .get(),
+      ).toEqual({ c: 1 });
+      expect(
+        client
+          .prepare("SELECT COUNT(*) AS c FROM track_eq_overrides WHERE profile_id = 'brother'")
+          .get(),
+      ).toEqual({ c: 0 });
+      expect(
+        client
+          .prepare("SELECT COUNT(*) AS c FROM smart_playlists WHERE profile_id = 'brother'")
+          .get(),
+      ).toEqual({ c: 0 });
+      expect(
+        client
+          .prepare("SELECT COUNT(*) AS c FROM listening_profiles WHERE profile_id = 'brother'")
+          .get(),
+      ).toEqual({ c: 0 });
+      expect(client.prepare("SELECT COUNT(*) AS c FROM tracks").get()).toEqual({ c: 3 });
+      expect(
+        client
+          .prepare("SELECT COUNT(*) AS c FROM track_eq_overrides WHERE profile_id = 'default'")
+          .get(),
+      ).toEqual({ c: 1 });
+    } finally {
+      client.close();
     }
   });
 });
