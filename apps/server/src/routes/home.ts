@@ -2,6 +2,7 @@ import type { HumDatabase } from "@hum/db";
 import { BUILT_IN_VIBES, type HomeFeedResponse, type HomeVibeCard } from "@hum/domain";
 import type { PlaylistEngine } from "@hum/playlist-engine";
 import { Hono } from "hono";
+import { getActiveProfileId } from "../profile-session.js";
 import { GetHomeFeedQuerySchema, parseQuery } from "../schemas.js";
 
 export interface HomeRoutesDeps {
@@ -13,14 +14,17 @@ export function createHomeRoutes({ db, playlistEngine }: HomeRoutesDeps): Hono {
   const routes = new Hono();
 
   routes.get("/home", (c) => {
+    const profileId = getActiveProfileId(c);
     const query = parseQuery(c, GetHomeFeedQuerySchema);
-    const hideLiveRecordings = query.hideLiveRecordings ?? db.settings.getHideLiveRecordings();
-    const familyMode = query.familyMode ?? db.settings.getFamilyMode();
+    const hideLiveRecordings =
+      query.hideLiveRecordings ?? db.settings.getHideLiveRecordings(profileId);
+    const familyMode = query.familyMode ?? db.settings.getFamilyMode(profileId);
 
     const shelves = db.home.getHomeShelves({
       limit: query.limit,
       hideLiveRecordings,
       familyMode,
+      profileId,
     });
 
     const vibes: HomeVibeCard[] = BUILT_IN_VIBES.map((vibe) => {
@@ -30,7 +34,7 @@ export function createHomeRoutes({ db, playlistEngine }: HomeRoutesDeps): Hono {
           sortOrder: vibe.sortOrder,
           limit: vibe.limit,
         },
-        { hideLiveRecordings, familyMode },
+        { hideLiveRecordings, familyMode, profileId },
       );
       return {
         vibe,

@@ -181,20 +181,38 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
       kind: "uploads",
     });
 
-    let cookieHeader: string | null = null;
+    const cookieJar = new Map<string, string>();
     const fetchImpl: FetchLike = async (input, init) => {
       const headers = new Headers(init?.headers);
-      if (cookieHeader) {
-        headers.set("Cookie", cookieHeader);
+      if (cookieJar.size > 0) {
+        headers.set(
+          "Cookie",
+          Array.from(cookieJar.entries())
+            .map(([name, val]) => `${name}=${val}`)
+            .join("; "),
+        );
       }
       const response = await app.request(input, { ...init, headers });
-      const setCookie = response.headers.get("set-cookie");
-      if (setCookie) {
-        const pair = setCookie.split(";")[0] ?? null;
-        if (pair && !pair.endsWith("=")) {
-          cookieHeader = pair;
+      const getSetCookie = (response.headers as Headers & { getSetCookie?: () => string[] })
+        .getSetCookie;
+      const setCookies =
+        typeof getSetCookie === "function"
+          ? getSetCookie.call(response.headers)
+          : response.headers.get("set-cookie")
+            ? [response.headers.get("set-cookie") ?? ""]
+            : [];
+      for (const rawSetCookie of setCookies) {
+        const pair = rawSetCookie.split(";")[0]?.trim() ?? "";
+        const eqIdx = pair.indexOf("=");
+        if (eqIdx <= 0) {
+          continue;
+        }
+        const name = pair.slice(0, eqIdx).trim();
+        const val = pair.slice(eqIdx + 1).trim();
+        if (val.length === 0 || /Max-Age=0/i.test(rawSetCookie)) {
+          cookieJar.delete(name);
         } else {
-          cookieHeader = null;
+          cookieJar.set(name, val);
         }
       }
       return response;
@@ -707,6 +725,37 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
     expect(homeFamilyOff.vibes).toHaveLength(7);
     expect(homeFamilyOff.recentlyAdded.length).toBeGreaterThanOrEqual(1);
     expect(homeFamilyOff.recentlyPlayed.length).toBeGreaterThanOrEqual(1);
+
+    // Multi-User Profiles CRUD & PIN selection round-trip (Ticket 053)
+    const initialProfiles = await client.listProfiles();
+    expect(initialProfiles.items).toHaveLength(1);
+    expect(initialProfiles.activeProfileId).toBe("default");
+
+    const brotherProfile = await client.createProfile({
+      name: "Brother",
+      avatarColor: "emerald",
+      pin: "2468",
+    });
+    expect(brotherProfile.hasPin).toBe(true);
+
+    const updatedBrother = await client.updateProfile(brotherProfile.id, {
+      name: "Brother Updated",
+      avatarColor: "sky",
+      pin: "1357",
+    });
+    expect(updatedBrother.name).toBe("Brother Updated");
+    expect(updatedBrother.avatarColor).toBe("sky");
+
+    const selectedBrother = await client.selectProfile(brotherProfile.id, "1357");
+    expect(selectedBrother.activeProfileId).toBe(brotherProfile.id);
+
+    const afterSelectProfiles = await client.listProfiles();
+    expect(afterSelectProfiles.activeProfileId).toBe(brotherProfile.id);
+
+    await client.deleteProfile(brotherProfile.id);
+    const afterDeleteProfiles = await client.listProfiles();
+    expect(afterDeleteProfiles.items).toHaveLength(1);
+    expect(afterDeleteProfiles.activeProfileId).toBe("default");
 
     // Logout
     const loggedOut = await client.logout();

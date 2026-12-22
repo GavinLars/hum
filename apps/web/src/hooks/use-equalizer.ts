@@ -1,7 +1,7 @@
 import {
   type AudioAnalysisBatchStatus,
-  BUILT_IN_LISTENING_PROFILES,
   DEFAULT_LISTENING_PROFILE_ID,
+  DEFAULT_PROFILE_ID,
   type EqSettings,
   FLAT_EQ_SETTINGS,
   type ListeningProfile,
@@ -12,27 +12,21 @@ import {
 } from "@hum/domain";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type HumApiClient, defaultApiClient } from "../api/client";
-import { readDeviceEqPreferences, writeDeviceEqPreferences } from "../player/eq-storage";
+import {
+  type DeviceEqPreferences,
+  createFallbackListeningProfiles,
+  readDeviceEqPreferences,
+  writeDeviceEqPreferences,
+} from "../player/eq-storage";
 import { type WebAudioEqEngine, createWebAudioEqEngine, isIosWebKit } from "../player/web-audio-eq";
 import { useTrackAudioAnalysis } from "./use-track-audio-analysis";
 
 const FALLBACK_TIMESTAMP = "2026-01-01T00:00:00.000Z";
 const SAVE_DEBOUNCE_MS = 200;
 
-function createFallbackProfiles(): readonly ListeningProfile[] {
-  return BUILT_IN_LISTENING_PROFILES.map((seed) => ({
-    id: seed.id,
-    name: seed.name,
-    isBuiltIn: true,
-    bands: seed.bands,
-    preampDb: seed.preampDb,
-    createdAt: FALLBACK_TIMESTAMP,
-    updatedAt: FALLBACK_TIMESTAMP,
-  }));
-}
-
 export interface UseEqualizerOptions {
   readonly apiClient?: HumApiClient | undefined;
+  readonly profileId?: string | undefined;
   readonly isAuthenticated: boolean;
   readonly isOnline: boolean;
   readonly currentTrackId: string | null;
@@ -86,12 +80,17 @@ interface PendingTrackSave {
 
 export function useEqualizer({
   apiClient = defaultApiClient,
+  profileId = DEFAULT_PROFILE_ID,
   isAuthenticated,
   isOnline,
   currentTrackId,
   getAudioElement,
 }: UseEqualizerOptions): EqualizerController {
-  const initialDevicePrefs = useMemo(() => readDeviceEqPreferences(), []);
+  const initialDevicePrefsRef = useRef<DeviceEqPreferences | null>(null);
+  if (initialDevicePrefsRef.current === null) {
+    initialDevicePrefsRef.current = readDeviceEqPreferences(undefined, profileId);
+  }
+  const initialDevicePrefs = initialDevicePrefsRef.current;
 
   const [enabled, setEnabledState] = useState<boolean>(initialDevicePrefs.enabled);
   const [autoEqEnabled, setAutoEqEnabledState] = useState<boolean>(
@@ -103,7 +102,10 @@ export function useEqualizer({
   const [activeProfileId, setActiveProfileId] = useState<string>(
     initialDevicePrefs.activeProfileId,
   );
-  const [profiles, setProfiles] = useState<readonly ListeningProfile[]>(createFallbackProfiles);
+  const [prefsProfileId, setPrefsProfileId] = useState<string>(profileId);
+  const [profiles, setProfiles] = useState<readonly ListeningProfile[]>(
+    createFallbackListeningProfiles,
+  );
   const [currentTrackOverride, setCurrentTrackOverride] = useState<TrackEqOverride | null>(null);
   const [isLoadingProfiles, setIsLoadingProfiles] = useState(false);
   const [isLoadingTrackOverride, setIsLoadingTrackOverride] = useState(false);
@@ -182,15 +184,24 @@ export function useEqualizer({
     ],
   );
 
-  // Persist per-device EQ toggles & active ListeningProfile in localStorage.
+  // Persist per-device EQ toggles & active ListeningProfile in localStorage (guarded against cross-profile race).
   useEffect(() => {
-    writeDeviceEqPreferences({
-      enabled,
-      activeProfileId,
-      autoEqEnabled,
-      loudnessNormalizationEnabled,
-    });
-  }, [activeProfileId, autoEqEnabled, enabled, loudnessNormalizationEnabled]);
+    if (prefsProfileId !== profileId) {
+      return;
+    }
+    writeDeviceEqPreferences(
+      { enabled, activeProfileId, autoEqEnabled, loudnessNormalizationEnabled },
+      undefined,
+      profileId,
+    );
+  }, [
+    activeProfileId,
+    autoEqEnabled,
+    enabled,
+    loudnessNormalizationEnabled,
+    prefsProfileId,
+    profileId,
+  ]);
 
   // Synchronize live Web Audio API EQ engine.
   // Never attach AudioContext on iOS WebKit so background/lock-screen audio never goes silent.
@@ -303,8 +314,15 @@ export function useEqualizer({
     };
   }, []);
 
-  // Load ListeningProfiles from server when authenticated and online.
+  // Load ListeningProfiles from server when authenticated, online, or active Profile changes.
   useEffect(() => {
+    trackOverrideCacheRef.current.clear();
+    const prefs = readDeviceEqPreferences(undefined, profileId);
+    setEnabledState(prefs.enabled);
+    setAutoEqEnabledState(prefs.autoEqEnabled);
+    setLoudnessNormalizationEnabledState(prefs.loudnessNormalizationEnabled);
+    setActiveProfileId(prefs.activeProfileId);
+    setPrefsProfileId(profileId);
     if (!canPersist) {
       return;
     }
@@ -318,7 +336,9 @@ export function useEqualizer({
         }
         setProfiles(items);
         setActiveProfileId((prev) =>
-          items.some((profile) => profile.id === prev) ? prev : DEFAULT_LISTENING_PROFILE_ID,
+          items.some((profile) => profile.id === prev)
+            ? prev
+            : (items[0]?.id ?? DEFAULT_LISTENING_PROFILE_ID),
         );
       })
       .catch((err: unknown) => {
@@ -336,9 +356,10 @@ export function useEqualizer({
     return () => {
       controller.abort();
     };
-  }, [apiClient, canPersist]);
+  }, [apiClient, canPersist, profileId]);
 
-  // Load per-track EQ override whenever currentTrackId changes.
+  // Load per-track EQ override whenever currentTrackId or active Profile changes.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: profileId intentionally refetches per-profile track overrides.
   useEffect(() => {
     flushPendingTrackSave();
 
@@ -382,7 +403,7 @@ export function useEqualizer({
     return () => {
       controller.abort();
     };
-  }, [apiClient, canPersist, currentTrackId, flushPendingTrackSave]);
+  }, [apiClient, canPersist, currentTrackId, flushPendingTrackSave, profileId]);
 
   const setEnabled = useCallback((nextEnabled: boolean): void => {
     setErrorMessage(null);

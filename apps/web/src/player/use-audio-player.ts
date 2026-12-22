@@ -1,4 +1,4 @@
-import type { StreamAudioVariant, Track } from "@hum/domain";
+import { DEFAULT_PROFILE_ID, type StreamAudioVariant, type Track } from "@hum/domain";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type HumApiClient, defaultApiClient } from "../api/client";
 import type { AudioElementLike } from "./audio-events";
@@ -24,7 +24,11 @@ import {
   getCurrentTrackId,
   retreatPlaybackQueue,
 } from "./playback-queue";
-import { clearPlaybackSession, readPlaybackSession } from "./playback-session-storage";
+import {
+  type PersistedPlaybackSession,
+  clearPlaybackSession,
+  readPlaybackSession,
+} from "./playback-session-storage";
 import type { AudioPlayerController, UseAudioPlayerOptions } from "./player-types";
 import { createQueuePrewarmScheduler } from "./prewarm-scheduler";
 import { useAudioElementLifecycle } from "./use-audio-element-lifecycle";
@@ -61,7 +65,16 @@ export function useAudioPlayer(
       ? { onTrackPlayed: onTrackPlayedOrOptions }
       : (onTrackPlayedOrOptions ?? {});
 
-  const initialSession = useMemo(() => readPlaybackSession(), []);
+  const profileId = options.profileId ?? DEFAULT_PROFILE_ID;
+  const profileIdRef = useRef(profileId);
+  profileIdRef.current = profileId;
+  const [queueProfileId, setQueueProfileId] = useState(profileId);
+
+  const initialSessionRef = useRef<PersistedPlaybackSession | null | undefined>(undefined);
+  if (initialSessionRef.current === undefined) {
+    initialSessionRef.current = readPlaybackSession(undefined, profileId);
+  }
+  const initialSession = initialSessionRef.current;
   const pendingResumeTimeRef = useRef<number | null>(
     initialSession && initialSession.currentTime > 0 ? initialSession.currentTime : null,
   );
@@ -213,6 +226,8 @@ export function useAudioPlayer(
   }, []);
 
   const persistSessionNow = usePlaybackSessionSync({
+    profileId,
+    isSessionOwnerSynced: queueProfileId === profileId,
     queueState,
     tracksById,
     queueStateRef,
@@ -432,10 +447,7 @@ export function useAudioPlayer(
   }, [getOrCreateAudio]);
 
   const dismissUndo = undo.dismissUndo;
-  const stopAndClearQueue = useCallback((): void => {
-    emitPlayEvent(
-      listeningTrackerRef.current?.flush({ completed: false, resetTrack: true }) ?? null,
-    );
+  const stopAudioTransport = useCallback((): void => {
     loadNonceRef.current += 1;
     prewarmScheduler.cancel();
     dismissUndo();
@@ -450,27 +462,62 @@ export function useAudioPlayer(
     activeSourceRef.current = "sw-or-network";
     offlineFallbackTriedTrackRef.current = null;
     consecutiveOfflineSkipsRef.current = 0;
-    lastKnownTimeRef.current = 0;
+    autoPlayNextLoadRef.current = false;
     setIsPlaying(false);
     setIsBuffering(false);
-    setCurrentTime(0);
-    setDuration(0);
     setErrorMessage(null);
     setStatusNotice(null);
     setMediaSessionTrack(null);
     updateMediaSessionPlaybackState("none");
+  }, [dismissUndo, prewarmScheduler, revokeActiveBlobUrl, setMediaSessionTrack, setStatusNotice]);
+
+  const stopAndClearQueue = useCallback((): void => {
+    emitPlayEvent(
+      listeningTrackerRef.current?.flush({ completed: false, resetTrack: true }) ?? null,
+    );
+    stopAudioTransport();
+    lastKnownTimeRef.current = 0;
+    setCurrentTime(0);
+    setDuration(0);
     pendingResumeTimeRef.current = null;
-    clearPlaybackSession();
+    clearPlaybackSession(undefined, profileIdRef.current);
     commitQueueState(createEmptyPlaybackQueueState());
-  }, [
-    commitQueueState,
-    dismissUndo,
-    emitPlayEvent,
-    prewarmScheduler,
-    revokeActiveBlobUrl,
-    setMediaSessionTrack,
-    setStatusNotice,
-  ]);
+  }, [commitQueueState, emitPlayEvent, stopAudioTransport]);
+
+  const prepareForProfileSwitch = useCallback((): void => {
+    persistSessionNow(getCurrentAudioTime());
+    emitPlayEvent(
+      listeningTrackerRef.current?.flush({ completed: false, resetTrack: true }) ?? null,
+    );
+  }, [emitPlayEvent, getCurrentAudioTime, persistSessionNow]);
+
+  // Swap playback session cleanly whenever the active Profile changes without overwriting the old Profile's session.
+  useEffect(() => {
+    if (queueProfileId === profileId) {
+      return;
+    }
+    stopAudioTransport();
+    const nextSession = readPlaybackSession(undefined, profileId);
+    const nextTracks = new Map<string, Track>();
+    if (nextSession) {
+      for (const track of nextSession.tracks) {
+        nextTracks.set(track.id, track);
+      }
+    }
+    const nextQueueState = nextSession ? nextSession.queueState : createEmptyPlaybackQueueState();
+    const nextCurrentId = getCurrentTrackId(nextQueueState.queue);
+    const nextTrack = nextCurrentId ? nextTracks.get(nextCurrentId) : undefined;
+    const nextTime = nextSession?.currentTime ?? 0;
+
+    tracksByIdRef.current = nextTracks;
+    setTracksById(nextTracks);
+    lastKnownTimeRef.current = nextTime;
+    pendingResumeTimeRef.current = nextTime > 0 ? nextTime : null;
+    setCurrentTime(nextTime);
+    setDuration(nextTrack?.durationSeconds ?? 0);
+    commitQueueState(nextQueueState);
+    setQueueProfileId(profileId);
+  }, [commitQueueState, profileId, queueProfileId, stopAudioTransport]);
 
   useAudioElementLifecycle({
     apiClient,
@@ -591,6 +638,7 @@ export function useAudioPlayer(
       undoQueueChange,
       dismissUndoAction: dismissUndo,
       stopAndClearQueue,
+      prepareForProfileSwitch,
       syncTrack,
       getAudioElement: getOrCreateAudio,
       getCurrentAudioTime,
@@ -620,6 +668,7 @@ export function useAudioPlayer(
       playPrevious,
       playTrackFromList,
       playTrackNext,
+      prepareForProfileSwitch,
       queueMetrics,
       queueState,
       queuedTracks,

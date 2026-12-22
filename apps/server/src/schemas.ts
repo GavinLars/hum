@@ -6,6 +6,7 @@ import {
   CleanVariantInputSchema,
   ContentRatingSchema,
   CreatePlaylistInputSchema,
+  CreateProfileInputSchema,
   EqBandsSchema,
   EqGainDbSchema,
   FamilyModeReviewFilterSchema,
@@ -17,6 +18,7 @@ import {
   MAX_UNIVERSAL_SEARCH_LIMIT,
   MAX_UNIVERSAL_SEARCH_QUERY_LENGTH,
   PreferenceSchema,
+  ProfilePinSchema,
   RecapRangeSchema,
   RecordPlayEventInputSchema,
   ReorderPlaylistTracksInputSchema,
@@ -31,6 +33,7 @@ import {
   TranscodeFormatSchema,
   UpdateLibrarySettingsInputSchema,
   UpdatePlaylistInputSchema,
+  UpdateProfileInputSchema,
 } from "@hum/domain";
 import { MAX_TRANSCODE_BITRATE_KBPS, MIN_TRANSCODE_BITRATE_KBPS } from "@hum/media-streamer";
 import type { Context } from "hono";
@@ -53,6 +56,12 @@ function createQueryIntSchema(min: number, max: number, label: string): z.ZodTyp
 
 export const LoginBodySchema = z.strictObject({
   passphrase: z.string().min(1, "passphrase is required").max(500),
+});
+
+export const CreateProfileBodySchema = CreateProfileInputSchema;
+export const UpdateProfileBodySchema = UpdateProfileInputSchema;
+export const SelectProfileBodySchema = z.strictObject({
+  pin: ProfilePinSchema.optional(),
 });
 
 export const CreateLibraryRootBodySchema = z.strictObject({

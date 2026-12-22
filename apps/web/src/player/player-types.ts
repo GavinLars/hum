@@ -63,12 +63,14 @@ export interface AudioPlayerController {
   undoQueueChange(): void;
   dismissUndoAction(): void;
   stopAndClearQueue(): void;
+  prepareForProfileSwitch(): void;
   syncTrack(updated: Track): void;
   getAudioElement(): HTMLAudioElement;
   getCurrentAudioTime(): number;
 }
 
 export interface UseAudioPlayerOptions {
+  readonly profileId?: string | undefined;
   readonly isOnline?: boolean | undefined;
   readonly isAuthenticated?: boolean | undefined;
   readonly familyMode?: boolean | undefined;

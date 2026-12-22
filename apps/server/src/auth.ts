@@ -40,7 +40,7 @@ function constantTimeEquals(a: Buffer, b: Buffer): boolean {
   return timingSafeEqual(a, b);
 }
 
-function isSecureRequest(c: Context, forceSecure: boolean): boolean {
+export function isSecureRequest(c: Context, forceSecure: boolean): boolean {
   if (forceSecure) {
     return true;
   }

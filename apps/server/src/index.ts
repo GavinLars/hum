@@ -89,6 +89,14 @@ export {
   createMetadataEnricher,
 } from "./metadata-enricher.js";
 export {
+  PROFILE_COOKIE_NAME,
+  type ProfileSessionConfig,
+  type ProfileSessionService,
+  createProfileSessionService,
+  hashProfilePin,
+  verifyProfilePin,
+} from "./profile-session.js";
+export {
   type WatcherManager,
   type WatcherManagerOptions,
   createWatcherManager,

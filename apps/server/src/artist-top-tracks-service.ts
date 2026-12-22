@@ -41,6 +41,7 @@ export interface GetArtistTopTracksOptions {
   readonly refresh?: boolean | undefined;
   readonly hideLiveRecordings?: boolean | undefined;
   readonly familyMode?: boolean | undefined;
+  readonly profileId?: string | undefined;
 }
 
 export interface ArtistTopTracksService {
@@ -67,6 +68,7 @@ function listAllOwnedTracksForArtist(
   artist: string,
   hideLiveRecordings: boolean,
   familyMode: boolean,
+  profileId?: string,
 ): readonly Track[] {
   const tracks: Track[] = [];
   let cursor: string | undefined;
@@ -79,6 +81,7 @@ function listAllOwnedTracksForArtist(
       cursor,
       hideLiveRecordings,
       familyMode,
+      profileId,
     });
     tracks.push(...page.items);
     if (!page.nextCursor) {
@@ -137,18 +140,21 @@ export function createArtistTopTracksService(
         MAX_ARTIST_TOP_TRACKS_LIMIT,
         Math.max(1, Math.trunc(input.limit ?? DEFAULT_ARTIST_TOP_TRACKS_LIMIT)),
       );
-      const hideLiveRecordings = input.hideLiveRecordings ?? db.settings.getHideLiveRecordings();
-      const familyMode = input.familyMode ?? db.settings.getFamilyMode();
+      const hideLiveRecordings =
+        input.hideLiveRecordings ?? db.settings.getHideLiveRecordings(input.profileId);
+      const familyMode = input.familyMode ?? db.settings.getFamilyMode(input.profileId);
       const ownedTracks = listAllOwnedTracksForArtist(
         db,
         canonicalArtist,
         hideLiveRecordings,
         familyMode,
+        input.profileId,
       );
       const appearsOn = db.browse.listArtistAppearances({
         artist: canonicalArtist,
         hideLiveRecordings,
         familyMode,
+        profileId: input.profileId,
       });
 
       if (ownedTracks.length === 0) {
@@ -172,7 +178,7 @@ export function createArtistTopTracksService(
         cached: boolean,
         fetchedAt: string | null,
       ): ArtistTopTracksResponse => {
-        const playStats = db.artistTopTracks.listArtistPlayStats(canonicalArtist);
+        const playStats = db.artistTopTracks.listArtistPlayStats(canonicalArtist, input.profileId);
         const allRanked = rankArtistTracksByLibraryFallback(
           ownedTracks,
           playStats,

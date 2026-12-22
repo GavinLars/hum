@@ -11,6 +11,7 @@ import type { CleanVariantStreamSource, MediaStreamer } from "@hum/media-streame
 import { type Context, Hono } from "hono";
 import { ApiError } from "../errors.js";
 import type { LyricsResolver } from "../lyrics-resolver.js";
+import { getActiveProfileId } from "../profile-session.js";
 import {
   GetTrackLyricsCandidatesQuerySchema,
   GetTrackLyricsQuerySchema,
@@ -38,6 +39,7 @@ function resolveCleanVariantSourceForStream(
   db: HumDatabase,
   track: Track,
   requestedVariant: StreamAudioVariant | undefined,
+  profileId: string,
 ): {
   readonly cleanVariant: CleanVariantStreamSource | null;
   readonly audioVariant: StreamAudioVariant;
@@ -45,7 +47,7 @@ function resolveCleanVariantSourceForStream(
   if (requestedVariant === "original") {
     return { cleanVariant: null, audioVariant: "original" };
   }
-  const familyModeActive = db.settings.getFamilyMode();
+  const familyModeActive = db.settings.getFamilyMode(profileId);
   const shouldUseClean = requestedVariant === "clean" || familyModeActive;
   if (!shouldUseClean) {
     return { cleanVariant: null, audioVariant: "original" };
@@ -118,12 +120,13 @@ export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRo
   const routes = new Hono();
 
   routes.get("/tracks", (c) => {
+    const profileId = getActiveProfileId(c);
     const query = parseQuery(c, ListTracksQuerySchema);
     const onlyHiddenLive = query.onlyHiddenLive === true;
     const hideLiveRecordings = onlyHiddenLive
       ? false
-      : (query.hideLiveRecordings ?? db.settings.getHideLiveRecordings());
-    const familyMode = query.familyMode ?? db.settings.getFamilyMode();
+      : (query.hideLiveRecordings ?? db.settings.getHideLiveRecordings(profileId));
+    const familyMode = query.familyMode ?? db.settings.getFamilyMode(profileId);
     if (query.q !== undefined && query.q.trim().length > 0) {
       const page = db.tracks.search({
         query: query.q,
@@ -135,6 +138,7 @@ export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRo
         hideLiveRecordings,
         onlyHiddenLive,
         familyMode,
+        profileId,
       });
       return c.json(page);
     }
@@ -155,17 +159,19 @@ export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRo
       onlyHiddenLive,
       familyMode,
       contentRating: query.contentRating,
+      profileId,
     });
     return c.json(page);
   });
 
   routes.get("/tracks/search", (c) => {
+    const profileId = getActiveProfileId(c);
     const query = parseQuery(c, SearchTracksQuerySchema);
     const onlyHiddenLive = query.onlyHiddenLive === true;
     const hideLiveRecordings = onlyHiddenLive
       ? false
-      : (query.hideLiveRecordings ?? db.settings.getHideLiveRecordings());
-    const familyMode = query.familyMode ?? db.settings.getFamilyMode();
+      : (query.hideLiveRecordings ?? db.settings.getHideLiveRecordings(profileId));
+    const familyMode = query.familyMode ?? db.settings.getFamilyMode(profileId);
     const page = db.tracks.search({
       query: query.q,
       limit: query.limit,
@@ -176,13 +182,15 @@ export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRo
       hideLiveRecordings,
       onlyHiddenLive,
       familyMode,
+      profileId,
     });
     return c.json(page);
   });
 
   routes.get("/tracks/:id", (c) => {
+    const profileId = getActiveProfileId(c);
     const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Track id");
-    const track = db.tracks.getById(id);
+    const track = db.tracks.getById(id, profileId);
     if (!track) {
       throw new ApiError(404, "NOT_FOUND", `Track "${id}" not found`);
     }
@@ -190,9 +198,10 @@ export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRo
   });
 
   routes.get("/tracks/:id/lyrics", async (c) => {
+    const profileId = getActiveProfileId(c);
     const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Track id");
     const query = parseQuery(c, GetTrackLyricsQuerySchema);
-    const track = db.tracks.getById(id);
+    const track = db.tracks.getById(id, profileId);
     if (!track) {
       throw new ApiError(404, "NOT_FOUND", `Track "${id}" not found`);
     }
@@ -207,9 +216,10 @@ export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRo
   });
 
   routes.get("/tracks/:id/lyrics/candidates", async (c) => {
+    const profileId = getActiveProfileId(c);
     const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Track id");
     const query = parseQuery(c, GetTrackLyricsCandidatesQuerySchema);
-    const track = db.tracks.getById(id);
+    const track = db.tracks.getById(id, profileId);
     if (!track) {
       throw new ApiError(404, "NOT_FOUND", `Track "${id}" not found`);
     }
@@ -219,8 +229,9 @@ export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRo
   });
 
   routes.put("/tracks/:id/lyrics", async (c) => {
+    const profileId = getActiveProfileId(c);
     const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Track id");
-    const track = db.tracks.getById(id);
+    const track = db.tracks.getById(id, profileId);
     if (!track) {
       throw new ApiError(404, "NOT_FOUND", `Track "${id}" not found`);
     }
@@ -270,19 +281,21 @@ export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRo
   });
 
   routes.patch("/tracks/:id/metadata", async (c) => {
+    const profileId = getActiveProfileId(c);
     const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Track id");
     const patch = await parseJsonBody(c, PatchTrackMetadataBodySchema);
     const track = db.tracks.updateMetadata(id, patch);
     if (!track) {
       throw new ApiError(404, "NOT_FOUND", `Track "${id}" not found`);
     }
-    return c.json({ track });
+    return c.json({ track: db.tracks.getById(id, profileId) ?? track });
   });
 
   routes.put("/tracks/:id/preference", async (c) => {
+    const profileId = getActiveProfileId(c);
     const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Track id");
     const body = await parseJsonBody(c, SetPreferenceBodySchema);
-    const track = db.tracks.setPreference(id, body.preference);
+    const track = db.tracks.setPreference(id, body.preference, profileId);
     if (!track) {
       throw new ApiError(404, "NOT_FOUND", `Track "${id}" not found`);
     }
@@ -290,8 +303,9 @@ export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRo
   });
 
   routes.post("/tracks/:id/play", (c) => {
+    const profileId = getActiveProfileId(c);
     const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Track id");
-    const track = db.tracks.incrementPlayCount(id);
+    const track = db.tracks.incrementPlayCount(id, profileId);
     if (!track) {
       throw new ApiError(404, "NOT_FOUND", `Track "${id}" not found`);
     }
@@ -299,29 +313,32 @@ export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRo
   });
 
   routes.post("/tracks/:id/tags", async (c) => {
+    const profileId = getActiveProfileId(c);
     const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Track id");
     const body = await parseJsonBody(c, TagBodySchema);
     const track = db.tracks.attachTag(id, body.name);
     if (!track) {
       throw new ApiError(404, "NOT_FOUND", `Track "${id}" not found`);
     }
-    return c.json({ track });
+    return c.json({ track: db.tracks.getById(id, profileId) ?? track });
   });
 
   routes.delete("/tracks/:id/tags/:tagName", (c) => {
+    const profileId = getActiveProfileId(c);
     const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Track id");
     const tagName = parseValue(TagNameSchema, c.req.param("tagName"), "Invalid Tag name");
     const track = db.tracks.detachTag(id, tagName);
     if (!track) {
       throw new ApiError(404, "NOT_FOUND", `Track "${id}" not found`);
     }
-    return c.json({ track });
+    return c.json({ track: db.tracks.getById(id, profileId) ?? track });
   });
 
   const handleTrackStream = async (c: Context): Promise<Response> => {
+    const profileId = getActiveProfileId(c);
     const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Track id");
     const query = parseQuery(c, StreamTrackQuerySchema);
-    const track = db.tracks.getById(id);
+    const track = db.tracks.getById(id, profileId);
     if (!track) {
       throw new ApiError(404, "NOT_FOUND", `Track "${id}" not found`);
     }
@@ -330,6 +347,7 @@ export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRo
       db,
       track,
       query.variant,
+      profileId,
     );
 
     const result = await mediaStreamer.openStream({
@@ -347,6 +365,7 @@ export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRo
     headers.set("X-Hum-Stream-Profile", result.resolved.profile);
     headers.set("X-Hum-Audio-Variant", audioVariant);
     headers.set("Cache-Control", "private, max-age=0, must-revalidate");
+    headers.set("Vary", "Cookie");
 
     if (result.status === 416) {
       return new Response(null, { status: 416, headers });
@@ -372,9 +391,10 @@ export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRo
   };
 
   routes.post("/tracks/:id/prewarm", async (c) => {
+    const profileId = getActiveProfileId(c);
     const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Track id");
     const query = parseQuery(c, StreamTrackQuerySchema);
-    const track = db.tracks.getById(id);
+    const track = db.tracks.getById(id, profileId);
     if (!track) {
       throw new ApiError(404, "NOT_FOUND", `Track "${id}" not found`);
     }
@@ -383,6 +403,7 @@ export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRo
       db,
       track,
       query.variant,
+      profileId,
     );
 
     const result = await mediaStreamer.prewarmTrack({

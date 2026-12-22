@@ -9,6 +9,7 @@ export type ApiErrorCode =
   | "VALIDATION_ERROR"
   | "UNAUTHORIZED"
   | "INVALID_PASSPHRASE"
+  | "INVALID_PIN"
   | "FORBIDDEN"
   | "NOT_FOUND"
   | "CONFLICT"

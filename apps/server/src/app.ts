@@ -43,6 +43,7 @@ import {
   type MetadataEnricherSleepFn,
   createMetadataEnricher,
 } from "./metadata-enricher.js";
+import { type ProfileSessionService, createProfileSessionService } from "./profile-session.js";
 import { createArtworkRoutes } from "./routes/artwork.js";
 import { createAuthRoutes } from "./routes/auth.js";
 import { createBrowseRoutes } from "./routes/browse.js";
@@ -52,6 +53,7 @@ import { createHomeRoutes } from "./routes/home.js";
 import { createLibraryRoutes } from "./routes/library.js";
 import { createMetadataRoutes } from "./routes/metadata.js";
 import { createPlaylistRoutes } from "./routes/playlists.js";
+import { createProfileRoutes } from "./routes/profiles.js";
 import { createRadioRoutes } from "./routes/radio.js";
 import { createSearchRoutes } from "./routes/search.js";
 import { createSettingsRoutes } from "./routes/settings.js";
@@ -132,6 +134,7 @@ export interface HumServerApp {
   readonly app: Hono;
   readonly db: HumDatabase;
   readonly auth: PassphraseAuthService;
+  readonly profileSession: ProfileSessionService;
   readonly indexer: LibraryIndexer;
   readonly playlistEngine: PlaylistEngine;
   readonly mediaStreamer: MediaStreamer;
@@ -146,6 +149,11 @@ export interface HumServerApp {
 export function createServerApp(options: CreateServerAppOptions): HumServerApp {
   const db = options.db;
   const auth = createPassphraseAuth(options.auth);
+  const profileSession = createProfileSessionService({
+    db,
+    sessionSecret: options.auth?.sessionSecret,
+    secureCookies: options.auth?.secureCookies,
+  });
   const artworkCacheDir = options.artworkCacheDir ?? path.join(os.tmpdir(), "hum-artwork-cache");
   const artworkCache = createArtworkCache({
     cacheDir: artworkCacheDir,
@@ -239,6 +247,8 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
   // Protected API router
   const protectedApi = new Hono();
   protectedApi.use("*", auth.requireAuthMiddleware());
+  protectedApi.use("*", profileSession.resolveProfileMiddleware());
+  protectedApi.route("/", createProfileRoutes({ db, profileSession }));
   protectedApi.route(
     "/",
     createLibraryRoutes({
@@ -288,6 +298,7 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
     app,
     db,
     auth,
+    profileSession,
     indexer,
     playlistEngine,
     mediaStreamer,

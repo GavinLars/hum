@@ -2,6 +2,7 @@ import type { HumDatabase } from "@hum/db";
 import { Hono } from "hono";
 import type { AudioAnalysisRunner } from "../audio-analysis-runner.js";
 import { ApiError } from "../errors.js";
+import { getActiveProfileId } from "../profile-session.js";
 import {
   AnalyzeTrackAudioBodySchema,
   CreateListeningProfileBodySchema,
@@ -22,19 +23,22 @@ export function createEqRoutes({ db, audioAnalysisRunner }: EqRoutesDeps): Hono 
   const routes = new Hono();
 
   routes.get("/eq/profiles", (c) => {
-    return c.json({ items: db.eq.listProfiles() });
+    const profileId = getActiveProfileId(c);
+    return c.json({ items: db.eq.listProfiles(profileId) });
   });
 
   routes.post("/eq/profiles", async (c) => {
+    const profileId = getActiveProfileId(c);
     const body = await parseJsonBody(c, CreateListeningProfileBodySchema);
-    const profile = db.eq.createProfile(body);
+    const profile = db.eq.createProfile(body, profileId);
     return c.json({ profile }, 201);
   });
 
   routes.patch("/eq/profiles/:id", async (c) => {
+    const profileId = getActiveProfileId(c);
     const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid ListeningProfile id");
     const patch = await parseJsonBody(c, UpdateListeningProfileBodySchema);
-    const profile = db.eq.updateProfile(id, patch);
+    const profile = db.eq.updateProfile(id, patch, profileId);
     if (!profile) {
       throw new ApiError(404, "NOT_FOUND", `ListeningProfile "${id}" not found`);
     }
@@ -42,8 +46,9 @@ export function createEqRoutes({ db, audioAnalysisRunner }: EqRoutesDeps): Hono 
   });
 
   routes.delete("/eq/profiles/:id", (c) => {
+    const profileId = getActiveProfileId(c);
     const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid ListeningProfile id");
-    const deleted = db.eq.deleteProfile(id);
+    const deleted = db.eq.deleteProfile(id, profileId);
     if (!deleted) {
       throw new ApiError(404, "NOT_FOUND", `ListeningProfile "${id}" not found`);
     }
@@ -51,33 +56,36 @@ export function createEqRoutes({ db, audioAnalysisRunner }: EqRoutesDeps): Hono 
   });
 
   routes.get("/tracks/:id/eq", (c) => {
+    const profileId = getActiveProfileId(c);
     const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Track id");
-    const track = db.tracks.getById(id);
+    const track = db.tracks.getById(id, profileId);
     if (!track) {
       throw new ApiError(404, "NOT_FOUND", `Track "${id}" not found`);
     }
-    const override = db.eq.getTrackOverride(id);
+    const override = db.eq.getTrackOverride(id, profileId);
     return c.json({ override });
   });
 
   routes.put("/tracks/:id/eq", async (c) => {
+    const profileId = getActiveProfileId(c);
     const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Track id");
-    const track = db.tracks.getById(id);
+    const track = db.tracks.getById(id, profileId);
     if (!track) {
       throw new ApiError(404, "NOT_FOUND", `Track "${id}" not found`);
     }
     const body = await parseJsonBody(c, UpsertTrackEqOverrideBodySchema);
-    const override = db.eq.upsertTrackOverride(id, body);
+    const override = db.eq.upsertTrackOverride(id, body, profileId);
     return c.json({ override });
   });
 
   routes.delete("/tracks/:id/eq", (c) => {
+    const profileId = getActiveProfileId(c);
     const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Track id");
-    const track = db.tracks.getById(id);
+    const track = db.tracks.getById(id, profileId);
     if (!track) {
       throw new ApiError(404, "NOT_FOUND", `Track "${id}" not found`);
     }
-    db.eq.deleteTrackOverride(id);
+    db.eq.deleteTrackOverride(id, profileId);
     return c.body(null, 204);
   });
 

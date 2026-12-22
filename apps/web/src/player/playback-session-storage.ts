@@ -1,4 +1,5 @@
 import {
+  DEFAULT_PROFILE_ID,
   PlaybackContextSourceSchema,
   RepeatModeSchema,
   type Track,
@@ -11,6 +12,12 @@ import type { PlaybackQueueState } from "./playback-queue";
 
 export const PLAYBACK_SESSION_STORAGE_KEY = "hum:playback:session-v1";
 const MAX_PERSISTED_QUEUE_TRACKS = 200;
+
+export function getPlaybackSessionStorageKey(profileId: string = DEFAULT_PROFILE_ID): string {
+  const normalized = profileId.trim();
+  const safeId = normalized.length > 0 ? normalized : DEFAULT_PROFILE_ID;
+  return `${PLAYBACK_SESSION_STORAGE_KEY}:${safeId}`;
+}
 
 export interface PersistedPlaybackSession {
   readonly queueState: PlaybackQueueState;
@@ -68,13 +75,17 @@ function sliceWindowAroundCurrent(
 
 export function readPlaybackSession(
   storage?: RemovableStorageLike | null,
+  profileId: string = DEFAULT_PROFILE_ID,
 ): PersistedPlaybackSession | null {
   const target = resolveStorage(storage);
   if (!target) {
     return null;
   }
   try {
-    const raw = target.getItem(PLAYBACK_SESSION_STORAGE_KEY);
+    const namespacedKey = getPlaybackSessionStorageKey(profileId);
+    const raw =
+      target.getItem(namespacedKey) ??
+      (profileId === DEFAULT_PROFILE_ID ? target.getItem(PLAYBACK_SESSION_STORAGE_KEY) : null);
     if (!raw) {
       return null;
     }
@@ -157,6 +168,7 @@ export function writePlaybackSession(
   tracksById: ReadonlyMap<string, Track>,
   currentTime: number,
   storage?: RemovableStorageLike | null,
+  profileId: string = DEFAULT_PROFILE_ID,
 ): void {
   const target = resolveStorage(storage);
   if (!target) {
@@ -164,7 +176,7 @@ export function writePlaybackSession(
   }
   const { queue, manualTrackIds, originalContextTrackIds, contextSource } = queueState;
   if (queue.trackIds.length === 0 || queue.currentIndex < 0) {
-    clearPlaybackSession(target);
+    clearPlaybackSession(target, profileId);
     return;
   }
 
@@ -210,19 +222,29 @@ export function writePlaybackSession(
   }
 
   try {
-    target.setItem(PLAYBACK_SESSION_STORAGE_KEY, JSON.stringify(validated.data));
+    const namespacedKey = getPlaybackSessionStorageKey(profileId);
+    target.setItem(namespacedKey, JSON.stringify(validated.data));
+    if (profileId === DEFAULT_PROFILE_ID) {
+      target.removeItem(PLAYBACK_SESSION_STORAGE_KEY);
+    }
   } catch {
     // Ignore storage quota / private-browsing errors.
   }
 }
 
-export function clearPlaybackSession(storage?: RemovableStorageLike | null): void {
+export function clearPlaybackSession(
+  storage?: RemovableStorageLike | null,
+  profileId: string = DEFAULT_PROFILE_ID,
+): void {
   const target = resolveStorage(storage);
   if (!target) {
     return;
   }
   try {
-    target.removeItem(PLAYBACK_SESSION_STORAGE_KEY);
+    target.removeItem(getPlaybackSessionStorageKey(profileId));
+    if (profileId === DEFAULT_PROFILE_ID) {
+      target.removeItem(PLAYBACK_SESSION_STORAGE_KEY);
+    }
   } catch {
     // Ignore storage errors.
   }

@@ -87,4 +87,36 @@ describe("@hum/web device EQ localStorage persistence", () => {
       loudnessNormalizationEnabled: true,
     });
   });
+
+  it("namespaces device EQ preferences per Profile without cross-profile bleed", () => {
+    const storage = createMemoryStorage();
+    writeDeviceEqPreferences(
+      {
+        enabled: true,
+        activeProfileId: "builtin-car",
+        autoEqEnabled: true,
+        loudnessNormalizationEnabled: true,
+      },
+      storage,
+      "default",
+    );
+    writeDeviceEqPreferences(
+      {
+        enabled: false,
+        activeProfileId: "brother:builtin-flat",
+        autoEqEnabled: false,
+        loudnessNormalizationEnabled: false,
+      },
+      storage,
+      "brother-1",
+    );
+
+    expect(readDeviceEqPreferences(storage, "default").activeProfileId).toBe("builtin-car");
+    expect(readDeviceEqPreferences(storage, "brother-1").activeProfileId).toBe(
+      "brother:builtin-flat",
+    );
+    expect(readDeviceEqPreferences(storage, "other-profile")).toEqual(
+      DEFAULT_DEVICE_EQ_PREFERENCES,
+    );
+  });
 });

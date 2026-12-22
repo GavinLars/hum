@@ -4,6 +4,7 @@ import { createEmptyPlaybackQueueState, createPlaybackQueueStateFromParts } from
 import {
   PLAYBACK_SESSION_STORAGE_KEY,
   clearPlaybackSession,
+  getPlaybackSessionStorageKey,
   readPlaybackSession,
   writePlaybackSession,
 } from "./playback-session-storage";
@@ -135,5 +136,50 @@ describe("playback-session-storage", () => {
 
     clearPlaybackSession(storage);
     expect(storage.getItem(PLAYBACK_SESSION_STORAGE_KEY)).toBeNull();
+  });
+
+  it("namespaces playback sessions per Profile without cross-profile bleed", () => {
+    const storage = createMemoryStorage();
+    const t1 = makeTrack("t1", "Gavin Track");
+    const t2 = makeTrack("t2", "Brother Track");
+
+    const gavinState = createPlaybackQueueStateFromParts({
+      historyTrackIds: [],
+      currentTrackId: t1.id,
+      manualTrackIds: [],
+      contextTrackIds: [],
+      originalContextTrackIds: [t1.id],
+      contextSource: { kind: "library", label: "Library" },
+      shuffled: false,
+      repeatMode: "off",
+    });
+    const brotherState = createPlaybackQueueStateFromParts({
+      historyTrackIds: [],
+      currentTrackId: t2.id,
+      manualTrackIds: [],
+      contextTrackIds: [],
+      originalContextTrackIds: [t2.id],
+      contextSource: { kind: "library", label: "Library" },
+      shuffled: true,
+      repeatMode: "all",
+    });
+
+    writePlaybackSession(gavinState, new Map([[t1.id, t1]]), 42, storage, "default");
+    writePlaybackSession(brotherState, new Map([[t2.id, t2]]), 99, storage, "brother-1");
+
+    expect(storage.getItem(getPlaybackSessionStorageKey("default"))).not.toBeNull();
+    expect(storage.getItem(getPlaybackSessionStorageKey("brother-1"))).not.toBeNull();
+
+    const gavinRestored = readPlaybackSession(storage, "default");
+    const brotherRestored = readPlaybackSession(storage, "brother-1");
+    expect(gavinRestored?.tracks.map((t) => t.id)).toEqual(["t1"]);
+    expect(gavinRestored?.currentTime).toBe(42);
+    expect(brotherRestored?.tracks.map((t) => t.id)).toEqual(["t2"]);
+    expect(brotherRestored?.currentTime).toBe(99);
+    expect(readPlaybackSession(storage, "other-profile")).toBeNull();
+
+    clearPlaybackSession(storage, "brother-1");
+    expect(readPlaybackSession(storage, "brother-1")).toBeNull();
+    expect(readPlaybackSession(storage, "default")?.tracks.map((t) => t.id)).toEqual(["t1"]);
   });
 });

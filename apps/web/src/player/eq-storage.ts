@@ -1,7 +1,32 @@
-import { DEFAULT_LISTENING_PROFILE_ID } from "@hum/domain";
+import {
+  BUILT_IN_LISTENING_PROFILES,
+  DEFAULT_LISTENING_PROFILE_ID,
+  DEFAULT_PROFILE_ID,
+  type ListeningProfile,
+} from "@hum/domain";
 import { z } from "zod";
 
+const FALLBACK_LISTENING_PROFILE_TIMESTAMP = "2026-01-01T00:00:00.000Z";
+
+export function createFallbackListeningProfiles(): readonly ListeningProfile[] {
+  return BUILT_IN_LISTENING_PROFILES.map((seed) => ({
+    id: seed.id,
+    name: seed.name,
+    isBuiltIn: true,
+    bands: seed.bands,
+    preampDb: seed.preampDb,
+    createdAt: FALLBACK_LISTENING_PROFILE_TIMESTAMP,
+    updatedAt: FALLBACK_LISTENING_PROFILE_TIMESTAMP,
+  }));
+}
+
 export const DEVICE_EQ_STORAGE_KEY = "hum:eq:device-v1";
+
+export function getDeviceEqStorageKey(profileId: string = DEFAULT_PROFILE_ID): string {
+  const normalized = profileId.trim();
+  const safeId = normalized.length > 0 ? normalized : DEFAULT_PROFILE_ID;
+  return `${DEVICE_EQ_STORAGE_KEY}:${safeId}`;
+}
 
 export interface DeviceEqPreferences {
   readonly enabled: boolean;
@@ -46,13 +71,19 @@ function resolveStorage(explicit?: KeyValueStorageLike | null): KeyValueStorageL
   return globalThis.localStorage;
 }
 
-export function readDeviceEqPreferences(storage?: KeyValueStorageLike | null): DeviceEqPreferences {
+export function readDeviceEqPreferences(
+  storage?: KeyValueStorageLike | null,
+  profileId: string = DEFAULT_PROFILE_ID,
+): DeviceEqPreferences {
   const target = resolveStorage(storage);
   if (!target) {
     return DEFAULT_DEVICE_EQ_PREFERENCES;
   }
   try {
-    const raw = target.getItem(DEVICE_EQ_STORAGE_KEY);
+    const namespacedKey = getDeviceEqStorageKey(profileId);
+    const raw =
+      target.getItem(namespacedKey) ??
+      (profileId === DEFAULT_PROFILE_ID ? target.getItem(DEVICE_EQ_STORAGE_KEY) : null);
     if (!raw) {
       return DEFAULT_DEVICE_EQ_PREFERENCES;
     }
@@ -77,6 +108,7 @@ export function readDeviceEqPreferences(storage?: KeyValueStorageLike | null): D
 export function writeDeviceEqPreferences(
   preferences: DeviceEqPreferences,
   storage?: KeyValueStorageLike | null,
+  profileId: string = DEFAULT_PROFILE_ID,
 ): void {
   const target = resolveStorage(storage);
   if (!target) {
@@ -87,7 +119,7 @@ export function writeDeviceEqPreferences(
     return;
   }
   try {
-    target.setItem(DEVICE_EQ_STORAGE_KEY, JSON.stringify(parsed.data));
+    target.setItem(getDeviceEqStorageKey(profileId), JSON.stringify(parsed.data));
   } catch {
     // Ignore storage quota / private-browsing errors.
   }

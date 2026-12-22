@@ -17,6 +17,7 @@ export interface RecapController {
 
 export interface UseRecapOptions {
   readonly apiClient?: HumApiClient | undefined;
+  readonly profileId?: string | undefined;
   readonly enabled: boolean;
   readonly onPlayTrack: (
     track: Track,
@@ -75,6 +76,14 @@ export function useRecap(options: UseRecapOptions): RecapController {
     fetchRecap(range);
   }, [fetchRecap, options.enabled, range]);
 
+  // Clear cached Recap when active Profile changes.
+  useEffect(() => {
+    if (options.profileId !== undefined) {
+      setRecap(null);
+    }
+  }, [options.profileId]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: profileId intentionally refetches Recap for the new Profile.
   useEffect(() => {
     if (!options.enabled) {
       return;
@@ -84,7 +93,7 @@ export function useRecap(options: UseRecapOptions): RecapController {
       activeFetchControllerRef.current?.abort();
       activeFetchControllerRef.current = null;
     };
-  }, [fetchRecap, options.enabled, range]);
+  }, [fetchRecap, options.enabled, options.profileId, range]);
 
   const syncTrack = useCallback((updated: Track): void => {
     setRecap((prev) => {

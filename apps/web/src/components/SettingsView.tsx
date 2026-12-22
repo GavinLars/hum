@@ -21,16 +21,19 @@ import type { EqualizerController } from "../hooks/use-equalizer";
 import type { FamilyModeController } from "../hooks/use-family-mode";
 import type { LibraryRootsController } from "../hooks/use-library-roots";
 import type { LibrarySettingsController } from "../hooks/use-library-settings";
+import type { ProfilesController } from "../hooks/use-profiles";
 import {
   readDefaultOfflineDownloadQuality,
   writeDefaultOfflineDownloadQuality,
 } from "../offline/download-quality-storage";
 import type { OfflineBundlesController } from "../offline/use-offline-bundles";
 import { LibraryFoldersView } from "./LibraryFoldersView";
+import { ManageProfilesSection } from "./ManageProfilesSection";
 import { PlaybackDebugLogPanel } from "./PlaybackDebugLogPanel";
 import { formatFileSize } from "./format";
 
 export interface SettingsViewProps {
+  readonly profiles: ProfilesController;
   readonly eq: EqualizerController;
   readonly libraryRoots: LibraryRootsController;
   readonly librarySettings: LibrarySettingsController;
@@ -51,6 +54,7 @@ const QUALITY_LABELS: Readonly<Record<OfflineDownloadQuality, string>> = {
 };
 
 export function SettingsView({
+  profiles,
   eq,
   libraryRoots,
   librarySettings,
@@ -75,6 +79,9 @@ export function SettingsView({
 
   return (
     <div className="panel-scroll settings-view">
+      {/* 0. Household Profiles */}
+      <ManageProfilesSection profilesController={profiles} isOnline={isOnline} />
+
       {/* 1. Playback & Audio */}
       <section className="settings-group" aria-label="Playback and Audio">
         <div className="settings-group-header">

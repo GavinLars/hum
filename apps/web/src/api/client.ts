@@ -53,6 +53,12 @@ import {
 import { type LyricsApiClientMethods, createLyricsApiMethods } from "./lyrics-types.js";
 import { type MetadataApiClientMethods, createMetadataApiMethods } from "./metadata-types.js";
 import { type PlaylistApiClientMethods, createPlaylistApiMethods } from "./playlist-types.js";
+import {
+  type ProfileApiClientMethods,
+  type ProfilesListResponse,
+  type SelectProfileResponse,
+  createProfileApiMethods,
+} from "./profile-types.js";
 import { type RadioApiClientMethods, createRadioApiMethods } from "./radio-types.js";
 import {
   type SearchApiClientMethods,
@@ -83,6 +89,7 @@ export type {
   AddPlaylistTracksResponse,
   PlaylistDetailResponse,
 } from "./playlist-types.js";
+export type { ProfilesListResponse, SelectProfileResponse };
 export { type UniversalSearchParams, buildUniversalSearchQueryString };
 export type {
   CreateSmartPlaylistInput,
@@ -242,6 +249,7 @@ export interface HumApiClient
     LyricsApiClientMethods,
     MetadataApiClientMethods,
     PlaylistApiClientMethods,
+    ProfileApiClientMethods,
     RadioApiClientMethods,
     SearchApiClientMethods,
     SmartPlaylistApiClientMethods,
@@ -418,6 +426,7 @@ export function createHumApiClient(
     ...createLyricsApiMethods(requestJson),
     ...createMetadataApiMethods(requestJson),
     ...createPlaylistApiMethods(requestJson, requestVoid),
+    ...createProfileApiMethods(requestJson, requestVoid),
     ...createRadioApiMethods(requestJson),
     ...createSearchApiMethods(requestJson),
     ...createSmartPlaylistApiMethods(requestJson, requestVoid),

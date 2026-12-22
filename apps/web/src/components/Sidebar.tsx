@@ -1,5 +1,6 @@
-import type { PlaylistSummary, SmartPlaylist, Tag } from "@hum/domain";
+import type { PlaylistSummary, Profile, SmartPlaylist, Tag } from "@hum/domain";
 import {
+  ArrowLeftRight,
   BarChart3,
   CloudDownload,
   Disc3,
@@ -16,6 +17,8 @@ import {
   Upload,
   WifiOff,
 } from "lucide-react";
+
+import { ProfileAvatar } from "./ProfileAvatar";
 
 export type NavigationSection =
   | "home"
@@ -83,6 +86,8 @@ export interface SidebarProps {
   readonly pendingPreferenceCount: number;
   readonly isOnline: boolean;
   readonly authEnabled: boolean;
+  readonly activeProfile?: Profile | null | undefined;
+  readonly onOpenProfilePicker?: (() => void) | undefined;
   readonly onSelectSection: (section: NavigationSection) => void;
   readonly onSelectTag: (tagName: string | null) => void;
   readonly onSelectPlaylist: (playlistId: string | null) => void;
@@ -108,6 +113,8 @@ export function Sidebar({
   pendingPreferenceCount,
   isOnline,
   authEnabled,
+  activeProfile,
+  onOpenProfilePicker,
   onSelectSection,
   onSelectTag,
   onSelectPlaylist,
@@ -158,6 +165,29 @@ export function Sidebar({
       </div>
 
       <nav className="sidebar-nav">
+        {activeProfile && onOpenProfilePicker ? (
+          <button
+            type="button"
+            className="sidebar-profile-trigger"
+            disabled={!isOnline}
+            onClick={onOpenProfilePicker}
+            aria-label={`Active Profile: ${activeProfile.name}. Switch Profile`}
+          >
+            <ProfileAvatar
+              name={activeProfile.name}
+              avatarColor={activeProfile.avatarColor}
+              size="sm"
+              hasPin={activeProfile.hasPin}
+              showPinBadge
+            />
+            <span className="sidebar-profile-copy">
+              <span className="sidebar-profile-name">{activeProfile.name}</span>
+              <span className="sidebar-profile-hint">Switch Profile</span>
+            </span>
+            <ArrowLeftRight size={14} className="sidebar-profile-hint" />
+          </button>
+        ) : null}
+
         <button
           type="button"
           className="sidebar-search-trigger"

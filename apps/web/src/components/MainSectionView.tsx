@@ -18,6 +18,7 @@ import type { LibraryRootsController } from "../hooks/use-library-roots";
 import type { LibrarySettingsController } from "../hooks/use-library-settings";
 import type { PaginatedTracksState } from "../hooks/use-paginated-tracks";
 import type { PlaylistsController } from "../hooks/use-playlists";
+import type { ProfilesController } from "../hooks/use-profiles";
 import type { RecapController } from "../hooks/use-recap";
 import type { SmartPlaylistsController } from "../hooks/use-smart-playlists";
 import type { VibesController } from "../hooks/use-vibes";
@@ -58,6 +59,7 @@ export interface MainSectionViewProps {
   readonly libraryRoots: LibraryRootsController;
   readonly librarySettings: LibrarySettingsController;
   readonly familyMode: FamilyModeController;
+  readonly profiles: ProfilesController;
   readonly eq: EqualizerController;
   readonly onOpenEq: () => void;
   readonly onOpenHiddenLiveDrawer: () => void;
@@ -111,6 +113,7 @@ export function MainSectionView({
   libraryRoots,
   librarySettings,
   familyMode,
+  profiles,
   eq,
   onOpenEq,
   onOpenHiddenLiveDrawer,
@@ -314,6 +317,7 @@ export function MainSectionView({
     return (
       <LazyViewBoundary resetKey="settings" label="Settings">
         <LazySettingsView
+          profiles={profiles}
           eq={eq}
           libraryRoots={libraryRoots}
           librarySettings={librarySettings}

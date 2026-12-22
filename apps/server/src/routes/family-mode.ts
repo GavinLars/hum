@@ -3,6 +3,7 @@ import type { MediaStreamer } from "@hum/media-streamer";
 import { Hono } from "hono";
 import type { CleanReleaseFinder } from "../clean-release-finder.js";
 import { ApiError } from "../errors.js";
+import { getActiveProfileId } from "../profile-session.js";
 import {
   FamilyModeReviewQuerySchema,
   IdParamSchema,
@@ -27,19 +28,22 @@ export function createFamilyModeRoutes({
   const routes = new Hono();
 
   routes.get("/family-mode/status", (c) => {
-    const familyMode = db.settings.getFamilyMode();
+    const profileId = getActiveProfileId(c);
+    const familyMode = db.settings.getFamilyMode(profileId);
     c.header("Cache-Control", "no-store");
     return c.json(db.cleanVariants.getStatus(familyMode));
   });
 
   routes.get("/family-mode/review", (c) => {
+    const profileId = getActiveProfileId(c);
     const query = parseQuery(c, FamilyModeReviewQuerySchema);
     const items = db.cleanVariants.listExplicitTracksForReview({
       filter: query.filter,
       query: query.q,
       limit: query.limit,
+      profileId,
     });
-    const status = db.cleanVariants.getStatus(db.settings.getFamilyMode());
+    const status = db.cleanVariants.getStatus(db.settings.getFamilyMode(profileId));
     c.header("Cache-Control", "no-store");
     return c.json({
       items,
@@ -55,16 +59,18 @@ export function createFamilyModeRoutes({
   });
 
   routes.put("/tracks/:id/content-rating", async (c) => {
+    const profileId = getActiveProfileId(c);
     const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Track id");
     const body = await parseJsonBody(c, SetContentRatingBodySchema);
     const track = db.tracks.setContentRating(id, body.contentRating, "manual");
     if (!track) {
       throw new ApiError(404, "NOT_FOUND", `Track "${id}" not found`);
     }
-    return c.json({ track });
+    return c.json({ track: db.tracks.getById(id, profileId) ?? track });
   });
 
   routes.put("/tracks/:id/clean-variant", async (c) => {
+    const profileId = getActiveProfileId(c);
     const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Track id");
     const body = await parseJsonBody(c, PutCleanVariantBodySchema);
 
@@ -74,7 +80,7 @@ export function createFamilyModeRoutes({
     }
 
     const cleanVariant = db.cleanVariants.setVariant(id, body);
-    const track = db.tracks.getById(id);
+    const track = db.tracks.getById(id, profileId);
     if (!track) {
       throw new ApiError(404, "NOT_FOUND", `Track "${id}" not found`);
     }
@@ -82,19 +88,21 @@ export function createFamilyModeRoutes({
   });
 
   routes.delete("/tracks/:id/clean-variant", (c) => {
+    const profileId = getActiveProfileId(c);
     const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Track id");
-    const existing = db.tracks.getById(id);
+    const existing = db.tracks.getById(id, profileId);
     if (!existing) {
       throw new ApiError(404, "NOT_FOUND", `Track "${id}" not found`);
     }
     db.cleanVariants.deleteByTrackId(id);
-    const track = db.tracks.getById(id);
+    const track = db.tracks.getById(id, profileId);
     return c.json({ track: track ?? existing });
   });
 
   routes.get("/tracks/:id/clean-releases", async (c) => {
+    const profileId = getActiveProfileId(c);
     const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Track id");
-    const track = db.tracks.getById(id);
+    const track = db.tracks.getById(id, profileId);
     if (!track) {
       throw new ApiError(404, "NOT_FOUND", `Track "${id}" not found`);
     }

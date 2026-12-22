@@ -17,10 +17,12 @@ import type { FileUploadsController } from "../hooks/use-file-uploads";
 import type { LibrarySettingsController } from "../hooks/use-library-settings";
 import type { PlaylistModalsController } from "../hooks/use-playlist-modals";
 import type { PlaylistsController } from "../hooks/use-playlists";
+import type { ProfilesController } from "../hooks/use-profiles";
 import { AddToPlaylistModal } from "./AddToPlaylistModal";
 import { HiddenLiveTracksDrawer } from "./HiddenLiveTracksDrawer";
 import { LazyViewBoundary } from "./LazyViewBoundary";
 import { PlaylistEditorModal } from "./PlaylistEditorModal";
+import { ProfilePickerModal } from "./ProfilePickerModal";
 import { TrackMetadataDrawer } from "./TrackMetadataDrawer";
 import { UniversalSearchModal } from "./UniversalSearchModal";
 import { UploadDropzone } from "./UploadDropzone";
@@ -38,9 +40,11 @@ export interface AppOverlaysProps {
   readonly activeTrackId: string | null;
   readonly librarySettings: LibrarySettingsController;
   readonly familyMode: FamilyModeController;
+  readonly profiles: ProfilesController;
   readonly manualPlaylists: PlaylistsController;
   readonly playlistModals: PlaylistModalsController;
   readonly uploads: FileUploadsController;
+  readonly onManageProfiles: () => void;
   readonly onCloseMetadataDrawer: () => void;
   readonly onCloseHiddenLiveDrawer: () => void;
   readonly onCloseUniversalSearch: () => void;
@@ -74,9 +78,11 @@ export function AppOverlays({
   activeTrackId,
   librarySettings,
   familyMode,
+  profiles,
   manualPlaylists,
   playlistModals,
   uploads,
+  onManageProfiles,
   onCloseMetadataDrawer,
   onCloseHiddenLiveDrawer,
   onCloseUniversalSearch,
@@ -181,6 +187,12 @@ export function AppOverlays({
         isDragging={uploads.isDraggingFiles}
         uploads={uploads.uploads}
         onDismissUploads={uploads.dismissUploads}
+      />
+
+      <ProfilePickerModal
+        profilesController={profiles}
+        isOnline={isOnline}
+        onManageProfiles={onManageProfiles}
       />
     </>
   );

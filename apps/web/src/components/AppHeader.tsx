@@ -4,6 +4,7 @@ import {
   type ArtistListSortField,
   ArtistListSortFieldSchema,
   type PlaylistSummary,
+  type Profile,
   type SmartPlaylist,
   type SortDirection,
   type Tag,
@@ -29,6 +30,7 @@ import type { LibraryBrowseMode } from "../hooks/use-library-browse";
 import type { LibrarySettingsController } from "../hooks/use-library-settings";
 import type { SmartPlaylistBuilderMode } from "../hooks/use-smart-playlists";
 import { MobileLibraryOptionsMenu } from "./MobileLibraryOptionsMenu";
+import { ProfileAvatar } from "./ProfileAvatar";
 import type { NavigationSection } from "./Sidebar";
 
 const SORT_LABELS: Readonly<Record<TrackListSortField, string>> = {
@@ -195,6 +197,8 @@ export interface AppHeaderProps {
   readonly onSelectTag: (tagName: string | null) => void;
   readonly onDismissError: () => void;
   readonly librarySettings?: LibrarySettingsController | undefined;
+  readonly activeProfile?: Profile | null | undefined;
+  readonly onOpenProfilePicker?: (() => void) | undefined;
   readonly onOpenHiddenLiveDrawer?: (() => void) | undefined;
   readonly onOpenFamilyModeDrawer?: (() => void) | undefined;
 }
@@ -240,6 +244,8 @@ export function AppHeader({
   onSelectTag,
   onDismissError,
   librarySettings,
+  activeProfile,
+  onOpenProfilePicker,
   onOpenHiddenLiveDrawer,
   onOpenFamilyModeDrawer,
 }: AppHeaderProps): React.JSX.Element {
@@ -343,6 +349,22 @@ export function AppHeader({
             >
               <Settings size={18} />
             </button>
+            {activeProfile && onOpenProfilePicker ? (
+              <button
+                type="button"
+                className="top-bar-profile-btn"
+                disabled={!isOnline}
+                onClick={onOpenProfilePicker}
+                aria-label={`Switch Profile (current: ${activeProfile.name})`}
+                title={`Profile: ${activeProfile.name} — Switch Profile`}
+              >
+                <ProfileAvatar
+                  name={activeProfile.name}
+                  avatarColor={activeProfile.avatarColor}
+                  size="xs"
+                />
+              </button>
+            ) : null}
           </div>
         </div>
 

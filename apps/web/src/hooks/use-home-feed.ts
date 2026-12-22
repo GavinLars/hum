@@ -1,9 +1,10 @@
-import type {
-  AlbumSummary,
-  HomeFeedResponse,
-  PlaybackContextSource,
-  Track,
-  Vibe,
+import {
+  type AlbumSummary,
+  DEFAULT_PROFILE_ID,
+  type HomeFeedResponse,
+  type PlaybackContextSource,
+  type Track,
+  type Vibe,
 } from "@hum/domain";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { defaultApiClient } from "../api/client";
@@ -13,6 +14,7 @@ import {
 } from "../player/playback-session-storage";
 
 export interface UseHomeFeedOptions {
+  readonly profileId?: string | undefined;
   readonly isAuthenticated: boolean;
   readonly isOnline: boolean;
   readonly isActiveSection: boolean;
@@ -50,6 +52,7 @@ function replaceTrackInList(tracks: readonly Track[], updated: Track): readonly 
 }
 
 export function useHomeFeed({
+  profileId = DEFAULT_PROFILE_ID,
   isAuthenticated,
   isOnline,
   isActiveSection,
@@ -62,21 +65,28 @@ export function useHomeFeed({
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [refreshNonce, setRefreshNonce] = useState(0);
   const [persistedSession, setPersistedSession] = useState<PersistedPlaybackSession | null>(() =>
-    readPlaybackSession(),
+    readPlaybackSession(undefined, profileId),
   );
   const hasLoadedRef = useRef(false);
+  const loadedProfileIdRef = useRef(profileId);
 
   const refresh = useCallback((): void => {
     setRefreshNonce((prev) => prev + 1);
   }, []);
 
-  // Re-hydrate persisted session whenever user returns to Home so Continue Listening stays fresh.
+  // Re-hydrate persisted session whenever user returns to Home or switches Profile.
   useEffect(() => {
-    if (isActiveSection) {
-      setPersistedSession(readPlaybackSession());
+    if (isActiveSection || loadedProfileIdRef.current !== profileId) {
+      setPersistedSession(readPlaybackSession(undefined, profileId));
     }
-  }, [isActiveSection]);
+    if (loadedProfileIdRef.current !== profileId) {
+      loadedProfileIdRef.current = profileId;
+      hasLoadedRef.current = false;
+      setFeed(null);
+    }
+  }, [isActiveSection, profileId]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: profileId intentionally refetches Home shelves for the new Profile.
   useEffect(() => {
     if (!isAuthenticated || !isOnline) {
       return;
@@ -113,7 +123,7 @@ export function useHomeFeed({
     return () => {
       controller.abort();
     };
-  }, [isActiveSection, isAuthenticated, isOnline, refreshNonce]);
+  }, [isActiveSection, isAuthenticated, isOnline, profileId, refreshNonce]);
 
   const syncTrack = useCallback((updated: Track): void => {
     setFeed((prev) => {
