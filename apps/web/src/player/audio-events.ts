@@ -346,7 +346,9 @@ export function attachAudioElementListeners(ctx: AttachAudioListenersContext): (
     ctx.setIsPlaying(false);
     ctx.getListeningTracker()?.onPause(audio.currentTime);
     updateMediaSessionPlaybackState(ctx.getLoadedTrackId() ? "paused" : "none");
-    ctx.onAudioPaused?.();
+    if (!audio.ended) {
+      ctx.onAudioPaused?.();
+    }
     logEvent("pause");
   };
 

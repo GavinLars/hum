@@ -374,6 +374,7 @@ export function createDesktopCrossfadeEngine<
       return false;
     }
 
+    stageNonce += 1;
     clearCompletionTimer();
     abortAnalysisFetch();
     detachDeckListeners();
@@ -511,7 +512,19 @@ export function createDesktopCrossfadeEngine<
 
       const activeAudio = options.getActiveAudio();
       const loadedTrackId = options.getLoadedTrackId();
-      if (!activeAudio || !loadedTrackId || activeAudio.paused || activeAudio.ended) {
+      if (!activeAudio || !loadedTrackId) {
+        if (phase === "crossfading") {
+          cancel();
+        }
+        return;
+      }
+      if (activeAudio.ended) {
+        if (phase === "crossfading") {
+          finalizeCrossfade();
+        }
+        return;
+      }
+      if (activeAudio.paused) {
         if (phase === "crossfading") {
           cancel();
         }

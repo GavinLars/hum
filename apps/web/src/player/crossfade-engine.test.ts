@@ -72,6 +72,7 @@ interface FakeDeckController {
   setDuration(seconds: number): void;
   setReadyState(readyState: number): void;
   setPaused(paused: boolean): void;
+  setEnded(ended: boolean): void;
   setPlayFailure(err: Error | null): void;
   dispatch(type: string): void;
   listenerCount(type?: string): number;
@@ -189,6 +190,9 @@ function createFakeDeck(label: string, durationSeconds = 180): FakeDeckControlle
     },
     setPaused(next: boolean) {
       paused = next;
+    },
+    setEnded(next: boolean) {
+      ended = next;
     },
     setPlayFailure(err: Error | null) {
       playError = err;
@@ -1114,6 +1118,331 @@ describe("createDesktopCrossfadeEngine", () => {
       expect(emitted[0]?.completed).toBe(true);
       expect(loadedTrackId).toBe("t2");
       expect(adapter.getActiveAudio()).toBe(deckB.audio);
+    } finally {
+      detach();
+      crossfadeEngine.dispose();
+    }
+  });
+
+  it("promotes Deck B at its in-flight currentTime across the real browser pause (ended=true) -> ended sequence without restarting", () => {
+    vi.useFakeTimers();
+    let clockMs = Date.parse("2026-12-23T01:00:00.000Z");
+
+    const deckA = createFakeDeck("A", 180);
+    deckA.setPaused(false);
+    const deckB = createFakeDeck("B", 180);
+    const webAudio = createFakeWebAudioBridge();
+    const t1 = makeTrack("t1", { durationSeconds: 180 });
+    const t2 = makeTrack("t2", { durationSeconds: 180 });
+    const tracks = new Map<string, Track>([
+      [t1.id, t1],
+      [t2.id, t2],
+    ]);
+
+    const adapter = createSwappableAudioAdapter(deckA.audio);
+    let activeAudio = deckA.audio;
+    let loadedTrackId: string | null = "t1";
+    let loadNonce = 1;
+    let activeSource: PlaybackAudioSource = "sw-or-network";
+    let lastKnownTime = 0;
+    let queueState = createQueue(["t1", "t2"], 0);
+    const emitted: FlushedPlayEvent[] = [];
+
+    const tracker = createListeningTracker({ now: () => clockMs });
+    tracker.selectTrack("t1", 180);
+    tracker.onPlaying(0);
+    clockMs += 175_000;
+    tracker.onTimeUpdate(175, false, 1);
+
+    const prewarmScheduler: QueuePrewarmScheduler = {
+      schedule: vi.fn(),
+      cancel: vi.fn(),
+      dispose: vi.fn(),
+    };
+
+    const crossfadeEngine = createDesktopCrossfadeEngine({
+      webAudioEngine: webAudio.bridge,
+      createStagingAudio: () => deckB.audio,
+      getActiveAudio: () => activeAudio,
+      getQueueState: () => queueState,
+      getTrackById: (id) => tracks.get(id) ?? null,
+      getLoadedTrackId: () => loadedTrackId,
+      getFamilyMode: () => false,
+      getSleepTimerState: () => ({ mode: "off", isFadingOut: false }),
+      getConfig: () => ({
+        crossfadeSeconds: 5,
+        smartCrossfade: false,
+        eqEnabled: false,
+        loudnessNormalizationEnabled: false,
+      }),
+      getVolumeAndMuted: () => ({ volume: 0.9, muted: false }),
+      getTrackStreamUrl: (id) => `/api/tracks/${id}/stream`,
+      onPromoteDeck: (promotion) => {
+        const flushed = tracker.flush({
+          completed: true,
+          mediaCurrentTimeSeconds: promotion.outgoingEndedTimeSeconds,
+        });
+        if (flushed) {
+          emitted.push(flushed);
+        }
+        tracker.selectTrack(promotion.nextTrack.id, promotion.nextTrack.durationSeconds);
+        tracker.onPlaying(promotion.newAudio.currentTime);
+        loadNonce += 1;
+        loadedTrackId = promotion.nextTrack.id;
+        activeAudio = promotion.newAudio;
+        adapter.swapTo(promotion.newAudio);
+        queueState = promotion.nextQueueState;
+      },
+      isIosWebKit: () => false,
+    });
+
+    const detach = attachAudioElementListeners({
+      audio: adapter,
+      getLoadedTrackId: () => loadedTrackId,
+      setLoadedTrackId: (id) => {
+        loadedTrackId = id;
+      },
+      getQueueState: () => queueState,
+      getTrackById: (id) => tracks.get(id) ?? null,
+      getTrackStreamUrl: (id) => `/api/tracks/${id}/stream`,
+      getLoadNonce: () => loadNonce,
+      advanceLoadNonce: () => {
+        loadNonce += 1;
+        return loadNonce;
+      },
+      getListeningTracker: () => tracker,
+      getOfflineFallbackTriedTrack: () => null,
+      setOfflineFallbackTriedTrack: vi.fn(),
+      resolveOfflineAudioUrl: () => undefined,
+      setActiveBlobUrl: vi.fn(),
+      getActiveSource: () => activeSource,
+      setActiveSource: (src) => {
+        activeSource = src;
+      },
+      getLastKnownTime: () => lastKnownTime,
+      setLastKnownTime: (sec) => {
+        lastKnownTime = sec;
+      },
+      setMediaSessionTrack: vi.fn(),
+      commitQueueState: (next) => {
+        queueState = next;
+      },
+      setIsPlaying: vi.fn(),
+      setIsBuffering: vi.fn(),
+      setCurrentTime: vi.fn(),
+      setDuration: vi.fn(),
+      setErrorMessage: vi.fn(),
+      setStatusNotice: vi.fn(),
+      getConsecutiveOfflineSkips: () => 0,
+      incrementConsecutiveOfflineSkips: () => 1,
+      resetConsecutiveOfflineSkips: vi.fn(),
+      emitPlayEvent: (ev) => {
+        if (ev) {
+          emitted.push(ev);
+        }
+      },
+      revokeActiveBlobUrl: vi.fn(),
+      prewarmScheduler,
+      startPlayback: vi.fn(),
+      onBeforeEnded: () => crossfadeEngine.completeIfInFlight(),
+      onTimeProgress: (t, d) => crossfadeEngine.onTimeUpdate(t, d),
+      onAudioPaused: () => crossfadeEngine.cancel(),
+      playbackLog: createPlaybackDebugLog(),
+    });
+
+    try {
+      // Stage and enter crossfading at 175s
+      deckA.setCurrentTime(165);
+      deckA.dispatch("timeupdate");
+      deckB.dispatch("canplay");
+      deckA.setCurrentTime(175);
+      deckA.dispatch("timeupdate");
+      expect(crossfadeEngine.getPhase()).toBe("crossfading");
+
+      // Deck B has played 4.8s into Track B while Track A reaches EOF
+      clockMs += 4_800;
+      deckB.setCurrentTime(4.8);
+      deckA.setCurrentTime(180);
+      deckA.setPaused(true);
+      deckA.setEnded(true);
+
+      // HTML5 Media Element spec: browser fires `pause` (with ended === true) BEFORE `ended`
+      deckA.dispatch("pause");
+      expect(crossfadeEngine.getPhase()).toBe("crossfading");
+      expect(webAudio.cancelCrossfade).not.toHaveBeenCalled();
+      expect(deckB.audio.paused).toBe(false);
+      expect(deckB.audio.src).toBe("/api/tracks/t2/stream");
+
+      // Immediately followed by `ended` -> promotes Deck B cleanly at 4.8s without restarting
+      deckA.dispatch("ended");
+      expect(crossfadeEngine.getPhase()).toBe("idle");
+      expect(loadedTrackId).toBe("t2");
+      expect(adapter.getActiveAudio()).toBe(deckB.audio);
+      expect(deckB.audio.currentTime).toBe(4.8);
+      expect(deckB.audio.paused).toBe(false);
+      expect(deckB.audio.src).toBe("/api/tracks/t2/stream");
+
+      // clearAudioElement was called on old Deck A, NOT Deck B
+      expect(deckA.audio.paused).toBe(true);
+      expect(deckA.audio.src).toBe("");
+      expect(crossfadeEngine.getStagingAudio()).toBe(deckA.audio);
+
+      // Advancing timers past completionTimer must remain idempotent
+      vi.advanceTimersByTime(6_000);
+      expect(emitted).toHaveLength(1);
+      expect(emitted[0]?.trackId).toBe("t1");
+      expect(emitted[0]?.completed).toBe(true);
+    } finally {
+      detach();
+      crossfadeEngine.dispose();
+    }
+  });
+
+  it("cancels Deck B immediately on manual pause (ended=false) during crossfade and finalizes if timeupdate sees ended=true", () => {
+    vi.useFakeTimers();
+
+    const deckA = createFakeDeck("A", 180);
+    deckA.setPaused(false);
+    const deckB = createFakeDeck("B", 180);
+    const webAudio = createFakeWebAudioBridge();
+    const t1 = makeTrack("t1", { durationSeconds: 180 });
+    const t2 = makeTrack("t2", { durationSeconds: 180 });
+    const tracks = new Map<string, Track>([
+      [t1.id, t1],
+      [t2.id, t2],
+    ]);
+
+    const adapter = createSwappableAudioAdapter(deckA.audio);
+    let activeAudio = deckA.audio;
+    let loadedTrackId: string | null = "t1";
+    let loadNonce = 1;
+    let queueState = createQueue(["t1", "t2"], 0);
+    const promotions: CrossfadeDeckPromotion<CrossfadeAudioElement>[] = [];
+
+    const prewarmScheduler: QueuePrewarmScheduler = {
+      schedule: vi.fn(),
+      cancel: vi.fn(),
+      dispose: vi.fn(),
+    };
+
+    const crossfadeEngine = createDesktopCrossfadeEngine({
+      webAudioEngine: webAudio.bridge,
+      createStagingAudio: () => deckB.audio,
+      getActiveAudio: () => activeAudio,
+      getQueueState: () => queueState,
+      getTrackById: (id) => tracks.get(id) ?? null,
+      getLoadedTrackId: () => loadedTrackId,
+      getFamilyMode: () => false,
+      getSleepTimerState: () => ({ mode: "off", isFadingOut: false }),
+      getConfig: () => ({
+        crossfadeSeconds: 5,
+        smartCrossfade: false,
+        eqEnabled: false,
+        loudnessNormalizationEnabled: false,
+      }),
+      getVolumeAndMuted: () => ({ volume: 0.9, muted: false }),
+      getTrackStreamUrl: (id) => `/api/tracks/${id}/stream`,
+      onPromoteDeck: (promotion) => {
+        promotions.push(promotion);
+        loadedTrackId = promotion.nextTrack.id;
+        activeAudio = promotion.newAudio;
+        adapter.swapTo(promotion.newAudio);
+        queueState = promotion.nextQueueState;
+      },
+      isIosWebKit: () => false,
+    });
+
+    const detach = attachAudioElementListeners({
+      audio: adapter,
+      getLoadedTrackId: () => loadedTrackId,
+      setLoadedTrackId: (id) => {
+        loadedTrackId = id;
+      },
+      getQueueState: () => queueState,
+      getTrackById: (id) => tracks.get(id) ?? null,
+      getTrackStreamUrl: (id) => `/api/tracks/${id}/stream`,
+      getLoadNonce: () => loadNonce,
+      advanceLoadNonce: () => {
+        loadNonce += 1;
+        return loadNonce;
+      },
+      getListeningTracker: () => null,
+      getOfflineFallbackTriedTrack: () => null,
+      setOfflineFallbackTriedTrack: vi.fn(),
+      resolveOfflineAudioUrl: () => undefined,
+      setActiveBlobUrl: vi.fn(),
+      getActiveSource: () => "sw-or-network",
+      setActiveSource: vi.fn(),
+      getLastKnownTime: () => 0,
+      setLastKnownTime: vi.fn(),
+      setMediaSessionTrack: vi.fn(),
+      commitQueueState: (next) => {
+        queueState = next;
+      },
+      setIsPlaying: vi.fn(),
+      setIsBuffering: vi.fn(),
+      setCurrentTime: vi.fn(),
+      setDuration: vi.fn(),
+      setErrorMessage: vi.fn(),
+      setStatusNotice: vi.fn(),
+      getConsecutiveOfflineSkips: () => 0,
+      incrementConsecutiveOfflineSkips: () => 1,
+      resetConsecutiveOfflineSkips: vi.fn(),
+      emitPlayEvent: vi.fn(),
+      revokeActiveBlobUrl: vi.fn(),
+      prewarmScheduler,
+      startPlayback: vi.fn(),
+      onBeforeEnded: () => crossfadeEngine.completeIfInFlight(),
+      onTimeProgress: (t, d) => crossfadeEngine.onTimeUpdate(t, d),
+      onAudioPaused: () => crossfadeEngine.cancel(),
+      playbackLog: createPlaybackDebugLog(),
+    });
+
+    try {
+      // 1. Manual pause (ended === false) during crossfade must cancel Deck B immediately
+      deckA.setCurrentTime(165);
+      deckA.dispatch("timeupdate");
+      deckB.dispatch("canplay");
+      deckA.setCurrentTime(175);
+      deckA.dispatch("timeupdate");
+      expect(crossfadeEngine.getPhase()).toBe("crossfading");
+
+      deckA.setPaused(true);
+      deckA.setEnded(false);
+      deckA.dispatch("pause");
+      expect(crossfadeEngine.getPhase()).toBe("idle");
+      expect(deckB.audio.paused).toBe(true);
+      expect(deckB.audio.src).toBe("");
+      expect(webAudio.cancelCrossfade).toHaveBeenCalledWith(deckA.audio, deckB.audio);
+      vi.advanceTimersByTime(6_000);
+      expect(promotions).toHaveLength(0);
+
+      // 2. Resume, re-enter crossfade, and simulate final timeupdate arriving with ended === true
+      deckA.setPaused(false);
+      deckA.setCurrentTime(165);
+      deckA.dispatch("timeupdate");
+      deckB.dispatch("canplay");
+      deckA.setCurrentTime(175);
+      deckA.dispatch("timeupdate");
+      expect(crossfadeEngine.getPhase()).toBe("crossfading");
+
+      deckB.setCurrentTime(4.9);
+      deckA.setCurrentTime(180);
+      deckA.setPaused(true);
+      deckA.setEnded(true);
+      deckA.dispatch("timeupdate");
+
+      expect(crossfadeEngine.getPhase()).toBe("idle");
+      expect(promotions).toHaveLength(1);
+      expect(adapter.getActiveAudio()).toBe(deckB.audio);
+      expect(deckB.audio.currentTime).toBe(4.9);
+      expect(deckB.audio.paused).toBe(false);
+      expect(deckA.audio.src).toBe("");
+
+      // Subsequent ended event and timer expiration stay idempotent
+      deckA.dispatch("ended");
+      vi.advanceTimersByTime(6_000);
+      expect(promotions).toHaveLength(1);
     } finally {
       detach();
       crossfadeEngine.dispose();

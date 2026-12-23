@@ -175,6 +175,7 @@ function createHarness(options: {
   readonly online?: boolean;
   readonly offlineWithoutSw?: boolean;
   readonly resolveOfflineAudioUrl?: (trackId: string) => Promise<string | null>;
+  readonly onAudioPaused?: () => void;
   readonly watchdogIntervalMs?: number;
   readonly watchdogMaxStallTicks?: number;
 }) {
@@ -296,6 +297,7 @@ function createHarness(options: {
     startPlayback: (el) => {
       void el.play();
     },
+    onAudioPaused: options.onAudioPaused,
     isOnline: () => options.online ?? true,
     isOfflineWithoutSwController: () => options.offlineWithoutSw ?? false,
     playbackLog,
@@ -609,6 +611,30 @@ describe("audio-events synchronous ended handoff, offline auto-skip & watchdog",
     const ctxPlayIdx = h.callOrder.lastIndexOf("audio.play");
     expect(ctxSrcIdx).toBeGreaterThan(manualPlayIdx);
     expect(ctxPlayIdx).toBeGreaterThan(ctxSrcIdx);
+
+    h.cleanup();
+  });
+
+  it("calls onAudioPaused on manual pause (ended === false) but ignores natural end-of-track pause (ended === true)", () => {
+    const onAudioPaused = vi.fn();
+    const h = createHarness({
+      trackIds: ["trk-1", "trk-2"],
+      onAudioPaused,
+    });
+
+    // Manual pause while track is still mid-playback -> cancels active crossfade
+    h.fake.audio.currentTime = 45;
+    h.fake.setPaused(true);
+    h.fake.setEnded(false);
+    h.fake.dispatch("pause");
+    expect(onAudioPaused).toHaveBeenCalledTimes(1);
+
+    // Browser end-of-track pause fired immediately before `ended` -> must NOT cancel crossfade
+    h.fake.audio.currentTime = 180;
+    h.fake.setPaused(true);
+    h.fake.setEnded(true);
+    h.fake.dispatch("pause");
+    expect(onAudioPaused).toHaveBeenCalledTimes(1);
 
     h.cleanup();
   });
