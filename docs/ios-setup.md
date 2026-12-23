@@ -49,7 +49,7 @@ You do **not** need a macOS VM to compile, run Swift tests, sign with your appro
 
 1. Complete **Section 2** above (register your explicit App ID with **CarPlay Audio App** checked, and create the app in App Store Connect).
 2. In **[appstoreconnect.apple.com](https://appstoreconnect.apple.com)** -> **Users and Access** -> **Integrations** -> **App Store Connect API** -> **Team Keys**:
-   - Click **+** to generate a new key (Role: **App Manager** or **Admin**), e.g., `hum-github-actions`.
+   - Click **+** to generate a new key (Role: **Admin** — required for Apple Cloud Managed Distribution Signing), e.g., `hum-github-actions`.
    - Download the `.p8` private key file (shown once) and note the **Key ID** and **Issuer ID**.
 3. Base64-encode the `.p8` file on Windows PowerShell:
    ```powershell
