@@ -108,6 +108,8 @@ export type {
 } from "./smart-playlist-types.js";
 export {
   type GetRecapParams,
+  type RecapHistoryDaysResponse,
+  type RecapHistoryEventsResponse,
   type RecordPlayEventOptions,
   type RecordPlayEventResponse,
   buildGetRecapQueryString,

@@ -6,6 +6,7 @@ import { applyAudioFeaturesMigration } from "./migrations/0017-audio-features.js
 import { applyAutoVibeTagsMigration } from "./migrations/0018-auto-vibe-tags.js";
 import { applyAudioAnalysisLoudnessFlagMigration } from "./migrations/0019-audio-analysis-loudness-flag.js";
 import { applyDjFeedbackMigration } from "./migrations/0020-dj-feedback.js";
+import { applyPlayEventDedupMigration } from "./migrations/0020a-play-event-dedup.js";
 
 export interface MigrationDefinition {
   readonly id: string;
@@ -580,6 +581,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_smart_playlists_name_nocase
       "Create Profile-scoped dj_feedback table for adaptive hum DJ chapter completions, early skips, and pivots",
     sql: "",
     apply: applyDjFeedbackMigration,
+  },
+  {
+    id: "0020a_play_event_dedup",
+    description:
+      "Idempotently collapse exact duplicate play_events rows and add idx_play_events_profile_track_played_at",
+    sql: "",
+    apply: applyPlayEventDedupMigration,
   },
 ];
 

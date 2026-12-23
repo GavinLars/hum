@@ -3,6 +3,9 @@ import { Hono } from "hono";
 import { ApiError } from "../errors.js";
 import { getActiveProfileId } from "../profile-session.js";
 import {
+  DeleteRecapHistoryBodySchema,
+  GetRecapHistoryDaysQuerySchema,
+  GetRecapHistoryEventsQuerySchema,
   GetRecapQuerySchema,
   IdParamSchema,
   RecordPlayEventBodySchema,
@@ -39,6 +42,30 @@ export function createStatsRoutes({ db }: StatsRoutesDeps): Hono {
     });
     c.header("Cache-Control", "no-store");
     return c.json(recap);
+  });
+
+  routes.get("/recap/history/days", (c) => {
+    const profileId = getActiveProfileId(c);
+    const query = parseQuery(c, GetRecapHistoryDaysQuerySchema);
+    const items = db.stats.listPlayHistoryDays(profileId, query.limit);
+    c.header("Cache-Control", "no-store");
+    return c.json({ items });
+  });
+
+  routes.get("/recap/history/events", (c) => {
+    const profileId = getActiveProfileId(c);
+    const query = parseQuery(c, GetRecapHistoryEventsQuerySchema);
+    const items = db.stats.listPlayHistoryEventsForDay(profileId, query.day);
+    c.header("Cache-Control", "no-store");
+    return c.json({ day: query.day, items });
+  });
+
+  routes.post("/recap/history/delete", async (c) => {
+    const profileId = getActiveProfileId(c);
+    const body = await parseJsonBody(c, DeleteRecapHistoryBodySchema);
+    const result = db.stats.deletePlayHistory(profileId, body);
+    c.header("Cache-Control", "no-store");
+    return c.json(result);
   });
 
   return routes;

@@ -1,8 +1,18 @@
-import type { ListeningRecap, PlaybackContextSource, RecapRange, Track } from "@hum/domain";
+import type {
+  DeleteRecapHistoryInput,
+  DeleteRecapHistoryResult,
+  ListeningRecap,
+  PlaybackContextSource,
+  RecapHistoryDaySummary,
+  RecapHistoryEvent,
+  RecapRange,
+  Track,
+} from "@hum/domain";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type HumApiClient, defaultApiClient } from "../api/client";
 
 export interface RecapController {
+  readonly profileId: string | undefined;
   readonly range: RecapRange;
   readonly recap: ListeningRecap | null;
   readonly isLoading: boolean;
@@ -13,6 +23,9 @@ export interface RecapController {
   syncTrack(updated: Track): void;
   playArtist(artist: string): Promise<void>;
   playAlbum(album: string): Promise<void>;
+  listHistoryDays(limit?: number, signal?: AbortSignal): Promise<readonly RecapHistoryDaySummary[]>;
+  listHistoryEvents(day: string, signal?: AbortSignal): Promise<readonly RecapHistoryEvent[]>;
+  deleteHistory(input: DeleteRecapHistoryInput): Promise<DeleteRecapHistoryResult>;
 }
 
 export interface UseRecapOptions {
@@ -160,8 +173,34 @@ export function useRecap(options: UseRecapOptions): RecapController {
     [apiClient],
   );
 
+  const listHistoryDays = useCallback(
+    (limit?: number, signal?: AbortSignal): Promise<readonly RecapHistoryDaySummary[]> => {
+      return apiClient.listRecapHistoryDays(limit, signal);
+    },
+    [apiClient],
+  );
+
+  const listHistoryEvents = useCallback(
+    (day: string, signal?: AbortSignal): Promise<readonly RecapHistoryEvent[]> => {
+      return apiClient.listRecapHistoryEvents(day, signal);
+    },
+    [apiClient],
+  );
+
+  const deleteHistory = useCallback(
+    async (input: DeleteRecapHistoryInput): Promise<DeleteRecapHistoryResult> => {
+      const result = await apiClient.deleteRecapHistory(input);
+      if (result.deletedCount > 0 && options.enabled) {
+        fetchRecap(range);
+      }
+      return result;
+    },
+    [apiClient, fetchRecap, options.enabled, range],
+  );
+
   return useMemo(
     () => ({
+      profileId: options.profileId,
       range,
       recap,
       isLoading,
@@ -172,11 +211,18 @@ export function useRecap(options: UseRecapOptions): RecapController {
       syncTrack,
       playArtist,
       playAlbum,
+      listHistoryDays,
+      listHistoryEvents,
+      deleteHistory,
     }),
     [
+      deleteHistory,
       errorMessage,
       isLaunchingPlayback,
       isLoading,
+      listHistoryDays,
+      listHistoryEvents,
+      options.profileId,
       playAlbum,
       playArtist,
       range,

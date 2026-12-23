@@ -25,6 +25,8 @@ export interface AudioElementLike {
   readonly duration: number;
   readonly paused: boolean;
   readonly ended: boolean;
+  readonly muted: boolean;
+  readonly volume: number;
   readonly playbackRate: number;
   readonly readyState: number;
   readonly networkState: number;
@@ -316,11 +318,18 @@ export function attachAudioElementListeners(ctx: AttachAudioListenersContext): (
     handoffToTrackSynchronously(next, nextTrackId);
   }
 
+  const syncAudioVolumeToTracker = (): void => {
+    ctx.getListeningTracker()?.onVolumeChange(audio.muted, audio.volume, audio.currentTime);
+  };
+
+  syncAudioVolumeToTracker();
+
   const handlePlay = (): void => {
     isPlayingActive = true;
     ctx.setIsPlaying(true);
     ctx.setIsBuffering(false);
     updateMediaSessionPlaybackState("playing");
+    syncAudioVolumeToTracker();
     ctx.getListeningTracker()?.onPlay(audio.currentTime);
     logEvent("play");
     watchdog.start();
@@ -332,9 +341,14 @@ export function attachAudioElementListeners(ctx: AttachAudioListenersContext): (
     ctx.setIsPlaying(true);
     ctx.setIsBuffering(false);
     updateMediaSessionPlaybackState("playing");
+    syncAudioVolumeToTracker();
     ctx.getListeningTracker()?.onPlaying(audio.currentTime);
     logEvent("playing");
     watchdog.start();
+  };
+
+  const handleVolumeChange = (): void => {
+    syncAudioVolumeToTracker();
   };
 
   const handlePause = (): void => {
@@ -356,6 +370,7 @@ export function attachAudioElementListeners(ctx: AttachAudioListenersContext): (
     if (Number.isFinite(audio.currentTime)) {
       ctx.setLastKnownTime(audio.currentTime);
       watchdog.onProgress(audio.currentTime);
+      syncAudioVolumeToTracker();
       ctx.getListeningTracker()?.onTimeUpdate(audio.currentTime, audio.paused, audio.playbackRate);
     }
     ctx.setCurrentTime(audio.currentTime);
@@ -576,6 +591,7 @@ export function attachAudioElementListeners(ctx: AttachAudioListenersContext): (
   audio.addEventListener("emptied", handleEmptied);
   audio.addEventListener("ended", handleEnded);
   audio.addEventListener("error", handleError);
+  audio.addEventListener("volumechange", handleVolumeChange);
   if (typeof window !== "undefined") {
     window.addEventListener("pagehide", handlePageHide);
   }
@@ -601,6 +617,7 @@ export function attachAudioElementListeners(ctx: AttachAudioListenersContext): (
     audio.removeEventListener("emptied", handleEmptied);
     audio.removeEventListener("ended", handleEnded);
     audio.removeEventListener("error", handleError);
+    audio.removeEventListener("volumechange", handleVolumeChange);
     if (typeof window !== "undefined") {
       window.removeEventListener("pagehide", handlePageHide);
     }

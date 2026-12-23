@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  DeleteRecapHistoryInputSchema,
+  DeleteRecapHistoryResultSchema,
   ListeningRecapSchema,
   MAX_PLAY_EVENT_SECONDS,
   PlayEventSchema,
+  RecapHistoryDaySummarySchema,
+  RecapHistoryEventSchema,
   RecapRangeSchema,
   RecordPlayEventInputSchema,
   clampPlayEventListenedSeconds,
@@ -179,5 +183,72 @@ describe("@hum/domain PlayEvent & ListeningRecap", () => {
     expect(clampPlayEventListenedSeconds(500, 20)).toBe(50); // max(20 * 2, 20 + 30) = 50
     expect(clampPlayEventListenedSeconds(90_000, 0)).toBe(MAX_PLAY_EVENT_SECONDS);
     expect(clampPlayEventListenedSeconds(-10, 200)).toBe(0);
+  });
+
+  it("validates Recap History summary, event, and discriminated-union deletion schemas", () => {
+    const daySummary = RecapHistoryDaySummarySchema.parse({
+      day: "2026-12-20",
+      playCount: 42,
+      totalSeconds: 7200,
+      topArtist: "Boards of Canada",
+      maxHourlyMinutes: 106.5,
+      hasConcurrentOverlap: true,
+    });
+    expect(daySummary.hasConcurrentOverlap).toBe(true);
+
+    const historyEvent = RecapHistoryEventSchema.parse({
+      id: "pe-1",
+      trackId: "trk-1",
+      title: "Dayvan Cowboy",
+      artist: "Boards of Canada",
+      album: "The Campfire Headphase",
+      playedAt: "2026-12-20T14:22:00.000Z",
+      listenedSeconds: 215.5,
+      completed: true,
+    });
+    expect(historyEvent.artist).toBe("Boards of Canada");
+
+    expect(
+      DeleteRecapHistoryInputSchema.parse({
+        mode: "events",
+        eventIds: ["pe-1", "pe-2"],
+      }),
+    ).toEqual({ mode: "events", eventIds: ["pe-1", "pe-2"] });
+
+    expect(
+      DeleteRecapHistoryInputSchema.parse({
+        mode: "day",
+        day: "2026-12-20",
+        artist: "Boards of Canada",
+      }),
+    ).toEqual({ mode: "day", day: "2026-12-20", artist: "Boards of Canada" });
+
+    expect(
+      DeleteRecapHistoryResultSchema.parse({
+        deletedCount: 2,
+        affectedTrackIds: ["trk-1"],
+      }),
+    ).toEqual({ deletedCount: 2, affectedTrackIds: ["trk-1"] });
+
+    // Reject invalid calendar dates, empty event lists, and unknown modes/fields
+    expect(
+      DeleteRecapHistoryInputSchema.safeParse({
+        mode: "events",
+        eventIds: [],
+      }).success,
+    ).toBe(false);
+    expect(
+      DeleteRecapHistoryInputSchema.safeParse({
+        mode: "day",
+        day: "2026-02-30",
+      }).success,
+    ).toBe(false);
+    expect(
+      DeleteRecapHistoryInputSchema.safeParse({
+        mode: "day",
+        day: "2026-12-20",
+        eventIds: ["pe-1"],
+      }).success,
+    ).toBe(false);
   });
 });

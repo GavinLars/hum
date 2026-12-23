@@ -1,8 +1,16 @@
 import {
+  type DeleteRecapHistoryInput,
+  type DeleteRecapHistoryResult,
+  DeleteRecapHistoryResultSchema,
   type ListeningRecap,
   ListeningRecapSchema,
   type PlayEvent,
   PlayEventSchema,
+  RecapHistoryDateSchema,
+  type RecapHistoryDaySummary,
+  RecapHistoryDaySummarySchema,
+  type RecapHistoryEvent,
+  RecapHistoryEventSchema,
   type RecapRange,
   type RecordPlayEventInput,
   type Track,
@@ -22,6 +30,25 @@ export const RecordPlayEventResponseSchema: z.ZodType<RecordPlayEventResponse> =
   countedAsPlay: z.boolean(),
 });
 
+export interface RecapHistoryDaysResponse {
+  readonly items: readonly RecapHistoryDaySummary[];
+}
+
+export const RecapHistoryDaysResponseSchema: z.ZodType<RecapHistoryDaysResponse> = z.strictObject({
+  items: z.array(RecapHistoryDaySummarySchema),
+});
+
+export interface RecapHistoryEventsResponse {
+  readonly day: string;
+  readonly items: readonly RecapHistoryEvent[];
+}
+
+export const RecapHistoryEventsResponseSchema: z.ZodType<RecapHistoryEventsResponse> =
+  z.strictObject({
+    day: RecapHistoryDateSchema,
+    items: z.array(RecapHistoryEventSchema),
+  });
+
 export interface RecordPlayEventOptions {
   readonly keepalive?: boolean | undefined;
 }
@@ -38,6 +65,13 @@ export interface StatsApiClientMethods {
     options?: RecordPlayEventOptions,
   ): Promise<RecordPlayEventResponse>;
   getListeningRecap(params?: GetRecapParams, signal?: AbortSignal): Promise<ListeningRecap>;
+  listRecapHistoryDays(
+    limit?: number,
+    signal?: AbortSignal,
+  ): Promise<readonly RecapHistoryDaySummary[]>;
+  listRecapHistoryEvents(day: string, signal?: AbortSignal): Promise<readonly RecapHistoryEvent[]>;
+  /** Deletes Profile-scoped PlayEvents via `POST /api/recap/history/delete` (JSON body). */
+  deleteRecapHistory(input: DeleteRecapHistoryInput): Promise<DeleteRecapHistoryResult>;
 }
 
 type RequestJsonFn = <T>(path: string, schema: z.ZodType<T>, init?: RequestInit) => Promise<T>;
@@ -78,6 +112,46 @@ export function createStatsApiMethods(requestJson: RequestJsonFn): StatsApiClien
       return requestJson(`/api/stats/recap${qs}`, ListeningRecapSchema, {
         method: "GET",
         ...(signal ? { signal } : {}),
+      });
+    },
+
+    async listRecapHistoryDays(
+      limit?: number,
+      signal?: AbortSignal,
+    ): Promise<readonly RecapHistoryDaySummary[]> {
+      const qs = limit !== undefined ? `?limit=${encodeURIComponent(String(limit))}` : "";
+      const result = await requestJson(
+        `/api/recap/history/days${qs}`,
+        RecapHistoryDaysResponseSchema,
+        {
+          method: "GET",
+          ...(signal ? { signal } : {}),
+        },
+      );
+      return result.items;
+    },
+
+    async listRecapHistoryEvents(
+      day: string,
+      signal?: AbortSignal,
+    ): Promise<readonly RecapHistoryEvent[]> {
+      const qs = `?day=${encodeURIComponent(day)}`;
+      const result = await requestJson(
+        `/api/recap/history/events${qs}`,
+        RecapHistoryEventsResponseSchema,
+        {
+          method: "GET",
+          ...(signal ? { signal } : {}),
+        },
+      );
+      return result.items;
+    },
+
+    deleteRecapHistory(input: DeleteRecapHistoryInput): Promise<DeleteRecapHistoryResult> {
+      return requestJson("/api/recap/history/delete", DeleteRecapHistoryResultSchema, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
       });
     },
   };

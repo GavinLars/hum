@@ -414,4 +414,232 @@ describe("@hum/db StatsRepository", () => {
     const recap = db.stats.getRecap({ range: "7d", now: new Date("2026-06-15T18:00:00.000Z") });
     expect(recap.totalListenedSeconds).toBe(800);
   });
+
+  it("deduplicates identical (profileId, trackId, playedAt, listenedSeconds) submissions idempotently", () => {
+    const db = createTestDb();
+    const root = db.libraryRoots.create({ name: "Music", path: "/music", kind: "watched" });
+    const otherProfile = db.profiles.create({ name: "Guest", avatarColor: "emerald" });
+
+    const track = db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "dedup.opus",
+      contentHash: "hash-dedup",
+      codec: "opus",
+      bitrateKbps: 160,
+      durationSeconds: 210,
+      sizeBytes: 3_000_000,
+      mtimeMs: 1_700_000_000_000,
+      metadata: {
+        title: "Idempotent Cut",
+        artist: "Artist One",
+        album: "Album One",
+        albumArtist: "Artist One",
+        trackNumber: 1,
+        year: 2026,
+        genres: ["electronic"],
+      },
+    });
+
+    const first = db.stats.recordPlayEvent(track.id, {
+      listenedSeconds: 185,
+      completed: true,
+      playedAt: "2026-12-20T14:30:00.000Z",
+    });
+    const duplicate = db.stats.recordPlayEvent(track.id, {
+      listenedSeconds: 185,
+      completed: true,
+      playedAt: "2026-12-20T14:30:00Z", // Same instant in alternate ISO format
+    });
+
+    expect(first).not.toBeNull();
+    expect(duplicate).not.toBeNull();
+    expect(duplicate?.playEvent.id).toBe(first?.playEvent.id);
+    expect(duplicate?.track.playCount).toBe(1);
+
+    // Same timestamp/duration on a DIFFERENT Profile is NOT deduplicated against default
+    const otherProfileEvent = db.stats.recordPlayEvent(
+      track.id,
+      {
+        listenedSeconds: 185,
+        completed: true,
+        playedAt: "2026-12-20T14:30:00.000Z",
+      },
+      otherProfile.id,
+    );
+    expect(otherProfileEvent?.playEvent.id).not.toBe(first?.playEvent.id);
+    expect(otherProfileEvent?.track.playCount).toBe(1);
+
+    const rowCount = db.queryClient
+      .prepare("SELECT COUNT(*) AS c FROM play_events WHERE profile_id = 'default'")
+      .all()[0] as { c: number } | undefined;
+    expect(rowCount?.c).toBe(1);
+  });
+
+  it("lists Profile-scoped play history days/events with overlap detection and syncs playCount & lastPlayedAt on delete", () => {
+    const db = createTestDb();
+    const root = db.libraryRoots.create({ name: "Music", path: "/music", kind: "watched" });
+    const profileB = db.profiles.create({ name: "Profile B", avatarColor: "sky" });
+
+    const trackA = db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "a.opus",
+      contentHash: "hash-hist-a",
+      codec: "opus",
+      bitrateKbps: 160,
+      durationSeconds: 1200,
+      sizeBytes: 5_000_000,
+      mtimeMs: 1_700_000_000_000,
+      metadata: {
+        title: "Long Jam A",
+        artist: "Artist Alpha",
+        album: "Album Alpha",
+        albumArtist: "Artist Alpha",
+        trackNumber: 1,
+        year: 2026,
+        genres: ["electronic"],
+      },
+    });
+    const trackB = db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "b.opus",
+      contentHash: "hash-hist-b",
+      codec: "opus",
+      bitrateKbps: 160,
+      durationSeconds: 300,
+      sizeBytes: 3_000_000,
+      mtimeMs: 1_700_000_000_001,
+      metadata: {
+        title: "Track Beta",
+        artist: "Artist Beta",
+        album: "Album Beta",
+        albumArtist: "Artist Beta",
+        trackNumber: 1,
+        year: 2026,
+        genres: ["ambient"],
+      },
+    });
+
+    // Day 2026-12-20 on default: 4 x 1200s = 4800s = 80 min in hour 14 (> 65m overlap!)
+    const ev1 = db.stats.recordPlayEvent(trackA.id, {
+      listenedSeconds: 1200,
+      completed: true,
+      playedAt: "2026-12-20T14:05:00.000Z",
+    });
+    const ev2 = db.stats.recordPlayEvent(trackA.id, {
+      listenedSeconds: 1200,
+      completed: true,
+      playedAt: "2026-12-20T14:15:00.000Z",
+    });
+    const ev3 = db.stats.recordPlayEvent(trackA.id, {
+      listenedSeconds: 1200,
+      completed: true,
+      playedAt: "2026-12-20T14:25:00.000Z",
+    });
+    db.stats.recordPlayEvent(trackA.id, {
+      listenedSeconds: 1200,
+      completed: true,
+      playedAt: "2026-12-20T14:35:00.000Z",
+    });
+    // Also a normal play by Artist Beta on the same day
+    db.stats.recordPlayEvent(trackB.id, {
+      listenedSeconds: 240,
+      completed: true,
+      playedAt: "2026-12-20T18:00:00.000Z",
+    });
+
+    // Normal day 2026-12-21 on default (240s = 4 min/hr -> no overlap)
+    db.stats.recordPlayEvent(trackB.id, {
+      listenedSeconds: 240,
+      completed: true,
+      playedAt: "2026-12-21T10:00:00.000Z",
+    });
+
+    // Profile B records a play on 2026-12-20
+    const evProfileB = db.stats.recordPlayEvent(
+      trackA.id,
+      {
+        listenedSeconds: 180,
+        completed: true,
+        playedAt: "2026-12-20T14:40:00.000Z",
+      },
+      profileB.id,
+    );
+
+    const defaultDays = db.stats.listPlayHistoryDays("default", 30);
+    expect(defaultDays).toEqual([
+      {
+        day: "2026-12-21",
+        playCount: 1,
+        totalSeconds: 240,
+        topArtist: "Artist Beta",
+        maxHourlyMinutes: 4,
+        hasConcurrentOverlap: false,
+      },
+      {
+        day: "2026-12-20",
+        playCount: 5,
+        totalSeconds: 5040,
+        topArtist: "Artist Alpha",
+        maxHourlyMinutes: 80,
+        hasConcurrentOverlap: true,
+      },
+    ]);
+
+    const dec20Events = db.stats.listPlayHistoryEventsForDay("default", "2026-12-20");
+    expect(dec20Events).toHaveLength(5);
+    expect(dec20Events[0]?.id).toBe(ev1?.playEvent.id);
+    expect(dec20Events[4]?.artist).toBe("Artist Beta");
+
+    // Profile B CANNOT delete default's events by ID or by day
+    const blockedDelete = db.stats.deletePlayHistory(profileB.id, {
+      mode: "events",
+      eventIds: [ev1?.playEvent.id ?? "", ev2?.playEvent.id ?? ""],
+    });
+    expect(blockedDelete).toEqual({ deletedCount: 0, affectedTrackIds: [] });
+    expect(db.stats.listPlayHistoryEventsForDay("default", "2026-12-20")).toHaveLength(5);
+
+    // Deleting single event on default updates tracks.play_count accurately (4 -> 3)
+    const delSingle = db.stats.deletePlayHistory("default", {
+      mode: "events",
+      eventIds: [ev3?.playEvent.id ?? ""],
+    });
+    expect(delSingle).toEqual({ deletedCount: 1, affectedTrackIds: [trackA.id] });
+    expect(db.tracks.getById(trackA.id, "default")?.playCount).toBe(3);
+
+    // Deleting all of Artist Alpha on 2026-12-20 removes remaining 3 events for Alpha, keeps Beta,
+    // resets trackA playCount -> 0 & last_played_at -> NULL, and leaves Profile B intact!
+    const delArtist = db.stats.deletePlayHistory("default", {
+      mode: "day",
+      day: "2026-12-20",
+      artist: "Artist Alpha",
+    });
+    expect(delArtist).toEqual({ deletedCount: 3, affectedTrackIds: [trackA.id] });
+    expect(db.tracks.getById(trackA.id, "default")?.playCount).toBe(0);
+    const trackALastPlayed = db.queryClient
+      .prepare("SELECT last_played_at FROM tracks WHERE id = ?")
+      .all(trackA.id)[0] as { last_played_at: string | null } | undefined;
+    expect(trackALastPlayed?.last_played_at).toBeNull();
+    expect(db.stats.listPlayHistoryEventsForDay("default", "2026-12-20")).toHaveLength(1);
+    expect(db.stats.listPlayHistoryEventsForDay(profileB.id, "2026-12-20")).toHaveLength(1);
+
+    // Deleting entire day 2026-12-21 on default drops trackB playCount 2 -> 1 and rolls last_played_at back to 2026-12-20
+    const delDay = db.stats.deletePlayHistory("default", {
+      mode: "day",
+      day: "2026-12-21",
+    });
+    expect(delDay).toEqual({ deletedCount: 1, affectedTrackIds: [trackB.id] });
+    expect(db.tracks.getById(trackB.id, "default")?.playCount).toBe(1);
+    const trackBLastPlayed = db.queryClient
+      .prepare("SELECT last_played_at FROM tracks WHERE id = ?")
+      .all(trackB.id)[0] as { last_played_at: string | null } | undefined;
+    expect(trackBLastPlayed?.last_played_at).toBe("2026-12-20T18:00:00.000Z");
+
+    // Profile B deletes their own event -> Profile B trackA playCount drops 1 -> 0
+    const delB = db.stats.deletePlayHistory(profileB.id, {
+      mode: "events",
+      eventIds: [evProfileB?.playEvent.id ?? ""],
+    });
+    expect(delB).toEqual({ deletedCount: 1, affectedTrackIds: [trackA.id] });
+    expect(db.tracks.getById(trackA.id, profileB.id)?.playCount).toBe(0);
+  });
 });

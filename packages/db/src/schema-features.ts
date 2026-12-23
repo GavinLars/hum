@@ -292,7 +292,7 @@ export const playEventsTable = sqliteTable(
     index("idx_play_events_played_at").on(table.playedAt),
     index("idx_play_events_track_id").on(table.trackId),
     index("idx_play_events_profile_played_at").on(table.profileId, table.playedAt),
-    index("idx_play_events_profile_track_played").on(
+    index("idx_play_events_profile_track_played_at").on(
       table.profileId,
       table.trackId,
       table.playedAt,

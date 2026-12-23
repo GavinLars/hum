@@ -77,6 +77,8 @@ function createFakeAudio(): AudioElementLike & {
     duration: 180,
     paused: false,
     ended: false,
+    muted: false,
+    volume: 1,
     error: null,
     readyState: 4,
     networkState: 1,

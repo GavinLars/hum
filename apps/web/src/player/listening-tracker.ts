@@ -33,6 +33,7 @@ export interface ListeningTracker {
   onPause(mediaCurrentTimeSeconds?: number): void;
   onWaiting(mediaCurrentTimeSeconds?: number): void;
   onCanPlay(mediaCurrentTimeSeconds?: number): void;
+  onVolumeChange(muted: boolean, volume: number, mediaCurrentTimeSeconds?: number): void;
   onTimeUpdate(mediaCurrentTimeSeconds: number, paused?: boolean, playbackRate?: number): void;
   flush(options: {
     readonly completed: boolean;
@@ -47,6 +48,10 @@ function roundToTenth(seconds: number): number {
 
 function normalizeFiniteNonNegative(value: number | null | undefined): number | null {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+function isAudioSilenced(muted: boolean, volume: number): boolean {
+  return muted || (Number.isFinite(volume) && volume <= 0);
 }
 
 /**
@@ -68,6 +73,7 @@ export function createListeningTracker(options: ListeningTrackerOptions = {}): L
   let hasObservedMediaTime = false;
   let isPlaying = false;
   let isBuffering = false;
+  let isSilenced = false;
 
   function accumulateActiveDelta(mediaCurrentTimeSeconds?: number, playbackRate = 1): void {
     const validMediaTime = normalizeFiniteNonNegative(mediaCurrentTimeSeconds);
@@ -105,7 +111,13 @@ export function createListeningTracker(options: ListeningTrackerOptions = {}): L
       lastMediaTimeSeconds = validMediaTime;
       hasObservedMediaTime = true;
     }
-    if (activeTrackId !== null && isPlaying && !isBuffering && playingSinceMs === null) {
+    if (
+      activeTrackId !== null &&
+      isPlaying &&
+      !isBuffering &&
+      !isSilenced &&
+      playingSinceMs === null
+    ) {
       playingSinceMs = now();
     }
   }
@@ -215,6 +227,27 @@ export function createListeningTracker(options: ListeningTrackerOptions = {}): L
       resumeTimerIfActive(mediaCurrentTimeSeconds);
     },
 
+    onVolumeChange(muted: boolean, volume: number, mediaCurrentTimeSeconds?: number): void {
+      const nextSilenced = isAudioSilenced(muted, volume);
+      if (nextSilenced === isSilenced) {
+        if (isSilenced) {
+          const validMediaTime = normalizeFiniteNonNegative(mediaCurrentTimeSeconds);
+          if (validMediaTime !== null) {
+            lastMediaTimeSeconds = validMediaTime;
+            hasObservedMediaTime = true;
+          }
+        }
+        return;
+      }
+      if (nextSilenced) {
+        accumulateActiveDelta(mediaCurrentTimeSeconds);
+        isSilenced = true;
+        return;
+      }
+      isSilenced = false;
+      resumeTimerIfActive(mediaCurrentTimeSeconds);
+    },
+
     onTimeUpdate(mediaCurrentTimeSeconds: number, paused = false, playbackRate = 1): void {
       const validMediaTime = normalizeFiniteNonNegative(mediaCurrentTimeSeconds);
       if (paused) {
@@ -222,7 +255,7 @@ export function createListeningTracker(options: ListeningTrackerOptions = {}): L
         isPlaying = false;
         return;
       }
-      if (!isPlaying || isBuffering) {
+      if (!isPlaying || isBuffering || isSilenced) {
         if (validMediaTime !== null) {
           lastMediaTimeSeconds = validMediaTime;
           hasObservedMediaTime = true;
@@ -233,7 +266,7 @@ export function createListeningTracker(options: ListeningTrackerOptions = {}): L
         return;
       }
       accumulateActiveDelta(validMediaTime, playbackRate);
-      if (activeTrackId !== null && isPlaying && !isBuffering) {
+      if (activeTrackId !== null && isPlaying && !isBuffering && !isSilenced) {
         playingSinceMs = now();
       }
     },

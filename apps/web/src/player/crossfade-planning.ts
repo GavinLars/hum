@@ -329,6 +329,12 @@ export function createSwappableAudioAdapter(initialAudio: AudioElementLike): Swa
     get ended() {
       return active.ended;
     },
+    get muted() {
+      return active.muted;
+    },
+    get volume() {
+      return active.volume;
+    },
     get playbackRate() {
       return active.playbackRate;
     },

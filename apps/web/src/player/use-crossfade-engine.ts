@@ -128,6 +128,11 @@ export function useCrossfadeEngine(params: UseCrossfadeEngineParams): CrossfadeH
           ? newAudio.duration
           : nextTrack.durationSeconds;
       params.listeningTrackerRef.current?.selectTrack(nextTrack.id, nextDuration);
+      params.listeningTrackerRef.current?.onVolumeChange(
+        newAudio.muted,
+        newAudio.volume,
+        newAudio.currentTime,
+      );
       if (!newAudio.paused) {
         params.listeningTrackerRef.current?.onPlaying(newAudio.currentTime);
       }

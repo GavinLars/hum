@@ -988,6 +988,7 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
         "0018_auto_vibe_tags",
         "0019_audio_analysis_loudness_flag",
         "0020_dj_feedback",
+        "0020a_play_event_dedup",
       ]);
       assertSchemaMatchesDrizzle(legacyClient, "upgraded 0017 -> latest DB");
 
@@ -1058,6 +1059,7 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
       expect(upgraded.appliedIds).toEqual([
         "0019_audio_analysis_loudness_flag",
         "0020_dj_feedback",
+        "0020a_play_event_dedup",
       ]);
       assertSchemaMatchesDrizzle(legacyClient, "upgraded 0018 -> latest DB");
 
@@ -1127,8 +1129,8 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
       `);
 
       const upgraded = runMigrations(legacyClient);
-      expect(upgraded.appliedIds).toEqual(["0020_dj_feedback"]);
-      assertSchemaMatchesDrizzle(legacyClient, "upgraded 0019 -> 0020 DB");
+      expect(upgraded.appliedIds).toEqual(["0020_dj_feedback", "0020a_play_event_dedup"]);
+      assertSchemaMatchesDrizzle(legacyClient, "upgraded 0019 -> 0020a DB");
 
       // Valid feedback rows insert cleanly
       legacyClient.exec(`
@@ -1171,6 +1173,77 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
       expect(legacyClient.prepare("SELECT id FROM dj_feedback ORDER BY id ASC").all()).toEqual([
         { id: "fb-default" },
       ]);
+    } finally {
+      legacyClient.close();
+    }
+  });
+
+  it("upgrades pre-0020a DB by collapsing exact play_events duplicates (keeping lowest rowid), syncing default play_count, and matching Drizzle parity", () => {
+    const legacyClient = openInMemorySqlite();
+    try {
+      legacyClient.exec(`
+        CREATE TABLE IF NOT EXISTS __hum_migrations (
+          id TEXT PRIMARY KEY NOT NULL,
+          applied_at TEXT NOT NULL
+        );
+      `);
+      const insertMig = legacyClient.prepare(
+        "INSERT INTO __hum_migrations (id, applied_at) VALUES (?, ?)",
+      );
+      for (const migration of HUM_MIGRATIONS) {
+        if (migration.id >= "0020a_play_event_dedup") {
+          break;
+        }
+        if (migration.apply) {
+          migration.apply(legacyClient);
+        } else {
+          legacyClient.exec(migration.sql);
+        }
+        insertMig.run(migration.id, "2026-12-22T00:00:00.000Z");
+      }
+
+      legacyClient.exec(`
+        INSERT INTO library_roots (id, name, path, kind, created_at)
+        VALUES ('root-pre20a', 'Music', '/music', 'watched', '2026-12-22T00:00:00.000Z');
+        INSERT INTO tracks (
+          id, library_root_id, relative_path, content_hash, codec, duration_seconds,
+          size_bytes, mtime_ms, title, play_count, added_at, updated_at
+        ) VALUES (
+          'trk-dup', 'root-pre20a', 'dup.opus', 'h-dup', 'opus', 200,
+          1000, 1000, 'Dup Track', 4, '2026-12-22T00:00:00.000Z', '2026-12-22T00:00:00.000Z'
+        );
+        INSERT INTO profiles (id, name, avatar_color, is_default, created_at, updated_at)
+        VALUES ('prof-other', 'Other', 'emerald', 0, '2026-12-22T00:00:00.000Z', '2026-12-22T00:00:00.000Z');
+
+        -- Insert 3 exact duplicate rows for 'default' (should collapse to pe-def-1, play_count 4 -> 2),
+        -- 1 distinct timestamp row for 'default' (preserved),
+        -- and 2 exact duplicate rows for 'prof-other' (should collapse to pe-other-1 without affecting 'default').
+        INSERT INTO play_events (id, profile_id, track_id, played_at, listened_seconds, completed) VALUES
+          ('pe-def-1', 'default', 'trk-dup', '2026-12-20T14:00:00.000Z', 180, 1),
+          ('pe-def-2', 'default', 'trk-dup', '2026-12-20T14:00:00.000Z', 180, 1),
+          ('pe-def-3', 'default', 'trk-dup', '2026-12-20T14:00:00.000Z', 180, 1),
+          ('pe-def-distinct', 'default', 'trk-dup', '2026-12-20T15:00:00.000Z', 180, 1),
+          ('pe-other-1', 'prof-other', 'trk-dup', '2026-12-20T14:00:00.000Z', 180, 1),
+          ('pe-other-2', 'prof-other', 'trk-dup', '2026-12-20T14:00:00.000Z', 180, 1);
+      `);
+
+      const upgraded = runMigrations(legacyClient);
+      expect(upgraded.appliedIds).toEqual(["0020a_play_event_dedup"]);
+      assertSchemaMatchesDrizzle(legacyClient, "upgraded 0020 -> 0020a DB");
+
+      const remainingIds = legacyClient
+        .prepare("SELECT id, profile_id FROM play_events ORDER BY rowid ASC")
+        .all();
+      expect(remainingIds).toEqual([
+        { id: "pe-def-1", profile_id: "default" },
+        { id: "pe-def-distinct", profile_id: "default" },
+        { id: "pe-other-1", profile_id: "prof-other" },
+      ]);
+
+      // 2 duplicate qualified rows were removed from 'default', syncing tracks.play_count 4 -> 2
+      expect(
+        legacyClient.prepare("SELECT play_count FROM tracks WHERE id = 'trk-dup'").get(),
+      ).toEqual({ play_count: 2 });
     } finally {
       legacyClient.close();
     }

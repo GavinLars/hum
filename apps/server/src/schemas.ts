@@ -8,6 +8,7 @@ import {
   CreatePlaylistInputSchema,
   CreateProfileInputSchema,
   DeleteProfileInputSchema,
+  DeleteRecapHistoryInputSchema,
   EqBandsSchema,
   EqGainDbSchema,
   FamilyModeReviewFilterSchema,
@@ -16,11 +17,13 @@ import {
   MAX_ARTIST_TOP_TRACKS_LIMIT,
   MAX_CLEANUP_HISTORY_LIMIT,
   MAX_HOME_SHELF_LIMIT,
+  MAX_RECAP_HISTORY_DAYS_LIMIT,
   MAX_SMART_PLAYLIST_LIMIT,
   MAX_UNIVERSAL_SEARCH_LIMIT,
   MAX_UNIVERSAL_SEARCH_QUERY_LENGTH,
   PreferenceSchema,
   ProfilePinSchema,
+  RecapHistoryDateSchema,
   RecapRangeSchema,
   RecordPlayEventInputSchema,
   ReorderPlaylistTracksInputSchema,
@@ -305,6 +308,16 @@ export const GetRecapQuerySchema = z.strictObject({
   range: RecapRangeSchema.optional(),
   limit: createQueryIntSchema(1, 50, "limit").optional(),
 });
+
+export const GetRecapHistoryDaysQuerySchema = z.strictObject({
+  limit: createQueryIntSchema(1, MAX_RECAP_HISTORY_DAYS_LIMIT, "limit").optional(),
+});
+
+export const GetRecapHistoryEventsQuerySchema = z.strictObject({
+  day: RecapHistoryDateSchema,
+});
+
+export const DeleteRecapHistoryBodySchema = DeleteRecapHistoryInputSchema;
 
 export const IdParamSchema = NonEmptyStringSchema.max(200);
 

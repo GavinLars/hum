@@ -49,6 +49,8 @@ interface FakeAudioController {
   readonly callOrder: string[];
   setPaused(paused: boolean): void;
   setEnded(ended: boolean): void;
+  setMuted(muted: boolean): void;
+  setVolume(volume: number): void;
   setDuration(duration: number): void;
   setReadyState(readyState: number): void;
   setError(code: number | null): void;
@@ -62,6 +64,8 @@ function createFakeAudio(callOrder: string[]): FakeAudioController {
   let duration = 180;
   let paused = false;
   let ended = false;
+  let muted = false;
+  let volume = 1;
   let readyState = 4;
   let networkState = 1;
   let error: { readonly code: number } | null = null;
@@ -88,6 +92,12 @@ function createFakeAudio(callOrder: string[]): FakeAudioController {
     },
     get ended() {
       return ended;
+    },
+    get muted() {
+      return muted;
+    },
+    get volume() {
+      return volume;
     },
     playbackRate: 1,
     get readyState() {
@@ -141,6 +151,12 @@ function createFakeAudio(callOrder: string[]): FakeAudioController {
     },
     setEnded(next) {
       ended = next;
+    },
+    setMuted(next) {
+      muted = next;
+    },
+    setVolume(next) {
+      volume = next;
     },
     setDuration(next) {
       duration = next;
@@ -635,6 +651,72 @@ describe("audio-events synchronous ended handoff, offline auto-skip & watchdog",
     h.fake.setEnded(true);
     h.fake.dispatch("pause");
     expect(onAudioPaused).toHaveBeenCalledTimes(1);
+
+    h.cleanup();
+  });
+
+  it("pauses ListeningTracker on volumechange when muted or volume = 0 and resumes on unmute", () => {
+    const h = createHarness({
+      trackIds: ["trk-1", "trk-2"],
+    });
+
+    // Reset tracker cleanly on trk-1 starting from 0s
+    h.tracker.selectTrack("trk-1", 180);
+    h.fake.audio.currentTime = 0;
+    h.fake.setMuted(true);
+    h.fake.setVolume(0.8);
+    h.fake.dispatch("volumechange");
+    h.fake.dispatch("play");
+    h.fake.dispatch("playing");
+
+    // 40s muted playback -> 0s accumulated
+    h.advanceClock(40_000);
+    h.fake.audio.currentTime = 40;
+    h.fake.dispatch("timeupdate");
+    expect(h.tracker.getAccumulatedSeconds()).toBe(0);
+
+    // Unmute with volume = 0 -> still 0s accumulated
+    h.fake.setMuted(false);
+    h.fake.setVolume(0);
+    h.fake.dispatch("volumechange");
+    h.advanceClock(20_000);
+    h.fake.audio.currentTime = 60;
+    h.fake.dispatch("timeupdate");
+    expect(h.tracker.getAccumulatedSeconds()).toBe(0);
+
+    // Raise volume > 0 -> resumes tracking accurately for 30s
+    h.fake.setVolume(0.9);
+    h.fake.dispatch("volumechange");
+    h.advanceClock(30_000);
+    h.fake.audio.currentTime = 90;
+    h.fake.dispatch("timeupdate");
+    expect(h.tracker.getAccumulatedSeconds()).toBe(30);
+
+    // Mute again for the remainder of the track -> ended flushes ONLY the 30 audible seconds
+    h.fake.setMuted(true);
+    h.fake.dispatch("volumechange");
+    h.advanceClock(90_000);
+    h.fake.audio.currentTime = 180;
+    h.fake.dispatch("timeupdate");
+    h.fake.dispatch("ended");
+
+    expect(h.emitPlayEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        trackId: "trk-1",
+        listenedSeconds: 30,
+        completed: true,
+      }),
+    );
+
+    // Next track (trk-2) plays completely muted -> ended emits null (0 listened seconds)
+    h.emitPlayEvent.mockClear();
+    h.fake.audio.currentTime = 0;
+    h.fake.dispatch("playing");
+    h.advanceClock(180_000);
+    h.fake.audio.currentTime = 180;
+    h.fake.dispatch("timeupdate");
+    h.fake.dispatch("ended");
+    expect(h.emitPlayEvent).toHaveBeenCalledWith(null);
 
     h.cleanup();
   });

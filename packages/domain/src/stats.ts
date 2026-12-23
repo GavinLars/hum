@@ -3,7 +3,39 @@ import { ArtworkHashSchema, type Track, TrackSchema } from "./entities.js";
 
 const IsoDateTimeSchema = z.iso.datetime({ offset: true });
 const NonEmptyStringSchema = z.string().trim().min(1);
-const IsoDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "date must be YYYY-MM-DD");
+
+function isValidIsoCalendarDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return false;
+  }
+  const parts = value.split("-");
+  const year = Number(parts[0]);
+  const month = Number(parts[1]);
+  const day = Number(parts[2]);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return (
+    date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+  );
+}
+
+const IsoDateSchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "date must be YYYY-MM-DD")
+  .refine(isValidIsoCalendarDate, "date must be a valid calendar date");
+
+export const RecapHistoryDateSchema: z.ZodType<string> = IsoDateSchema;
+
+/** Hourly listening-minutes threshold above which a day is flagged as having concurrent overlap. */
+export const RECAP_HISTORY_OVERLAP_MINUTES_THRESHOLD = 65;
+
+/** Default number of recent days returned by the Recap History inspection endpoint. */
+export const DEFAULT_RECAP_HISTORY_DAYS_LIMIT = 90;
+
+/** Maximum number of recent days accepted by the Recap History inspection endpoint. */
+export const MAX_RECAP_HISTORY_DAYS_LIMIT = 365;
+
+/** Maximum number of PlayEvent IDs accepted in a single explicit-events deletion request. */
+export const MAX_DELETE_RECAP_HISTORY_EVENT_IDS = 500;
 
 /** Maximum listened seconds accepted in a single PlayEvent (24 hours). */
 export const MAX_PLAY_EVENT_SECONDS = 86_400;
@@ -163,6 +195,92 @@ export const ListeningRecapSchema: z.ZodType<ListeningRecap> = z.strictObject({
   topTracks: z.array(RecapTopTrackSchema),
   topAlbums: z.array(RecapTopAlbumSchema),
   dailyActivity: z.array(RecapDailyActivitySchema),
+});
+
+/**
+ * Per-day PlayEvent summary for Profile-scoped Recap History inspection & anomaly detection.
+ */
+export interface RecapHistoryDaySummary {
+  readonly day: string;
+  readonly playCount: number;
+  readonly totalSeconds: number;
+  readonly topArtist: string | null;
+  readonly maxHourlyMinutes: number;
+  readonly hasConcurrentOverlap: boolean;
+}
+
+export const RecapHistoryDaySummarySchema: z.ZodType<RecapHistoryDaySummary> = z.strictObject({
+  day: RecapHistoryDateSchema,
+  playCount: z.int().nonnegative(),
+  totalSeconds: z.number().finite().nonnegative(),
+  topArtist: NonEmptyStringSchema.max(500).nullable(),
+  maxHourlyMinutes: z.number().finite().nonnegative(),
+  hasConcurrentOverlap: z.boolean(),
+});
+
+/**
+ * Individual Profile-scoped PlayEvent joined with Track metadata for Recap History inspection.
+ */
+export interface RecapHistoryEvent {
+  readonly id: string;
+  readonly trackId: string;
+  readonly title: string;
+  readonly artist: string | null;
+  readonly album: string | null;
+  readonly playedAt: string;
+  readonly listenedSeconds: number;
+  readonly completed: boolean;
+}
+
+export const RecapHistoryEventSchema: z.ZodType<RecapHistoryEvent> = z.strictObject({
+  id: NonEmptyStringSchema,
+  trackId: NonEmptyStringSchema,
+  title: NonEmptyStringSchema.max(500),
+  artist: NonEmptyStringSchema.max(500).nullable(),
+  album: NonEmptyStringSchema.max(500).nullable(),
+  playedAt: IsoDateTimeSchema,
+  listenedSeconds: z.number().finite().positive().max(MAX_PLAY_EVENT_SECONDS),
+  completed: z.boolean(),
+});
+
+/**
+ * Discriminated union for deleting Profile-scoped PlayEvents by explicit IDs or by UTC day (+ optional artist).
+ */
+export type DeleteRecapHistoryInput =
+  | {
+      readonly mode: "events";
+      readonly eventIds: readonly string[];
+    }
+  | {
+      readonly mode: "day";
+      readonly day: string;
+      readonly artist?: string | undefined;
+    };
+
+export const DeleteRecapHistoryInputSchema: z.ZodType<DeleteRecapHistoryInput> =
+  z.discriminatedUnion("mode", [
+    z.strictObject({
+      mode: z.literal("events"),
+      eventIds: z
+        .array(NonEmptyStringSchema.max(200))
+        .min(1, "At least one PlayEvent id is required")
+        .max(MAX_DELETE_RECAP_HISTORY_EVENT_IDS),
+    }),
+    z.strictObject({
+      mode: z.literal("day"),
+      day: RecapHistoryDateSchema,
+      artist: NonEmptyStringSchema.max(500).optional(),
+    }),
+  ]);
+
+export interface DeleteRecapHistoryResult {
+  readonly deletedCount: number;
+  readonly affectedTrackIds: readonly string[];
+}
+
+export const DeleteRecapHistoryResultSchema: z.ZodType<DeleteRecapHistoryResult> = z.strictObject({
+  deletedCount: z.int().nonnegative(),
+  affectedTrackIds: z.array(NonEmptyStringSchema),
 });
 
 export interface RecapRangeBounds {

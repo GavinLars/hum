@@ -217,4 +217,50 @@ describe("ListeningTracker", () => {
     const flushed = tracker.flush({ completed: false });
     expect(flushed?.listenedSeconds).toBe(200); // 100s * 2 client repeat ceiling
   });
+
+  it("records 0 listened seconds while muted or at volume = 0 and resumes accurately when unmuted", () => {
+    let clockMs = Date.parse("2026-06-15T18:00:00.000Z");
+    const tracker = createListeningTracker({ now: () => clockMs });
+
+    tracker.selectTrack("track-muted", 200);
+    tracker.onVolumeChange(true, 0.8, 0);
+    tracker.onPlay(0);
+    tracker.onPlaying(0);
+
+    // Play 60s while muted -> must accumulate 0s
+    clockMs += 60_000;
+    tracker.onTimeUpdate(60, false, 1);
+    expect(tracker.getAccumulatedSeconds()).toBe(0);
+
+    // Unmute at 60s with volume = 0 -> still silenced, must accumulate 0s
+    tracker.onVolumeChange(false, 0, 60);
+    clockMs += 30_000;
+    tracker.onTimeUpdate(90, false, 1);
+    expect(tracker.getAccumulatedSeconds()).toBe(0);
+
+    // Raise volume to 0.7 at 90s -> resumes accurate tracking
+    tracker.onVolumeChange(false, 0.7, 90);
+    clockMs += 25_000;
+    tracker.onTimeUpdate(115, false, 1);
+    expect(tracker.getAccumulatedSeconds()).toBe(25);
+
+    // Mute again at 115s -> credits exact 25s, pauses accumulation for remaining 85s
+    tracker.onVolumeChange(true, 0.7, 115);
+    clockMs += 85_000;
+    tracker.onTimeUpdate(200, false, 1);
+    expect(tracker.getAccumulatedSeconds()).toBe(25);
+
+    const flushed = tracker.flush({ completed: true, mediaCurrentTimeSeconds: 200 });
+    expect(flushed?.listenedSeconds).toBe(25);
+    expect(flushed?.completed).toBe(true);
+
+    // Muted state persists across selectTrack so the next track played muted records 0s and does not flush
+    tracker.selectTrack("track-next-muted", 180);
+    tracker.onPlay(0);
+    tracker.onPlaying(0);
+    clockMs += 180_000;
+    tracker.onTimeUpdate(180, false, 1);
+    expect(tracker.getAccumulatedSeconds()).toBe(0);
+    expect(tracker.flush({ completed: true, mediaCurrentTimeSeconds: 180 })).toBeNull();
+  });
 });

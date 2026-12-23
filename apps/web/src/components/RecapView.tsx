@@ -8,6 +8,7 @@ import {
 } from "@hum/domain";
 import { BarChart3, Clock, Disc3, Pause, Play, RefreshCw, Sparkles, WifiOff } from "lucide-react";
 import type { RecapController } from "../hooks/use-recap";
+import { RecapHistoryPanel } from "./RecapHistoryPanel";
 import { TrackArtwork } from "./TrackArtwork";
 import { formatListeningTime } from "./format";
 
@@ -215,13 +216,16 @@ export function RecapView({
           <div className="recap-skeleton-card" />
         </div>
       ) : recap && recap.totalListenedSeconds === 0 ? (
-        <div className="empty-state recap-empty">
-          <Sparkles size={30} />
-          <p className="empty-title">No listening stats for {RANGE_LABELS[range]} yet</p>
-          <p className="empty-subtitle">
-            Press play on a few tracks in your library. Actual listening time is recorded
-            automatically as tracks finish or switch.
-          </p>
+        <div className="recap-content">
+          <div className="empty-state recap-empty">
+            <Sparkles size={30} />
+            <p className="empty-title">No listening stats for {RANGE_LABELS[range]} yet</p>
+            <p className="empty-subtitle">
+              Press play on a few tracks in your library. Actual listening time is recorded
+              automatically as tracks finish or switch.
+            </p>
+          </div>
+          <RecapHistoryPanel controller={controller} isOnline={isOnline} />
         </div>
       ) : recap ? (
         <div className="recap-content">
@@ -640,6 +644,8 @@ export function RecapView({
               </div>
             </section>
           ) : null}
+
+          <RecapHistoryPanel controller={controller} isOnline={isOnline} />
         </div>
       ) : null}
     </div>

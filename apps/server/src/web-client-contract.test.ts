@@ -358,6 +358,26 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
     expect(recap.topTracks[0]?.track.id).toBe(uploaded.track.id);
     expect(recap.topAlbums[0]?.album).toBe("Contract Album");
 
+    // Recap History inspection & cleanup contract round-trip (Ticket 061b)
+    const extraPlay = await client.recordTrackPlayEvent(uploaded.track.id, {
+      listenedSeconds: 45,
+      completed: false,
+      playedAt: "2026-01-15T10:00:00.000Z",
+    });
+    const historyDays = await client.listRecapHistoryDays(30);
+    expect(historyDays.some((d) => d.day === "2026-01-15")).toBe(true);
+    const jan15Events = await client.listRecapHistoryEvents("2026-01-15");
+    expect(jan15Events.map((ev) => ev.id)).toContain(extraPlay.playEvent.id);
+    const deletedHistory = await client.deleteRecapHistory({
+      mode: "events",
+      eventIds: [extraPlay.playEvent.id],
+    });
+    expect(deletedHistory).toEqual({
+      deletedCount: 1,
+      affectedTrackIds: [uploaded.track.id],
+    });
+    expect(await client.listRecapHistoryEvents("2026-01-15")).toEqual([]);
+
     const prewarmed = await client.prewarmTrack(uploaded.track.id);
     expect(prewarmed).toEqual({
       status: "not_needed",

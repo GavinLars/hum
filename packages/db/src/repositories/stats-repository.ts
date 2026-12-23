@@ -3,12 +3,16 @@ import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import {
   ArtworkHashSchema,
   DEFAULT_PROFILE_ID,
+  type DeleteRecapHistoryInput,
+  type DeleteRecapHistoryResult,
   type ListeningRecap,
   PLAY_EVENT_COUNT_MIN_RATIO,
   PLAY_EVENT_COUNT_MIN_SECONDS,
   PLAY_EVENT_SERVER_MAX_DURATION_MULTIPLIER,
   type PlayEvent,
   type RecapDailyActivity,
+  type RecapHistoryDaySummary,
+  type RecapHistoryEvent,
   type RecapRange,
   RecapRangeSchema,
   type RecapTopAlbum,
@@ -21,11 +25,16 @@ import {
   computeRecapRangeBounds,
   shouldCountAsTrackPlay,
 } from "@hum/domain";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { HumDatabaseError } from "../errors.js";
 import type { NodeSQLiteDatabase } from "../node-sqlite-driver.js";
 import { type HumSchema, playEventsTable, tracksTable } from "../schema.js";
+import {
+  deletePlayHistory,
+  listPlayHistoryDays,
+  listPlayHistoryEventsForDay,
+} from "./play-history-helpers.js";
 import { resolveProfileId } from "./profile-repository.js";
 import type { TrackRepository } from "./track-repository.js";
 
@@ -62,6 +71,15 @@ export interface StatsRepository {
     profileId?: string,
   ): RecordPlayEventResult | null;
   getRecap(input?: GetRecapInput): ListeningRecap;
+  listPlayHistoryDays(profileId?: string, limit?: number): readonly RecapHistoryDaySummary[];
+  listPlayHistoryEventsForDay(
+    profileId: string | undefined,
+    day: string,
+  ): readonly RecapHistoryEvent[];
+  deletePlayHistory(
+    profileId: string | undefined,
+    input: DeleteRecapHistoryInput,
+  ): DeleteRecapHistoryResult;
 }
 
 const RawSummaryRowSchema = z.strictObject({
@@ -271,6 +289,44 @@ export function createStatsRepository(
             },
           );
           const listenedSeconds = Math.max(0.01, roundSeconds(clampedSeconds));
+
+          // Idempotent deduplication for retried requests and duplicate offline flushes.
+          const existingEvent = db
+            .select({
+              id: playEventsTable.id,
+              trackId: playEventsTable.trackId,
+              playedAt: playEventsTable.playedAt,
+              listenedSeconds: playEventsTable.listenedSeconds,
+              completed: playEventsTable.completed,
+            })
+            .from(playEventsTable)
+            .where(
+              and(
+                eq(playEventsTable.profileId, validProfileId),
+                eq(playEventsTable.trackId, validTrackId),
+                eq(playEventsTable.playedAt, playedAt),
+                eq(playEventsTable.listenedSeconds, listenedSeconds),
+              ),
+            )
+            .limit(1)
+            .get();
+
+          if (existingEvent) {
+            return {
+              playEvent: {
+                id: existingEvent.id,
+                trackId: existingEvent.trackId,
+                playedAt: existingEvent.playedAt,
+                listenedSeconds: existingEvent.listenedSeconds,
+                completed: existingEvent.completed,
+              },
+              countedAsPlay: shouldCountAsTrackPlay(
+                existingEvent.listenedSeconds,
+                trackRow.durationSeconds,
+                existingEvent.completed,
+              ),
+            };
+          }
 
           db.insert(playEventsTable)
             .values({
@@ -488,6 +544,24 @@ export function createStatsRepository(
         topAlbums,
         dailyActivity,
       };
+    },
+
+    listPlayHistoryDays(profileId?: string, limit?: number): readonly RecapHistoryDaySummary[] {
+      return listPlayHistoryDays(rawClient, profileId, limit);
+    },
+
+    listPlayHistoryEventsForDay(
+      profileId: string | undefined,
+      day: string,
+    ): readonly RecapHistoryEvent[] {
+      return listPlayHistoryEventsForDay(rawClient, profileId, day);
+    },
+
+    deletePlayHistory(
+      profileId: string | undefined,
+      input: DeleteRecapHistoryInput,
+    ): DeleteRecapHistoryResult {
+      return deletePlayHistory(db, rawClient, profileId, input);
     },
   };
 }
