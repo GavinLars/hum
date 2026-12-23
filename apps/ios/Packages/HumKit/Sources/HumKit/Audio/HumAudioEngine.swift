@@ -791,16 +791,17 @@ public final class HumAudioEngine {
                     )
                 }
 
-                backend.loadAndPlay(
-                    descriptor,
-                    startAtSeconds: startAtSeconds,
-                    autoPlay: autoPlay
-                )
                 isPlaying = autoPlay
                 playbackState = autoPlay ? .loading : .paused
                 if autoPlay {
                     playEventTracker.onPlaying(mediaCurrentTimeSeconds: currentTimeSeconds)
                 }
+
+                backend.loadAndPlay(
+                    descriptor,
+                    startAtSeconds: startAtSeconds,
+                    autoPlay: autoPlay
+                )
 
                 dj.syncWithQueueState(queue.state)
                 syncPrebufferedNextItem()

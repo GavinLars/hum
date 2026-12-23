@@ -587,10 +587,12 @@ final class BrowseViewModelsTests: XCTestCase {
         let chapter1Tracks = [
             Self.makeTrack(id: "dj-1", title: "Late Night Opener"),
             Self.makeTrack(id: "dj-2", title: "Midnight Groove"),
+            Self.makeTrack(id: "dj-2b", title: "After Hours Drift"),
         ]
         let chapter2Tracks = [
             Self.makeTrack(id: "dj-3", title: "High Energy Switch"),
             Self.makeTrack(id: "dj-4", title: "Peak Momentum"),
+            Self.makeTrack(id: "dj-5", title: "Finale Surge"),
         ]
         let set1 = DjSet(
             setId: "set-1",
