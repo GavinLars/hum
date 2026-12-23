@@ -13,7 +13,7 @@ These standards are enforced by adversarial `code-review` and ratcheted into det
 
 ## 2. Ubiquitous Language
 
-- **Always use exact terms from [docs/glossary.md](docs/glossary.md)** (`Track`, `LibraryRoot`, `Preference`, `Tag`, `SmartPlaylist`, `Playlist`, `Vibe`, `RuleGroup`, `PlaybackQueue`, `StreamProfile`, `OfflineBundle`, `Artwork`, `Lyrics`, `ListeningProfile`, `TrackEqOverride`, `TrackAudioAnalysis`, `PlayEvent`, `ScanRun`, `ContentRating`, `CleanVariant`, `FamilyMode`, `ArtistTopTrack`, `RadioSeed`, `Profile`, `AudioFeatures`, `FlowOrder`, `SleepTimer`, `DjSession`, `DjSet`, `MetadataCleanupPlan`).
+- **Always use exact terms from [docs/glossary.md](docs/glossary.md)** (`Track`, `LibraryRoot`, `Preference`, `Tag`, `SmartPlaylist`, `Playlist`, `Vibe`, `RuleGroup`, `PlaybackQueue`, `StreamProfile`, `OfflineBundle`, `Artwork`, `Lyrics`, `ListeningProfile`, `TrackEqOverride`, `TrackAudioAnalysis`, `PlayEvent`, `ScanRun`, `ContentRating`, `CleanVariant`, `FamilyMode`, `ArtistTopTrack`, `RadioSeed`, `Profile`, `AudioFeatures`, `FlowOrder`, `SleepTimer`, `DjSession`, `DjSet`, `MetadataCleanupPlan`, `FeedbackNote`).
 - Never mix synonyms (e.g., do not call a `Track` a `Song` in the DB, `AudioFile` in the API, and `Item` in React). Forbidden synonym declarations and union literals (`Song`, `Songs`, `AudioItem`, `MusicFile`, `Favorite`, `ThumbUp`) in non-test source files are blocked deterministically by `pnpm arch:check` inside `pnpm check`.
 
 ## 3. Deep Modules & Locality
