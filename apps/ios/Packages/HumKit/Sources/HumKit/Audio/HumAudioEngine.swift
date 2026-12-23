@@ -73,20 +73,20 @@ public final class HumAudioEngine {
     private let prewarmTaskBox = CancellableTaskBox()
 
     public init(
-        queue: ObservablePlaybackQueue = ObservablePlaybackQueue(),
-        sleepTimer: SleepTimer = SleepTimer(),
-        dj: DjPlaybackCoordinator = DjPlaybackCoordinator(),
-        backend: QueuePlayerBackend = AVQueuePlayerBackend(),
+        queue: ObservablePlaybackQueue? = nil,
+        sleepTimer: SleepTimer? = nil,
+        dj: DjPlaybackCoordinator? = nil,
+        backend: QueuePlayerBackend? = nil,
         audioSession: AudioSessionControlling? = nil,
         nowPlayingPublisher: NowPlayingPublishing? = nil,
         remoteCommandController: RemoteCommandControlling? = nil,
         artworkCache: NowPlayingArtworkCache = NowPlayingArtworkCache(),
         playEventTracker: PlayEventTracker = PlayEventTracker()
     ) {
-        self.queue = queue
-        self.sleepTimer = sleepTimer
-        self.dj = dj
-        self.backend = backend
+        self.queue = queue ?? ObservablePlaybackQueue()
+        self.sleepTimer = sleepTimer ?? SleepTimer()
+        self.dj = dj ?? DjPlaybackCoordinator()
+        self.backend = backend ?? AVQueuePlayerBackend()
         if let audioSession {
             self.audioSession = audioSession
         } else {
@@ -1392,7 +1392,7 @@ public final class HumAudioEngine {
         }
         let duration = durationSeconds > 0 ? durationSeconds : (currentTrack?.durationSeconds ?? 0)
         remoteCommandController.update(
-            RemoteCommandConfiguration(
+            configuration: RemoteCommandConfiguration(
                 playEnabled: true,
                 pauseEnabled: true,
                 togglePlayPauseEnabled: true,
