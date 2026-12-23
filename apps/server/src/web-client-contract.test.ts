@@ -947,6 +947,29 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
     expect(djFeedbackRes.feedback.event).toBe("completed");
     expect(djFeedbackRes.feedback.profileId).toBe("default");
 
+    // FeedbackNotes CRUD round-trip (Ticket 061c)
+    expect(await client.listFeedbackNotes()).toEqual([]);
+    const createdNote = await client.createFeedbackNote({
+      category: "idea",
+      body: "Sync notes across devices",
+    });
+    expect(createdNote.category).toBe("idea");
+    expect(createdNote.status).toBe("open");
+    expect(createdNote.profileId).toBe("default");
+
+    const listedNotes = await client.listFeedbackNotes({ category: "idea", status: "open" });
+    expect(listedNotes.map((n) => n.id)).toEqual([createdNote.id]);
+
+    const updatedNote = await client.updateFeedbackNote(createdNote.id, {
+      status: "done",
+      body: "Synced notes across devices",
+    });
+    expect(updatedNote.status).toBe("done");
+    expect(updatedNote.body).toBe("Synced notes across devices");
+
+    await client.deleteFeedbackNote(createdNote.id);
+    expect(await client.listFeedbackNotes()).toEqual([]);
+
     // Logout
     const loggedOut = await client.logout();
     expect(loggedOut).toEqual({ authEnabled: true, authenticated: false });

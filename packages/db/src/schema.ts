@@ -2,6 +2,7 @@ import {
   artistTopTracksTable,
   cleanVariantsTable,
   djFeedbackTable,
+  feedbackNotesTable,
   listeningProfilesTable,
   metadataCleanupBatchesTable,
   playEventsTable,
@@ -32,6 +33,7 @@ export {
   artworkTable,
   cleanVariantsTable,
   djFeedbackTable,
+  feedbackNotesTable,
   libraryRootsTable,
   listeningProfilesTable,
   metadataCleanupBatchesTable,
@@ -79,6 +81,7 @@ export const humSchema = {
   cleanVariantsTable,
   metadataCleanupBatchesTable,
   djFeedbackTable,
+  feedbackNotesTable,
 };
 
 export type HumSchema = typeof humSchema;

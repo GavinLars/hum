@@ -48,6 +48,10 @@ export type {
   UpsertTrackEqOverrideInput,
 } from "./repositories/eq-repository.js";
 export type {
+  FeedbackNotesRepository,
+  ListFeedbackNotesOptions,
+} from "./repositories/feedback-notes-repository.js";
+export type {
   GetHomeShelvesInput,
   HomeRepository,
   HomeShelvesData,

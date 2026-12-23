@@ -5,6 +5,8 @@ import type {
   CleanVariantKind,
   DjChapterKind,
   DjFeedbackEvent,
+  FeedbackNoteCategory,
+  FeedbackNoteStatus,
   PlaylistCoverPreset,
   PlaylistCoverStyle,
   Preference,
@@ -447,5 +449,29 @@ export const djFeedbackTable = sqliteTable(
       sql`${table.vibeSlug} IS NULL OR ${table.vibeSlug} IN ('car', 'flight', 'focus', 'gym', 'late-night', 'chill', 'hype')`,
     ),
     check("chk_dj_feedback_event", sql`${table.event} IN ('completed', 'early_skip', 'pivot_set')`),
+  ],
+);
+
+export const feedbackNotesTable = sqliteTable(
+  "feedback_notes",
+  {
+    id: text("id").primaryKey(),
+    profileId: text("profile_id")
+      .notNull()
+      .references(() => profilesTable.id, { onDelete: "cascade" }),
+    category: text("category").$type<FeedbackNoteCategory>().notNull(),
+    status: text("status").$type<FeedbackNoteStatus>().notNull().default("open"),
+    body: text("body").notNull(),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    index("idx_feedback_notes_profile_status_created").on(
+      table.profileId,
+      table.status,
+      sql`${table.createdAt} DESC`,
+    ),
+    check("chk_feedback_notes_category", sql`${table.category} IN ('bug', 'idea', 'thought')`),
+    check("chk_feedback_notes_status", sql`${table.status} IN ('open', 'done')`),
   ],
 );

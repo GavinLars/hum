@@ -7,6 +7,7 @@ import { applyAutoVibeTagsMigration } from "./migrations/0018-auto-vibe-tags.js"
 import { applyAudioAnalysisLoudnessFlagMigration } from "./migrations/0019-audio-analysis-loudness-flag.js";
 import { applyDjFeedbackMigration } from "./migrations/0020-dj-feedback.js";
 import { applyPlayEventDedupMigration } from "./migrations/0020a-play-event-dedup.js";
+import { applyFeedbackNotesMigration } from "./migrations/0020b-feedback-notes.js";
 
 export interface MigrationDefinition {
   readonly id: string;
@@ -588,6 +589,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_smart_playlists_name_nocase
       "Idempotently collapse exact duplicate play_events rows and add idx_play_events_profile_track_played_at",
     sql: "",
     apply: applyPlayEventDedupMigration,
+  },
+  {
+    id: "0020b_feedback_notes",
+    description:
+      "Create Profile-scoped feedback_notes table for cross-device bugs, ideas, and thoughts in Settings",
+    sql: "",
+    apply: applyFeedbackNotesMigration,
   },
 ];
 

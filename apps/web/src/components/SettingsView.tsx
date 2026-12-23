@@ -35,6 +35,7 @@ import { LibraryFoldersView } from "./LibraryFoldersView";
 import { ManageProfilesSection } from "./ManageProfilesSection";
 import { PlaybackDebugLogPanel } from "./PlaybackDebugLogPanel";
 import { SettingsAutoVibesCard } from "./SettingsAutoVibesCard";
+import { SettingsFeedbackNotesCard } from "./SettingsFeedbackNotesCard";
 import { formatFileSize } from "./format";
 
 const LazyMetadataCleanupDrawer = lazy(() =>
@@ -110,6 +111,9 @@ export function SettingsView({
     <div className="panel-scroll settings-view">
       {/* 0. Household Profiles */}
       <ManageProfilesSection profilesController={profiles} isOnline={isOnline} />
+
+      {/* 0.5. Cross-Device Feedback Notes */}
+      <SettingsFeedbackNotesCard key={profiles.activeProfileId} isOnline={isOnline} />
 
       {/* 1. Playback & Audio */}
       <section className="settings-group" aria-label="Playback and Audio">

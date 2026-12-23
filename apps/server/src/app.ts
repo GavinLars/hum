@@ -50,6 +50,7 @@ import { createBrowseRoutes } from "./routes/browse.js";
 import { createDjRoutes } from "./routes/dj.js";
 import { createEqRoutes } from "./routes/eq.js";
 import { createFamilyModeRoutes } from "./routes/family-mode.js";
+import { createFeedbackNotesRoutes } from "./routes/feedback-notes.js";
 import { createHomeRoutes } from "./routes/home.js";
 import { createLibraryRoutes } from "./routes/library.js";
 import { createMetadataCleanupRoutes } from "./routes/metadata-cleanup.js";
@@ -282,6 +283,7 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
   protectedApi.route("/", createBrowseRoutes({ db, artistTopTracksService }));
   protectedApi.route("/", createEqRoutes({ db, audioAnalysisRunner }));
   protectedApi.route("/", createFamilyModeRoutes({ db, mediaStreamer, cleanReleaseFinder }));
+  protectedApi.route("/", createFeedbackNotesRoutes({ db }));
   protectedApi.route("/", createHomeRoutes({ db, playlistEngine }));
   protectedApi.route("/", createMetadataCleanupRoutes({ db }));
   protectedApi.route("/", createMetadataRoutes({ metadataEnricher }));

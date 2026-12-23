@@ -251,6 +251,24 @@ export {
 } from "./family-mode.js";
 
 export {
+  type CreateFeedbackNoteInput,
+  CreateFeedbackNoteInputSchema,
+  FEEDBACK_NOTE_CATEGORIES,
+  FEEDBACK_NOTE_STATUSES,
+  type FeedbackNote,
+  FeedbackNoteBodySchema,
+  type FeedbackNoteCategory,
+  FeedbackNoteCategorySchema,
+  FeedbackNoteSchema,
+  type FeedbackNoteStatus,
+  FeedbackNoteStatusSchema,
+  MAX_FEEDBACK_NOTE_BODY_LENGTH,
+  type UpdateFeedbackNoteInput,
+  UpdateFeedbackNoteInputSchema,
+  formatFeedbackNotesAsMarkdown,
+} from "./feedback-notes.js";
+
+export {
   type ComputeFlowOrderOptions,
   type FlowOrderMode,
   FlowOrderModeSchema,

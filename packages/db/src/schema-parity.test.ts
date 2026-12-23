@@ -989,6 +989,7 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
         "0019_audio_analysis_loudness_flag",
         "0020_dj_feedback",
         "0020a_play_event_dedup",
+        "0020b_feedback_notes",
       ]);
       assertSchemaMatchesDrizzle(legacyClient, "upgraded 0017 -> latest DB");
 
@@ -1060,6 +1061,7 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
         "0019_audio_analysis_loudness_flag",
         "0020_dj_feedback",
         "0020a_play_event_dedup",
+        "0020b_feedback_notes",
       ]);
       assertSchemaMatchesDrizzle(legacyClient, "upgraded 0018 -> latest DB");
 
@@ -1129,8 +1131,12 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
       `);
 
       const upgraded = runMigrations(legacyClient);
-      expect(upgraded.appliedIds).toEqual(["0020_dj_feedback", "0020a_play_event_dedup"]);
-      assertSchemaMatchesDrizzle(legacyClient, "upgraded 0019 -> 0020a DB");
+      expect(upgraded.appliedIds).toEqual([
+        "0020_dj_feedback",
+        "0020a_play_event_dedup",
+        "0020b_feedback_notes",
+      ]);
+      assertSchemaMatchesDrizzle(legacyClient, "upgraded 0019 -> 0020b DB");
 
       // Valid feedback rows insert cleanly
       legacyClient.exec(`
@@ -1228,8 +1234,8 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
       `);
 
       const upgraded = runMigrations(legacyClient);
-      expect(upgraded.appliedIds).toEqual(["0020a_play_event_dedup"]);
-      assertSchemaMatchesDrizzle(legacyClient, "upgraded 0020 -> 0020a DB");
+      expect(upgraded.appliedIds).toEqual(["0020a_play_event_dedup", "0020b_feedback_notes"]);
+      assertSchemaMatchesDrizzle(legacyClient, "upgraded 0020 -> 0020b DB");
 
       const remainingIds = legacyClient
         .prepare("SELECT id, profile_id FROM play_events ORDER BY rowid ASC")
@@ -1244,6 +1250,74 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
       expect(
         legacyClient.prepare("SELECT play_count FROM tracks WHERE id = 'trk-dup'").get(),
       ).toEqual({ play_count: 2 });
+    } finally {
+      legacyClient.close();
+    }
+  });
+
+  it("upgrades pre-0020b DB to 0020b_feedback_notes with Drizzle parity, CHECK constraints, and Profile CASCADE", () => {
+    const legacyClient = openInMemorySqlite();
+    try {
+      legacyClient.exec(`
+        CREATE TABLE IF NOT EXISTS __hum_migrations (
+          id TEXT PRIMARY KEY NOT NULL,
+          applied_at TEXT NOT NULL
+        );
+      `);
+      const insertMig = legacyClient.prepare(
+        "INSERT INTO __hum_migrations (id, applied_at) VALUES (?, ?)",
+      );
+      for (const migration of HUM_MIGRATIONS) {
+        if (migration.id >= "0020b_feedback_notes") {
+          break;
+        }
+        if (migration.apply) {
+          migration.apply(legacyClient);
+        } else {
+          legacyClient.exec(migration.sql);
+        }
+        insertMig.run(migration.id, "2026-12-23T00:00:00.000Z");
+      }
+
+      legacyClient.exec(`
+        INSERT INTO profiles (id, name, avatar_color, is_default, created_at, updated_at)
+        VALUES ('prof-notes', 'Notes Guest', 'sky', 0, '2026-12-23T00:00:00.000Z', '2026-12-23T00:00:00.000Z');
+      `);
+
+      const upgraded = runMigrations(legacyClient);
+      expect(upgraded.appliedIds).toEqual(["0020b_feedback_notes"]);
+      assertSchemaMatchesDrizzle(legacyClient, "upgraded 0020a -> 0020b DB");
+
+      // Valid notes insert cleanly with default status = 'open'
+      legacyClient.exec(`
+        INSERT INTO feedback_notes (id, profile_id, category, body, created_at, updated_at)
+        VALUES
+          ('note-default', 'default', 'bug', 'Default profile bug', '2026-12-23T01:00:00.000Z', '2026-12-23T01:00:00.000Z'),
+          ('note-guest', 'prof-notes', 'idea', 'Guest idea', '2026-12-23T01:01:00.000Z', '2026-12-23T01:01:00.000Z');
+      `);
+      expect(
+        legacyClient.prepare("SELECT status FROM feedback_notes WHERE id = 'note-default'").get(),
+      ).toEqual({ status: "open" });
+
+      // CHECK constraints reject invalid category and status
+      expect(() =>
+        legacyClient.exec(`
+          INSERT INTO feedback_notes (id, profile_id, category, status, body, created_at, updated_at)
+          VALUES ('note-bad-cat', 'default', 'feature', 'open', 'Bad', '2026-12-23T01:02:00.000Z', '2026-12-23T01:02:00.000Z');
+        `),
+      ).toThrow();
+      expect(() =>
+        legacyClient.exec(`
+          INSERT INTO feedback_notes (id, profile_id, category, status, body, created_at, updated_at)
+          VALUES ('note-bad-status', 'default', 'bug', 'archived', 'Bad', '2026-12-23T01:02:00.000Z', '2026-12-23T01:02:00.000Z');
+        `),
+      ).toThrow();
+
+      // Deleting a Profile cascades to delete its feedback_notes while keeping other profiles intact
+      legacyClient.exec("DELETE FROM profiles WHERE id = 'prof-notes';");
+      expect(legacyClient.prepare("SELECT id FROM feedback_notes ORDER BY id ASC").all()).toEqual([
+        { id: "note-default" },
+      ]);
     } finally {
       legacyClient.close();
     }

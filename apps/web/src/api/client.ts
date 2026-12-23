@@ -40,6 +40,11 @@ import {
   createFamilyModeApiMethods,
 } from "./family-mode-types.js";
 import {
+  type FeedbackNotesApiClientMethods,
+  type ListFeedbackNotesParams,
+  createFeedbackNotesApiMethods,
+} from "./feedback-notes-types.js";
+import {
   type GetHomeFeedParams,
   type HomeApiClientMethods,
   buildGetHomeFeedQueryString,
@@ -90,6 +95,7 @@ export {
   type SetTrackCleanVariantResponse,
   buildFamilyModeReviewQueryString,
 };
+export type { ListFeedbackNotesParams };
 export { type GetHomeFeedParams, buildGetHomeFeedQueryString };
 export type { CreateLibraryRootInput, UploadTrackResult };
 export type { StartMetadataEnrichmentRequestOptions } from "./metadata-types.js";
@@ -255,6 +261,7 @@ export interface HumApiClient
   extends DjApiClientMethods,
     EqApiClientMethods,
     FamilyModeApiClientMethods,
+    FeedbackNotesApiClientMethods,
     HomeApiClientMethods,
     LibraryAdminApiClientMethods,
     LyricsApiClientMethods,
@@ -436,6 +443,7 @@ export function createHumApiClient(
     ...createDjApiMethods(requestJson),
     ...createEqApiMethods(requestJson, requestVoid),
     ...createFamilyModeApiMethods(requestJson),
+    ...createFeedbackNotesApiMethods(requestJson),
     ...createHomeApiMethods(requestJson),
     ...createLibraryAdminApiMethods(requestJson, requestVoid),
     ...createLyricsApiMethods(requestJson),
