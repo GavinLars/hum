@@ -365,3 +365,51 @@ export function clearPlaybackQueue(state: PlaybackQueueState): PlaybackQueueStat
     repeatMode: state.queue.repeatMode,
   });
 }
+
+/**
+ * Reorders upcoming tracks (`manualTrackIds` + `contextTrackIds`) into the requested
+ * `FlowOrder` sequence while keeping `historyTrackIds` and `currentTrackId` anchored.
+ */
+export function applyFlowOrderToUpcomingQueue(
+  state: PlaybackQueueState,
+  orderedTrackIds: readonly string[],
+): PlaybackQueueState {
+  const currentId = getCurrentTrackId(state.queue);
+  if (!currentId) {
+    return state;
+  }
+
+  const upcomingPool = [...state.manualTrackIds, ...state.contextTrackIds];
+  if (upcomingPool.length <= 1) {
+    return state;
+  }
+
+  const upcomingSet = new Set(upcomingPool);
+  const seen = new Set<string>();
+  const reorderedUpcoming: string[] = [];
+
+  for (const id of orderedTrackIds) {
+    if (id !== currentId && upcomingSet.has(id) && !seen.has(id)) {
+      seen.add(id);
+      reorderedUpcoming.push(id);
+    }
+  }
+  for (const id of upcomingPool) {
+    if (!seen.has(id)) {
+      seen.add(id);
+      reorderedUpcoming.push(id);
+    }
+  }
+
+  const keepInManual = state.contextTrackIds.length === 0 && state.manualTrackIds.length > 0;
+  return createPlaybackQueueStateFromParts({
+    historyTrackIds: state.historyTrackIds,
+    currentTrackId: currentId,
+    manualTrackIds: keepInManual ? reorderedUpcoming : [],
+    contextTrackIds: keepInManual ? [] : reorderedUpcoming,
+    originalContextTrackIds: keepInManual ? state.originalContextTrackIds : reorderedUpcoming,
+    contextSource: state.contextSource,
+    shuffled: false,
+    repeatMode: state.queue.repeatMode,
+  });
+}

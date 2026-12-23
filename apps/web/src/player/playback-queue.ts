@@ -14,6 +14,7 @@ export {
   advancePlaybackQueue,
   appendContextTracksToQueue,
   appendTrackToQueue,
+  applyFlowOrderToUpcomingQueue,
   clearManualPlaybackQueue,
   clearPlaybackQueue,
   computePlaybackQueueMetrics,

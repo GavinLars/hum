@@ -69,6 +69,7 @@ export interface AttachAudioListenersContext {
   readonly revokeActiveBlobUrl: () => void;
   readonly prewarmScheduler: QueuePrewarmScheduler;
   readonly startPlayback: (audio: AudioElementLike) => void;
+  readonly consumeEndOfTrackSleepTimer?: (() => boolean) | undefined;
   readonly isOnline?: (() => boolean) | undefined;
   readonly isOfflineWithoutSwController?: (() => boolean) | undefined;
   readonly playbackLog?: PlaybackDebugLog | undefined;
@@ -435,6 +436,14 @@ export function attachAudioElementListeners(ctx: AttachAudioListenersContext): (
         mediaCurrentTimeSeconds: endedMediaTime,
       }) ?? null,
     );
+
+    if (ctx.consumeEndOfTrackSleepTimer?.()) {
+      isPlayingActive = false;
+      ctx.setIsPlaying(false);
+      ctx.setIsBuffering(false);
+      updateMediaSessionPlaybackState("paused");
+      return;
+    }
 
     if (current.queue.repeatMode === "one") {
       audio.currentTime = 0;

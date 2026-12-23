@@ -599,11 +599,160 @@
   justify-content: flex-end;
   gap: 6px;
   min-width: 0;
-  overflow: hidden;
+  overflow: visible;
 }
 
 .player-bar-right .icon-btn {
   flex-shrink: 0;
+}
+
+/* Sleep Timer Popover */
+.sleep-timer-anchor {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.sleep-timer-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 34px;
+  height: 34px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  background: transparent;
+  border: 1px solid transparent;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.sleep-timer-trigger:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.sleep-timer-trigger:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.sleep-timer-trigger--active {
+  color: var(--accent-strong);
+  background: rgba(124, 156, 255, 0.14);
+  border-color: rgba(124, 156, 255, 0.34);
+}
+
+.sleep-timer-trigger--compact {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 10px;
+  border-radius: 999px;
+}
+
+.sleep-timer-pill {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.sleep-timer-mini-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--accent-strong);
+  background: rgba(124, 156, 255, 0.18);
+  border: 1px solid rgba(124, 156, 255, 0.36);
+}
+
+.sleep-timer-popover {
+  position: absolute;
+  right: 0;
+  z-index: 80;
+  min-width: 210px;
+  padding: 6px;
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.52);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sleep-timer-popover--up {
+  bottom: calc(100% + 10px);
+}
+
+.sleep-timer-popover--down {
+  top: calc(100% + 10px);
+}
+
+.sleep-timer-popover-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  margin-bottom: 4px;
+}
+
+.sleep-timer-popover-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  letter-spacing: 0.02em;
+}
+
+.sleep-timer-popover-badge {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent-strong);
+}
+
+.sleep-timer-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 36px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  color: var(--text-primary);
+  text-align: left;
+  background: transparent;
+  transition: background 110ms ease, color 110ms ease;
+}
+
+.sleep-timer-option:hover {
+  background: var(--bg-hover);
+}
+
+.sleep-timer-option--selected {
+  background: rgba(124, 156, 255, 0.16);
+  color: var(--accent-strong);
+  font-weight: 600;
+}
+
+@media (max-width: 820px) {
+  .sleep-timer-option {
+    min-height: 44px;
+  }
 }
 
 /* Mobile Controls (hidden on desktop) */

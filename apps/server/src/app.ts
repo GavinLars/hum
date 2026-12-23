@@ -55,6 +55,7 @@ import { createMetadataCleanupRoutes } from "./routes/metadata-cleanup.js";
 import { createMetadataRoutes } from "./routes/metadata.js";
 import { createPlaylistRoutes } from "./routes/playlists.js";
 import { createProfileRoutes } from "./routes/profiles.js";
+import { createQueueRoutes } from "./routes/queue.js";
 import { createRadioRoutes } from "./routes/radio.js";
 import { createSearchRoutes } from "./routes/search.js";
 import { createSettingsRoutes } from "./routes/settings.js";
@@ -287,6 +288,7 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
   protectedApi.route("/", createTrackRoutes({ db, mediaStreamer, lyricsResolver }));
   protectedApi.route("/", createTagRoutes({ db }));
   protectedApi.route("/", createPlaylistRoutes({ db, artworkCache }));
+  protectedApi.route("/", createQueueRoutes({ playlistEngine }));
   protectedApi.route("/", createRadioRoutes({ db, playlistEngine }));
   protectedApi.route("/", createSearchRoutes({ db }));
   protectedApi.route("/", createSettingsRoutes({ db }));

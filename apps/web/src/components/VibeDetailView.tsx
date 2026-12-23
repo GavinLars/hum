@@ -49,6 +49,10 @@ export interface VibeDetailViewProps {
     tracks: readonly Track[],
     contextSource?: PlaybackContextSource | null,
   ) => void;
+  readonly onPlayFlowOrder?:
+    | ((tracks: readonly Track[], contextSource?: PlaybackContextSource | null) => void)
+    | undefined;
+  readonly isFlowOrdering?: boolean | undefined;
   readonly onTogglePlayPause: () => void;
   readonly onPreferenceChange: (track: Track, next: Preference) => void;
   readonly onToggleVibe?: ((track: Track, vibeId: VibeId) => Promise<void>) | undefined;
@@ -83,6 +87,8 @@ export function VibeDetailView({
   onBack,
   onPlayTrack,
   onShuffleTracks,
+  onPlayFlowOrder,
+  isFlowOrdering = false,
   onTogglePlayPause,
   onPreferenceChange,
   onToggleVibe,
@@ -189,6 +195,19 @@ export function VibeDetailView({
             <Shuffle size={14} />
             <span>Shuffle</span>
           </button>
+
+          {onPlayFlowOrder ? (
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={!isOnline || tracks.length < 2 || isFlowOrdering}
+              title="Play tracks in harmonic, tempo, and energy Flow Order"
+              onClick={() => onPlayFlowOrder(tracks, vibeContextSource)}
+            >
+              <Sparkles size={14} />
+              <span>{isFlowOrdering ? "Ordering…" : "Flow Order"}</span>
+            </button>
+          ) : null}
 
           <select
             className="rule-control sp-quality-select"

@@ -281,6 +281,10 @@ export function MainSectionView({
             player.playTrackFromList(track, contextTracks, contextSource)
           }
           onShuffleTracks={onShuffleTracks}
+          onPlayFlowOrder={(tracks, contextSource) =>
+            void player.playTracksInFlowOrder(tracks, contextSource)
+          }
+          isFlowOrdering={player.isFlowOrdering}
           onTogglePlayPause={player.togglePlayPause}
           onPreferenceChange={onPreferenceChange}
           onToggleVibe={onToggleVibe}

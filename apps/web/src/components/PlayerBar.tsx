@@ -26,6 +26,7 @@ import { useEscapeLayer } from "../hooks/use-overlay-dialog";
 import type { AudioPlayerController } from "../player/use-audio-player";
 import { ContentRatingBadge } from "./ContentRatingBadge";
 import { PreferenceButtons } from "./PreferenceButtons";
+import { SleepTimerPopover } from "./SleepTimerPopover";
 import { TrackArtwork } from "./TrackArtwork";
 import { VibePicker } from "./VibePicker";
 import { formatDuration } from "./format";
@@ -408,6 +409,8 @@ export function PlayerBar({
       </div>
 
       <div className="player-bar-right">
+        <SleepTimerPopover sleepTimer={player.sleepTimer} disabled={!currentTrack} placement="up" />
+
         <button
           type="button"
           className={`eq-bar-btn ${eqOpen || eqEnabled ? "eq-bar-btn--active" : ""}`}

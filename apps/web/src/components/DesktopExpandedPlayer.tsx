@@ -32,6 +32,7 @@ import { ContentRatingBadge } from "./ContentRatingBadge";
 import { FixLyricsModal } from "./FixLyricsModal";
 import { PreferenceButtons } from "./PreferenceButtons";
 import { QueuePanel } from "./QueuePanel";
+import { SleepTimerPopover } from "./SleepTimerPopover";
 import { SyncedLyricsView } from "./SyncedLyricsView";
 import { TrackArtwork } from "./TrackArtwork";
 import { VibePicker } from "./VibePicker";
@@ -212,6 +213,12 @@ export function DesktopExpandedPlayer({
                 ) : null}
               </button>
             </div>
+
+            <SleepTimerPopover
+              sleepTimer={player.sleepTimer}
+              disabled={!currentTrack}
+              placement="down"
+            />
 
             <button
               type="button"

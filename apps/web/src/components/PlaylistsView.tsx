@@ -76,6 +76,10 @@ export interface PlaylistsViewProps {
     tracks: readonly Track[],
     contextSource?: PlaybackContextSource | null,
   ) => void;
+  readonly onPlayFlowOrder?:
+    | ((tracks: readonly Track[], contextSource?: PlaybackContextSource | null) => void)
+    | undefined;
+  readonly isFlowOrdering?: boolean | undefined;
   readonly onTogglePlayPause: () => void;
   readonly onPreferenceChange: (track: Track, next: Preference) => void;
   readonly onToggleVibe?: ((track: Track, vibeId: VibeId) => Promise<void>) | undefined;
@@ -126,6 +130,8 @@ export function PlaylistsView({
   onDeleteOfflineBundle,
   onPlayTrack,
   onShuffleTracks,
+  onPlayFlowOrder,
+  isFlowOrdering,
   onTogglePlayPause,
   onPreferenceChange,
   onToggleVibe,
@@ -168,6 +174,8 @@ export function PlaylistsView({
         onDeleteOfflineBundle={onDeleteOfflineBundle}
         onPlayTrack={onPlayTrack}
         onShuffleTracks={onShuffleTracks}
+        onPlayFlowOrder={onPlayFlowOrder}
+        isFlowOrdering={isFlowOrdering}
         onTogglePlayPause={onTogglePlayPause}
         onPreferenceChange={onPreferenceChange}
         onToggleVibe={onToggleVibe}
@@ -199,6 +207,8 @@ export function PlaylistsView({
         onBack={() => vibes.selectVibe(null)}
         onPlayTrack={onPlayTrack}
         onShuffleTracks={onShuffleTracks}
+        onPlayFlowOrder={onPlayFlowOrder}
+        isFlowOrdering={isFlowOrdering}
         onTogglePlayPause={onTogglePlayPause}
         onPreferenceChange={onPreferenceChange}
         onToggleVibe={onToggleVibe}
@@ -243,6 +253,8 @@ export function PlaylistsView({
         onBack={() => manualPlaylists.selectPlaylist(null)}
         onPlayTrack={onPlayTrack}
         onShuffleTracks={onShuffleTracks}
+        onPlayFlowOrder={onPlayFlowOrder}
+        isFlowOrdering={isFlowOrdering}
         onTogglePlayPause={onTogglePlayPause}
         onPreferenceChange={onPreferenceChange}
         onToggleVibe={onToggleVibe}

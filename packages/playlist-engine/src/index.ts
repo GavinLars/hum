@@ -19,4 +19,5 @@ export {
   createPlaylistEngine,
 } from "./engine.js";
 export { PlaylistEngineError, type PlaylistEngineErrorCode } from "./errors.js";
+export { computeQueueFlowOrder } from "./flow-order.js";
 export { type GenerateRadioOptions, generateOwnedLibraryRadio } from "./radio.js";

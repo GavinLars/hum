@@ -74,6 +74,10 @@ export interface SmartPlaylistsViewProps {
   readonly onShuffleTracks?:
     | ((tracks: readonly Track[], contextSource?: PlaybackContextSource | null) => void)
     | undefined;
+  readonly onPlayFlowOrder?:
+    | ((tracks: readonly Track[], contextSource?: PlaybackContextSource | null) => void)
+    | undefined;
+  readonly isFlowOrdering?: boolean | undefined;
   readonly onTogglePlayPause: () => void;
   readonly onPreferenceChange: (track: Track, next: Preference) => void;
   readonly onToggleVibe?: ((track: Track, vibeId: VibeId) => Promise<void>) | undefined;
@@ -112,6 +116,8 @@ export function SmartPlaylistsView({
   onDeleteOfflineBundle,
   onPlayTrack,
   onShuffleTracks,
+  onPlayFlowOrder,
+  isFlowOrdering = false,
   onTogglePlayPause,
   onPreferenceChange,
   onToggleVibe,
@@ -331,6 +337,19 @@ export function SmartPlaylistsView({
             >
               <Shuffle size={14} />
               <span>Shuffle</span>
+            </button>
+          ) : null}
+
+          {onPlayFlowOrder ? (
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={!isOnline || tracks.length < 2 || isFlowOrdering}
+              title="Play tracks in harmonic, tempo, and energy Flow Order"
+              onClick={() => onPlayFlowOrder(tracks, smartPlaylistContextSource)}
+            >
+              <Sparkles size={14} />
+              <span>{isFlowOrdering ? "Ordering…" : "Flow Order"}</span>
             </button>
           ) : null}
 

@@ -38,6 +38,7 @@ export {
 export {
   appendContextTracksToQueue,
   appendTrackToQueue,
+  applyFlowOrderToUpcomingQueue,
   clearManualPlaybackQueue,
   clearPlaybackQueue,
   playTrackNext,

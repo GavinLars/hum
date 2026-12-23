@@ -63,6 +63,7 @@ import {
   type SelectProfileResponse,
   createProfileApiMethods,
 } from "./profile-types.js";
+import { type QueueApiClientMethods, createQueueApiMethods } from "./queue-types.js";
 import { type RadioApiClientMethods, createRadioApiMethods } from "./radio-types.js";
 import {
   type SearchApiClientMethods,
@@ -257,6 +258,7 @@ export interface HumApiClient
     MetadataCleanupApiClientMethods,
     PlaylistApiClientMethods,
     ProfileApiClientMethods,
+    QueueApiClientMethods,
     RadioApiClientMethods,
     SearchApiClientMethods,
     SmartPlaylistApiClientMethods,
@@ -436,6 +438,7 @@ export function createHumApiClient(
     ...createMetadataCleanupApiMethods(requestJson),
     ...createPlaylistApiMethods(requestJson, requestVoid),
     ...createProfileApiMethods(requestJson, requestVoid),
+    ...createQueueApiMethods(requestJson),
     ...createRadioApiMethods(requestJson),
     ...createSearchApiMethods(requestJson),
     ...createSmartPlaylistApiMethods(requestJson, requestVoid),

@@ -1,5 +1,7 @@
 import {
   type CleanVariantKind,
+  type FlowOrderRequest,
+  type FlowOrderResponse,
   type RadioRequest,
   type RadioResponse,
   type Track,
@@ -15,6 +17,7 @@ import {
   compileSmartPlaylistQuery,
 } from "./compiler.js";
 import { PlaylistEngineError } from "./errors.js";
+import { computeQueueFlowOrder } from "./flow-order.js";
 import { type GenerateRadioOptions, generateOwnedLibraryRadio } from "./radio.js";
 import {
   RawTrackCleanVariantRowSchema,
@@ -54,6 +57,7 @@ export interface PlaylistEngine {
     options?: CompileSmartPlaylistOptions,
   ): PlaylistEvaluationResult;
   generateRadio(request: RadioRequest, options?: GenerateRadioOptions): RadioResponse;
+  computeFlowOrder(request: FlowOrderRequest): FlowOrderResponse;
 }
 
 function parseRows<T>(schema: z.ZodType<T>, rawRows: readonly unknown[], label: string): T[] {
@@ -232,6 +236,10 @@ export function createPlaylistEngine(options: PlaylistEngineOptions): PlaylistEn
 
     generateRadio(request: RadioRequest, radioOptions?: GenerateRadioOptions): RadioResponse {
       return generateOwnedLibraryRadio(sqlite, request, radioOptions);
+    },
+
+    computeFlowOrder(request: FlowOrderRequest): FlowOrderResponse {
+      return computeQueueFlowOrder(sqlite, request);
     },
   };
 }

@@ -221,6 +221,25 @@ export {
 } from "./family-mode.js";
 
 export {
+  type ComputeFlowOrderOptions,
+  type FlowOrderMode,
+  FlowOrderModeSchema,
+  type FlowOrderRequest,
+  FlowOrderRequestSchema,
+  type FlowOrderResponse,
+  FlowOrderResponseSchema,
+  type FlowOrderSummary,
+  FlowOrderSummarySchema,
+  type FlowOrderTrackInput,
+  MAX_FLOW_ORDER_TRACK_IDS,
+  type TransitionScoreBreakdown,
+  computeFlowOrder,
+  scoreBpmCompatibility,
+  scoreCamelotCompatibility,
+  scoreTransition,
+} from "./flow-order.js";
+
+export {
   DEFAULT_HOME_SHELF_LIMIT,
   type HomeFeedResponse,
   HomeFeedResponseSchema,
@@ -357,6 +376,7 @@ export {
   advancePlaybackQueue,
   appendContextTracksToQueue,
   appendTrackToQueue,
+  applyFlowOrderToUpcomingQueue,
   clearManualPlaybackQueue,
   clearPlaybackQueue,
   computePlaybackQueueMetrics,

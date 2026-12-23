@@ -60,6 +60,7 @@ export interface UseAudioElementLifecycleParams {
   readonly playNext: () => void;
   readonly playPrevious: () => void;
   readonly seekTo: (seconds: number) => void;
+  readonly consumeEndOfTrackSleepTimer?: (() => boolean) | undefined;
 }
 
 /**
@@ -109,6 +110,7 @@ export function useAudioElementLifecycle(params: UseAudioElementLifecycleParams)
     playNext,
     playPrevious,
     seekTo,
+    consumeEndOfTrackSleepTimer,
   } = params;
 
   // Attach persistent single <audio> event listeners once.
@@ -185,6 +187,7 @@ export function useAudioElementLifecycle(params: UseAudioElementLifecycleParams)
       revokeActiveBlobUrl,
       prewarmScheduler,
       startPlayback,
+      consumeEndOfTrackSleepTimer,
       playbackLog: playbackLogRef.current,
     });
   }, [
@@ -193,6 +196,7 @@ export function useAudioElementLifecycle(params: UseAudioElementLifecycleParams)
     apiClientRef,
     commitQueueState,
     consecutiveOfflineSkipsRef,
+    consumeEndOfTrackSleepTimer,
     emitPlayEvent,
     familyModeRef,
     getOrCreateAudio,

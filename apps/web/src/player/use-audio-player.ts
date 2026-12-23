@@ -19,42 +19,29 @@ import { type PlaybackAudioSource, defaultPlaybackDebugLog } from "./playback-lo
 import {
   type PlaybackQueueState,
   advancePlaybackQueue,
-  computePlaybackQueueMetrics,
   createEmptyPlaybackQueueState,
   getCurrentTrackId,
   retreatPlaybackQueue,
 } from "./playback-queue";
-import {
-  type PersistedPlaybackSession,
-  clearPlaybackSession,
-  readPlaybackSession,
-} from "./playback-session-storage";
 import type { AudioPlayerController, UseAudioPlayerOptions } from "./player-types";
 import { createQueuePrewarmScheduler } from "./prewarm-scheduler";
 import { useAudioElementLifecycle } from "./use-audio-element-lifecycle";
-import { usePlaybackSessionSync } from "./use-playback-session-sync";
+import { useDerivedQueueTracks } from "./use-derived-queue-tracks";
+import { useFlowOrder } from "./use-flow-order";
+import {
+  type InitialProfilePlaybackSession,
+  readInitialProfilePlaybackSession,
+  useProfilePlaybackSession,
+} from "./use-profile-playback-session";
 import { useQueueActions } from "./use-queue-actions";
 import { useQueueAutoplay } from "./use-queue-autoplay";
 import { useQueueUndo } from "./use-queue-undo";
+import { useSleepTimer } from "./use-sleep-timer";
 import { useTransientNotice } from "./use-transient-notice";
 
 export type { AudioPlayerController, UseAudioPlayerOptions };
 
 const DEFAULT_VOLUME = 0.9;
-
-function resolveTracksByIds(
-  ids: readonly string[],
-  tracksById: ReadonlyMap<string, Track>,
-): readonly Track[] {
-  const list: Track[] = [];
-  for (const id of ids) {
-    const track = tracksById.get(id);
-    if (track) {
-      list.push(track);
-    }
-  }
-  return list;
-}
 
 export function useAudioPlayer(
   apiClient: HumApiClient = defaultApiClient,
@@ -66,18 +53,13 @@ export function useAudioPlayer(
       : (onTrackPlayedOrOptions ?? {});
 
   const profileId = options.profileId ?? DEFAULT_PROFILE_ID;
-  const profileIdRef = useRef(profileId);
-  profileIdRef.current = profileId;
-  const [queueProfileId, setQueueProfileId] = useState(profileId);
 
-  const initialSessionRef = useRef<PersistedPlaybackSession | null | undefined>(undefined);
-  if (initialSessionRef.current === undefined) {
-    initialSessionRef.current = readPlaybackSession(undefined, profileId);
+  const initialSessionRef = useRef<InitialProfilePlaybackSession | null>(null);
+  if (initialSessionRef.current === null) {
+    initialSessionRef.current = readInitialProfilePlaybackSession(profileId);
   }
   const initialSession = initialSessionRef.current;
-  const pendingResumeTimeRef = useRef<number | null>(
-    initialSession && initialSession.currentTime > 0 ? initialSession.currentTime : null,
-  );
+  const pendingResumeTimeRef = useRef<number | null>(initialSession.pendingResumeTime);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const loadedTrackIdRef = useRef<string | null>(null);
@@ -96,7 +78,7 @@ export function useAudioPlayer(
   const lastMediaSessionTrackRef = useRef<Track | null>(null);
   const consecutiveOfflineSkipsRef = useRef(0);
   const loadNonceRef = useRef(0);
-  const lastKnownTimeRef = useRef(initialSession?.currentTime ?? 0);
+  const lastKnownTimeRef = useRef(initialSession.currentTime);
   const apiClientRef = useRef(apiClient);
   apiClientRef.current = apiClient;
   const playbackLogRef = useRef(options.playbackLog ?? defaultPlaybackDebugLog);
@@ -115,58 +97,31 @@ export function useAudioPlayer(
     }
   }, []);
 
-  const [queueState, setQueueState] = useState<PlaybackQueueState>(() =>
-    initialSession ? initialSession.queueState : createEmptyPlaybackQueueState(),
+  const [queueState, setQueueState] = useState<PlaybackQueueState>(() => initialSession.queueState);
+  const [tracksById, setTracksById] = useState<ReadonlyMap<string, Track>>(
+    () => initialSession.tracksById,
   );
-  const [tracksById, setTracksById] = useState<ReadonlyMap<string, Track>>(() => {
-    const map = new Map<string, Track>();
-    if (initialSession) {
-      for (const track of initialSession.tracks) {
-        map.set(track.id, track);
-      }
-    }
-    return map;
-  });
   const [isPlaying, setIsPlaying] = useState(false);
   const [isBuffering, setIsBuffering] = useState(false);
-  const [currentTime, setCurrentTime] = useState(() => initialSession?.currentTime ?? 0);
-  const [duration, setDuration] = useState(() => {
-    if (!initialSession) {
-      return 0;
-    }
-    const id = getCurrentTrackId(initialSession.queueState.queue);
-    const track = id ? initialSession.tracks.find((item) => item.id === id) : undefined;
-    return track?.durationSeconds ?? 0;
-  });
+  const [currentTime, setCurrentTime] = useState(() => initialSession.currentTime);
+  const [duration, setDuration] = useState(() => initialSession.duration);
   const [volume, setVolumeState] = useState(DEFAULT_VOLUME);
+  const volumeRef = useRef(volume);
+  volumeRef.current = volume;
   const [muted, setMuted] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const { notice: statusNotice, setNotice: setStatusNotice } = useTransientNotice();
   const undo = useQueueUndo();
 
-  const currentTrackId = getCurrentTrackId(queueState.queue);
-  const currentTrack = currentTrackId ? (tracksById.get(currentTrackId) ?? null) : null;
-
-  const queuedTracks = useMemo(
-    () => resolveTracksByIds(queueState.queue.trackIds, tracksById),
-    [queueState.queue.trackIds, tracksById],
-  );
-  const historyTracks = useMemo(
-    () => resolveTracksByIds(queueState.historyTrackIds, tracksById),
-    [queueState.historyTrackIds, tracksById],
-  );
-  const manualQueueTracks = useMemo(
-    () => resolveTracksByIds(queueState.manualTrackIds, tracksById),
-    [queueState.manualTrackIds, tracksById],
-  );
-  const contextQueueTracks = useMemo(
-    () => resolveTracksByIds(queueState.contextTrackIds, tracksById),
-    [queueState.contextTrackIds, tracksById],
-  );
-  const queueMetrics = useMemo(
-    () => computePlaybackQueueMetrics(queueState, (id) => tracksById.get(id)?.durationSeconds ?? 0),
-    [queueState, tracksById],
-  );
+  const {
+    currentTrackId,
+    currentTrack,
+    queuedTracks,
+    historyTracks,
+    manualQueueTracks,
+    contextQueueTracks,
+    queueMetrics,
+  } = useDerivedQueueTracks(queueState, tracksById);
 
   const queueStateRef = useRef(queueState);
   queueStateRef.current = queueState;
@@ -224,19 +179,6 @@ export function useAudioPlayer(
     }
     return lastKnownTimeRef.current;
   }, []);
-
-  const persistSessionNow = usePlaybackSessionSync({
-    profileId,
-    isSessionOwnerSynced: queueProfileId === profileId,
-    queueState,
-    tracksById,
-    queueStateRef,
-    tracksByIdRef,
-    lastKnownTimeRef,
-    currentTime,
-    isPlaying,
-    getCurrentAudioTime,
-  });
 
   const startPlayback = useCallback((audio: AudioElementLike): void => {
     const expectedNonce = loadNonceRef.current;
@@ -410,6 +352,71 @@ export function useAudioPlayer(
     commitQueueState(next);
   }, [commitQueueState, getOrCreateAudio, setStatusNotice]);
 
+  const {
+    controller: sleepTimer,
+    consumeEndOfTrackExpiry,
+    notifyUserVolumeChanged,
+  } = useSleepTimer({
+    audioRef,
+    getUserVolume: () => volumeRef.current,
+    onExpired: setStatusNotice,
+  });
+  const cancelSleepTimer = sleepTimer.cancel;
+
+  const dismissUndo = undo.dismissUndo;
+  const stopAudioTransport = useCallback((): void => {
+    loadNonceRef.current += 1;
+    prewarmScheduler.cancel();
+    dismissUndo();
+    cancelSleepTimer();
+    const audio = audioRef.current;
+    if (audio) {
+      audio.pause();
+      audio.removeAttribute("src");
+      audio.load();
+    }
+    revokeActiveBlobUrl();
+    loadedTrackIdRef.current = null;
+    activeSourceRef.current = "sw-or-network";
+    offlineFallbackTriedTrackRef.current = null;
+    consecutiveOfflineSkipsRef.current = 0;
+    autoPlayNextLoadRef.current = false;
+    setIsPlaying(false);
+    setIsBuffering(false);
+    setErrorMessage(null);
+    setStatusNotice(null);
+    setMediaSessionTrack(null);
+    updateMediaSessionPlaybackState("none");
+  }, [
+    cancelSleepTimer,
+    dismissUndo,
+    prewarmScheduler,
+    revokeActiveBlobUrl,
+    setMediaSessionTrack,
+    setStatusNotice,
+  ]);
+
+  const { persistSessionNow, prepareForProfileSwitch, clearCurrentProfileSession } =
+    useProfilePlaybackSession({
+      profileId,
+      queueState,
+      tracksById,
+      queueStateRef,
+      tracksByIdRef,
+      lastKnownTimeRef,
+      pendingResumeTimeRef,
+      listeningTrackerRef,
+      currentTime,
+      isPlaying,
+      getCurrentAudioTime,
+      commitQueueState,
+      setTracksById,
+      setCurrentTime,
+      setDuration,
+      stopAudioTransport,
+      emitPlayEvent,
+    });
+
   const seekTo = useCallback(
     (seconds: number): void => {
       const audio = getOrCreateAudio();
@@ -430,13 +437,14 @@ export function useAudioPlayer(
       const clamped = Math.max(0, Math.min(1, nextVolume));
       const audio = getOrCreateAudio();
       audio.volume = clamped;
+      notifyUserVolumeChanged(clamped);
       if (clamped > 0 && audio.muted) {
         audio.muted = false;
         setMuted(false);
       }
       setVolumeState(clamped);
     },
-    [getOrCreateAudio],
+    [getOrCreateAudio, notifyUserVolumeChanged],
   );
 
   const toggleMute = useCallback((): void => {
@@ -445,31 +453,6 @@ export function useAudioPlayer(
     audio.muted = nextMuted;
     setMuted(nextMuted);
   }, [getOrCreateAudio]);
-
-  const dismissUndo = undo.dismissUndo;
-  const stopAudioTransport = useCallback((): void => {
-    loadNonceRef.current += 1;
-    prewarmScheduler.cancel();
-    dismissUndo();
-    const audio = audioRef.current;
-    if (audio) {
-      audio.pause();
-      audio.removeAttribute("src");
-      audio.load();
-    }
-    revokeActiveBlobUrl();
-    loadedTrackIdRef.current = null;
-    activeSourceRef.current = "sw-or-network";
-    offlineFallbackTriedTrackRef.current = null;
-    consecutiveOfflineSkipsRef.current = 0;
-    autoPlayNextLoadRef.current = false;
-    setIsPlaying(false);
-    setIsBuffering(false);
-    setErrorMessage(null);
-    setStatusNotice(null);
-    setMediaSessionTrack(null);
-    updateMediaSessionPlaybackState("none");
-  }, [dismissUndo, prewarmScheduler, revokeActiveBlobUrl, setMediaSessionTrack, setStatusNotice]);
 
   const stopAndClearQueue = useCallback((): void => {
     emitPlayEvent(
@@ -480,45 +463,9 @@ export function useAudioPlayer(
     setCurrentTime(0);
     setDuration(0);
     pendingResumeTimeRef.current = null;
-    clearPlaybackSession(undefined, profileIdRef.current);
+    clearCurrentProfileSession();
     commitQueueState(createEmptyPlaybackQueueState());
-  }, [commitQueueState, emitPlayEvent, stopAudioTransport]);
-
-  const prepareForProfileSwitch = useCallback((): void => {
-    persistSessionNow(getCurrentAudioTime());
-    emitPlayEvent(
-      listeningTrackerRef.current?.flush({ completed: false, resetTrack: false }) ?? null,
-    );
-  }, [emitPlayEvent, getCurrentAudioTime, persistSessionNow]);
-
-  // Swap playback session cleanly whenever the active Profile changes without overwriting the old Profile's session.
-  useEffect(() => {
-    if (queueProfileId === profileId) {
-      return;
-    }
-    listeningTrackerRef.current?.flush({ completed: false, resetTrack: true });
-    stopAudioTransport();
-    const nextSession = readPlaybackSession(undefined, profileId);
-    const nextTracks = new Map<string, Track>();
-    if (nextSession) {
-      for (const track of nextSession.tracks) {
-        nextTracks.set(track.id, track);
-      }
-    }
-    const nextQueueState = nextSession ? nextSession.queueState : createEmptyPlaybackQueueState();
-    const nextCurrentId = getCurrentTrackId(nextQueueState.queue);
-    const nextTrack = nextCurrentId ? nextTracks.get(nextCurrentId) : undefined;
-    const nextTime = nextSession?.currentTime ?? 0;
-
-    tracksByIdRef.current = nextTracks;
-    setTracksById(nextTracks);
-    lastKnownTimeRef.current = nextTime;
-    pendingResumeTimeRef.current = nextTime > 0 ? nextTime : null;
-    setCurrentTime(nextTime);
-    setDuration(nextTrack?.durationSeconds ?? 0);
-    commitQueueState(nextQueueState);
-    setQueueProfileId(profileId);
-  }, [commitQueueState, profileId, queueProfileId, stopAudioTransport]);
+  }, [clearCurrentProfileSession, commitQueueState, emitPlayEvent, stopAudioTransport]);
 
   useAudioElementLifecycle({
     apiClient,
@@ -561,6 +508,7 @@ export function useAudioPlayer(
     playNext,
     playPrevious,
     seekTo,
+    consumeEndOfTrackSleepTimer: consumeEndOfTrackExpiry,
   });
 
   const {
@@ -594,6 +542,20 @@ export function useAudioPlayer(
       setErrorMessage,
     });
 
+  const { isFlowOrdering, flowOrderQueue, playTracksInFlowOrder } = useFlowOrder({
+    apiClient,
+    isOnline: options.isOnline ?? true,
+    familyModeRef,
+    queueStateRef,
+    isPlayingRef,
+    getCurrentAudioTime,
+    undo,
+    commitQueueState,
+    playTrackFromList,
+    setStatusNotice,
+    setErrorMessage,
+  });
+
   return useMemo(
     () => ({
       queue: queueState.queue,
@@ -617,8 +579,12 @@ export function useAudioPlayer(
       autoplayEnabled,
       isLoadingAutoplay,
       isStartingRadio,
+      isFlowOrdering,
+      sleepTimer,
       playTrackFromList,
       shuffleTracksFromList,
+      playTracksInFlowOrder,
+      flowOrderQueue,
       togglePlayPause,
       playNext,
       playPrevious,
@@ -655,10 +621,12 @@ export function useAudioPlayer(
       duration,
       enqueueTrack,
       errorMessage,
+      flowOrderQueue,
       getCurrentAudioTime,
       getOrCreateAudio,
       historyTracks,
       isBuffering,
+      isFlowOrdering,
       isLoadingAutoplay,
       isPlaying,
       isStartingRadio,
@@ -669,6 +637,7 @@ export function useAudioPlayer(
       playPrevious,
       playTrackFromList,
       playTrackNext,
+      playTracksInFlowOrder,
       prepareForProfileSwitch,
       queueMetrics,
       queueState,
@@ -678,6 +647,7 @@ export function useAudioPlayer(
       seekTo,
       setVolume,
       shuffleTracksFromList,
+      sleepTimer,
       startRadio,
       statusNotice,
       stopAndClearQueue,

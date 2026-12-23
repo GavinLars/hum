@@ -23,6 +23,7 @@ import type { AudioPlayerController } from "../player/use-audio-player";
 import { ContentRatingBadge } from "./ContentRatingBadge";
 import { PreferenceButtons } from "./PreferenceButtons";
 import { QueuePanel } from "./QueuePanel";
+import { SleepTimerPopover } from "./SleepTimerPopover";
 import { SyncedLyricsView } from "./SyncedLyricsView";
 import { TrackArtwork } from "./TrackArtwork";
 import { VibePicker } from "./VibePicker";
@@ -159,6 +160,16 @@ export function MobileNowPlaying({
             </div>
           </div>
           <div className="mini-player-actions">
+            {player.sleepTimer.state.mode !== "off" && player.sleepTimer.state.label ? (
+              <button
+                type="button"
+                className="sleep-timer-mini-pill"
+                onClick={() => onExpandedChange(true)}
+                aria-label={`Sleep Timer active: ${player.sleepTimer.state.label}`}
+              >
+                {player.sleepTimer.state.label}
+              </button>
+            ) : null}
             <PreferenceButtons
               preference={currentTrack.preference}
               trackTitle={currentTrack.metadata.title}
@@ -227,6 +238,7 @@ export function MobileNowPlaying({
                   {showLyrics ? "Lyrics" : showQueue ? "Up Next" : "Now Playing"}
                 </div>
                 <div className="sheet-header-actions">
+                  <SleepTimerPopover sleepTimer={player.sleepTimer} placement="down" compact />
                   {onAddToPlaylist ? (
                     <button
                       type="button"

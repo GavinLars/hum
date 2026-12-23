@@ -43,7 +43,11 @@ export interface PlaybackQueueState {
   readonly contextSource: PlaybackContextSource | null;
 }
 
-export type PlaybackQueueUndoReason = "clear-queue" | "clear-manual" | "replace-queue";
+export type PlaybackQueueUndoReason =
+  | "clear-queue"
+  | "clear-manual"
+  | "replace-queue"
+  | "flow-order";
 
 export interface PlaybackQueueUndoSnapshot {
   readonly previousState: PlaybackQueueState;

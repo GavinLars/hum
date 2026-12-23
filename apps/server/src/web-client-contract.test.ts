@@ -863,6 +863,18 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
     );
     expect(uploadedAfterAutoTag?.tags).not.toContain("late-night");
 
+    // FlowOrder transition sequencing round-trip (Ticket 058)
+    const flowTrackIds = refreshedTrackAfterAutoTag.items.map((t) => t.id);
+    const flowResult = await client.computeFlowOrder({
+      trackIds: flowTrackIds,
+      anchorTrackId: uploaded.track.id,
+      mode: "smooth",
+    });
+    expect(flowResult.mode).toBe("smooth");
+    expect(flowResult.trackIds[0]).toBe(uploaded.track.id);
+    expect(flowResult.trackIds).toHaveLength(flowTrackIds.length);
+    expect(flowResult.summary.transitionCount).toBe(Math.max(0, flowTrackIds.length - 1));
+
     // Logout
     const loggedOut = await client.logout();
     expect(loggedOut).toEqual({ authEnabled: true, authenticated: false });

@@ -1,4 +1,5 @@
 import type {
+  FlowOrderMode,
   PlaybackContextSource,
   PlaybackQueue,
   PlaybackQueueMetrics,
@@ -11,6 +12,7 @@ import type { FlushedPlayEvent } from "./listening-tracker";
 import type { PlaybackDebugLog } from "./playback-log";
 import type { StartRadioOptions } from "./use-queue-autoplay";
 import type { QueueUndoAction } from "./use-queue-undo";
+import type { SleepTimerController } from "./use-sleep-timer";
 
 export interface AudioPlayerController {
   readonly queue: PlaybackQueue;
@@ -34,6 +36,8 @@ export interface AudioPlayerController {
   readonly autoplayEnabled: boolean;
   readonly isLoadingAutoplay: boolean;
   readonly isStartingRadio: boolean;
+  readonly isFlowOrdering: boolean;
+  readonly sleepTimer: SleepTimerController;
   playTrackFromList(
     track: Track,
     contextTracks: readonly Track[],
@@ -43,6 +47,12 @@ export interface AudioPlayerController {
     contextTracks: readonly Track[],
     contextSource?: PlaybackContextSource | null,
   ): void;
+  playTracksInFlowOrder(
+    contextTracks: readonly Track[],
+    contextSource?: PlaybackContextSource | null,
+    mode?: FlowOrderMode,
+  ): Promise<void>;
+  flowOrderQueue(mode?: FlowOrderMode): Promise<void>;
   togglePlayPause(): void;
   playNext(): void;
   playPrevious(): void;

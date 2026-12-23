@@ -6,8 +6,10 @@ import {
   History,
   Infinity as InfinityIcon,
   ListMusic,
+  Loader2,
   Repeat,
   Shuffle,
+  Sparkles,
   Trash2,
 } from "lucide-react";
 import { type PointerEvent, useEffect, useMemo, useRef, useState } from "react";
@@ -336,6 +338,20 @@ export function QueuePanel({
         </div>
 
         <div className="queue-panel-actions">
+          <button
+            type="button"
+            className="btn-secondary btn-xs queue-action-btn"
+            disabled={!isOnline || queueMetrics.upNextCount < 2 || player.isFlowOrdering}
+            title="Order upcoming tracks for smooth harmonic, tempo, and energy transitions"
+            onClick={() => void player.flowOrderQueue("smooth")}
+          >
+            {player.isFlowOrdering ? (
+              <Loader2 size={14} className="spin" />
+            ) : (
+              <Sparkles size={14} />
+            )}
+            <span>Smart Flow</span>
+          </button>
           {onSaveAsPlaylist ? (
             <button
               type="button"
