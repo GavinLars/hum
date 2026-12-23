@@ -9,20 +9,9 @@ import {
   type SortOrder,
   SortOrderSchema,
 } from "./smart-playlist.js";
+import { VIBE_IDS, type VibeId, VibeIdSchema } from "./vibe-id.js";
 
-/**
- * Exact 7 canonical built-in Vibe identifiers (also used as canonical lowercase Tag names).
- */
-export const VibeIdSchema = z.enum([
-  "car",
-  "flight",
-  "focus",
-  "gym",
-  "late-night",
-  "chill",
-  "hype",
-]);
-export type VibeId = z.infer<typeof VibeIdSchema>;
+export { VIBE_IDS, type VibeId, VibeIdSchema };
 
 export const VibeIconSchema = z.enum([
   "car",

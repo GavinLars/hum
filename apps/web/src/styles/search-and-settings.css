@@ -628,6 +628,48 @@
   gap: 8px;
 }
 
+.settings-auto-vibes-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.settings-auto-vibes-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.settings-auto-vibes-chip--empty {
+  opacity: 0.6;
+}
+
+.settings-auto-vibes-label {
+  font-weight: 500;
+}
+
+.settings-auto-vibes-count {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.settings-auto-vibes-result {
+  font-size: 12.5px;
+  color: var(--accent-soft, #5eead4);
+}
+
+.settings-auto-vibes-error {
+  font-size: 12.5px;
+  color: var(--danger, #f87171);
+}
+
 .settings-tag-pill {
   min-height: 36px;
 }

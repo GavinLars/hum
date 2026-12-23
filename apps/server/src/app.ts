@@ -62,6 +62,7 @@ import { createSmartPlaylistRoutes } from "./routes/smart-playlists.js";
 import { createStatsRoutes } from "./routes/stats.js";
 import { createTagRoutes } from "./routes/tags.js";
 import { createTrackRoutes } from "./routes/tracks.js";
+import { createVibesRoutes } from "./routes/vibes.js";
 import { createStaticAssetsMiddleware } from "./static-assets.js";
 import { type WatcherManager, createWatcherManager } from "./watcher-manager.js";
 
@@ -237,6 +238,17 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
   const watcherManager = createWatcherManager({
     db,
     indexer,
+    onScanComplete: (_rootId, scanRun) => {
+      if (scanRun.addedCount > 0) {
+        try {
+          db.vibes.autoTagLibrary({ onlyUntagged: true });
+        } catch (err) {
+          console.error(
+            `[hum vibes] Auto-tag after scan failed: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
+    },
   });
 
   const app = new Hono();
@@ -275,6 +287,7 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
   protectedApi.route("/", createSearchRoutes({ db }));
   protectedApi.route("/", createSettingsRoutes({ db }));
   protectedApi.route("/", createSmartPlaylistRoutes({ db, playlistEngine }));
+  protectedApi.route("/", createVibesRoutes({ db }));
 
   app.route("/api", protectedApi);
 

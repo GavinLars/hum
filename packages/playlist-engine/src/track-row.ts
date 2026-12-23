@@ -7,6 +7,7 @@ import {
   PLAY_EVENT_COUNT_MIN_RATIO,
   PLAY_EVENT_COUNT_MIN_SECONDS,
   PreferenceSchema,
+  TrackTagSourceSchema,
 } from "@hum/domain";
 import { z } from "zod";
 
@@ -110,6 +111,7 @@ export const RawTrackGenreRowSchema = z.strictObject({
 export const RawTrackTagRowSchema = z.strictObject({
   track_id: z.string(),
   tag_name: z.string(),
+  tag_source: TrackTagSourceSchema,
 });
 
 export const RawTrackCleanVariantRowSchema = z.strictObject({

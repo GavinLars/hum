@@ -325,14 +325,18 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
     expect(patched.metadata.title).toBe("Midnight Drift (Remastered)");
     expect(patched.metadata.year).toBe(2026);
 
+    // Uploaded ambient track is automatically tagged into matching Vibes (Ticket 056)
+    expect(uploaded.track.autoVibeIds?.length ?? 0).toBeGreaterThan(0);
+    expect(uploaded.track.tags).toContain("focus");
+
     const tagged = await client.attachTrackTag(uploaded.track.id, "late-night");
-    expect(tagged.tags).toEqual(["late-night"]);
+    expect(tagged.tags).toContain("late-night");
 
     const tags = await client.listTags();
-    expect(tags.map((t) => t.name)).toEqual(["late-night"]);
+    expect(tags.map((t) => t.name)).toContain("late-night");
 
     const untagged = await client.detachTrackTag(uploaded.track.id, "late-night");
-    expect(untagged.tags).toEqual([]);
+    expect(untagged.tags).not.toContain("late-night");
 
     const played = await client.recordTrackPlay(uploaded.track.id);
     expect(played.playCount).toBe(1);
@@ -837,6 +841,26 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
     expect(cleanupHistoryAfterUndo.some((batch) => batch.id === cleanupApply.batch?.id)).toBe(
       false,
     );
+
+    // Auto-Assigned Vibe Tags status, dryRun, and override-safe apply round-trip (Ticket 056)
+    const autoVibesStatus = await client.getAutoTagVibesStatus();
+    expect(autoVibesStatus.totalTracks).toBe(2);
+    expect(autoVibesStatus.taggedTrackCount).toBe(2);
+    expect(autoVibesStatus.perVibe).toHaveLength(7);
+    expect(autoVibesStatus.suppressedOverrideCount).toBeGreaterThanOrEqual(1);
+
+    const autoVibesDryRun = await client.autoTagVibes({ dryRun: true, onlyUntagged: false });
+    expect(autoVibesDryRun.dryRun).toBe(true);
+    expect(autoVibesDryRun.evaluatedTrackCount).toBe(2);
+
+    const autoVibesApplied = await client.autoTagVibes({ onlyUntagged: false });
+    expect(autoVibesApplied.dryRun).toBe(false);
+    expect(autoVibesApplied.skippedSuppressedCount).toBeGreaterThanOrEqual(1);
+    const refreshedTrackAfterAutoTag = await client.listTracks({ limit: 10 });
+    const uploadedAfterAutoTag = refreshedTrackAfterAutoTag.items.find(
+      (t) => t.id === uploaded.track.id,
+    );
+    expect(uploadedAfterAutoTag?.tags).not.toContain("late-night");
 
     // Logout
     const loggedOut = await client.logout();

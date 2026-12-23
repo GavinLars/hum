@@ -87,14 +87,22 @@ export function createLibraryRoutes({
     const body = await parseOptionalJsonBody(c, TriggerScanBodySchema, {});
     if (body.libraryRootId !== undefined) {
       const scanRun = await indexer.scanRoot(body.libraryRootId);
+      if (scanRun.addedCount > 0) {
+        db.vibes.autoTagLibrary({ onlyUntagged: true });
+      }
       return c.json({ scanRuns: [scanRun] });
     }
 
     const roots = db.libraryRoots.list();
     const scanRuns: ScanRun[] = [];
+    let totalAdded = 0;
     for (const root of roots) {
       const scanRun = await indexer.scanRoot(root.id);
       scanRuns.push(scanRun);
+      totalAdded += scanRun.addedCount;
+    }
+    if (totalAdded > 0) {
+      db.vibes.autoTagLibrary({ onlyUntagged: true });
     }
     return c.json({ scanRuns });
   });
@@ -158,9 +166,12 @@ export function createLibraryRoutes({
       data,
     });
 
+    db.vibes.autoTagTrackIds([result.track.id], { onlyUntagged: true });
+    const taggedTrack = db.tracks.getById(result.track.id) ?? result.track;
+
     return c.json(
       {
-        track: result.track,
+        track: taggedTrack,
         relativePath: result.relativePath,
       },
       201,

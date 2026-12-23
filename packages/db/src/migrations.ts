@@ -3,6 +3,7 @@ import { BUILT_IN_LISTENING_PROFILES } from "@hum/domain";
 import { HumDatabaseError } from "./errors.js";
 import { applyMultiUserProfilesMigration } from "./migrations/0015-multi-user-profiles.js";
 import { applyAudioFeaturesMigration } from "./migrations/0017-audio-features.js";
+import { applyAutoVibeTagsMigration } from "./migrations/0018-auto-vibe-tags.js";
 
 export interface MigrationDefinition {
   readonly id: string;
@@ -556,6 +557,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_smart_playlists_name_nocase
       "Extend track_audio_analysis with nullable AudioFeatures columns (bpm, musical_key, energy, valence, intro_silence_ms, outro_silence_ms, features_source) and range CHECK constraints",
     sql: "",
     apply: applyAudioFeaturesMigration,
+  },
+  {
+    id: "0018_auto_vibe_tags",
+    description:
+      "Add source provenance ('manual' | 'auto') to track_tags and create track_vibe_overrides for permanent manual Vibe pin/suppression protection",
+    sql: "",
+    apply: applyAutoVibeTagsMigration,
   },
 ];
 

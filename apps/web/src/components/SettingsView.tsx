@@ -32,6 +32,7 @@ import { LazyViewBoundary } from "./LazyViewBoundary";
 import { LibraryFoldersView } from "./LibraryFoldersView";
 import { ManageProfilesSection } from "./ManageProfilesSection";
 import { PlaybackDebugLogPanel } from "./PlaybackDebugLogPanel";
+import { SettingsAutoVibesCard } from "./SettingsAutoVibesCard";
 import { formatFileSize } from "./format";
 
 const LazyMetadataCleanupDrawer = lazy(() =>
@@ -293,6 +294,8 @@ export function SettingsView({
               </button>
             </div>
           </div>
+
+          <SettingsAutoVibesCard isOnline={isOnline} />
 
           <div className="settings-row">
             <div className="settings-row-copy">

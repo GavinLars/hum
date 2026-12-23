@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { isSafeRelativePath } from "./path-validation.js";
+import { type VibeId, VibeIdSchema } from "./vibe-id.js";
 
 const IsoDateTimeSchema = z.iso.datetime({ offset: true });
 const NonEmptyStringSchema = z.string().trim().min(1);
@@ -175,6 +176,7 @@ export interface Track {
   readonly metadata: TrackMetadata;
   readonly preference: Preference;
   readonly tags: readonly string[];
+  readonly autoVibeIds?: readonly VibeId[] | undefined;
   readonly playCount: number;
   readonly addedAt: string;
   readonly updatedAt: string;
@@ -198,6 +200,7 @@ export const TrackSchema: z.ZodType<Track> = z.strictObject({
   metadata: TrackMetadataSchema,
   preference: PreferenceSchema,
   tags: z.array(TagNameSchema).max(100),
+  autoVibeIds: z.array(VibeIdSchema).max(7).optional(),
   playCount: z.int().nonnegative(),
   addedAt: IsoDateTimeSchema,
   updatedAt: IsoDateTimeSchema,

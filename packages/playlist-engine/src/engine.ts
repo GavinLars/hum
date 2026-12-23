@@ -1,4 +1,12 @@
-import type { CleanVariantKind, RadioRequest, RadioResponse, Track } from "@hum/domain";
+import {
+  type CleanVariantKind,
+  type RadioRequest,
+  type RadioResponse,
+  type Track,
+  VIBE_IDS,
+  type VibeId,
+  isVibeTagName,
+} from "@hum/domain";
 import type { z } from "zod";
 import {
   type CompileSmartPlaylistOptions,
@@ -71,6 +79,7 @@ function hydrateTracks(sqlite: SqliteQueryClient, rows: readonly RawTrackRow[]):
   const trackIds = rows.map((row) => row.id);
   const genresByTrack = new Map<string, string[]>();
   const tagsByTrack = new Map<string, string[]>();
+  const autoVibeSetByTrack = new Map<string, Set<VibeId>>();
   const cleanVariantKindByTrack = new Map<string, CleanVariantKind>();
 
   for (let start = 0; start < trackIds.length; start += HYDRATION_CHUNK_SIZE) {
@@ -94,7 +103,7 @@ function hydrateTracks(sqlite: SqliteQueryClient, rows: readonly RawTrackRow[]):
 
     const rawTagRows = sqlite
       .prepare(
-        `SELECT tt.track_id, tag.name AS tag_name FROM track_tags tt INNER JOIN tags tag ON tag.id = tt.tag_id WHERE tt.track_id IN (${placeholders}) ORDER BY tag.name ASC`,
+        `SELECT tt.track_id, tag.name AS tag_name, tt.source AS tag_source FROM track_tags tt INNER JOIN tags tag ON tag.id = tt.tag_id WHERE tt.track_id IN (${placeholders}) ORDER BY tag.name ASC`,
       )
       .all(...chunk);
     const tagRows = parseRows(RawTrackTagRowSchema, rawTagRows, "track_tags");
@@ -104,6 +113,14 @@ function hydrateTracks(sqlite: SqliteQueryClient, rows: readonly RawTrackRow[]):
         list.push(row.tag_name);
       } else {
         tagsByTrack.set(row.track_id, [row.tag_name]);
+      }
+      if (row.tag_source === "auto" && isVibeTagName(row.tag_name)) {
+        let autoSet = autoVibeSetByTrack.get(row.track_id);
+        if (!autoSet) {
+          autoSet = new Set<VibeId>();
+          autoVibeSetByTrack.set(row.track_id, autoSet);
+        }
+        autoSet.add(row.tag_name);
       }
     }
 
@@ -143,6 +160,11 @@ function hydrateTracks(sqlite: SqliteQueryClient, rows: readonly RawTrackRow[]):
     },
     preference: row.preference,
     tags: tagsByTrack.get(row.id) ?? [],
+    ...(autoVibeSetByTrack.has(row.id)
+      ? {
+          autoVibeIds: VIBE_IDS.filter((vibeId) => autoVibeSetByTrack.get(row.id)?.has(vibeId)),
+        }
+      : {}),
     playCount: row.play_count,
     addedAt: row.added_at,
     updatedAt: row.updated_at,

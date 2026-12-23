@@ -10,6 +10,9 @@ import {
   PreferenceSchema,
   type SortDirection,
   type Track,
+  VIBE_IDS,
+  type VibeId,
+  isVibeTagName,
 } from "@hum/domain";
 import { asc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
@@ -177,6 +180,7 @@ export function hydrateTrackRows(
   const trackIds = rows.map((row) => row.id);
   const genresByTrack = new Map<string, string[]>();
   const tagsByTrack = new Map<string, string[]>();
+  const autoVibeSetByTrack = new Map<string, Set<VibeId>>();
   const cleanVariantKindByTrack = new Map<string, CleanVariantKind>();
 
   for (let start = 0; start < trackIds.length; start += SQLITE_IN_CHUNK_SIZE) {
@@ -206,6 +210,7 @@ export function hydrateTrackRows(
       .select({
         trackId: trackTagsTable.trackId,
         tagName: tagsTable.name,
+        source: trackTagsTable.source,
       })
       .from(trackTagsTable)
       .innerJoin(tagsTable, eq(trackTagsTable.tagId, tagsTable.id))
@@ -219,6 +224,14 @@ export function hydrateTrackRows(
         list.push(row.tagName);
       } else {
         tagsByTrack.set(row.trackId, [row.tagName]);
+      }
+      if (row.source === "auto" && isVibeTagName(row.tagName)) {
+        let autoSet = autoVibeSetByTrack.get(row.trackId);
+        if (!autoSet) {
+          autoSet = new Set<VibeId>();
+          autoVibeSetByTrack.set(row.trackId, autoSet);
+        }
+        autoSet.add(row.tagName);
       }
     }
 
@@ -288,6 +301,11 @@ export function hydrateTrackRows(
     },
     preference: row.preference,
     tags: tagsByTrack.get(row.id) ?? [],
+    ...(autoVibeSetByTrack.has(row.id)
+      ? {
+          autoVibeIds: VIBE_IDS.filter((vibeId) => autoVibeSetByTrack.get(row.id)?.has(vibeId)),
+        }
+      : {}),
     playCount: row.playCount,
     addedAt: row.addedAt,
     updatedAt: row.updatedAt,

@@ -102,3 +102,7 @@ export {
   type TrackRepository,
   type UpsertTrackInput,
 } from "./repositories/track-repository.js";
+export type {
+  AutoTagTrackIdsOptions,
+  VibeAutoTagRepository,
+} from "./repositories/vibe-auto-tag-repository.js";

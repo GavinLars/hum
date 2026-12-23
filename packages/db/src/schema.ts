@@ -16,6 +16,9 @@ import type {
   ScanRunStatus,
   SortDirection,
   SortField,
+  TrackTagSource,
+  TrackVibeOverrideState,
+  VibeId,
 } from "@hum/domain";
 import { sql } from "drizzle-orm";
 import {
@@ -159,10 +162,33 @@ export const trackTagsTable = sqliteTable(
       .notNull()
       .references(() => tagsTable.id, { onDelete: "cascade" }),
     createdAt: text("created_at").notNull(),
+    source: text("source").$type<TrackTagSource>().notNull().default("manual"),
   },
   (table) => [
     primaryKey({ columns: [table.trackId, table.tagId] }),
     index("idx_track_tags_tag_id").on(table.tagId),
+    check("chk_track_tags_source", sql`${table.source} IN ('manual', 'auto')`),
+  ],
+);
+
+export const trackVibeOverridesTable = sqliteTable(
+  "track_vibe_overrides",
+  {
+    trackId: text("track_id")
+      .notNull()
+      .references(() => tracksTable.id, { onDelete: "cascade" }),
+    vibeSlug: text("vibe_slug").$type<VibeId>().notNull(),
+    state: text("state").$type<TrackVibeOverrideState>().notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.trackId, table.vibeSlug] }),
+    index("idx_track_vibe_overrides_vibe_state").on(table.vibeSlug, table.state),
+    check(
+      "chk_track_vibe_overrides_vibe_slug",
+      sql`${table.vibeSlug} IN ('car', 'flight', 'focus', 'gym', 'late-night', 'chill', 'hype')`,
+    ),
+    check("chk_track_vibe_overrides_state", sql`${table.state} IN ('pinned', 'suppressed')`),
   ],
 );
 
@@ -639,6 +665,7 @@ export const humSchema = {
   trackGenresTable,
   tagsTable,
   trackTagsTable,
+  trackVibeOverridesTable,
   profilesTable,
   profileTrackPreferencesTable,
   profileSettingsTable,

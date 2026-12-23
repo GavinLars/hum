@@ -535,6 +535,7 @@ export {
 export {
   BUILT_IN_VIBES,
   EXCLUDED_SEASONAL_GENRE_TERMS,
+  VIBE_IDS,
   type Vibe,
   type VibeIcon,
   VibeIconSchema,
@@ -545,3 +546,29 @@ export {
   getTrackVibeIds,
   isVibeTagName,
 } from "./vibe.js";
+
+export {
+  AUTO_VIBE_CONFIDENCE_THRESHOLD,
+  type AutoTagVibeSample,
+  AutoTagVibeSampleSchema,
+  type AutoTagVibesRequest,
+  AutoTagVibesRequestSchema,
+  type AutoTagVibesResult,
+  AutoTagVibesResultSchema,
+  type AutoTagVibesStatus,
+  AutoTagVibesStatusSchema,
+  type ClassifyTrackVibesResult,
+  type TrackTagSource,
+  TrackTagSourceSchema,
+  type TrackVibeOverride,
+  TrackVibeOverrideSchema,
+  type TrackVibeOverrideState,
+  TrackVibeOverrideStateSchema,
+  type VibeAssignmentScore,
+  VibeAssignmentScoreSchema,
+  type VibeClassifierAnalysisInput,
+  type VibeClassifierTrackInput,
+  type VibeCoverageStat,
+  VibeCoverageStatSchema,
+  classifyTrackVibes,
+} from "./vibe-classifier.js";

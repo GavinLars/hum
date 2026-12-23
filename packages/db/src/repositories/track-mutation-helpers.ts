@@ -17,6 +17,7 @@ import {
   type TrackMetadata,
   TrackMetadataSchema,
   extractPrimaryArtist,
+  isVibeTagName,
 } from "@hum/domain";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
@@ -30,6 +31,7 @@ import {
   tagsTable,
   trackGenresTable,
   trackTagsTable,
+  trackVibeOverridesTable,
   tracksTable,
 } from "../schema.js";
 import {
@@ -225,6 +227,88 @@ export function ensureTagRow(
     throw new HumDatabaseError("CONFLICT", `Failed to create or fetch Tag "${tagName}"`);
   }
   return persisted.id;
+}
+
+export function attachTagInCurrentTx(
+  db: NodeSQLiteDatabase<HumSchema>,
+  trackId: string,
+  tagName: string,
+): boolean {
+  const existing = db
+    .select({ id: tracksTable.id })
+    .from(tracksTable)
+    .where(eq(tracksTable.id, trackId))
+    .get();
+  if (!existing) {
+    return false;
+  }
+
+  const nowIso = new Date().toISOString();
+  const tagId = ensureTagRow(db, tagName, nowIso);
+  db.insert(trackTagsTable)
+    .values({ trackId, tagId, createdAt: nowIso, source: "manual" })
+    .onConflictDoUpdate({
+      target: [trackTagsTable.trackId, trackTagsTable.tagId],
+      set: { source: "manual" },
+    })
+    .run();
+
+  if (isVibeTagName(tagName)) {
+    db.insert(trackVibeOverridesTable)
+      .values({ trackId, vibeSlug: tagName, state: "pinned", updatedAt: nowIso })
+      .onConflictDoUpdate({
+        target: [trackVibeOverridesTable.trackId, trackVibeOverridesTable.vibeSlug],
+        set: { state: "pinned", updatedAt: nowIso },
+      })
+      .run();
+  }
+
+  db.update(tracksTable).set({ updatedAt: nowIso }).where(eq(tracksTable.id, trackId)).run();
+  return true;
+}
+
+export function detachTagInCurrentTx(
+  db: NodeSQLiteDatabase<HumSchema>,
+  trackId: string,
+  tagName: string,
+): boolean {
+  const existing = db
+    .select({ id: tracksTable.id })
+    .from(tracksTable)
+    .where(eq(tracksTable.id, trackId))
+    .get();
+  if (!existing) {
+    return false;
+  }
+
+  const nowIso = new Date().toISOString();
+  const tagRow = db
+    .select({ id: tagsTable.id })
+    .from(tagsTable)
+    .where(eq(tagsTable.name, tagName))
+    .get();
+
+  if (tagRow) {
+    db.delete(trackTagsTable)
+      .where(and(eq(trackTagsTable.trackId, trackId), eq(trackTagsTable.tagId, tagRow.id)))
+      .run();
+  }
+
+  if (isVibeTagName(tagName)) {
+    db.insert(trackVibeOverridesTable)
+      .values({ trackId, vibeSlug: tagName, state: "suppressed", updatedAt: nowIso })
+      .onConflictDoUpdate({
+        target: [trackVibeOverridesTable.trackId, trackVibeOverridesTable.vibeSlug],
+        set: { state: "suppressed", updatedAt: nowIso },
+      })
+      .run();
+  }
+
+  if (tagRow || isVibeTagName(tagName)) {
+    db.update(tracksTable).set({ updatedAt: nowIso }).where(eq(tracksTable.id, trackId)).run();
+  }
+
+  return true;
 }
 
 export function replaceTrackGenres(

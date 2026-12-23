@@ -14,7 +14,7 @@ import {
   TagNameSchema,
   type Track,
 } from "@hum/domain";
-import { and, eq, sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import {
   type TrackListSortField,
   decodeListCursor,
@@ -28,8 +28,6 @@ import {
   type HumSchema,
   playEventsTable,
   profileTrackPreferencesTable,
-  tagsTable,
-  trackTagsTable,
   tracksTable,
 } from "../schema.js";
 import { resolveProfileId } from "./profile-repository.js";
@@ -46,9 +44,10 @@ import {
   type TrackPage,
   type UpsertTrackInput,
   UpsertTrackInputSchema,
+  attachTagInCurrentTx,
   buildTrackListFilterClauses,
   buildTrackSearchFilterClauses,
-  ensureTagRow,
+  detachTagInCurrentTx,
   parseTrackOrThrow,
   replaceTrackGenres,
   upsertSingleTrackInCurrentTx,
@@ -511,26 +510,7 @@ export function createTrackRepository(
       const validId = parseTrackOrThrow(NonEmptyStringSchema, trackId, "Invalid Track id");
       const validTagName = parseTrackOrThrow(TagNameSchema, tagName, "Invalid Tag name");
 
-      const attached = db.transaction(() => {
-        const existing = db
-          .select({ id: tracksTable.id })
-          .from(tracksTable)
-          .where(eq(tracksTable.id, validId))
-          .get();
-        if (!existing) {
-          return false;
-        }
-
-        const nowIso = new Date().toISOString();
-        const tagId = ensureTagRow(db, validTagName, nowIso);
-        db.insert(trackTagsTable)
-          .values({ trackId: validId, tagId, createdAt: nowIso })
-          .onConflictDoNothing()
-          .run();
-        db.update(tracksTable).set({ updatedAt: nowIso }).where(eq(tracksTable.id, validId)).run();
-        return true;
-      });
-
+      const attached = db.transaction(() => attachTagInCurrentTx(db, validId, validTagName));
       return attached ? getById(validId) : null;
     },
 
@@ -538,35 +518,7 @@ export function createTrackRepository(
       const validId = parseTrackOrThrow(NonEmptyStringSchema, trackId, "Invalid Track id");
       const validTagName = parseTrackOrThrow(TagNameSchema, tagName, "Invalid Tag name");
 
-      const found = db.transaction(() => {
-        const existing = db
-          .select({ id: tracksTable.id })
-          .from(tracksTable)
-          .where(eq(tracksTable.id, validId))
-          .get();
-        if (!existing) {
-          return false;
-        }
-
-        const tagRow = db
-          .select({ id: tagsTable.id })
-          .from(tagsTable)
-          .where(eq(tagsTable.name, validTagName))
-          .get();
-
-        if (tagRow) {
-          db.delete(trackTagsTable)
-            .where(and(eq(trackTagsTable.trackId, validId), eq(trackTagsTable.tagId, tagRow.id)))
-            .run();
-          db.update(tracksTable)
-            .set({ updatedAt: new Date().toISOString() })
-            .where(eq(tracksTable.id, validId))
-            .run();
-        }
-
-        return true;
-      });
-
+      const found = db.transaction(() => detachTagInCurrentTx(db, validId, validTagName));
       return found ? getById(validId) : null;
     },
 

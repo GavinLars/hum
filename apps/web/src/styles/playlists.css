@@ -1003,6 +1003,21 @@
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
 }
 
+.vibe-pill-auto-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: rgba(255, 255, 255, 0.92);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  line-height: 1.25;
+  text-transform: uppercase;
+}
+
 .vibe-pill:disabled {
   opacity: 0.55;
   cursor: wait;

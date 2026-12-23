@@ -832,8 +832,8 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
       `);
 
       const upgraded = runMigrations(legacyClient);
-      expect(upgraded.appliedIds).toEqual(["0017_audio_features"]);
-      assertSchemaMatchesDrizzle(legacyClient, "upgraded 0016 -> 0017 DB");
+      expect(upgraded.appliedIds).toContain("0017_audio_features");
+      assertSchemaMatchesDrizzle(legacyClient, "upgraded 0016 -> latest DB");
 
       // Pre-existing loudness/Auto-EQ values survived with NULL AudioFeatures columns
       const preserved = legacyClient
@@ -855,6 +855,148 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
       });
 
       assertAudioFeaturesCheckConstraints(legacyClient, "trk-pre17");
+    } finally {
+      legacyClient.close();
+    }
+  });
+
+  it("adds track_tags.source and track_vibe_overrides with CHECK constraints and cascades on both fresh and upgraded DBs", () => {
+    function assertAutoVibeConstraints(client: DatabaseSync, trackId: string): void {
+      // Valid 'auto' and 'manual' track_tags source values succeed
+      client.exec(`
+        INSERT OR IGNORE INTO tags (id, name, created_at)
+        VALUES ('tag-gym', 'gym', '2026-12-22T00:00:00.000Z');
+        INSERT INTO track_tags (track_id, tag_id, created_at, source)
+        VALUES ('${trackId}', 'tag-gym', '2026-12-22T00:00:00.000Z', 'auto');
+      `);
+      expect(
+        client
+          .prepare("SELECT source FROM track_tags WHERE track_id = ? AND tag_id = 'tag-gym'")
+          .get(trackId),
+      ).toEqual({ source: "auto" });
+
+      // Invalid track_tags source rejected
+      expect(() =>
+        client.exec(
+          `UPDATE track_tags SET source = 'ai' WHERE track_id = '${trackId}' AND tag_id = 'tag-gym';`,
+        ),
+      ).toThrow();
+
+      // Valid pinned & suppressed overrides succeed
+      client.exec(`
+        INSERT INTO track_vibe_overrides (track_id, vibe_slug, state, updated_at)
+        VALUES
+          ('${trackId}', 'gym', 'suppressed', '2026-12-22T00:00:00.000Z'),
+          ('${trackId}', 'car', 'pinned', '2026-12-22T00:00:00.000Z');
+      `);
+      const overrides = client
+        .prepare(
+          "SELECT vibe_slug, state FROM track_vibe_overrides WHERE track_id = ? ORDER BY vibe_slug ASC",
+        )
+        .all(trackId);
+      expect(overrides).toEqual([
+        { vibe_slug: "car", state: "pinned" },
+        { vibe_slug: "gym", state: "suppressed" },
+      ]);
+
+      // Invalid vibe_slug and state rejected
+      expect(() =>
+        client.exec(`
+          INSERT INTO track_vibe_overrides (track_id, vibe_slug, state, updated_at)
+          VALUES ('${trackId}', 'party', 'pinned', '2026-12-22T00:00:00.000Z');
+        `),
+      ).toThrow();
+      expect(() =>
+        client.exec(`
+          INSERT INTO track_vibe_overrides (track_id, vibe_slug, state, updated_at)
+          VALUES ('${trackId}', 'chill', 'ignored', '2026-12-22T00:00:00.000Z');
+        `),
+      ).toThrow();
+
+      // Deleting the track cascades track_vibe_overrides rows cleanly
+      client.exec(`DELETE FROM tracks WHERE id = '${trackId}';`);
+      expect(
+        client
+          .prepare("SELECT COUNT(*) AS c FROM track_vibe_overrides WHERE track_id = ?")
+          .get(trackId),
+      ).toEqual({ c: 0 });
+    }
+
+    // 1. Fresh DB
+    const freshClient = openInMemorySqlite();
+    try {
+      runMigrations(freshClient);
+      assertSchemaMatchesDrizzle(freshClient, "fresh 0018 DB");
+      freshClient.exec(`
+        INSERT INTO library_roots (id, name, path, kind, created_at)
+        VALUES ('root-fresh-18', 'Music', '/music', 'watched', '2026-12-22T00:00:00.000Z');
+        INSERT INTO tracks (
+          id, library_root_id, relative_path, content_hash, codec, duration_seconds,
+          size_bytes, mtime_ms, title, added_at, updated_at
+        ) VALUES (
+          'trk-fresh-18', 'root-fresh-18', 'fresh.opus', 'h-fresh-18', 'opus', 200,
+          1000, 1000, 'Fresh 0018 Track', '2026-12-22T00:00:00.000Z', '2026-12-22T00:00:00.000Z'
+        );
+      `);
+      assertAutoVibeConstraints(freshClient, "trk-fresh-18");
+    } finally {
+      freshClient.close();
+    }
+
+    // 2. Upgraded pre-0018 DB preserving pre-existing track_tags rows with default source = 'manual'
+    const legacyClient = openInMemorySqlite();
+    try {
+      legacyClient.exec(`
+        CREATE TABLE IF NOT EXISTS __hum_migrations (
+          id TEXT PRIMARY KEY NOT NULL,
+          applied_at TEXT NOT NULL
+        );
+      `);
+      const insertMig = legacyClient.prepare(
+        "INSERT INTO __hum_migrations (id, applied_at) VALUES (?, ?)",
+      );
+      for (const migration of HUM_MIGRATIONS) {
+        if (migration.id >= "0018_auto_vibe_tags") {
+          break;
+        }
+        if (migration.apply) {
+          migration.apply(legacyClient);
+        } else {
+          legacyClient.exec(migration.sql);
+        }
+        insertMig.run(migration.id, "2026-12-22T00:00:00.000Z");
+      }
+
+      legacyClient.exec(`
+        INSERT INTO library_roots (id, name, path, kind, created_at)
+        VALUES ('root-pre18', 'Music', '/music', 'watched', '2026-12-22T00:00:00.000Z');
+        INSERT INTO tracks (
+          id, library_root_id, relative_path, content_hash, codec, duration_seconds,
+          size_bytes, mtime_ms, title, added_at, updated_at
+        ) VALUES (
+          'trk-pre18', 'root-pre18', 'legacy.opus', 'h-pre18', 'opus', 205,
+          1000, 1000, 'Pre-0018 Track', '2026-12-22T00:00:00.000Z', '2026-12-22T00:00:00.000Z'
+        );
+        INSERT INTO tags (id, name, created_at)
+        VALUES ('tag-chill', 'chill', '2026-12-20T00:00:00.000Z');
+        INSERT INTO track_tags (track_id, tag_id, created_at)
+        VALUES ('trk-pre18', 'tag-chill', '2026-12-20T00:00:00.000Z');
+      `);
+
+      const upgraded = runMigrations(legacyClient);
+      expect(upgraded.appliedIds).toEqual(["0018_auto_vibe_tags"]);
+      assertSchemaMatchesDrizzle(legacyClient, "upgraded 0017 -> 0018 DB");
+
+      // Pre-existing track_tags row defaults to 'manual'
+      expect(
+        legacyClient
+          .prepare(
+            "SELECT source FROM track_tags WHERE track_id = 'trk-pre18' AND tag_id = 'tag-chill'",
+          )
+          .get(),
+      ).toEqual({ source: "manual" });
+
+      assertAutoVibeConstraints(legacyClient, "trk-pre18");
     } finally {
       legacyClient.close();
     }

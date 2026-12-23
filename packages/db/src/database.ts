@@ -54,6 +54,10 @@ import {
 import { type SearchRepository, createSearchRepository } from "./repositories/search-repository.js";
 import { type StatsRepository, createStatsRepository } from "./repositories/stats-repository.js";
 import { type TrackRepository, createTrackRepository } from "./repositories/track-repository.js";
+import {
+  type VibeAutoTagRepository,
+  createVibeAutoTagRepository,
+} from "./repositories/vibe-auto-tag-repository.js";
 import { humSchema } from "./schema.js";
 
 const DEFAULT_BUSY_TIMEOUT_MS = 5000;
@@ -101,6 +105,7 @@ export interface HumDatabase {
   readonly metadataEnrichment: MetadataEnrichmentRepository;
   readonly artistTopTracks: ArtistTopTracksRepository;
   readonly cleanVariants: CleanVariantRepository;
+  readonly vibes: VibeAutoTagRepository;
   /** Narrow read-only SQLite query seam for query engines such as `@hum/playlist-engine`. */
   readonly queryClient: ReadOnlySqliteQueryClient;
   migrate(): MigrationResult;
@@ -239,6 +244,7 @@ export function openHumDatabase(options: OpenDatabaseOptions): HumDatabase {
     metadataEnrichment: createMetadataEnrichmentRepository(db, client),
     artistTopTracks: createArtistTopTracksRepository(db, client),
     cleanVariants: createCleanVariantRepository(db, client),
+    vibes: createVibeAutoTagRepository(db, client),
     queryClient,
 
     migrate(): MigrationResult {

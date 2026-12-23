@@ -27,6 +27,7 @@ export function VibePicker({
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   const activeVibeIds = getTrackVibeIds(track.tags);
+  const autoVibeIds = track.autoVibeIds ?? [];
 
   useEscapeLayer(variant === "popover" && popoverOpen, () => setPopoverOpen(false));
 
@@ -64,6 +65,7 @@ export function VibePicker({
     <fieldset className="vibe-pill-list" aria-label={`Vibes for ${track.metadata.title}`}>
       {BUILT_IN_VIBES.map((vibe) => {
         const isActive = activeVibeIds.includes(vibe.id);
+        const isAuto = isActive && autoVibeIds.includes(vibe.id);
         const isPending = pendingVibeIds.includes(vibe.id);
         const preset = PLAYLIST_COVER_PRESETS[vibe.coverPreset];
         return (
@@ -80,11 +82,13 @@ export function VibePicker({
                 : undefined
             }
             aria-pressed={isActive}
+            title={isAuto ? "Auto-assigned — click to remove permanently" : undefined}
             disabled={disabled || isPending}
             onClick={() => handleToggle(vibe.id)}
           >
             <VibeIconGlyph icon={vibe.icon} size={12} />
             <span>{vibe.label}</span>
+            {isAuto ? <span className="vibe-pill-auto-badge">Auto</span> : null}
           </button>
         );
       })}

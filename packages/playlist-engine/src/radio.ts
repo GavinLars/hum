@@ -7,8 +7,11 @@ import {
   RadioRequestSchema,
   type RadioResponse,
   type Track,
+  VIBE_IDS,
+  type VibeId,
   extractPrimaryArtist,
   getTrackVibeIds,
+  isVibeTagName,
 } from "@hum/domain";
 import { z } from "zod";
 import type { SqliteQueryClient } from "./engine.js";
@@ -92,6 +95,7 @@ function hydrateTrackRows(
   const trackIds = rows.map((row) => row.id);
   const genresByTrack = new Map<string, string[]>();
   const tagsByTrack = new Map<string, string[]>();
+  const autoVibeSetByTrack = new Map<string, Set<VibeId>>();
   const audioByTrackId = new Map<string, RadioAudioProfile>();
   const cleanVariantKindByTrack = new Map<string, CleanVariantKind>();
 
@@ -115,7 +119,7 @@ function hydrateTrackRows(
 
     const rawTagRows = sqlite
       .prepare(
-        `SELECT tt.track_id, tag.name AS tag_name FROM track_tags tt INNER JOIN tags tag ON tag.id = tt.tag_id WHERE tt.track_id IN (${placeholders}) ORDER BY tag.name ASC`,
+        `SELECT tt.track_id, tag.name AS tag_name, tt.source AS tag_source FROM track_tags tt INNER JOIN tags tag ON tag.id = tt.tag_id WHERE tt.track_id IN (${placeholders}) ORDER BY tag.name ASC`,
       )
       .all(...chunk);
     for (const row of parseStrictRows(RawTrackTagRowSchema, rawTagRows, "track_tags")) {
@@ -124,6 +128,14 @@ function hydrateTrackRows(
         list.push(row.tag_name);
       } else {
         tagsByTrack.set(row.track_id, [row.tag_name]);
+      }
+      if (row.tag_source === "auto" && isVibeTagName(row.tag_name)) {
+        let autoSet = autoVibeSetByTrack.get(row.track_id);
+        if (!autoSet) {
+          autoSet = new Set<VibeId>();
+          autoVibeSetByTrack.set(row.track_id, autoSet);
+        }
+        autoSet.add(row.tag_name);
       }
     }
 
@@ -182,6 +194,11 @@ function hydrateTrackRows(
     },
     preference: row.preference,
     tags: tagsByTrack.get(row.id) ?? [],
+    ...(autoVibeSetByTrack.has(row.id)
+      ? {
+          autoVibeIds: VIBE_IDS.filter((vibeId) => autoVibeSetByTrack.get(row.id)?.has(vibeId)),
+        }
+      : {}),
     playCount: row.play_count,
     addedAt: row.added_at,
     updatedAt: row.updated_at,

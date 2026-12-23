@@ -75,6 +75,7 @@ import {
   createSmartPlaylistApiMethods,
 } from "./smart-playlist-types.js";
 import { type StatsApiClientMethods, createStatsApiMethods } from "./stats-types.js";
+import { type VibesApiClientMethods, createVibesApiMethods } from "./vibes-types.js";
 
 export type {
   CreateListeningProfileInput,
@@ -259,7 +260,8 @@ export interface HumApiClient
     RadioApiClientMethods,
     SearchApiClientMethods,
     SmartPlaylistApiClientMethods,
-    StatsApiClientMethods {
+    StatsApiClientMethods,
+    VibesApiClientMethods {
   getAuthStatus(signal?: AbortSignal): Promise<AuthStatusResponse>;
   login(passphrase: string): Promise<AuthStatusResponse>;
   logout(): Promise<AuthStatusResponse>;
@@ -438,6 +440,7 @@ export function createHumApiClient(
     ...createSearchApiMethods(requestJson),
     ...createSmartPlaylistApiMethods(requestJson, requestVoid),
     ...createStatsApiMethods(requestJson),
+    ...createVibesApiMethods(requestJson),
     getAuthStatus(signal?: AbortSignal): Promise<AuthStatusResponse> {
       return requestJson("/api/auth/status", AuthStatusResponseSchema, {
         method: "GET",
