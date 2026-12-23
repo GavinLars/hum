@@ -78,6 +78,7 @@ import { type StatsApiClientMethods, createStatsApiMethods } from "./stats-types
 
 export type {
   CreateListeningProfileInput,
+  EstimateMissingAudioFeaturesRequestOptions,
   UpdateListeningProfileInput,
   UpsertTrackEqOverrideInput,
 } from "./eq-types.js";

@@ -662,4 +662,201 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
       client.close();
     }
   });
+
+  it("extends track_audio_analysis with AudioFeatures columns and CHECK constraints on both fresh and upgraded DBs", () => {
+    function assertAudioFeaturesCheckConstraints(client: DatabaseSync, trackId: string): void {
+      // Valid full python_dsp feature payload succeeds
+      client.exec(`
+        UPDATE track_audio_analysis
+        SET bpm = 128.5,
+            musical_key = '8A',
+            energy = 0.82,
+            valence = 0.64,
+            intro_silence_ms = 250,
+            outro_silence_ms = 1400,
+            features_source = 'python_dsp'
+        WHERE track_id = '${trackId}';
+      `);
+
+      const saved = client
+        .prepare(
+          "SELECT bpm, musical_key, energy, valence, intro_silence_ms, outro_silence_ms, features_source FROM track_audio_analysis WHERE track_id = ?",
+        )
+        .get(trackId);
+      expect(saved).toEqual({
+        bpm: 128.5,
+        musical_key: "8A",
+        energy: 0.82,
+        valence: 0.64,
+        intro_silence_ms: 250,
+        outro_silence_ms: 1400,
+        features_source: "python_dsp",
+      });
+
+      // Boundary values 0 and 1 for energy/valence and 0 for silence ms succeed
+      client.exec(`
+        UPDATE track_audio_analysis
+        SET bpm = 60,
+            musical_key = '12B',
+            energy = 0,
+            valence = 1,
+            intro_silence_ms = 0,
+            outro_silence_ms = 0,
+            features_source = 'heuristic'
+        WHERE track_id = '${trackId}';
+      `);
+
+      // Invalid bpm (<= 0) rejected
+      expect(() =>
+        client.exec(`UPDATE track_audio_analysis SET bpm = 0 WHERE track_id = '${trackId}';`),
+      ).toThrow();
+      expect(() =>
+        client.exec(`UPDATE track_audio_analysis SET bpm = -95 WHERE track_id = '${trackId}';`),
+      ).toThrow();
+
+      // Invalid Camelot musical_key rejected
+      expect(() =>
+        client.exec(
+          `UPDATE track_audio_analysis SET musical_key = '13A' WHERE track_id = '${trackId}';`,
+        ),
+      ).toThrow();
+      expect(() =>
+        client.exec(
+          `UPDATE track_audio_analysis SET musical_key = 'C major' WHERE track_id = '${trackId}';`,
+        ),
+      ).toThrow();
+
+      // Out-of-range energy / valence (< 0 or > 1) rejected
+      expect(() =>
+        client.exec(
+          `UPDATE track_audio_analysis SET energy = -0.01 WHERE track_id = '${trackId}';`,
+        ),
+      ).toThrow();
+      expect(() =>
+        client.exec(`UPDATE track_audio_analysis SET energy = 1.01 WHERE track_id = '${trackId}';`),
+      ).toThrow();
+      expect(() =>
+        client.exec(
+          `UPDATE track_audio_analysis SET valence = -0.1 WHERE track_id = '${trackId}';`,
+        ),
+      ).toThrow();
+      expect(() =>
+        client.exec(`UPDATE track_audio_analysis SET valence = 1.2 WHERE track_id = '${trackId}';`),
+      ).toThrow();
+
+      // Negative intro/outro silence ms rejected
+      expect(() =>
+        client.exec(
+          `UPDATE track_audio_analysis SET intro_silence_ms = -1 WHERE track_id = '${trackId}';`,
+        ),
+      ).toThrow();
+      expect(() =>
+        client.exec(
+          `UPDATE track_audio_analysis SET outro_silence_ms = -50 WHERE track_id = '${trackId}';`,
+        ),
+      ).toThrow();
+
+      // Invalid features_source rejected
+      expect(() =>
+        client.exec(
+          `UPDATE track_audio_analysis SET features_source = 'manual' WHERE track_id = '${trackId}';`,
+        ),
+      ).toThrow();
+    }
+
+    // 1. Fresh DB
+    const freshClient = openInMemorySqlite();
+    try {
+      runMigrations(freshClient);
+      assertSchemaMatchesDrizzle(freshClient, "fresh 0017 DB");
+      freshClient.exec(`
+        INSERT INTO library_roots (id, name, path, kind, created_at)
+        VALUES ('root-fresh', 'Music', '/music', 'watched', '2026-12-22T00:00:00.000Z');
+        INSERT INTO tracks (
+          id, library_root_id, relative_path, content_hash, codec, duration_seconds,
+          size_bytes, mtime_ms, title, added_at, updated_at
+        ) VALUES (
+          'trk-fresh', 'root-fresh', 'track.opus', 'h-fresh', 'opus', 210,
+          1000, 1000, 'Fresh Track', '2026-12-22T00:00:00.000Z', '2026-12-22T00:00:00.000Z'
+        );
+        INSERT INTO track_audio_analysis (
+          track_id, integrated_lufs, recommended_preamp_db, hz60, hz230, hz910, hz3600, hz14000, analyzed_at
+        ) VALUES (
+          'trk-fresh', -12.4, 1.4, 0.5, 0, 0, -0.5, -0.8, '2026-12-22T00:00:00.000Z'
+        );
+      `);
+      assertAudioFeaturesCheckConstraints(freshClient, "trk-fresh");
+    } finally {
+      freshClient.close();
+    }
+
+    // 2. Upgraded pre-0017 DB preserving existing track_audio_analysis rows
+    const legacyClient = openInMemorySqlite();
+    try {
+      legacyClient.exec(`
+        CREATE TABLE IF NOT EXISTS __hum_migrations (
+          id TEXT PRIMARY KEY NOT NULL,
+          applied_at TEXT NOT NULL
+        );
+      `);
+      const insertMig = legacyClient.prepare(
+        "INSERT INTO __hum_migrations (id, applied_at) VALUES (?, ?)",
+      );
+      for (const migration of HUM_MIGRATIONS) {
+        if (migration.id >= "0017_audio_features") {
+          break;
+        }
+        if (migration.apply) {
+          migration.apply(legacyClient);
+        } else {
+          legacyClient.exec(migration.sql);
+        }
+        insertMig.run(migration.id, "2026-12-22T00:00:00.000Z");
+      }
+
+      legacyClient.exec(`
+        INSERT INTO library_roots (id, name, path, kind, created_at)
+        VALUES ('root-pre17', 'Music', '/music', 'watched', '2026-12-22T00:00:00.000Z');
+        INSERT INTO tracks (
+          id, library_root_id, relative_path, content_hash, codec, duration_seconds,
+          size_bytes, mtime_ms, title, added_at, updated_at
+        ) VALUES (
+          'trk-pre17', 'root-pre17', 'legacy.opus', 'h-pre17', 'opus', 195,
+          1000, 1000, 'Pre-0017 Track', '2026-12-22T00:00:00.000Z', '2026-12-22T00:00:00.000Z'
+        );
+        INSERT INTO track_audio_analysis (
+          track_id, integrated_lufs, recommended_preamp_db, hz60, hz230, hz910, hz3600, hz14000, analyzed_at
+        ) VALUES (
+          'trk-pre17', -15.2, 4.2, 1.2, 0.3, 0, -0.4, -0.9, '2026-12-20T00:00:00.000Z'
+        );
+      `);
+
+      const upgraded = runMigrations(legacyClient);
+      expect(upgraded.appliedIds).toEqual(["0017_audio_features"]);
+      assertSchemaMatchesDrizzle(legacyClient, "upgraded 0016 -> 0017 DB");
+
+      // Pre-existing loudness/Auto-EQ values survived with NULL AudioFeatures columns
+      const preserved = legacyClient
+        .prepare(
+          "SELECT integrated_lufs, recommended_preamp_db, hz60, bpm, musical_key, energy, valence, intro_silence_ms, outro_silence_ms, features_source FROM track_audio_analysis WHERE track_id = 'trk-pre17'",
+        )
+        .get();
+      expect(preserved).toEqual({
+        integrated_lufs: -15.2,
+        recommended_preamp_db: 4.2,
+        hz60: 1.2,
+        bpm: null,
+        musical_key: null,
+        energy: null,
+        valence: null,
+        intro_silence_ms: null,
+        outro_silence_ms: null,
+        features_source: null,
+      });
+
+      assertAudioFeaturesCheckConstraints(legacyClient, "trk-pre17");
+    } finally {
+      legacyClient.close();
+    }
+  });
 });

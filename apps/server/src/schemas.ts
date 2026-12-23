@@ -282,6 +282,10 @@ export const AnalyzeTrackAudioBodySchema = z.strictObject({
   force: z.boolean().optional(),
 });
 
+export const EstimateMissingAudioFeaturesBodySchema = z.strictObject({
+  reestimateHeuristic: z.boolean().optional(),
+});
+
 export const StartMetadataEnrichmentBodySchema = z.strictObject({
   overwrite: z.boolean().optional(),
   retryMissed: z.boolean().optional(),

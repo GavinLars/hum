@@ -36,6 +36,29 @@ export {
 } from "./artist-top-tracks.js";
 
 export {
+  AUDIO_FEATURES_BPM_MAX,
+  type AudioFeatures,
+  AudioFeaturesBpmSchema,
+  AudioFeaturesSchema,
+  AudioFeaturesSilenceMsSchema,
+  type AudioFeaturesSource,
+  AudioFeaturesSourceSchema,
+  type AudioFeaturesStatus,
+  AudioFeaturesStatusSchema,
+  AudioFeaturesUnitIntervalSchema,
+  CAMELOT_KEYS,
+  type CamelotKey,
+  CamelotKeySchema,
+  type EstimateMissingAudioFeaturesResult,
+  EstimateMissingAudioFeaturesResultSchema,
+  HEURISTIC_BPM_MAX,
+  HEURISTIC_BPM_MIN,
+  type HeuristicAudioFeaturesAnalysisInput,
+  type HeuristicAudioFeaturesTrackInput,
+  estimateHeuristicAudioFeatures,
+} from "./audio-features.js";
+
+export {
   type InvalidByteRange,
   type ParsedByteRange,
   type UnsatisfiableByteRange,

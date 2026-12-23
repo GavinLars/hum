@@ -4,6 +4,8 @@ import path from "node:path";
 import { type HumDatabase, openHumDatabase } from "@hum/db";
 import {
   AudioAnalysisBatchStatusSchema,
+  AudioFeaturesStatusSchema,
+  EstimateMissingAudioFeaturesResultSchema,
   ListeningProfileSchema,
   TrackAudioAnalysisSchema,
   TrackEqOverrideSchema,
@@ -79,6 +81,14 @@ const TrackAudioAnalysisEnvelopeSchema = z.strictObject({
 
 const AudioAnalysisBatchStatusEnvelopeSchema = z.strictObject({
   status: AudioAnalysisBatchStatusSchema,
+});
+
+const AudioFeaturesStatusEnvelopeSchema = z.strictObject({
+  status: AudioFeaturesStatusSchema,
+});
+
+const EstimateMissingAudioFeaturesEnvelopeSchema = z.strictObject({
+  result: EstimateMissingAudioFeaturesResultSchema,
 });
 
 afterEach(async () => {
@@ -503,5 +513,138 @@ describe("@hum/server EQ API routes", () => {
     for (const id of trackIds.slice(0, 3)) {
       expect(db.eq.getTrackAudioAnalysis(id)).not.toBeNull();
     }
+  });
+
+  it("reports AudioFeatures status, estimates missing tracks, and preserves python_dsp rows across forced re-analysis", async () => {
+    const db = openTestDb();
+    const musicDir = await makeTempDir("hum-audio-features-");
+    await mkdir(musicDir, { recursive: true });
+    await writeFile(path.join(musicDir, "tone.wav"), createToneWav(440, 0.35, 1000));
+
+    const root = db.libraryRoots.create({
+      name: "Features Music",
+      path: musicDir,
+      kind: "watched",
+    });
+
+    const trackWithFile = db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "tone.wav",
+      contentHash: "hash-tone-af",
+      codec: "wav",
+      bitrateKbps: 705,
+      durationSeconds: 185,
+      sizeBytes: 1000,
+      mtimeMs: 1_700_000_000_000,
+      metadata: {
+        title: "Pulse Tone",
+        artist: "Synth Lab",
+        album: "Tests",
+        albumArtist: "Synth Lab",
+        trackNumber: 1,
+        year: 2026,
+        genres: ["EDM"],
+      },
+    });
+
+    const trackAmbient = db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "ambient.opus",
+      contentHash: "hash-amb-af",
+      codec: "opus",
+      bitrateKbps: 160,
+      durationSeconds: 450,
+      sizeBytes: 5_000_000,
+      mtimeMs: 1_700_000_000_000,
+      metadata: {
+        title: "Night Mist",
+        artist: "Drift",
+        album: "Horizon",
+        albumArtist: "Drift",
+        trackNumber: 1,
+        year: 2026,
+        genres: ["Ambient"],
+      },
+    });
+
+    const { app } = createServerApp({ db });
+
+    const initialStatusRes = await app.request("/api/audio-features/status");
+    expect(initialStatusRes.status).toBe(200);
+    expect(AudioFeaturesStatusEnvelopeSchema.parse(await initialStatusRes.json()).status).toEqual({
+      totalTracks: 2,
+      pythonDspCount: 0,
+      heuristicCount: 0,
+      unanalyzedCount: 2,
+    });
+
+    // Analyzing trackWithFile via FFmpeg automatically attaches heuristic AudioFeatures
+    const analyzeRes = await app.request(
+      `/api/tracks/${encodeURIComponent(trackWithFile.id)}/audio-analysis`,
+      { method: "POST" },
+    );
+    expect(analyzeRes.status).toBe(200);
+    const analyzed = TrackAudioAnalysisEnvelopeSchema.parse(await analyzeRes.json()).analysis;
+    expect(analyzed?.audioFeatures?.featuresSource).toBe("heuristic");
+    expect(analyzed?.audioFeatures?.bpm).toBeGreaterThan(100);
+
+    // Upgrade trackWithFile to python_dsp features
+    db.eq.upsertTrackAudioFeatures(trackWithFile.id, {
+      bpm: 132.4,
+      musicalKey: "11B",
+      energy: 0.88,
+      valence: 0.71,
+      introSilenceMs: 200,
+      outroSilenceMs: 1100,
+      featuresSource: "python_dsp",
+    });
+
+    // Forced FFmpeg loudness re-analysis MUST preserve python_dsp features
+    const forcedRes = await app.request(
+      `/api/tracks/${encodeURIComponent(trackWithFile.id)}/audio-analysis`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ force: true }),
+      },
+    );
+    expect(forcedRes.status).toBe(200);
+    const forcedAnalysis = TrackAudioAnalysisEnvelopeSchema.parse(await forcedRes.json()).analysis;
+    expect(forcedAnalysis?.audioFeatures).toEqual({
+      bpm: 132.4,
+      musicalKey: "11B",
+      energy: 0.88,
+      valence: 0.71,
+      introSilenceMs: 200,
+      outroSilenceMs: 1100,
+      featuresSource: "python_dsp",
+    });
+
+    // POST /api/audio-features/estimate-missing estimates only trackAmbient and skips python_dsp
+    const estRes = await app.request("/api/audio-features/estimate-missing", { method: "POST" });
+    expect(estRes.status).toBe(200);
+    const estResult = EstimateMissingAudioFeaturesEnvelopeSchema.parse(await estRes.json()).result;
+    expect(estResult).toEqual({
+      estimatedCount: 1,
+      skippedPythonDspCount: 1,
+      skippedExistingHeuristicCount: 0,
+      status: {
+        totalTracks: 2,
+        pythonDspCount: 1,
+        heuristicCount: 1,
+        unanalyzedCount: 0,
+      },
+    });
+    expect(db.eq.getTrackAudioAnalysis(trackAmbient.id)?.audioFeatures?.featuresSource).toBe(
+      "heuristic",
+    );
+
+    // Reject unknown body fields with 400
+    const badRes = await app.request("/api/audio-features/estimate-missing", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ overwritePythonDsp: true }),
+    });
+    expect(badRes.status).toBe(400);
   });
 });

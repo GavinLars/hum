@@ -1,0 +1,3 @@
+# Isolated Python dependencies for local DSP AudioFeatures analysis (Ticket 055).
+# Install into the gitignored .venv-audio-features/ virtual environment (see README.md).
+numpy>=1.26.0

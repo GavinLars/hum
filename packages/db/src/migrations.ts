@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { BUILT_IN_LISTENING_PROFILES } from "@hum/domain";
 import { HumDatabaseError } from "./errors.js";
 import { applyMultiUserProfilesMigration } from "./migrations/0015-multi-user-profiles.js";
+import { applyAudioFeaturesMigration } from "./migrations/0017-audio-features.js";
 
 export interface MigrationDefinition {
   readonly id: string;
@@ -548,6 +549,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_smart_playlists_name_nocase
     description:
       "Create metadata_cleanup_batches table for transactional non-destructive MetadataCleanupPlan undo snapshots",
     sql: METADATA_CLEANUP_BATCHES_MIGRATION_SQL,
+  },
+  {
+    id: "0017_audio_features",
+    description:
+      "Extend track_audio_analysis with nullable AudioFeatures columns (bpm, musical_key, energy, valence, intro_silence_ms, outro_silence_ms, features_source) and range CHECK constraints",
+    sql: "",
+    apply: applyAudioFeaturesMigration,
   },
 ];
 

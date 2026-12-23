@@ -3,6 +3,7 @@ node_modules/
 .pnpm-store/
 .venv-lyrics/
 .venv-clean-audio/
+.venv-audio-features/
 __pycache__/
 *.pyc
 

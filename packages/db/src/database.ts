@@ -232,7 +232,7 @@ export function openHumDatabase(options: OpenDatabaseOptions): HumDatabase {
     settings: createSettingsRepository(db, profileSettings),
     artwork: createArtworkRepository(db),
     lyrics: createLyricsRepository(db),
-    eq: createEqRepository(db),
+    eq: createEqRepository(db, client),
     stats: createStatsRepository(db, client, tracks),
     home: createHomeRepository(db, client),
     metadataCleanup: createMetadataCleanupRepository(client),

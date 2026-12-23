@@ -4,6 +4,7 @@ import {
   type AudioAnalysisBatchStatus,
   AudioAnalysisBatchStatusSchema,
   type TrackAudioAnalysis,
+  estimateHeuristicAudioFeatures,
 } from "@hum/domain";
 import type { MediaStreamer } from "@hum/media-streamer";
 import { ApiError } from "./errors.js";
@@ -111,10 +112,21 @@ export function createAudioAnalysisRunner(
           }
         }
         const measurement = await mediaStreamer.analyzeTrackAudio(track);
+        const heuristicFeatures = estimateHeuristicAudioFeatures(
+          {
+            durationSeconds: track.durationSeconds,
+            genres: track.metadata.genres,
+          },
+          {
+            integratedLufs: measurement.integratedLufs,
+            autoEqBands: measurement.autoEqBands,
+          },
+        );
         return db.eq.upsertTrackAudioAnalysis(track.id, {
           integratedLufs: measurement.integratedLufs,
           recommendedPreampDb: measurement.recommendedPreampDb,
           autoEqBands: measurement.autoEqBands,
+          audioFeatures: heuristicFeatures,
         });
       } finally {
         releaseAnalysisSlot();

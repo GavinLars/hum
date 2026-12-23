@@ -1,6 +1,8 @@
 import type {
   ArtistTopTrackCacheSource,
   ArtworkMimeType,
+  AudioFeaturesSource,
+  CamelotKey,
   CleanVariantKind,
   ContentRating,
   ContentRatingSource,
@@ -432,8 +434,16 @@ export const trackAudioAnalysisTable = sqliteTable(
     hz3600: real("hz3600").notNull(),
     hz14000: real("hz14000").notNull(),
     analyzedAt: text("analyzed_at").notNull(),
+    bpm: real("bpm"),
+    musicalKey: text("musical_key").$type<CamelotKey>(),
+    energy: real("energy"),
+    valence: real("valence"),
+    introSilenceMs: integer("intro_silence_ms"),
+    outroSilenceMs: integer("outro_silence_ms"),
+    featuresSource: text("features_source").$type<AudioFeaturesSource>(),
   },
   (table) => [
+    index("idx_track_audio_analysis_features_source").on(table.featuresSource),
     check(
       "chk_track_audio_analysis_recommended_preamp_db",
       sql`${table.recommendedPreampDb} >= -6 AND ${table.recommendedPreampDb} <= 6`,
@@ -448,6 +458,31 @@ export const trackAudioAnalysisTable = sqliteTable(
     check(
       "chk_track_audio_analysis_hz14000",
       sql`${table.hz14000} >= -3.5 AND ${table.hz14000} <= 3.5`,
+    ),
+    check("chk_track_audio_analysis_bpm", sql`${table.bpm} IS NULL OR ${table.bpm} > 0`),
+    check(
+      "chk_track_audio_analysis_musical_key",
+      sql`${table.musicalKey} IS NULL OR ${table.musicalKey} IN ('1A', '2A', '3A', '4A', '5A', '6A', '7A', '8A', '9A', '10A', '11A', '12A', '1B', '2B', '3B', '4B', '5B', '6B', '7B', '8B', '9B', '10B', '11B', '12B')`,
+    ),
+    check(
+      "chk_track_audio_analysis_energy",
+      sql`${table.energy} IS NULL OR (${table.energy} >= 0 AND ${table.energy} <= 1)`,
+    ),
+    check(
+      "chk_track_audio_analysis_valence",
+      sql`${table.valence} IS NULL OR (${table.valence} >= 0 AND ${table.valence} <= 1)`,
+    ),
+    check(
+      "chk_track_audio_analysis_intro_silence_ms",
+      sql`${table.introSilenceMs} IS NULL OR ${table.introSilenceMs} >= 0`,
+    ),
+    check(
+      "chk_track_audio_analysis_outro_silence_ms",
+      sql`${table.outroSilenceMs} IS NULL OR ${table.outroSilenceMs} >= 0`,
+    ),
+    check(
+      "chk_track_audio_analysis_features_source",
+      sql`${table.featuresSource} IS NULL OR ${table.featuresSource} IN ('heuristic', 'python_dsp')`,
     ),
   ],
 );

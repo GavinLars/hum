@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { type AudioFeatures, AudioFeaturesSchema } from "./audio-features.js";
 
 const IsoDateTimeSchema = z.iso.datetime({ offset: true });
 const NonEmptyStringSchema = z.string().trim().min(1);
@@ -199,6 +200,7 @@ export interface TrackAudioAnalysis {
   readonly recommendedPreampDb: number;
   readonly autoEqBands: EqBands;
   readonly analyzedAt: string;
+  readonly audioFeatures?: AudioFeatures | null | undefined;
 }
 
 export const TrackAudioAnalysisSchema: z.ZodType<TrackAudioAnalysis> = z.strictObject({
@@ -207,6 +209,7 @@ export const TrackAudioAnalysisSchema: z.ZodType<TrackAudioAnalysis> = z.strictO
   recommendedPreampDb: AutoEqPreampDbSchema,
   autoEqBands: AutoEqBandsSchema,
   analyzedAt: IsoDateTimeSchema,
+  audioFeatures: AudioFeaturesSchema.nullable().optional(),
 });
 
 export const AudioAnalysisBatchStateSchema = z.enum(["idle", "running", "completed"]);

@@ -1,32 +1,35 @@
 import { randomUUID } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
 import {
-  AutoEqBandsSchema,
-  AutoEqPreampDbSchema,
   BUILT_IN_LISTENING_PROFILES,
   type EqBands,
   EqBandsSchema,
   EqGainDbSchema,
-  IntegratedLufsSchema,
   type ListeningProfile,
   ListeningProfileNameSchema,
   ListeningProfileSchema,
-  type TrackAudioAnalysis,
-  TrackAudioAnalysisSchema,
   type TrackEqOverride,
   TrackEqOverrideSchema,
 } from "@hum/domain";
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { HumDatabaseError } from "../errors.js";
 import type { NodeSQLiteDatabase } from "../node-sqlite-driver.js";
+import { type HumSchema, listeningProfilesTable, trackEqOverridesTable } from "../schema.js";
 import {
-  type HumSchema,
-  listeningProfilesTable,
-  trackAudioAnalysisTable,
-  trackEqOverridesTable,
-  tracksTable,
-} from "../schema.js";
+  type EstimateMissingAudioFeaturesOptions,
+  type TrackAudioAnalysisCounts,
+  type TrackAudioAnalysisMethods,
+  type UpsertTrackAudioAnalysisInput,
+  createTrackAudioAnalysisMethods,
+} from "./audio-features-repository.js";
 import { resolveProfileId } from "./profile-repository.js";
+
+export type {
+  EstimateMissingAudioFeaturesOptions,
+  TrackAudioAnalysisCounts,
+  UpsertTrackAudioAnalysisInput,
+};
 
 const NonEmptyIdSchema = z.string().trim().min(1).max(200);
 
@@ -68,26 +71,7 @@ const UpsertTrackEqOverrideInputSchema: z.ZodType<UpsertTrackEqOverrideInput> = 
   preampDb: EqGainDbSchema,
 });
 
-export interface UpsertTrackAudioAnalysisInput {
-  readonly integratedLufs: number;
-  readonly recommendedPreampDb: number;
-  readonly autoEqBands: EqBands;
-}
-
-const UpsertTrackAudioAnalysisInputSchema: z.ZodType<UpsertTrackAudioAnalysisInput> =
-  z.strictObject({
-    integratedLufs: IntegratedLufsSchema,
-    recommendedPreampDb: AutoEqPreampDbSchema,
-    autoEqBands: AutoEqBandsSchema,
-  });
-
-export interface TrackAudioAnalysisCounts {
-  readonly totalTracks: number;
-  readonly analyzedTracks: number;
-  readonly unanalyzedTracks: number;
-}
-
-export interface EqRepository {
+export interface EqRepository extends TrackAudioAnalysisMethods {
   listProfiles(profileId?: string): readonly ListeningProfile[];
   getProfileById(id: string, profileId?: string): ListeningProfile | null;
   createProfile(input: CreateListeningProfileInput, profileId?: string): ListeningProfile;
@@ -104,13 +88,6 @@ export interface EqRepository {
     profileId?: string,
   ): TrackEqOverride;
   deleteTrackOverride(trackId: string, profileId?: string): boolean;
-  getTrackAudioAnalysis(trackId: string): TrackAudioAnalysis | null;
-  upsertTrackAudioAnalysis(
-    trackId: string,
-    input: UpsertTrackAudioAnalysisInput,
-  ): TrackAudioAnalysis;
-  getAudioAnalysisCounts(): TrackAudioAnalysisCounts;
-  listUnanalyzedTrackIds(limit?: number): readonly string[];
 }
 
 const BUILT_IN_ORDER = new Map<string, number>(
@@ -161,24 +138,6 @@ function rowToTrackEqOverride(row: typeof trackEqOverridesTable.$inferSelect): T
   });
 }
 
-function rowToTrackAudioAnalysis(
-  row: typeof trackAudioAnalysisTable.$inferSelect,
-): TrackAudioAnalysis {
-  return TrackAudioAnalysisSchema.parse({
-    trackId: row.trackId,
-    integratedLufs: row.integratedLufs,
-    recommendedPreampDb: row.recommendedPreampDb,
-    autoEqBands: {
-      hz60: row.hz60,
-      hz230: row.hz230,
-      hz910: row.hz910,
-      hz3600: row.hz3600,
-      hz14000: row.hz14000,
-    },
-    analyzedAt: row.analyzedAt,
-  });
-}
-
 function canonicalBuiltInId(id: string): string {
   const colonIdx = id.lastIndexOf(":");
   return colonIdx >= 0 ? id.slice(colonIdx + 1) : id;
@@ -198,8 +157,13 @@ function compareProfiles(a: ListeningProfile, b: ListeningProfile): number {
   return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
 }
 
-export function createEqRepository(db: NodeSQLiteDatabase<HumSchema>): EqRepository {
+export function createEqRepository(
+  db: NodeSQLiteDatabase<HumSchema>,
+  rawClient: DatabaseSync,
+): EqRepository {
+  const analysisMethods = createTrackAudioAnalysisMethods(db, rawClient);
   return {
+    ...analysisMethods,
     listProfiles(profileId?: string): readonly ListeningProfile[] {
       const validProfileId = resolveProfileId(profileId);
       const rows = db
@@ -531,127 +495,6 @@ export function createEqRepository(db: NodeSQLiteDatabase<HumSchema>): EqReposit
         )
         .run();
       return true;
-    },
-
-    getTrackAudioAnalysis(trackId: string): TrackAudioAnalysis | null {
-      const validTrackId = parseOrThrow(NonEmptyIdSchema, trackId, "Invalid Track id");
-      const row = db
-        .select()
-        .from(trackAudioAnalysisTable)
-        .where(eq(trackAudioAnalysisTable.trackId, validTrackId))
-        .get();
-      return row ? rowToTrackAudioAnalysis(row) : null;
-    },
-
-    upsertTrackAudioAnalysis(
-      trackId: string,
-      input: UpsertTrackAudioAnalysisInput,
-    ): TrackAudioAnalysis {
-      const validTrackId = parseOrThrow(NonEmptyIdSchema, trackId, "Invalid Track id");
-      const parsed = parseOrThrow(
-        UpsertTrackAudioAnalysisInputSchema,
-        input,
-        "Invalid TrackAudioAnalysis input",
-      );
-      const analyzedAt = new Date().toISOString();
-
-      try {
-        db.insert(trackAudioAnalysisTable)
-          .values({
-            trackId: validTrackId,
-            integratedLufs: parsed.integratedLufs,
-            recommendedPreampDb: parsed.recommendedPreampDb,
-            hz60: parsed.autoEqBands.hz60,
-            hz230: parsed.autoEqBands.hz230,
-            hz910: parsed.autoEqBands.hz910,
-            hz3600: parsed.autoEqBands.hz3600,
-            hz14000: parsed.autoEqBands.hz14000,
-            analyzedAt,
-          })
-          .onConflictDoUpdate({
-            target: trackAudioAnalysisTable.trackId,
-            set: {
-              integratedLufs: parsed.integratedLufs,
-              recommendedPreampDb: parsed.recommendedPreampDb,
-              hz60: parsed.autoEqBands.hz60,
-              hz230: parsed.autoEqBands.hz230,
-              hz910: parsed.autoEqBands.hz910,
-              hz3600: parsed.autoEqBands.hz3600,
-              hz14000: parsed.autoEqBands.hz14000,
-              analyzedAt,
-            },
-          })
-          .run();
-      } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : String(err);
-        if (/FOREIGN KEY constraint failed/i.test(message)) {
-          throw new HumDatabaseError("NOT_FOUND", `Track "${validTrackId}" does not exist`, {
-            cause: err,
-          });
-        }
-        throw new HumDatabaseError(
-          "CONFLICT",
-          `Failed to persist TrackAudioAnalysis for Track "${validTrackId}": ${message}`,
-          { cause: err },
-        );
-      }
-
-      const persisted = db
-        .select()
-        .from(trackAudioAnalysisTable)
-        .where(eq(trackAudioAnalysisTable.trackId, validTrackId))
-        .get();
-      if (!persisted) {
-        throw new HumDatabaseError(
-          "CONFLICT",
-          `Failed to read persisted TrackAudioAnalysis for Track "${validTrackId}"`,
-        );
-      }
-      return rowToTrackAudioAnalysis(persisted);
-    },
-
-    getAudioAnalysisCounts(): TrackAudioAnalysisCounts {
-      const totalRow = db
-        .select({ count: sql<number>`COUNT(*)` })
-        .from(tracksTable)
-        .where(eq(tracksTable.missing, false))
-        .get();
-      const analyzedRow = db
-        .select({ count: sql<number>`COUNT(*)` })
-        .from(trackAudioAnalysisTable)
-        .innerJoin(tracksTable, eq(trackAudioAnalysisTable.trackId, tracksTable.id))
-        .where(eq(tracksTable.missing, false))
-        .get();
-
-      const totalTracks = Number(totalRow?.count ?? 0);
-      const analyzedTracks = Number(analyzedRow?.count ?? 0);
-      return {
-        totalTracks,
-        analyzedTracks,
-        unanalyzedTracks: Math.max(0, totalTracks - analyzedTracks),
-      };
-    },
-
-    listUnanalyzedTrackIds(limit?: number): readonly string[] {
-      const baseQuery = db
-        .select({ id: tracksTable.id })
-        .from(tracksTable)
-        .leftJoin(trackAudioAnalysisTable, eq(tracksTable.id, trackAudioAnalysisTable.trackId))
-        .where(and(eq(tracksTable.missing, false), isNull(trackAudioAnalysisTable.trackId)))
-        .orderBy(asc(tracksTable.id));
-
-      if (limit !== undefined) {
-        const validLimit = parseOrThrow(
-          z.int().positive().max(100_000),
-          limit,
-          "Invalid unanalyzed track limit",
-        );
-        return baseQuery
-          .limit(validLimit)
-          .all()
-          .map((row) => row.id);
-      }
-      return baseQuery.all().map((row) => row.id);
     },
   };
 }

@@ -375,4 +375,185 @@ describe("@hum/db EqRepository", () => {
       legacyClient.close();
     }
   });
+
+  it("persists AudioFeatures, runs batch heuristic estimation, and never downgrades python_dsp rows", () => {
+    const db = createTestDb();
+    const root = db.libraryRoots.create({
+      name: "Music",
+      path: "/music-features",
+      kind: "watched",
+    });
+
+    const dspTrack = db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "edm/anthem.opus",
+      contentHash: "hash-dsp",
+      codec: "opus",
+      bitrateKbps: 160,
+      durationSeconds: 195,
+      sizeBytes: 4_000_000,
+      mtimeMs: 1_700_000_000_000,
+      metadata: {
+        title: "Anthem",
+        artist: "Pulse",
+        album: "Neon",
+        albumArtist: "Pulse",
+        trackNumber: 1,
+        year: 2025,
+        genres: ["EDM"],
+      },
+    });
+
+    const analyzedTrack = db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "ambient/drift.opus",
+      contentHash: "hash-analyzed",
+      codec: "opus",
+      bitrateKbps: 160,
+      durationSeconds: 460,
+      sizeBytes: 6_000_000,
+      mtimeMs: 1_700_000_000_000,
+      metadata: {
+        title: "Deep Drift",
+        artist: "Still",
+        album: "Quiet",
+        albumArtist: "Still",
+        trackNumber: 1,
+        year: 2025,
+        genres: ["Ambient"],
+      },
+    });
+
+    const unanalyzedTrack = db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "punk/sprint.opus",
+      contentHash: "hash-unanalyzed",
+      codec: "opus",
+      bitrateKbps: 160,
+      durationSeconds: 150,
+      sizeBytes: 3_000_000,
+      mtimeMs: 1_700_000_000_000,
+      metadata: {
+        title: "Sprint",
+        artist: "Fast Lane",
+        album: "Rush",
+        albumArtist: "Fast Lane",
+        trackNumber: 1,
+        year: 2025,
+        genres: ["Pop Punk"],
+      },
+    });
+
+    // Seed python_dsp features on dspTrack, and loudness-only analysis on analyzedTrack
+    db.eq.upsertTrackAudioAnalysis(dspTrack.id, {
+      integratedLufs: -8.2,
+      recommendedPreampDb: -2.8,
+      autoEqBands: { hz60: -1.5, hz230: 0, hz910: 0, hz3600: -0.8, hz14000: -1.0 },
+      audioFeatures: {
+        bpm: 128,
+        musicalKey: "8A",
+        energy: 0.91,
+        valence: 0.72,
+        introSilenceMs: 180,
+        outroSilenceMs: 950,
+        featuresSource: "python_dsp",
+      },
+    });
+
+    db.eq.upsertTrackAudioAnalysis(analyzedTrack.id, {
+      integratedLufs: -21.5,
+      recommendedPreampDb: 6,
+      autoEqBands: { hz60: 2.1, hz230: 0.5, hz910: 0, hz3600: 1.5, hz14000: 1.4 },
+    });
+
+    expect(db.eq.getAudioFeaturesStatus()).toEqual({
+      totalTracks: 3,
+      pythonDspCount: 1,
+      heuristicCount: 0,
+      unanalyzedCount: 2,
+    });
+
+    // Attempting to overwrite python_dsp row via heuristic upsertTrackAudioAnalysis or upsertTrackAudioFeatures
+    // MUST preserve the python_dsp values while still allowing loudness/Auto-EQ refresh.
+    const afterHeuristicAnalysis = db.eq.upsertTrackAudioAnalysis(dspTrack.id, {
+      integratedLufs: -8.5,
+      recommendedPreampDb: -2.5,
+      autoEqBands: { hz60: -1.2, hz230: 0, hz910: 0, hz3600: -0.6, hz14000: -0.8 },
+      audioFeatures: {
+        bpm: 110,
+        musicalKey: null,
+        energy: 0.5,
+        valence: 0.5,
+        introSilenceMs: null,
+        outroSilenceMs: null,
+        featuresSource: "heuristic",
+      },
+    });
+    expect(afterHeuristicAnalysis.integratedLufs).toBe(-8.5);
+    expect(afterHeuristicAnalysis.audioFeatures).toEqual({
+      bpm: 128,
+      musicalKey: "8A",
+      energy: 0.91,
+      valence: 0.72,
+      introSilenceMs: 180,
+      outroSilenceMs: 950,
+      featuresSource: "python_dsp",
+    });
+
+    const afterHeuristicFeatureUpsert = db.eq.upsertTrackAudioFeatures(dspTrack.id, {
+      bpm: 99,
+      musicalKey: null,
+      energy: 0.2,
+      valence: 0.2,
+      introSilenceMs: null,
+      outroSilenceMs: null,
+      featuresSource: "heuristic",
+    });
+    expect(afterHeuristicFeatureUpsert.audioFeatures).toEqual(afterHeuristicAnalysis.audioFeatures);
+
+    // Run batch heuristic estimation across missing tracks
+    const firstEstimate = db.eq.estimateMissingAudioFeatures();
+    expect(firstEstimate).toEqual({
+      estimatedCount: 2,
+      skippedPythonDspCount: 1,
+      skippedExistingHeuristicCount: 0,
+      status: {
+        totalTracks: 3,
+        pythonDspCount: 1,
+        heuristicCount: 2,
+        unanalyzedCount: 0,
+      },
+    });
+
+    // analyzedTrack kept its real loudness/Auto-EQ values and gained heuristic features
+    const ambientRow = db.eq.getTrackAudioAnalysis(analyzedTrack.id);
+    expect(ambientRow?.integratedLufs).toBe(-21.5);
+    expect(ambientRow?.audioFeatures?.featuresSource).toBe("heuristic");
+    expect(ambientRow?.audioFeatures?.energy ?? 1).toBeLessThan(0.3);
+
+    // unanalyzedTrack received heuristic features immediately
+    const punkRow = db.eq.getTrackAudioAnalysis(unanalyzedTrack.id);
+    expect(punkRow?.audioFeatures?.featuresSource).toBe("heuristic");
+    expect(punkRow?.audioFeatures?.bpm ?? 0).toBeGreaterThan(140);
+
+    // Re-running without reestimateHeuristic is a no-op and never touches python_dsp
+    const secondEstimate = db.eq.estimateMissingAudioFeatures();
+    expect(secondEstimate.estimatedCount).toBe(0);
+    expect(secondEstimate.skippedPythonDspCount).toBe(1);
+    expect(secondEstimate.skippedExistingHeuristicCount).toBe(2);
+
+    // Re-running with reestimateHeuristic recomputes only heuristic rows, preserving python_dsp
+    const reestimate = db.eq.estimateMissingAudioFeatures({ reestimateHeuristic: true });
+    expect(reestimate.estimatedCount).toBe(2);
+    expect(reestimate.skippedPythonDspCount).toBe(1);
+    expect(db.eq.getTrackAudioAnalysis(dspTrack.id)?.audioFeatures).toEqual({
+      bpm: 128,
+      musicalKey: "8A",
+      energy: 0.91,
+      valence: 0.72,
+      introSilenceMs: 180,
+      outroSilenceMs: 950,
+      featuresSource: "python_dsp",
+    });
+  });
 });

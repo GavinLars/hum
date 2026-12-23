@@ -554,6 +554,63 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
     expect(statusAfterBatch.state).toBe("completed");
     expect(statusAfterBatch.totalTracks).toBe(2);
 
+    // AudioFeatures status + missing heuristic estimation round-trip (Ticket 055)
+    // wavUpload was analyzed by real FFmpeg above (auto-populating heuristic AudioFeatures),
+    // while uploaded (synthetic dummy MP3) still lacks AudioFeatures until estimated.
+    expect(analyzed.audioFeatures?.featuresSource).toBe("heuristic");
+    const featuresStatusBefore = await client.getAudioFeaturesStatus();
+    expect(featuresStatusBefore).toEqual({
+      totalTracks: 2,
+      pythonDspCount: 0,
+      heuristicCount: 1,
+      unanalyzedCount: 1,
+    });
+
+    const estimateResult = await client.estimateMissingAudioFeatures();
+    expect(estimateResult).toEqual({
+      estimatedCount: 1,
+      skippedPythonDspCount: 0,
+      skippedExistingHeuristicCount: 1,
+      status: {
+        totalTracks: 2,
+        pythonDspCount: 0,
+        heuristicCount: 2,
+        unanalyzedCount: 0,
+      },
+    });
+
+    // Upgrade wavUpload to python_dsp and confirm heuristic re-estimation never downgrades it
+    db.eq.upsertTrackAudioFeatures(wavUpload.track.id, {
+      bpm: 124,
+      musicalKey: "8A",
+      energy: 0.77,
+      valence: 0.65,
+      introSilenceMs: 120,
+      outroSilenceMs: 450,
+      featuresSource: "python_dsp",
+    });
+
+    const reestimateResult = await client.estimateMissingAudioFeatures({
+      reestimateHeuristic: true,
+    });
+    expect(reestimateResult.estimatedCount).toBe(1);
+    expect(reestimateResult.skippedPythonDspCount).toBe(1);
+    expect(reestimateResult.status).toEqual({
+      totalTracks: 2,
+      pythonDspCount: 1,
+      heuristicCount: 1,
+      unanalyzedCount: 0,
+    });
+    expect((await client.getTrackAudioAnalysis(wavUpload.track.id))?.audioFeatures).toEqual({
+      bpm: 124,
+      musicalKey: "8A",
+      energy: 0.77,
+      valence: 0.65,
+      introSilenceMs: 120,
+      outroSilenceMs: 450,
+      featuresSource: "python_dsp",
+    });
+
     // MusicBrainz metadata enrichment round-trip
     const initialEnrichStatus = await client.getMetadataEnrichmentStatus();
     expect(initialEnrichStatus.state).toBe("idle");

@@ -1,7 +1,11 @@
 import {
   type AudioAnalysisBatchStatus,
   AudioAnalysisBatchStatusSchema,
+  type AudioFeaturesStatus,
+  AudioFeaturesStatusSchema,
   type EqBands,
+  type EstimateMissingAudioFeaturesResult,
+  EstimateMissingAudioFeaturesResultSchema,
   type ListeningProfile,
   ListeningProfileSchema,
   type TrackAudioAnalysis,
@@ -48,8 +52,20 @@ export const AudioAnalysisBatchStatusEnvelopeSchema = z.strictObject({
   status: AudioAnalysisBatchStatusSchema,
 });
 
+export const AudioFeaturesStatusEnvelopeSchema = z.strictObject({
+  status: AudioFeaturesStatusSchema,
+});
+
+export const EstimateMissingAudioFeaturesResultEnvelopeSchema = z.strictObject({
+  result: EstimateMissingAudioFeaturesResultSchema,
+});
+
 export interface AnalyzeTrackAudioRequestOptions {
   readonly force?: boolean | undefined;
+}
+
+export interface EstimateMissingAudioFeaturesRequestOptions {
+  readonly reestimateHeuristic?: boolean | undefined;
 }
 
 export interface EqApiClientMethods {
@@ -68,6 +84,11 @@ export interface EqApiClientMethods {
   ): Promise<TrackAudioAnalysis>;
   startLibraryAudioAnalysis(): Promise<AudioAnalysisBatchStatus>;
   getLibraryAudioAnalysisStatus(signal?: AbortSignal): Promise<AudioAnalysisBatchStatus>;
+  getAudioFeaturesStatus(signal?: AbortSignal): Promise<AudioFeaturesStatus>;
+  estimateMissingAudioFeatures(
+    options?: EstimateMissingAudioFeaturesRequestOptions,
+    signal?: AbortSignal,
+  ): Promise<EstimateMissingAudioFeaturesResult>;
 }
 
 type RequestJsonFn = <T>(path: string, schema: z.ZodType<T>, init?: RequestInit) => Promise<T>;
@@ -219,6 +240,40 @@ export function createEqApiMethods(
         },
       );
       return result.status;
+    },
+
+    async getAudioFeaturesStatus(signal?: AbortSignal): Promise<AudioFeaturesStatus> {
+      const result = await requestJson(
+        "/api/audio-features/status",
+        AudioFeaturesStatusEnvelopeSchema,
+        {
+          method: "GET",
+          ...(signal ? { signal } : {}),
+        },
+      );
+      return result.status;
+    },
+
+    async estimateMissingAudioFeatures(
+      options?: EstimateMissingAudioFeaturesRequestOptions,
+      signal?: AbortSignal,
+    ): Promise<EstimateMissingAudioFeaturesResult> {
+      const hasBody = options?.reestimateHeuristic !== undefined;
+      const response = await requestJson(
+        "/api/audio-features/estimate-missing",
+        EstimateMissingAudioFeaturesResultEnvelopeSchema,
+        {
+          method: "POST",
+          ...(hasBody
+            ? {
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ reestimateHeuristic: options.reestimateHeuristic }),
+              }
+            : {}),
+          ...(signal ? { signal } : {}),
+        },
+      );
+      return response.result;
     },
   };
 }

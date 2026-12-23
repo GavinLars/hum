@@ -31,8 +31,13 @@ const WEB_MAIN_TSX_PATH = "apps/web/src/main.tsx";
 const GITIGNORE_PATH = ".gitignore";
 const DOMAIN_FAMILY_MODE_PATH = "packages/domain/src/family-mode.ts";
 const CLEAN_AUDIO_WORDLIST_PATH = "scripts/clean-audio/explicit_words.txt";
-const PYTHON_HELPER_DIRS = ["scripts/clean-audio", "scripts/lyrics"];
-const REQUIRED_GITIGNORE_ENTRIES = [".venv-clean-audio/", ".venv-lyrics/", "data/clean-variants/"];
+const PYTHON_HELPER_DIRS = ["scripts/audio-features", "scripts/clean-audio", "scripts/lyrics"];
+const REQUIRED_GITIGNORE_ENTRIES = [
+  ".venv-audio-features/",
+  ".venv-clean-audio/",
+  ".venv-lyrics/",
+  "data/clean-variants/",
+];
 const FORBIDDEN_EXPLICIT_BADGE_CLASS_PATTERN =
   /\b(?:explicit-badge|content-rating-explicit-badge|content-rating-clean-badge)\b/;
 const FORBIDDEN_WEB_AUDIO_IDENTIFIERS = new Set([
@@ -782,7 +787,7 @@ async function checkCrossRuntimeCleanAudioContracts(errors) {
       if (/\bos\.(?:system|popen)\s*\(/.test(pySource)) {
         errors.push(`${relPosixPath}: forbidden os.system()/os.popen() in Python helper`);
       }
-      if (entry.name === "clean_audio.py") {
+      if (entry.name === "clean_audio.py" || entry.name === "analyze_features.py") {
         if (
           !pySource.includes('"-protocol_whitelist"') ||
           !pySource.includes('"-format_whitelist"')

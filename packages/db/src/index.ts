@@ -37,6 +37,7 @@ export type {
 export type {
   CreateListeningProfileInput,
   EqRepository,
+  EstimateMissingAudioFeaturesOptions,
   TrackAudioAnalysisCounts,
   UpdateListeningProfilePatch,
   UpsertTrackAudioAnalysisInput,

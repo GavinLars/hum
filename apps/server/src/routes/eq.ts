@@ -6,6 +6,7 @@ import { getActiveProfileId } from "../profile-session.js";
 import {
   AnalyzeTrackAudioBodySchema,
   CreateListeningProfileBodySchema,
+  EstimateMissingAudioFeaturesBodySchema,
   IdParamSchema,
   UpdateListeningProfileBodySchema,
   UpsertTrackEqOverrideBodySchema,
@@ -116,6 +117,21 @@ export function createEqRoutes({ db, audioAnalysisRunner }: EqRoutesDeps): Hono 
   routes.get("/eq/analyze-library/status", (c) => {
     const status = audioAnalysisRunner.getLibraryBatchStatus();
     return c.json({ status });
+  });
+
+  routes.get("/audio-features/status", (c) => {
+    const status = db.eq.getAudioFeaturesStatus();
+    c.header("Cache-Control", "no-store");
+    return c.json({ status });
+  });
+
+  routes.post("/audio-features/estimate-missing", async (c) => {
+    const body = await parseOptionalJsonBody(c, EstimateMissingAudioFeaturesBodySchema, {});
+    const result = db.eq.estimateMissingAudioFeatures({
+      reestimateHeuristic: body.reestimateHeuristic,
+    });
+    c.header("Cache-Control", "no-store");
+    return c.json({ result });
   });
 
   return routes;
