@@ -1,9 +1,9 @@
 import { openHumDatabase } from "@hum/db";
 import { createHumApiClient } from "@hum/web/api-client";
 import { describe, expect, it } from "vitest";
-import { createServerApp } from "./app.js";
+import { createAuthenticatedServerApp } from "./test-auth-helpers.js";
 
-function createTestServerWithCatalog(trackCount: number) {
+async function createTestServerWithCatalog(trackCount: number) {
   const db = openHumDatabase({ path: ":memory:" });
   const root = db.libraryRoots.create({
     id: "root-api-browse",
@@ -44,7 +44,7 @@ function createTestServerWithCatalog(trackCount: number) {
   }
   db.tracks.insertTracksBatch(batch);
 
-  const server = createServerApp({ db });
+  const server = await createAuthenticatedServerApp({ db });
   const client = createHumApiClient({
     baseUrl: "http://hum.local",
     fetchImpl: async (input, init) => {
@@ -58,7 +58,7 @@ function createTestServerWithCatalog(trackCount: number) {
 
 describe("Browse API endpoints & web client contract", () => {
   it("serves paginated /api/albums, /api/artists, and exact artist/album filters on /api/tracks across 1,000+ tracks", async () => {
-    const { db, client } = createTestServerWithCatalog(1050);
+    const { db, client } = await createTestServerWithCatalog(1050);
     try {
       // Paginate all albums
       const albumsPage1 = await client.listAlbums({
@@ -107,7 +107,7 @@ describe("Browse API endpoints & web client contract", () => {
   });
 
   it("rejects invalid sortBy query params with 400 VALIDATION_ERROR", async () => {
-    const { db, server } = createTestServerWithCatalog(10);
+    const { db, server } = await createTestServerWithCatalog(10);
     try {
       const badAlbumRes = await server.app.request("/api/albums?sortBy=invalid");
       expect(badAlbumRes.status).toBe(400);
@@ -192,7 +192,7 @@ describe("Browse API endpoints & web client contract", () => {
         },
       ]);
 
-      const server = createServerApp({ db });
+      const server = await createAuthenticatedServerApp({ db });
       const client = createHumApiClient({
         baseUrl: "http://hum.local",
         fetchImpl: async (input, init) => server.app.fetch(new Request(input, init)),
@@ -311,7 +311,7 @@ describe("Browse API endpoints & web client contract", () => {
 
       db.tracks.setMissing("t-g4-missing", true);
 
-      const server = createServerApp({ db });
+      const server = await createAuthenticatedServerApp({ db });
       const client = createHumApiClient({
         baseUrl: "http://hum.local",
         fetchImpl: async (input, init) => server.app.fetch(new Request(input, init)),

@@ -39,7 +39,7 @@ export interface MobileNowPlayingProps {
   readonly onExpandedChange: (expanded: boolean) => void;
   readonly onPreferenceChange: (track: Track, next: Preference) => void;
   readonly onToggleVibe?: ((track: Track, vibeId: VibeId) => Promise<void>) | undefined;
-  readonly onEditMetadata: (track: Track) => void;
+  readonly onEditMetadata?: ((track: Track) => void) | undefined;
   readonly onAddToPlaylist?: ((track: Track) => void) | undefined;
   readonly onSaveQueueAsPlaylist?: ((tracks: readonly Track[]) => void) | undefined;
   readonly onOpenQueue: () => void;
@@ -48,6 +48,7 @@ export interface MobileNowPlayingProps {
   readonly onOpenEq: () => void;
   readonly isOnline: boolean;
   readonly isAuthenticated: boolean;
+  readonly isAdmin?: boolean | undefined;
   readonly getCachedLyrics?: ((trackId: string) => Promise<Lyrics | null>) | undefined;
   readonly onNavigateToArtist?: ((artistName: string) => void) | undefined;
   readonly onNavigateToAlbum?: ((albumName: string, artist?: string | null) => void) | undefined;
@@ -68,6 +69,7 @@ export function MobileNowPlaying({
   onOpenEq,
   isOnline,
   isAuthenticated,
+  isAdmin = false,
   getCachedLyrics,
   onNavigateToArtist,
   onNavigateToAlbum,
@@ -253,17 +255,19 @@ export function MobileNowPlaying({
                       <FolderPlus size={19} />
                     </button>
                   ) : null}
-                  <button
-                    type="button"
-                    className="icon-btn sheet-icon-btn"
-                    onClick={() => {
-                      onExpandedChange(false);
-                      onEditMetadata(currentTrack);
-                    }}
-                    aria-label="Edit Track Metadata"
-                  >
-                    <Pencil size={19} />
-                  </button>
+                  {onEditMetadata ? (
+                    <button
+                      type="button"
+                      className="icon-btn sheet-icon-btn"
+                      onClick={() => {
+                        onExpandedChange(false);
+                        onEditMetadata(currentTrack);
+                      }}
+                      aria-label="Edit Track Metadata"
+                    >
+                      <Pencil size={19} />
+                    </button>
+                  ) : null}
                 </div>
               </div>
             </div>
@@ -312,7 +316,7 @@ export function MobileNowPlaying({
                   onSeekTo={player.seekTo}
                   variant="mobile"
                   track={currentTrack}
-                  canFixLyrics={isOnline && isAuthenticated}
+                  canFixLyrics={isOnline && isAuthenticated && isAdmin}
                 />
               </div>
             ) : showQueue ? (

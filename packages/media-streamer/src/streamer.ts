@@ -3,7 +3,7 @@ import { createReadStream } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { Readable } from "node:stream";
-import type { LibraryRoot, StreamProfile, Track } from "@hum/domain";
+import type { AudioQualityTier, LibraryRoot, StreamProfile, Track } from "@hum/domain";
 import {
   DEFAULT_AUDIO_ANALYSIS_TIMEOUT_MS,
   type TrackAudioAnalysisMeasurement,
@@ -92,6 +92,8 @@ export interface OpenStreamInput {
   readonly userAgent?: string | undefined;
   readonly accept?: string | undefined;
   readonly requestedProfile?: StreamProfile | undefined;
+  readonly requestedQuality?: AudioQualityTier | undefined;
+  readonly iosClient?: boolean | undefined;
   readonly maxBitrateKbps?: number | undefined;
   readonly preferredTranscodeFormat?: TranscodeFormat | undefined;
 }
@@ -362,6 +364,8 @@ export function createMediaStreamer(options: MediaStreamerOptions): MediaStreame
       userAgent: input.userAgent,
       accept: input.accept,
       requestedProfile: input.requestedProfile,
+      requestedQuality: input.requestedQuality,
+      iosClient: input.iosClient,
       maxBitrateKbps: input.maxBitrateKbps,
       preferredTranscodeFormat: input.preferredTranscodeFormat,
     });
@@ -468,6 +472,8 @@ export function createMediaStreamer(options: MediaStreamerOptions): MediaStreame
       userAgent: input.userAgent,
       accept: input.accept,
       requestedProfile: input.requestedProfile,
+      requestedQuality: input.requestedQuality,
+      iosClient: input.iosClient,
       maxBitrateKbps: input.maxBitrateKbps,
       preferredTranscodeFormat: input.preferredTranscodeFormat,
     });

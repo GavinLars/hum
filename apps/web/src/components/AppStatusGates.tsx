@@ -29,7 +29,7 @@ export interface AppStatusGatesProps {
  */
 export function renderAppStatusGate(props: AppStatusGatesProps): React.JSX.Element | null {
   const { auth, offline } = props;
-  const { authState, isAuthenticated } = auth;
+  const { authState } = auth;
 
   if (authState.status === "loading") {
     return (
@@ -88,8 +88,15 @@ export function renderAppStatusGate(props: AppStatusGatesProps): React.JSX.Eleme
     );
   }
 
-  if (!isAuthenticated) {
-    return <AuthGate onLogin={auth.login} />;
+  if (authState.status === "needs_admin_setup" || authState.status === "unauthenticated") {
+    return (
+      <AuthGate
+        mode={authState.status}
+        onSetupAdmin={auth.setupAdmin}
+        onLogin={auth.login}
+        onRegister={auth.register}
+      />
+    );
   }
 
   return null;

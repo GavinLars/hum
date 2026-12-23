@@ -10,6 +10,11 @@ import {
 import { type MediaStreamer, createMediaStreamer } from "@hum/media-streamer";
 import { type PlaylistEngine, createPlaylistEngine } from "@hum/playlist-engine";
 import { Hono } from "hono";
+import {
+  type AccountAuthConfig,
+  type AccountAuthService,
+  createAccountAuthService,
+} from "./account-auth.js";
 import type {
   ArtistPopularityFetcher,
   PopularityFetchLike,
@@ -20,11 +25,6 @@ import {
   createArtistTopTracksService,
 } from "./artist-top-tracks-service.js";
 import { type AudioAnalysisRunner, createAudioAnalysisRunner } from "./audio-analysis-runner.js";
-import {
-  type PassphraseAuthConfig,
-  type PassphraseAuthService,
-  createPassphraseAuth,
-} from "./auth.js";
 import {
   type CleanReleaseFetchLike,
   type CleanReleaseFinder,
@@ -44,6 +44,7 @@ import {
   createMetadataEnricher,
 } from "./metadata-enricher.js";
 import { type ProfileSessionService, createProfileSessionService } from "./profile-session.js";
+import { createAdminAccountRoutes } from "./routes/admin-accounts.js";
 import { createArtworkRoutes } from "./routes/artwork.js";
 import { createAuthRoutes } from "./routes/auth.js";
 import { createBrowseRoutes } from "./routes/browse.js";
@@ -73,7 +74,7 @@ export const SERVER_VERSION = "0.1.0";
 
 export interface CreateServerAppOptions {
   readonly db: HumDatabase;
-  readonly auth?: PassphraseAuthConfig | undefined;
+  readonly auth?: Omit<AccountAuthConfig, "db"> | undefined;
   readonly indexer?: LibraryIndexer | undefined;
   readonly playlistEngine?: PlaylistEngine | undefined;
   readonly mediaStreamer?: MediaStreamer | undefined;
@@ -140,7 +141,7 @@ export interface CreateServerAppOptions {
 export interface HumServerApp {
   readonly app: Hono;
   readonly db: HumDatabase;
-  readonly auth: PassphraseAuthService;
+  readonly auth: AccountAuthService;
   readonly profileSession: ProfileSessionService;
   readonly indexer: LibraryIndexer;
   readonly playlistEngine: PlaylistEngine;
@@ -155,12 +156,14 @@ export interface HumServerApp {
 
 export function createServerApp(options: CreateServerAppOptions): HumServerApp {
   const db = options.db;
-  const auth = createPassphraseAuth(options.auth);
+  const auth = createAccountAuthService({
+    db,
+    ...options.auth,
+  });
   const profileSession = createProfileSessionService({
     db,
-    sessionSecret: options.auth?.sessionSecret,
     secureCookies: options.auth?.secureCookies,
-    now: options.profileSessionNow,
+    now: options.profileSessionNow ?? options.auth?.now,
   });
   const artworkCacheDir = options.artworkCacheDir ?? path.join(os.tmpdir(), "hum-artwork-cache");
   const artworkCache = createArtworkCache({
@@ -262,13 +265,13 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
   app.onError((err, c) => handleApiError(err, c));
 
   // Public health & auth endpoints
-  app.route("/api", createAuthRoutes({ auth, serverVersion: SERVER_VERSION }));
+  app.route("/api", createAuthRoutes({ db, auth, serverVersion: SERVER_VERSION }));
 
   // Protected API router
   const protectedApi = new Hono();
   protectedApi.use("*", auth.requireAuthMiddleware());
-  protectedApi.use("*", profileSession.resolveProfileMiddleware());
-  protectedApi.route("/", createProfileRoutes({ db, profileSession }));
+  protectedApi.route("/", createAdminAccountRoutes({ db, auth }));
+  protectedApi.route("/", createProfileRoutes({ db, auth, profileSession }));
   protectedApi.route(
     "/",
     createLibraryRoutes({

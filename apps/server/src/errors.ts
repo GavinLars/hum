@@ -8,8 +8,11 @@ import type { ContentfulStatusCode } from "hono/utils/http-status";
 export type ApiErrorCode =
   | "VALIDATION_ERROR"
   | "UNAUTHORIZED"
+  | "INVALID_CREDENTIALS"
   | "INVALID_PASSPHRASE"
   | "INVALID_PIN"
+  | "INVALID_INVITE_CODE"
+  | "ACCOUNT_DISABLED"
   | "RATE_LIMITED"
   | "FORBIDDEN"
   | "NOT_FOUND"
@@ -127,6 +130,13 @@ export function mapErrorToApiError(err: unknown): ApiError {
 
 export function handleApiError(err: unknown, c: Context): Response {
   const apiError = mapErrorToApiError(err);
+  if (
+    c.req.path.startsWith("/api/auth") ||
+    c.req.path.startsWith("/api/admin") ||
+    c.req.path.startsWith("/api/profiles")
+  ) {
+    c.header("Cache-Control", "no-store");
+  }
   const body: ApiErrorBody = {
     error: {
       code: apiError.code,

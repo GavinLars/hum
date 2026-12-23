@@ -5,6 +5,8 @@
  * Invariant: `@hum/domain` has zero I/O or Node-only dependencies.
  */
 
+export * from "./accounts.js";
+
 export { extractPrimaryArtist } from "./artist.js";
 
 export {
@@ -111,6 +113,8 @@ export {
   type ArtworkMimeType,
   ArtworkMimeTypeSchema,
   ArtworkSchema,
+  type AudioQualityTier,
+  AudioQualityTierSchema,
   type GenreSummary,
   GenreSummarySchema,
   isDisliked,

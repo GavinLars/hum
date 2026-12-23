@@ -8,6 +8,7 @@ import { applyAudioAnalysisLoudnessFlagMigration } from "./migrations/0019-audio
 import { applyDjFeedbackMigration } from "./migrations/0020-dj-feedback.js";
 import { applyPlayEventDedupMigration } from "./migrations/0020a-play-event-dedup.js";
 import { applyFeedbackNotesMigration } from "./migrations/0020b-feedback-notes.js";
+import { applyAccountAuthSessionsAndInvitesMigration } from "./migrations/0021-account-auth-sessions-and-invites.js";
 
 export interface MigrationDefinition {
   readonly id: string;
@@ -596,6 +597,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_smart_playlists_name_nocase
       "Create Profile-scoped feedback_notes table for cross-device bugs, ideas, and thoughts in Settings",
     sql: "",
     apply: applyFeedbackNotesMigration,
+  },
+  {
+    id: "0021_account_auth_sessions_and_invites",
+    description:
+      "Extend profiles with username, password_hash, role, and disabled_at; promote default profile to admin; create account_sessions and invite_codes",
+    sql: "",
+    apply: applyAccountAuthSessionsAndInvitesMigration,
   },
 ];
 

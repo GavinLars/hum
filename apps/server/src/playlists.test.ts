@@ -5,6 +5,12 @@ import { type HumDatabase, openHumDatabase } from "@hum/db";
 import { type FetchLike, HumApiError, createHumApiClient } from "@hum/web/api-client";
 import { afterEach, describe, expect, it } from "vitest";
 import { createServerApp } from "./index.js";
+import {
+  TEST_ADMIN_PASSWORD,
+  TEST_ADMIN_USERNAME,
+  createAuthenticatedServerApp,
+  seedAdminSession,
+} from "./test-auth-helpers.js";
 
 const tempDirs: string[] = [];
 const openDatabases: HumDatabase[] = [];
@@ -70,7 +76,7 @@ describe("@hum/server manual Playlists HTTP API & client contract", () => {
   it("round-trips all /api/playlists CRUD, track add/remove/reorder, and custom cover upload endpoints", async () => {
     const db = openTestDb();
     const artworkCacheDir = await makeTempDir("hum-playlist-covers-");
-    const { app } = createServerApp({
+    const { app } = await createAuthenticatedServerApp({
       db,
       artworkCacheDir,
       maxArtworkBytes: 2048,
@@ -166,8 +172,8 @@ describe("@hum/server manual Playlists HTTP API & client contract", () => {
       db,
       artworkCacheDir,
       maxArtworkBytes: 256,
-      auth: { passphrase: "playlist-secret-passphrase" },
     });
+    await seedAdminSession(db);
 
     const root = db.libraryRoots.create({ name: "Music", path: "/music", kind: "watched" });
     const t1 = seedTrack(db, root.id, 1);
@@ -197,7 +203,7 @@ describe("@hum/server manual Playlists HTTP API & client contract", () => {
         return res;
       },
     });
-    await client.login("playlist-secret-passphrase");
+    await client.login({ username: TEST_ADMIN_USERNAME, password: TEST_ADMIN_PASSWORD });
 
     // 400 validation errors on create
     await expect(client.createPlaylist({ name: "   " })).rejects.toMatchObject({

@@ -1,5 +1,6 @@
 import type { HumDatabase } from "@hum/db";
 import { Hono } from "hono";
+import { requireAdminMiddleware } from "../account-auth.js";
 import type { AudioAnalysisRunner } from "../audio-analysis-runner.js";
 import { ApiError } from "../errors.js";
 import { getActiveProfileId } from "../profile-session.js";
@@ -22,6 +23,7 @@ export interface EqRoutesDeps {
 
 export function createEqRoutes({ db, audioAnalysisRunner }: EqRoutesDeps): Hono {
   const routes = new Hono();
+  const requireAdmin = requireAdminMiddleware();
 
   routes.get("/eq/profiles", (c) => {
     const profileId = getActiveProfileId(c);
@@ -100,7 +102,7 @@ export function createEqRoutes({ db, audioAnalysisRunner }: EqRoutesDeps): Hono 
     return c.json({ analysis });
   });
 
-  routes.post("/tracks/:id/audio-analysis", async (c) => {
+  routes.post("/tracks/:id/audio-analysis", requireAdmin, async (c) => {
     const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Track id");
     const body = await parseOptionalJsonBody(c, AnalyzeTrackAudioBodySchema, {});
     const analysis = await audioAnalysisRunner.analyzeTrack(id, {
@@ -109,23 +111,23 @@ export function createEqRoutes({ db, audioAnalysisRunner }: EqRoutesDeps): Hono 
     return c.json({ analysis });
   });
 
-  routes.post("/eq/analyze-library", (c) => {
+  routes.post("/eq/analyze-library", requireAdmin, (c) => {
     const status = audioAnalysisRunner.startLibraryBatch();
     return c.json({ status }, status.state === "running" ? 202 : 200);
   });
 
-  routes.get("/eq/analyze-library/status", (c) => {
+  routes.get("/eq/analyze-library/status", requireAdmin, (c) => {
     const status = audioAnalysisRunner.getLibraryBatchStatus();
     return c.json({ status });
   });
 
-  routes.get("/audio-features/status", (c) => {
+  routes.get("/audio-features/status", requireAdmin, (c) => {
     const status = db.eq.getAudioFeaturesStatus();
     c.header("Cache-Control", "no-store");
     return c.json({ status });
   });
 
-  routes.post("/audio-features/estimate-missing", async (c) => {
+  routes.post("/audio-features/estimate-missing", requireAdmin, async (c) => {
     const body = await parseOptionalJsonBody(c, EstimateMissingAudioFeaturesBodySchema, {});
     const result = db.eq.estimateMissingAudioFeatures({
       reestimateHeuristic: body.reestimateHeuristic,

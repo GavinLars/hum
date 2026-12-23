@@ -10,6 +10,7 @@ import type {
 } from "@hum/domain";
 import { lazy } from "react";
 import type { CreateSmartPlaylistInput } from "../api/client";
+import type { AuthBootstrapController } from "../hooks/use-auth-bootstrap";
 import type { EqualizerController } from "../hooks/use-equalizer";
 import type { FamilyModeController } from "../hooks/use-family-mode";
 import type { HomeFeedController } from "../hooks/use-home-feed";
@@ -18,7 +19,6 @@ import type { LibraryRootsController } from "../hooks/use-library-roots";
 import type { LibrarySettingsController } from "../hooks/use-library-settings";
 import type { PaginatedTracksState } from "../hooks/use-paginated-tracks";
 import type { PlaylistsController } from "../hooks/use-playlists";
-import type { ProfilesController } from "../hooks/use-profiles";
 import type { RecapController } from "../hooks/use-recap";
 import type { SmartPlaylistsController } from "../hooks/use-smart-playlists";
 import type { VibesController } from "../hooks/use-vibes";
@@ -59,7 +59,7 @@ export interface MainSectionViewProps {
   readonly libraryRoots: LibraryRootsController;
   readonly librarySettings: LibrarySettingsController;
   readonly familyMode: FamilyModeController;
-  readonly profiles: ProfilesController;
+  readonly auth: AuthBootstrapController;
   readonly eq: EqualizerController;
   readonly onOpenEq: () => void;
   readonly onOpenHiddenLiveDrawer: () => void;
@@ -76,7 +76,7 @@ export interface MainSectionViewProps {
   readonly onPreferenceChange: (track: Track, nextPreference: Preference) => void;
   readonly onToggleVibe?: ((track: Track, vibeId: VibeId) => Promise<void>) | undefined;
   readonly onSelectTagFromTrack: (tagName: string) => void;
-  readonly onEditMetadata: (track: Track) => void;
+  readonly onEditMetadata?: ((track: Track) => void) | undefined;
   readonly onAddToPlaylist: (track: Track) => void;
   readonly onOpenCreateManualPlaylist: () => void;
   readonly onOpenEditManualPlaylist: (playlist: PlaylistSummary) => void;
@@ -114,7 +114,7 @@ export function MainSectionView({
   libraryRoots,
   librarySettings,
   familyMode,
-  profiles,
+  auth,
   eq,
   onOpenEq,
   onOpenHiddenLiveDrawer,
@@ -323,7 +323,7 @@ export function MainSectionView({
     return (
       <LazyViewBoundary resetKey="settings" label="Settings">
         <LazySettingsView
-          profiles={profiles}
+          auth={auth}
           eq={eq}
           libraryRoots={libraryRoots}
           librarySettings={librarySettings}

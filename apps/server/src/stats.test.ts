@@ -9,6 +9,7 @@ import {
 } from "@hum/domain";
 import { afterEach, describe, expect, it } from "vitest";
 import { createServerApp } from "./index.js";
+import { createAuthenticatedServerApp } from "./test-auth-helpers.js";
 
 const openDatabases: HumDatabase[] = [];
 
@@ -69,7 +70,7 @@ describe("@hum/server PlayEvents & Recap Stats API", () => {
       },
     });
 
-    const { app } = createServerApp({ db });
+    const { app } = await createAuthenticatedServerApp({ db });
 
     // Sub-threshold PlayEvent records listened seconds without incrementing playCount.
     const subRes = await app.request(`/api/tracks/${trackA.id}/play-events`, {
@@ -171,9 +172,9 @@ describe("@hum/server PlayEvents & Recap Stats API", () => {
     expect(badRange.status).toBe(400);
   });
 
-  it("requires authentication when passphrase auth is enabled", async () => {
+  it("requires authentication on recap and play-event endpoints", async () => {
     const db = openTestDb();
-    const { app } = createServerApp({ db, auth: { passphrase: "top-secret-passphrase" } });
+    const { app } = createServerApp({ db });
 
     const recapRes = await app.request("/api/stats/recap?range=7d");
     expect(recapRes.status).toBe(401);
@@ -223,7 +224,7 @@ describe("@hum/server PlayEvents & Recap Stats API", () => {
       },
     });
 
-    const { app } = createServerApp({ db });
+    const { app } = await createAuthenticatedServerApp({ db });
 
     // Submit identical PlayEvent twice as default profile -> deduplicated to 1 row & playCount === 1
     const payload = {

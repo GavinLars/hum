@@ -1,0 +1,481 @@
+import Foundation
+
+/// Exact 1:1 JSON contract fixtures mirroring live `hum` server responses
+/// (`packages/domain/src/*.ts` and `apps/server/src/routes/*.ts`).
+enum ContractFixtures {
+    static let sampleArtworkHash =
+        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+    static let authStatusAuthenticatedJSON = """
+    {
+      "state": "authenticated",
+      "actor": {
+        "id": "default",
+        "username": "gavin",
+        "name": "Gavin",
+        "avatarColor": "indigo",
+        "role": "admin",
+        "hasPassword": true,
+        "isDefault": true,
+        "disabledAt": null,
+        "createdAt": "2026-01-01T00:00:00.000Z",
+        "updatedAt": "2026-12-22T12:00:00.000Z"
+      },
+      "effectiveProfile": {
+        "id": "default",
+        "username": "gavin",
+        "name": "Gavin",
+        "avatarColor": "indigo",
+        "role": "admin",
+        "hasPassword": true,
+        "isDefault": true,
+        "disabledAt": null,
+        "createdAt": "2026-01-01T00:00:00.000Z",
+        "updatedAt": "2026-12-22T12:00:00.000Z"
+      },
+      "isImpersonating": false
+    }
+    """
+
+    static let authStatusUnauthenticatedJSON = """
+    {
+      "state": "unauthenticated",
+      "actor": null,
+      "effectiveProfile": null,
+      "isImpersonating": false
+    }
+    """
+
+    static let authStatusNeedsAdminSetupJSON = """
+    {
+      "state": "needs_admin_setup",
+      "actor": null,
+      "effectiveProfile": null,
+      "isImpersonating": false
+    }
+    """
+
+    static let authSessionResponseJSON = """
+    {
+      "state": "authenticated",
+      "actor": {
+        "id": "prof-member-1",
+        "username": "alex",
+        "name": "Alex Rivera",
+        "avatarColor": "emerald",
+        "role": "member",
+        "hasPassword": true,
+        "isDefault": false,
+        "disabledAt": null,
+        "createdAt": "2026-12-23T08:00:00.000Z",
+        "updatedAt": "2026-12-23T08:00:00.000Z"
+      },
+      "effectiveProfile": {
+        "id": "prof-member-1",
+        "username": "alex",
+        "name": "Alex Rivera",
+        "avatarColor": "emerald",
+        "role": "member",
+        "hasPassword": true,
+        "isDefault": false,
+        "disabledAt": null,
+        "createdAt": "2026-12-23T08:00:00.000Z",
+        "updatedAt": "2026-12-23T08:00:00.000Z"
+      },
+      "isImpersonating": false,
+      "profile": {
+        "id": "prof-member-1",
+        "username": "alex",
+        "name": "Alex Rivera",
+        "avatarColor": "emerald",
+        "role": "member",
+        "hasPassword": true,
+        "isDefault": false,
+        "disabledAt": null,
+        "createdAt": "2026-12-23T08:00:00.000Z",
+        "updatedAt": "2026-12-23T08:00:00.000Z"
+      },
+      "session": {
+        "id": "sess-001",
+        "profileId": "prof-member-1",
+        "deviceLabel": "iPhone Air",
+        "createdAt": "2026-12-23T08:00:00.000Z",
+        "lastUsedAt": "2026-12-23T08:00:00.000Z",
+        "revokedAt": null
+      },
+      "token": "hum_opaque_bearer_token_32bytes_hex"
+    }
+    """
+
+    static let sampleTrackJSON = """
+    {
+      "id": "trk-001",
+      "libraryRootId": "root-watched-1",
+      "relativePath": "Daft Punk/Discovery/01 - One More Time.opus",
+      "contentHash": "abc123contenthash",
+      "artworkHash": "\(sampleArtworkHash)",
+      "codec": "opus",
+      "bitrateKbps": 162.4,
+      "durationSeconds": 320.5,
+      "sizeBytes": 6512340,
+      "mtimeMs": 1734900000123.5,
+      "metadata": {
+        "title": "One More Time",
+        "artist": "Daft Punk",
+        "album": "Discovery",
+        "albumArtist": "Daft Punk",
+        "discNumber": 1,
+        "trackNumber": 1,
+        "year": 2001,
+        "genres": ["Electronic", "House"]
+      },
+      "preference": "liked",
+      "tags": ["car", "hype"],
+      "autoVibeIds": ["car", "hype"],
+      "playCount": 42,
+      "addedAt": "2026-01-15T10:00:00.000Z",
+      "updatedAt": "2026-12-20T18:30:00.000Z",
+      "missing": false,
+      "contentRating": "clean",
+      "contentRatingSource": "lyrics",
+      "cleanVariantKind": null
+    }
+    """
+
+    static let explicitTrackWithCleanVariantJSON = """
+    {
+      "id": "trk-002",
+      "libraryRootId": "root-watched-1",
+      "relativePath": "Kendrick Lamar/GNX/02 - Squabble Up.opus",
+      "contentHash": "def456contenthash",
+      "artworkHash": "\(sampleArtworkHash)",
+      "codec": "opus",
+      "bitrateKbps": 148,
+      "durationSeconds": 157.9,
+      "sizeBytes": 2987654,
+      "mtimeMs": 1734900000500,
+      "metadata": {
+        "title": "Squabble Up",
+        "artist": "Kendrick Lamar",
+        "album": "GNX",
+        "albumArtist": "Kendrick Lamar",
+        "discNumber": null,
+        "trackNumber": 2,
+        "year": 2024,
+        "genres": ["Hip-Hop"]
+      },
+      "preference": "neutral",
+      "tags": ["gym"],
+      "autoVibeIds": ["gym", "hype"],
+      "playCount": 9,
+      "addedAt": "2026-02-01T10:00:00.000Z",
+      "updatedAt": "2026-12-20T18:30:00.000Z",
+      "missing": false,
+      "contentRating": "explicit",
+      "contentRatingSource": "tag",
+      "cleanVariantKind": "generated_audio"
+    }
+    """
+
+    static let trackPageJSON = """
+    {
+      "items": [\(sampleTrackJSON), \(explicitTrackWithCleanVariantJSON)],
+      "nextCursor": "eyJpZCI6InRyay0wMDIifQ",
+      "totalCount": 2772
+    }
+    """
+
+    static let samplePlaylistJSON = """
+    {
+      "id": "pl-roadtrip",
+      "name": "Desert Highway",
+      "description": "Windows-down night drives",
+      "coverStyle": "mosaic",
+      "coverPreset": null,
+      "coverImageHash": null,
+      "createdAt": "2026-06-01T00:00:00.000Z",
+      "updatedAt": "2026-12-22T09:15:00.000Z",
+      "trackCount": 14,
+      "totalDurationSeconds": 3421.5,
+      "mosaicArtworkHashes": ["\(sampleArtworkHash)"]
+    }
+    """
+
+    static let sampleVibeJSON = """
+    {
+      "id": "late-night",
+      "label": "Late Night",
+      "tagName": "late-night",
+      "subtitle": "After-hours mood, velvet grooves & midnight drives",
+      "coverPreset": "midnight",
+      "icon": "moon",
+      "ruleGroup": {
+        "combinator": "and",
+        "conditions": [
+          { "field": "preference", "operator": "not_equals", "value": "disliked" }
+        ],
+        "groups": [
+          {
+            "combinator": "or",
+            "conditions": [
+              { "field": "tag", "operator": "includes", "value": "late-night" },
+              { "field": "durationSeconds", "operator": "gte", "value": 220 }
+            ],
+            "groups": []
+          }
+        ]
+      },
+      "sortOrder": { "field": "addedAt", "direction": "desc" },
+      "limit": 150
+    }
+    """
+
+    static let homeFeedResponseJSON = """
+    {
+      "recentlyPlayed": [
+        {
+          "kind": "album",
+          "album": {
+            "album": "Discovery",
+            "artist": "Daft Punk",
+            "artworkHash": "\(sampleArtworkHash)",
+            "year": 2001,
+            "trackCount": 14,
+            "totalDurationSeconds": 3654.2
+          },
+          "lastPlayedAt": "2026-12-22T20:00:00.000Z"
+        },
+        {
+          "kind": "track",
+          "track": \(sampleTrackJSON),
+          "lastPlayedAt": "2026-12-22T19:45:00.000Z"
+        },
+        {
+          "kind": "playlist",
+          "playlist": \(samplePlaylistJSON),
+          "lastPlayedAt": "2026-12-21T22:10:00.000Z"
+        }
+      ],
+      "rediscover": [\(sampleTrackJSON)],
+      "recentlyAdded": [
+        {
+          "album": "GNX",
+          "artist": "Kendrick Lamar",
+          "artworkHash": "\(sampleArtworkHash)",
+          "year": 2024,
+          "trackCount": 12,
+          "totalDurationSeconds": 2660.0
+        }
+      ],
+      "unheardGems": [\(explicitTrackWithCleanVariantJSON)],
+      "vibes": [
+        {
+          "vibe": \(sampleVibeJSON),
+          "trackCount": 88
+        }
+      ],
+      "hideLiveRecordings": true,
+      "familyMode": false,
+      "generatedAt": "2026-12-23T11:00:00.000Z"
+    }
+    """
+
+    static let djNextSetResponseJSON = """
+    {
+      "set": {
+        "setId": "dj-set-99",
+        "kind": "time_of_day_vibe",
+        "headline": "Late-Night Chill Flow",
+        "subtitle": "Smooth transitions matched to your midnight rotation",
+        "vibeSlug": "late-night",
+        "trackIds": ["trk-001", "trk-002"]
+      },
+      "tracks": [\(sampleTrackJSON), \(explicitTrackWithCleanVariantJSON)]
+    }
+    """
+
+    static let playlistDetailResponseJSON = """
+    {
+      "playlist": \(samplePlaylistJSON),
+      "items": [\(sampleTrackJSON)],
+      "totalCount": 1
+    }
+    """
+
+    static let smartPlaylistTracksResponseJSON = """
+    {
+      "smartPlaylist": {
+        "id": "sp-liked",
+        "name": "Liked Tracks",
+        "ruleGroup": {
+          "combinator": "and",
+          "conditions": [
+            { "field": "preference", "operator": "equals", "value": "liked" },
+            { "field": "year", "operator": "gte", "value": 2000 },
+            { "field": "playCount", "operator": "gte", "value": 1 }
+          ],
+          "groups": []
+        },
+        "sortOrder": { "field": "addedAt", "direction": "desc" },
+        "limit": null,
+        "createdAt": "2026-01-01T00:00:00.000Z",
+        "updatedAt": "2026-01-01T00:00:00.000Z"
+      },
+      "items": [\(sampleTrackJSON)],
+      "totalCount": 1
+    }
+    """
+
+    static let lyricsFoundEnvelopeJSON = """
+    {
+      "lyrics": {
+        "trackId": "trk-001",
+        "status": "found",
+        "source": "lrclib",
+        "plainLyrics": "One more time\\nWe're gonna celebrate",
+        "syncedLrc": "[00:31.50] <00:31.50>One <00:31.90>more <00:32.30>time",
+        "syncedLines": [
+          {
+            "startTimeMs": 31500,
+            "endTimeMs": 34200,
+            "text": "One more time",
+            "words": [
+              { "startTimeMs": 31500, "endTimeMs": 31900, "text": "One " },
+              { "startTimeMs": 31900, "endTimeMs": 32300, "text": "more " },
+              { "startTimeMs": 32300, "endTimeMs": 34200, "text": "time" }
+            ]
+          }
+        ],
+        "hasWordTimings": true,
+        "fetchedAt": "2026-12-20T00:00:00.000Z"
+      }
+    }
+    """
+
+    static let lyricsNotFoundEnvelopeJSON = """
+    {
+      "lyrics": {
+        "trackId": "trk-002",
+        "status": "not_found",
+        "source": null,
+        "plainLyrics": null,
+        "syncedLrc": null,
+        "syncedLines": [],
+        "hasWordTimings": false,
+        "fetchedAt": "2026-12-20T00:00:00.000Z"
+      }
+    }
+    """
+
+    static let universalSearchResultJSON = """
+    {
+      "query": "daft",
+      "topResult": {
+        "kind": "artist",
+        "artist": {
+          "artist": "Daft Punk",
+          "artworkHash": "\(sampleArtworkHash)",
+          "albumCount": 4,
+          "trackCount": 48,
+          "totalDurationSeconds": 12420.0
+        }
+      },
+      "tracks": [\(sampleTrackJSON)],
+      "albums": [
+        {
+          "album": "Discovery",
+          "artist": "Daft Punk",
+          "artworkHash": "\(sampleArtworkHash)",
+          "year": 2001,
+          "trackCount": 14,
+          "totalDurationSeconds": 3654.2
+        }
+      ],
+      "artists": [
+        {
+          "artist": "Daft Punk",
+          "artworkHash": "\(sampleArtworkHash)",
+          "albumCount": 4,
+          "trackCount": 48,
+          "totalDurationSeconds": 12420.0
+        }
+      ],
+      "playlists": [\(samplePlaylistJSON)],
+      "smartPlaylists": [],
+      "vibes": [\(sampleVibeJSON)]
+    }
+    """
+
+    static let radioResponseJSON = """
+    {
+      "tracks": [\(sampleTrackJSON)],
+      "reason": "Electronic & House picks inspired by Discovery",
+      "seed": {
+        "kind": "album",
+        "album": "Discovery",
+        "albumArtist": "Daft Punk"
+      },
+      "mode": "balanced"
+    }
+    """
+
+    static let flowOrderResponseJSON = """
+    {
+      "trackIds": ["trk-001", "trk-002"],
+      "mode": "smooth",
+      "summary": {
+        "averageScore": 0.87,
+        "harmonicMatches": 1,
+        "tempoMatches": 1,
+        "analyzedTrackCount": 2,
+        "transitionCount": 1
+      }
+    }
+    """
+
+    static let recordPlayEventResultJSON = """
+    {
+      "playEvent": {
+        "id": "pe-001",
+        "trackId": "trk-001",
+        "playedAt": "2026-12-23T11:30:00.000Z",
+        "listenedSeconds": 245.5,
+        "completed": true
+      },
+      "track": \(sampleTrackJSON),
+      "countedAsPlay": true
+    }
+    """
+
+    static let librarySettingsStatusJSON = """
+    {
+      "hideLiveRecordings": true,
+      "hiddenLiveTrackCount": 34,
+      "likedLiveTrackCount": 5,
+      "familyMode": false,
+      "explicitTrackCount": 210,
+      "cleanedTrackCount": 185,
+      "uncleanedExplicitTrackCount": 25,
+      "crossfadeSeconds": 4,
+      "smartCrossfade": true
+    }
+    """
+
+    static let prewarmWarmingJSON = """
+    {
+      "status": "warming",
+      "profile": "transcoded",
+      "transcodeFormat": "aac",
+      "targetBitrateKbps": 256
+    }
+    """
+
+    static let prewarmNotNeededJSON = """
+    {
+      "status": "not_needed",
+      "profile": "direct",
+      "transcodeFormat": null,
+      "targetBitrateKbps": null
+    }
+    """
+}

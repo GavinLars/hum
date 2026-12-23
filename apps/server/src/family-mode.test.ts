@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { type HumDatabase, openHumDatabase } from "@hum/db";
 import { afterEach, describe, expect, it } from "vitest";
-import { createServerApp } from "./index.js";
+import { createAuthenticatedServerApp } from "./test-auth-helpers.js";
 
 const tempDirs: string[] = [];
 const openDatabases: HumDatabase[] = [];
@@ -156,7 +156,7 @@ describe("@hum/server FamilyMode streaming, filtering, review, and clean-release
       limit: null,
     });
 
-    const { app } = createServerApp({
+    const { app } = await createAuthenticatedServerApp({
       db,
       cleanVariantsDir,
       cleanReleaseMinIntervalMs: 0,

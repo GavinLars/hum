@@ -8,6 +8,12 @@ import type { LibraryRoot, SmartPlaylist, Track } from "@hum/domain";
 import type { AudioMetadataReader } from "@hum/library-indexer";
 import { afterEach, describe, expect, it } from "vitest";
 import { SESSION_COOKIE_NAME, createServerApp, loadServerConfig } from "./index.js";
+import {
+  TEST_ADMIN_PASSWORD,
+  TEST_ADMIN_USERNAME,
+  createAuthenticatedServerApp,
+  seedAdminSession,
+} from "./test-auth-helpers.js";
 
 const tempDirs: string[] = [];
 const openDatabases: HumDatabase[] = [];
@@ -68,8 +74,8 @@ afterEach(async () => {
 });
 
 describe("@hum/server Hono HTTP API & Auth", () => {
-  describe("health & optional passphrase authentication", () => {
-    it("allows unauthenticated API access when passphrase auth is disabled", async () => {
+  describe("health & account authentication", () => {
+    it("exposes public health and reports needs_admin_setup before first-run setup", async () => {
       const db = openTestDb();
       const { app } = createServerApp({ db });
 
@@ -78,52 +84,42 @@ describe("@hum/server Hono HTTP API & Auth", () => {
       expect(await healthRes.json()).toEqual({
         status: "ok",
         version: "0.1.0",
-        authEnabled: false,
+        authEnabled: true,
       });
 
       const statusRes = await app.request("/api/auth/status");
       expect(statusRes.status).toBe(200);
+      expect(statusRes.headers.get("cache-control")).toBe("no-store");
       expect(await statusRes.json()).toEqual({
-        authEnabled: false,
-        authenticated: true,
+        state: "needs_admin_setup",
+        actor: null,
+        effectiveProfile: null,
+        isImpersonating: false,
       });
 
-      const tracksRes = await app.request("/api/tracks");
-      expect(tracksRes.status).toBe(200);
-      expect(await tracksRes.json()).toEqual({
-        items: [],
-        nextCursor: null,
-        totalCount: 0,
-      });
+      const unauthTracksRes = await app.request("/api/tracks");
+      expect(unauthTracksRes.status).toBe(401);
     });
 
-    it("gates all protected API routes with an HMAC-signed HttpOnly cookie when passphrase is set", async () => {
+    it("gates all protected API routes with a persistent HttpOnly AccountSession cookie", async () => {
       const db = openTestDb();
       let currentTimeMs = 1_750_000_000_000;
       const { app } = createServerApp({
         db,
         auth: {
-          passphrase: "correct-horse-battery",
           sessionSecret: "test-session-secret-key",
-          sessionTtlSeconds: 60,
           now: () => currentTimeMs,
         },
       });
-
-      // Public health & auth status remain accessible
-      const healthRes = await app.request("/api/health");
-      expect(healthRes.status).toBe(200);
-      expect(await healthRes.json()).toEqual({
-        status: "ok",
-        version: "0.1.0",
-        authEnabled: true,
-      });
+      await seedAdminSession(db);
 
       const statusBeforeRes = await app.request("/api/auth/status");
       expect(statusBeforeRes.status).toBe(200);
       expect(await statusBeforeRes.json()).toEqual({
-        authEnabled: true,
-        authenticated: false,
+        state: "unauthenticated",
+        actor: null,
+        effectiveProfile: null,
+        isImpersonating: false,
       });
 
       // Protected endpoints reject unauthenticated requests
@@ -136,23 +132,26 @@ describe("@hum/server Hono HTTP API & Auth", () => {
         },
       });
 
-      // Wrong passphrase fails with 401 and sets no cookie
+      // Wrong password fails with 401 and sets no cookie
       const badLoginRes = await app.request("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ passphrase: "wrong-passphrase" }),
+        body: JSON.stringify({ username: TEST_ADMIN_USERNAME, password: "wrong-password" }),
       });
       expect(badLoginRes.status).toBe(401);
       expect(badLoginRes.headers.get("set-cookie")).toBeNull();
 
-      // Correct passphrase over HTTPS proxy sets HttpOnly, SameSite=Lax, Secure cookie
+      // Correct credentials over HTTPS proxy set HttpOnly, SameSite=Lax, Secure cookie
       const loginRes = await app.request("/api/auth/login", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           "X-Forwarded-Proto": "https",
         },
-        body: JSON.stringify({ passphrase: "correct-horse-battery" }),
+        body: JSON.stringify({
+          username: TEST_ADMIN_USERNAME,
+          password: TEST_ADMIN_PASSWORD,
+        }),
       });
       expect(loginRes.status).toBe(200);
       const setCookie = loginRes.headers.get("set-cookie");
@@ -167,38 +166,37 @@ describe("@hum/server Hono HTTP API & Auth", () => {
       const authedStatusRes = await app.request("/api/auth/status", {
         headers: { Cookie: cookiePair },
       });
-      expect(await authedStatusRes.json()).toEqual({
-        authEnabled: true,
-        authenticated: true,
-      });
+      expect(authedStatusRes.status).toBe(200);
+      expect(((await authedStatusRes.json()) as { state: string }).state).toBe("authenticated");
 
       const authedTracksRes = await app.request("/api/tracks", {
         headers: { Cookie: cookiePair },
       });
       expect(authedTracksRes.status).toBe(200);
 
-      // Tampered cookie signature is rejected
+      // Tampered cookie token is rejected
       const tamperedCookie = `${cookiePair.slice(0, -2)}AA`;
       const tamperedRes = await app.request("/api/tracks", {
         headers: { Cookie: tamperedCookie },
       });
       expect(tamperedRes.status).toBe(401);
 
-      // Expired cookie is rejected
-      currentTimeMs += 61_000;
-      const expiredRes = await app.request("/api/tracks", {
-        headers: { Cookie: cookiePair },
-      });
-      expect(expiredRes.status).toBe(401);
-
-      // Logout clears the session cookie
+      // Logout revokes the session in SQLite and clears the cookie
       const logoutRes = await app.request("/api/auth/logout", {
         method: "POST",
+        headers: { Cookie: cookiePair },
       });
       expect(logoutRes.status).toBe(200);
       const clearCookie = logoutRes.headers.get("set-cookie");
       expect(clearCookie).toContain(`${SESSION_COOKIE_NAME}=`);
       expect(clearCookie).toContain("Max-Age=0");
+
+      // Replaying revoked cookie is immediately rejected with 401
+      const afterLogoutRes = await app.request("/api/tracks", {
+        headers: { Cookie: cookiePair },
+      });
+      expect(afterLogoutRes.status).toBe(401);
+      currentTimeMs += 1000;
     });
   });
 
@@ -211,7 +209,7 @@ describe("@hum/server Hono HTTP API & Auth", () => {
       await writeFile(path.join(watchedDir, "Dawn.mp3"), Buffer.from("ID3-dawn-audio-bytes"));
       await writeFile(path.join(watchedDir, "Dusk.flac"), Buffer.from("fLaC-dusk-audio-bytes"));
 
-      const { app } = createServerApp({
+      const { app } = await createAuthenticatedServerApp({
         db,
         readMetadata: createStubMetadataReader(),
         maxUploadBytes: 1024,
@@ -399,7 +397,7 @@ describe("@hum/server Hono HTTP API & Auth", () => {
         }),
       ];
 
-      const { app } = createServerApp({ db });
+      const { app } = await createAuthenticatedServerApp({ db });
 
       // Cursor pagination across all 3 tracks with limit=2
       const page1Res = await app.request("/api/tracks?limit=2&sortBy=title&sortDirection=asc");
@@ -585,7 +583,7 @@ describe("@hum/server Hono HTTP API & Auth", () => {
         tags: ["gym"],
       });
 
-      const { app } = createServerApp({ db });
+      const { app } = await createAuthenticatedServerApp({ db });
 
       // Create SmartPlaylist: genre contains 'ambient' (disliked excluded by default)
       const createRes = await app.request("/api/smart-playlists", {
@@ -692,7 +690,7 @@ describe("@hum/server Hono HTTP API & Auth", () => {
         },
       });
 
-      const { app } = createServerApp({ db });
+      const { app } = await createAuthenticatedServerApp({ db });
 
       // Full 200 stream
       const fullRes = await app.request(`/api/tracks/${track.id}/stream`);
@@ -822,17 +820,17 @@ describe("@hum/server Hono HTTP API & Auth", () => {
         db,
         transcodeCacheDir,
         auth: {
-          passphrase: "prewarm-secret-passphrase",
           sessionSecret: "prewarm-session-secret",
         },
       });
+      await seedAdminSession(db);
 
       const iosUa =
         "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1";
       const desktopUa =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 
-      // Protected by passphrase auth
+      // Protected by account auth
       const unauthRes = await app.request(`/api/tracks/${opusTrack.id}/prewarm`, {
         method: "POST",
         headers: { "User-Agent": iosUa },
@@ -842,7 +840,7 @@ describe("@hum/server Hono HTTP API & Auth", () => {
       const loginRes = await app.request("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ passphrase: "prewarm-secret-passphrase" }),
+        body: JSON.stringify({ username: TEST_ADMIN_USERNAME, password: TEST_ADMIN_PASSWORD }),
       });
       expect(loginRes.status).toBe(200);
       const cookie = extractCookiePair(loginRes.headers.get("set-cookie"));
@@ -978,7 +976,7 @@ describe("@hum/server Hono HTTP API & Auth", () => {
         // Symlink creation may require Developer Mode on Windows; skip symlink assertion if unavailable.
       }
 
-      const { app } = createServerApp({
+      const { app } = await createAuthenticatedServerApp({
         db,
         staticAssetsDir: staticDir,
       });
@@ -1035,7 +1033,7 @@ describe("@hum/server Hono HTTP API & Auth", () => {
       ]);
       const expectedHash = createHash("sha256").update(jpegBytes).digest("hex");
 
-      const { app } = createServerApp({
+      const { app } = await createAuthenticatedServerApp({
         db,
         artworkCacheDir,
         readMetadata: async (_filePath, { relativePath, extension }) => ({
@@ -1109,7 +1107,7 @@ describe("@hum/server Hono HTTP API & Auth", () => {
       expect(artRes.status).toBe(200);
       expect(artRes.headers.get("content-type")).toBe("image/jpeg");
       expect(artRes.headers.get("content-length")).toBe(String(jpegBytes.byteLength));
-      expect(artRes.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+      expect(artRes.headers.get("cache-control")).toBe("private, max-age=31536000, immutable");
       expect(artRes.headers.get("etag")).toBe(`"${expectedHash}"`);
       expect(artRes.headers.get("x-content-type-options")).toBe("nosniff");
       expect(Buffer.from(await artRes.arrayBuffer())).toEqual(jpegBytes);
@@ -1129,7 +1127,7 @@ describe("@hum/server Hono HTTP API & Auth", () => {
         expect(notModifiedRes.status).toBe(304);
         expect(notModifiedRes.headers.get("etag")).toBe(`"${expectedHash}"`);
         expect(notModifiedRes.headers.get("cache-control")).toBe(
-          "public, max-age=31536000, immutable",
+          "private, max-age=31536000, immutable",
         );
         expect((await notModifiedRes.arrayBuffer()).byteLength).toBe(0);
       }
@@ -1151,10 +1149,10 @@ describe("@hum/server Hono HTTP API & Auth", () => {
         db,
         artworkCacheDir,
         auth: {
-          passphrase: "art-secret-passphrase",
           sessionSecret: "art-session-secret",
         },
       });
+      await seedAdminSession(db);
 
       // Unauthenticated request to /api/artwork/:hash is rejected with 401.
       const unauthRes = await app.request(`/api/artwork/${validHash}`);
@@ -1163,7 +1161,7 @@ describe("@hum/server Hono HTTP API & Auth", () => {
       const loginRes = await app.request("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ passphrase: "art-secret-passphrase" }),
+        body: JSON.stringify({ username: TEST_ADMIN_USERNAME, password: TEST_ADMIN_PASSWORD }),
       });
       expect(loginRes.status).toBe(200);
       const cookie = extractCookiePair(loginRes.headers.get("set-cookie"));
@@ -1306,7 +1304,7 @@ describe("@hum/server Hono HTTP API & Auth", () => {
       const widePng = createWidescreenPng(640, 360);
       const expectedHash = createHash("sha256").update(widePng).digest("hex");
 
-      const { app } = createServerApp({
+      const { app } = await createAuthenticatedServerApp({
         db,
         artworkCacheDir,
         readMetadata: async () => ({
@@ -1343,7 +1341,7 @@ describe("@hum/server Hono HTTP API & Auth", () => {
       const squareRes = await app.request(`/api/artwork/${expectedHash}?square=1`);
       expect(squareRes.status).toBe(200);
       expect(squareRes.headers.get("content-type")).toBe("image/jpeg");
-      expect(squareRes.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+      expect(squareRes.headers.get("cache-control")).toBe("private, max-age=31536000, immutable");
       expect(squareRes.headers.get("etag")).toBe(`"${expectedHash}-square"`);
       expect(squareRes.headers.get("x-content-type-options")).toBe("nosniff");
 

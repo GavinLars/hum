@@ -11,6 +11,12 @@ import {
   createMetadataEnricher,
   createServerApp,
 } from "./index.js";
+import {
+  TEST_ADMIN_PASSWORD,
+  TEST_ADMIN_USERNAME,
+  createAuthenticatedServerApp,
+  seedAdminSession,
+} from "./test-auth-helpers.js";
 
 const tempDirs: string[] = [];
 const openDatabases: HumDatabase[] = [];
@@ -248,7 +254,7 @@ describe("MusicBrainz metadata enricher & HTTP endpoints", () => {
       return jsonResponse({ "release-groups": [] });
     };
 
-    const { app, metadataEnricher } = createServerApp({
+    const { app, metadataEnricher } = await createAuthenticatedServerApp({
       db,
       musicBrainzFetch,
       musicBrainzMinIntervalMs: 0,
@@ -501,7 +507,7 @@ describe("MusicBrainz metadata enricher & HTTP endpoints", () => {
       return new Response("Internal Server Error", { status: 500 });
     };
 
-    const { app, metadataEnricher } = createServerApp({
+    const { app, metadataEnricher } = await createAuthenticatedServerApp({
       db,
       musicBrainzFetch,
       musicBrainzMinIntervalMs: 0,
@@ -884,7 +890,7 @@ describe("MusicBrainz metadata enricher & HTTP endpoints", () => {
     });
 
     const queriedStrings: string[] = [];
-    const { app, metadataEnricher } = createServerApp({
+    const { app, metadataEnricher } = await createAuthenticatedServerApp({
       db,
       musicBrainzMinIntervalMs: 0,
       musicBrainzSleep: async () => undefined,
@@ -948,11 +954,11 @@ describe("MusicBrainz metadata enricher & HTTP endpoints", () => {
     const db = openTestDb();
     const { app } = createServerApp({
       db,
-      auth: { passphrase: "top-secret-passphrase" },
       musicBrainzFetch: async () => {
         throw new Error("should not be called for empty library");
       },
     });
+    await seedAdminSession(db);
 
     // Unauthenticated requests are rejected with 401.
     expect((await app.request("/api/metadata/enrich/status")).status).toBe(401);
@@ -962,7 +968,7 @@ describe("MusicBrainz metadata enricher & HTTP endpoints", () => {
     const loginRes = await app.request("/api/auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ passphrase: "top-secret-passphrase" }),
+      body: JSON.stringify({ username: TEST_ADMIN_USERNAME, password: TEST_ADMIN_PASSWORD }),
     });
     expect(loginRes.status).toBe(200);
     const cookie = (loginRes.headers.get("set-cookie") ?? "").split(";")[0] ?? "";

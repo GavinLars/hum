@@ -6,10 +6,31 @@ const NonEmptyStringSchema = z.string().trim().min(1);
 
 export const DEFAULT_PROFILE_ID = "default" as const;
 export const DEFAULT_PROFILE_NAME = "Gavin" as const;
+export const DEFAULT_ADMIN_USERNAME = "gavin" as const;
 export const DEFAULT_PROFILE_AVATAR_COLOR = "indigo" as const;
 export const MAX_PROFILE_NAME_LENGTH = 50;
+export const MIN_USERNAME_LENGTH = 3;
+export const MAX_USERNAME_LENGTH = 32;
 export const MIN_CROSSFADE_SECONDS = 0;
 export const MAX_CROSSFADE_SECONDS = 10;
+
+export const PROFILE_ROLES = ["admin", "member"] as const;
+export const ProfileRoleSchema = z.enum(PROFILE_ROLES);
+export type ProfileRole = z.infer<typeof ProfileRoleSchema>;
+
+/**
+ * Canonical account username: 3–32 chars, trimmed and lowercased, alphanumeric plus `_` or `-`.
+ */
+export const UsernameSchema: z.ZodType<string> = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .min(MIN_USERNAME_LENGTH, `Username must be at least ${MIN_USERNAME_LENGTH} characters`)
+  .max(MAX_USERNAME_LENGTH, `Username must not exceed ${MAX_USERNAME_LENGTH} characters`)
+  .regex(
+    /^[a-z0-9_-]+$/,
+    "Username may only contain lowercase letters, numbers, underscores, and hyphens",
+  );
 
 export const PROFILE_AVATAR_COLORS = [
   "indigo",
@@ -37,24 +58,32 @@ export const ProfilePinSchema: z.ZodType<string> = z
 export type ProfilePin = z.infer<typeof ProfilePinSchema>;
 
 /**
- * Household listener Profile stored in SQLite (never exposes `pin_hash`).
+ * Account-backed listener Profile stored in SQLite (never exposes `password_hash` or `pin_hash`).
  */
 export interface Profile {
   readonly id: string;
+  readonly username: string | null;
   readonly name: string;
   readonly avatarColor: ProfileAvatarColor;
+  readonly role: ProfileRole;
+  readonly hasPassword: boolean;
   readonly hasPin: boolean;
   readonly isDefault: boolean;
+  readonly disabledAt: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
 }
 
 export const ProfileSchema: z.ZodType<Profile> = z.strictObject({
   id: NonEmptyStringSchema.max(200),
+  username: UsernameSchema.nullable(),
   name: ProfileNameSchema,
   avatarColor: ProfileAvatarColorSchema,
+  role: ProfileRoleSchema,
+  hasPassword: z.boolean(),
   hasPin: z.boolean(),
   isDefault: z.boolean(),
+  disabledAt: IsoDateTimeSchema.nullable(),
   createdAt: IsoDateTimeSchema,
   updatedAt: IsoDateTimeSchema,
 });

@@ -151,5 +151,8 @@ describe("paginatedTracksReducer", () => {
     });
     expect(prepended.tracks.map((t) => t.id)).toEqual(["t2", "t1"]);
     expect(prepended.totalCount).toBe(2);
+
+    const reset = paginatedTracksReducer(prepended, { type: "reset" });
+    expect(reset).toEqual(INITIAL_PAGINATED_TRACKS_SNAPSHOT);
   });
 });

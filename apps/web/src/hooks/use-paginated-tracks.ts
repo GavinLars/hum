@@ -20,6 +20,7 @@ export interface PaginatedTracksSnapshot {
 }
 
 export type PaginatedTracksAction =
+  | { readonly type: "reset" }
   | { readonly type: "initialLoadStart" }
   | {
       readonly type: "initialLoadSuccess";
@@ -64,6 +65,8 @@ export function paginatedTracksReducer(
   action: PaginatedTracksAction,
 ): PaginatedTracksSnapshot {
   switch (action.type) {
+    case "reset":
+      return INITIAL_PAGINATED_TRACKS_SNAPSHOT;
     case "initialLoadStart":
       return {
         ...state,
@@ -187,6 +190,9 @@ export function usePaginatedTracks(
   // biome-ignore lint/correctness/useExhaustiveDependencies: refreshNonce intentionally triggers a reload.
   useEffect(() => {
     if (!enabled) {
+      queryVersionRef.current += 1;
+      loadingMoreRef.current = false;
+      dispatch({ type: "reset" });
       return;
     }
 

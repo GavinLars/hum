@@ -37,6 +37,7 @@ export interface EqualizerDrawerProps {
   readonly eq: EqualizerController;
   readonly currentTrack: Track | null;
   readonly isAuthenticated: boolean;
+  readonly isAdmin?: boolean | undefined;
   readonly isOnline: boolean;
   readonly onClose: () => void;
 }
@@ -108,6 +109,7 @@ export function EqualizerDrawer({
   eq,
   currentTrack,
   isAuthenticated,
+  isAdmin = false,
   isOnline,
   onClose,
 }: EqualizerDrawerProps): React.JSX.Element | null {
@@ -122,13 +124,13 @@ export function EqualizerDrawer({
   const refreshLibraryAnalysisStatus = eq.refreshLibraryAnalysisStatus;
   const canSyncToServer = isAuthenticated && isOnline;
 
-  // Refresh library audio analysis status when opening the drawer online.
+  // Refresh library audio analysis status when opening the drawer online (admin only).
   useEffect(() => {
-    if (!open || !canSyncToServer) {
+    if (!open || !canSyncToServer || !isAdmin) {
       return;
     }
     void refreshLibraryAnalysisStatus();
-  }, [canSyncToServer, open, refreshLibraryAnalysisStatus]);
+  }, [canSyncToServer, isAdmin, open, refreshLibraryAnalysisStatus]);
 
   // Fall back to Output Profile mode if no track is loaded.
   useEffect(() => {
@@ -328,6 +330,7 @@ export function EqualizerDrawer({
             eq={eq}
             currentTrack={currentTrack}
             canSyncToServer={canSyncToServer}
+            isAdmin={isAdmin}
             hasManualTrackOverride={hasManualTrackOverride}
           />
 

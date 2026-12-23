@@ -4,14 +4,40 @@ import { fileURLToPath } from "node:url";
 import { type ServerType, serve } from "@hono/node-server";
 import { type HumDatabase, openHumDatabase } from "@hum/db";
 import { DEFAULT_MAX_TRANSCODE_CACHE_BYTES } from "@hum/media-streamer";
+import { SESSION_COOKIE_NAME } from "./account-auth.js";
 import {
   type CreateServerAppOptions,
   type HumServerApp,
   SERVER_VERSION,
   createServerApp,
 } from "./app.js";
-import { SESSION_COOKIE_NAME } from "./auth.js";
 
+export {
+  type AccountAuthConfig,
+  type AccountAuthService,
+  DEFAULT_LAST_USED_THROTTLE_MS,
+  IMPERSONATE_COOKIE_MAX_AGE_SECONDS,
+  IMPERSONATE_COOKIE_NAME,
+  IMPERSONATE_HEADER_NAME,
+  type RequestAuthContext,
+  SESSION_COOKIE_MAX_AGE_SECONDS,
+  SESSION_COOKIE_NAME,
+  createAccountAuthService,
+  getActorProfile,
+  getAuthContext,
+  getEffectiveProfileId,
+  isSecureRequest,
+  requireAdminMiddleware,
+} from "./account-auth.js";
+export {
+  type GeneratedInviteCode,
+  generateInviteCode,
+  generateSessionToken,
+  hashPassword,
+  hashSecretToken,
+  normalizeInviteCode,
+  verifyPassword,
+} from "./account-crypto.js";
 export {
   type CreateServerAppOptions,
   type HumServerApp,
@@ -44,12 +70,6 @@ export {
   DEFAULT_AUDIO_ANALYSIS_BATCH_CONCURRENCY,
   createAudioAnalysisRunner,
 } from "./audio-analysis-runner.js";
-export {
-  type PassphraseAuthConfig,
-  type PassphraseAuthService,
-  SESSION_COOKIE_NAME,
-  createPassphraseAuth,
-} from "./auth.js";
 export {
   type CleanReleaseFetchLike,
   type CleanReleaseFinder,
@@ -208,7 +228,6 @@ export function startServer(
   const humApp = createServerApp({
     db,
     auth: overrides.auth ?? {
-      passphrase: config.passphrase,
       sessionSecret: config.sessionSecret,
       secureCookies: config.secureCookies,
     },

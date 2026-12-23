@@ -1,0 +1,11 @@
+// Base build configuration for the hum NativeClient iOS app.
+// Never commit personal Apple Team IDs or private bundle overrides here.
+// On your macOS VM, copy Signing.local.xcconfig.example to Signing.local.xcconfig
+// (gitignored) and set HUM_DEVELOPMENT_TEAM / HUM_PRODUCT_BUNDLE_IDENTIFIER.
+
+HUM_PRODUCT_BUNDLE_IDENTIFIER = com.hum.ios
+HUM_DEVELOPMENT_TEAM =
+HUM_CODE_SIGN_STYLE = Automatic
+HUM_DEFAULT_SERVER_URL = https:/$()/gavins-pc.tail892ada.ts.net:4173
+
+#include? "Signing.local.xcconfig"

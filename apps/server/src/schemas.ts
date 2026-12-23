@@ -3,6 +3,7 @@ import {
   AddPlaylistTracksInputSchema,
   AlbumListSortFieldSchema,
   ArtistListSortFieldSchema,
+  AudioQualityTierSchema,
   CleanVariantInputSchema,
   ContentRatingSchema,
   CreatePlaylistInputSchema,
@@ -52,6 +53,10 @@ const QueryBooleanSchema = z
   .enum(["true", "false"])
   .transform((value): boolean => value === "true");
 
+const QueryFlagSchema = z
+  .enum(["1", "0", "true", "false"])
+  .transform((value): boolean => value === "1" || value === "true");
+
 function createQueryIntSchema(min: number, max: number, label: string): z.ZodType<number> {
   return z
     .string()
@@ -59,10 +64,6 @@ function createQueryIntSchema(min: number, max: number, label: string): z.ZodTyp
     .transform((value) => Number.parseInt(value, 10))
     .pipe(z.int().min(min).max(max));
 }
-
-export const LoginBodySchema = z.strictObject({
-  passphrase: z.string().min(1, "passphrase is required").max(500),
-});
 
 export const CreateProfileBodySchema = CreateProfileInputSchema;
 export const UpdateProfileBodySchema = UpdateProfileInputSchema;
@@ -255,6 +256,8 @@ export const ReorderPlaylistTracksBodySchema = ReorderPlaylistTracksInputSchema;
 
 export const StreamTrackQuerySchema = z.strictObject({
   profile: StreamProfileSchema.optional(),
+  quality: AudioQualityTierSchema.optional(),
+  ios: QueryFlagSchema.optional(),
   maxBitrateKbps: createQueryIntSchema(
     MIN_TRANSCODE_BITRATE_KBPS,
     MAX_TRANSCODE_BITRATE_KBPS,

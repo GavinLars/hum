@@ -6,6 +6,7 @@ export interface EqualizerAutoSectionProps {
   readonly eq: EqualizerController;
   readonly currentTrack: Track | null;
   readonly canSyncToServer: boolean;
+  readonly isAdmin?: boolean | undefined;
   readonly hasManualTrackOverride: boolean;
 }
 
@@ -24,6 +25,7 @@ export function EqualizerAutoSection({
   eq,
   currentTrack,
   canSyncToServer,
+  isAdmin = false,
   hasManualTrackOverride,
 }: EqualizerAutoSectionProps): React.JSX.Element {
   const analysis = eq.currentTrackAnalysis;
@@ -116,7 +118,7 @@ export function EqualizerAutoSection({
         </div>
       </div>
 
-      {canSyncToServer ? (
+      {canSyncToServer && isAdmin ? (
         <div className="eq-batch-card">
           <div className="eq-batch-row">
             <div className="eq-batch-meta">

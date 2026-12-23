@@ -7,8 +7,13 @@ import {
   detectExplicitLyrics,
   parseLrc,
 } from "@hum/domain";
-import type { CleanVariantStreamSource, MediaStreamer } from "@hum/media-streamer";
+import {
+  type CleanVariantStreamSource,
+  type MediaStreamer,
+  resolveAudioQualityTier,
+} from "@hum/media-streamer";
 import { type Context, Hono } from "hono";
+import { requireAdminMiddleware } from "../account-auth.js";
 import { ApiError } from "../errors.js";
 import type { LyricsResolver } from "../lyrics-resolver.js";
 import { getActiveProfileId } from "../profile-session.js";
@@ -118,6 +123,7 @@ function maybeClassifyTrackFromLyrics(
 
 export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRoutesDeps): Hono {
   const routes = new Hono();
+  const requireAdmin = requireAdminMiddleware();
 
   routes.get("/tracks", (c) => {
     const profileId = getActiveProfileId(c);
@@ -215,7 +221,7 @@ export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRo
     return c.json({ lyrics });
   });
 
-  routes.get("/tracks/:id/lyrics/candidates", async (c) => {
+  routes.get("/tracks/:id/lyrics/candidates", requireAdmin, async (c) => {
     const profileId = getActiveProfileId(c);
     const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Track id");
     const query = parseQuery(c, GetTrackLyricsCandidatesQuerySchema);
@@ -228,7 +234,7 @@ export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRo
     return c.json({ candidates });
   });
 
-  routes.put("/tracks/:id/lyrics", async (c) => {
+  routes.put("/tracks/:id/lyrics", requireAdmin, async (c) => {
     const profileId = getActiveProfileId(c);
     const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Track id");
     const track = db.tracks.getById(id, profileId);
@@ -280,7 +286,7 @@ export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRo
     return c.json({ lyrics });
   });
 
-  routes.patch("/tracks/:id/metadata", async (c) => {
+  routes.patch("/tracks/:id/metadata", requireAdmin, async (c) => {
     const profileId = getActiveProfileId(c);
     const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Track id");
     const patch = await parseJsonBody(c, PatchTrackMetadataBodySchema);
@@ -312,7 +318,7 @@ export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRo
     return c.json({ track });
   });
 
-  routes.post("/tracks/:id/tags", async (c) => {
+  routes.post("/tracks/:id/tags", requireAdmin, async (c) => {
     const profileId = getActiveProfileId(c);
     const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Track id");
     const body = await parseJsonBody(c, TagBodySchema);
@@ -323,7 +329,7 @@ export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRo
     return c.json({ track: db.tracks.getById(id, profileId) ?? track });
   });
 
-  routes.delete("/tracks/:id/tags/:tagName", (c) => {
+  routes.delete("/tracks/:id/tags/:tagName", requireAdmin, (c) => {
     const profileId = getActiveProfileId(c);
     const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Track id");
     const tagName = parseValue(TagNameSchema, c.req.param("tagName"), "Invalid Tag name");
@@ -357,15 +363,20 @@ export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRo
       userAgent: c.req.header("user-agent"),
       accept: c.req.header("accept"),
       requestedProfile: query.profile,
+      requestedQuality: query.quality,
+      iosClient: query.ios,
       maxBitrateKbps: query.maxBitrateKbps,
       preferredTranscodeFormat: query.format,
     });
 
+    const resolvedQuality = resolveAudioQualityTier(result.resolved);
+
     const headers = new Headers(Object.entries(result.headers));
     headers.set("X-Hum-Stream-Profile", result.resolved.profile);
+    headers.set("X-Hum-Audio-Quality", resolvedQuality);
     headers.set("X-Hum-Audio-Variant", audioVariant);
     headers.set("Cache-Control", "private, max-age=0, must-revalidate");
-    headers.set("Vary", "Cookie");
+    headers.set("Vary", "Cookie, Authorization");
 
     if (result.status === 416) {
       return new Response(null, { status: 416, headers });
@@ -412,11 +423,16 @@ export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRo
       userAgent: c.req.header("user-agent"),
       accept: c.req.header("accept"),
       requestedProfile: query.profile,
+      requestedQuality: query.quality,
+      iosClient: query.ios,
       maxBitrateKbps: query.maxBitrateKbps,
       preferredTranscodeFormat: query.format,
     });
 
+    const resolvedQuality = resolveAudioQualityTier(result.resolved);
+
     c.header("X-Hum-Stream-Profile", result.resolved.profile);
+    c.header("X-Hum-Audio-Quality", resolvedQuality);
     c.header("X-Hum-Audio-Variant", audioVariant);
     c.header("Cache-Control", "no-store");
 

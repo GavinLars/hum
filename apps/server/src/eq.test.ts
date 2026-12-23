@@ -13,7 +13,7 @@ import {
 import { createMediaStreamer } from "@hum/media-streamer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { createServerApp } from "./index.js";
+import { createAuthenticatedServerApp } from "./test-auth-helpers.js";
 
 const openDbs: HumDatabase[] = [];
 const tempDirs: string[] = [];
@@ -106,7 +106,7 @@ afterEach(async () => {
 describe("@hum/server EQ API routes", () => {
   it("lists seeded ListeningProfiles and supports custom profile CRUD", async () => {
     const db = openTestDb();
-    const { app } = createServerApp({ db });
+    const { app } = await createAuthenticatedServerApp({ db });
 
     const listRes = await app.request("/api/eq/profiles");
     expect(listRes.status).toBe(200);
@@ -241,7 +241,7 @@ describe("@hum/server EQ API routes", () => {
         genres: ["jazz"],
       },
     });
-    const { app } = createServerApp({ db });
+    const { app } = await createAuthenticatedServerApp({ db });
 
     // Initial GET returns null override
     const initialRes = await app.request(`/api/tracks/${encodeURIComponent(track.id)}/eq`);
@@ -344,7 +344,7 @@ describe("@hum/server EQ API routes", () => {
       libraryRoots: (id) => db.libraryRoots.getById(id),
     });
     const analyzeSpy = vi.spyOn(realStreamer, "analyzeTrackAudio");
-    const { app } = createServerApp({ db, mediaStreamer: realStreamer });
+    const { app } = await createAuthenticatedServerApp({ db, mediaStreamer: realStreamer });
 
     // Unknown track returns 404 on GET and POST
     expect((await app.request("/api/tracks/no-such-track/audio-analysis")).status).toBe(404);
@@ -466,7 +466,7 @@ describe("@hum/server EQ API routes", () => {
       },
     };
 
-    const { app, audioAnalysisRunner } = createServerApp({
+    const { app, audioAnalysisRunner } = await createAuthenticatedServerApp({
       db,
       mediaStreamer: mockedStreamer,
     });
@@ -567,7 +567,7 @@ describe("@hum/server EQ API routes", () => {
       },
     });
 
-    const { app } = createServerApp({ db });
+    const { app } = await createAuthenticatedServerApp({ db });
 
     const initialStatusRes = await app.request("/api/audio-features/status");
     expect(initialStatusRes.status).toBe(200);

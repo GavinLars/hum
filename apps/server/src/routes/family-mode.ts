@@ -1,6 +1,7 @@
 import type { HumDatabase } from "@hum/db";
 import type { MediaStreamer } from "@hum/media-streamer";
 import { Hono } from "hono";
+import { requireAdminMiddleware } from "../account-auth.js";
 import type { CleanReleaseFinder } from "../clean-release-finder.js";
 import { ApiError } from "../errors.js";
 import { getActiveProfileId } from "../profile-session.js";
@@ -26,6 +27,7 @@ export function createFamilyModeRoutes({
   cleanReleaseFinder,
 }: FamilyModeRoutesDeps): Hono {
   const routes = new Hono();
+  const requireAdmin = requireAdminMiddleware();
 
   routes.get("/family-mode/status", (c) => {
     const profileId = getActiveProfileId(c);
@@ -34,7 +36,7 @@ export function createFamilyModeRoutes({
     return c.json(db.cleanVariants.getStatus(familyMode));
   });
 
-  routes.get("/family-mode/review", (c) => {
+  routes.get("/family-mode/review", requireAdmin, (c) => {
     const profileId = getActiveProfileId(c);
     const query = parseQuery(c, FamilyModeReviewQuerySchema);
     const items = db.cleanVariants.listExplicitTracksForReview({
@@ -52,13 +54,13 @@ export function createFamilyModeRoutes({
     });
   });
 
-  routes.post("/family-mode/scan-lyrics", (c) => {
+  routes.post("/family-mode/scan-lyrics", requireAdmin, (c) => {
     const result = db.cleanVariants.scanCachedLyricsForExplicit();
     c.header("Cache-Control", "no-store");
     return c.json(result);
   });
 
-  routes.put("/tracks/:id/content-rating", async (c) => {
+  routes.put("/tracks/:id/content-rating", requireAdmin, async (c) => {
     const profileId = getActiveProfileId(c);
     const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Track id");
     const body = await parseJsonBody(c, SetContentRatingBodySchema);
@@ -69,7 +71,7 @@ export function createFamilyModeRoutes({
     return c.json({ track: db.tracks.getById(id, profileId) ?? track });
   });
 
-  routes.put("/tracks/:id/clean-variant", async (c) => {
+  routes.put("/tracks/:id/clean-variant", requireAdmin, async (c) => {
     const profileId = getActiveProfileId(c);
     const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Track id");
     const body = await parseJsonBody(c, PutCleanVariantBodySchema);
@@ -87,7 +89,7 @@ export function createFamilyModeRoutes({
     return c.json({ cleanVariant, track });
   });
 
-  routes.delete("/tracks/:id/clean-variant", (c) => {
+  routes.delete("/tracks/:id/clean-variant", requireAdmin, (c) => {
     const profileId = getActiveProfileId(c);
     const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Track id");
     const existing = db.tracks.getById(id, profileId);
@@ -99,7 +101,7 @@ export function createFamilyModeRoutes({
     return c.json({ track: track ?? existing });
   });
 
-  routes.get("/tracks/:id/clean-releases", async (c) => {
+  routes.get("/tracks/:id/clean-releases", requireAdmin, async (c) => {
     const profileId = getActiveProfileId(c);
     const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Track id");
     const track = db.tracks.getById(id, profileId);

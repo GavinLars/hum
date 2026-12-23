@@ -36,6 +36,15 @@ export const TranscodeFormatSchema = z.enum(["aac", "mp3"]);
 export type TranscodeFormat = z.infer<typeof TranscodeFormatSchema>;
 
 /**
+ * Client playback and offline download stream quality tier:
+ * - 'direct': original file passthrough for lossless/iOS-native formats
+ * - 'high': 256 kbps AAC-LC transparent transcode
+ * - 'compact': 128 kbps AAC-LC space-saving transcode
+ */
+export const AudioQualityTierSchema = z.enum(["direct", "high", "compact"]);
+export type AudioQualityTier = z.infer<typeof AudioQualityTierSchema>;
+
+/**
  * Canonical sort fields supported by paginated Track list queries.
  */
 export const TrackListSortFieldSchema = z.enum([

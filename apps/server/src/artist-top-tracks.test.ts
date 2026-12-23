@@ -1,7 +1,7 @@
 import { type HumDatabase, openHumDatabase } from "@hum/db";
 import { afterEach, describe, expect, it } from "vitest";
-import { createServerApp } from "./app.js";
 import { createArtistPopularityFetcher } from "./artist-popularity-fetcher.js";
+import { createAuthenticatedServerApp } from "./test-auth-helpers.js";
 
 const openDatabases: HumDatabase[] = [];
 
@@ -260,7 +260,7 @@ describe("@hum/server Artist Top Tracks fetcher & route", () => {
     let externalCalls = 0;
     let offline = true;
 
-    const { app } = createServerApp({
+    const { app } = await createAuthenticatedServerApp({
       db,
       popularityMinIntervalMs: 0,
       popularityMaxRetries: 0,

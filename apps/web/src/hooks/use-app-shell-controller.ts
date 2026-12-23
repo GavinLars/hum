@@ -33,7 +33,6 @@ import { useLibrarySettings } from "./use-library-settings";
 import { usePaginatedTracks } from "./use-paginated-tracks";
 import { usePlaylistModals } from "./use-playlist-modals";
 import { usePlaylists } from "./use-playlists";
-import { useProfiles } from "./use-profiles";
 import { useRecap } from "./use-recap";
 import { useSmartPlaylists } from "./use-smart-playlists";
 import { useTrackMutations } from "./use-track-mutations";
@@ -77,10 +76,24 @@ export function useAppShellController() {
 
   const debouncedSearch = useDebouncedValue(searchInput, 220);
 
+  const activeProfileIdRef = useRef<string>(DEFAULT_PROFILE_ID);
+  const isImpersonatingRef = useRef<boolean>(false);
+  const resetAccountViewsRef = useRef<() => void>(() => undefined);
+
   const auth = useAuthBootstrap({
-    onLoggedOut: () => clearPlayerQueueRef.current(),
+    onLoggedOut: () => {
+      clearPlayerQueueRef.current();
+      resetAccountViewsRef.current();
+    },
+    onBeforeProfileSwitch: () => prepareProfileSwitchRef.current(),
+    onEffectiveProfileChanged: (nextProfileId) => {
+      activeProfileIdRef.current = nextProfileId;
+      handleProfileSwitchedRef.current();
+    },
   });
-  const { authState, isAuthenticated } = auth;
+  const { authState, isAuthenticated, isAdmin, activeProfileId } = auth;
+  activeProfileIdRef.current = activeProfileId;
+  isImpersonatingRef.current = auth.isImpersonating;
 
   const handlePreferencesSynced = useCallback((syncedTracks: readonly Track[]): void => {
     for (const track of syncedTracks) {
@@ -98,27 +111,15 @@ export function useAppShellController() {
   }, []);
 
   const familyModeEnabledRef = useRef(false);
-  const activeProfileIdRef = useRef<string>(DEFAULT_PROFILE_ID);
   const offline = useOfflineBundles({
     apiClient: defaultApiClient,
-    enabled: isAuthenticated,
+    enabled: isAuthenticated && !auth.isImpersonating,
+    activeProfileId,
     getActiveProfileId: () => activeProfileIdRef.current,
     getFamilyMode: () => familyModeEnabledRef.current,
     onPreferencesSynced: handlePreferencesSynced,
     onPlayEventsSynced: handlePlayEventsSynced,
   });
-
-  const profiles = useProfiles({
-    isAuthenticated,
-    isOnline: offline.isOnline,
-    onBeforeProfileSwitch: () => prepareProfileSwitchRef.current(),
-    onProfileSwitched: (nextProfileId) => {
-      activeProfileIdRef.current = nextProfileId;
-      handleProfileSwitchedRef.current();
-    },
-  });
-  const activeProfileId = profiles.activeProfileId;
-  activeProfileIdRef.current = activeProfileId;
 
   const { tags, refreshTags } = useLibraryTags(isAuthenticated, offline.isOnline);
 
@@ -216,7 +217,7 @@ export function useAppShellController() {
   });
 
   const libraryRoots = useLibraryRoots({
-    isAuthenticated,
+    isAuthenticated: isAuthenticated && isAdmin,
     isOnline: offline.isOnline,
     isActiveSection: activeSection === "settings",
     onLibraryChanged: handleLibraryChanged,
@@ -272,6 +273,7 @@ export function useAppShellController() {
   const eq = useEqualizer({
     profileId: activeProfileId,
     isAuthenticated,
+    isAdmin,
     isOnline: offline.isOnline,
     currentTrackId: player.currentTrack?.id ?? null,
     getAudioElement: player.getAudioElement,
@@ -342,7 +344,7 @@ export function useAppShellController() {
     player.prepareForProfileSwitch();
   };
 
-  handleProfileSwitchedRef.current = () => {
+  resetAccountViewsRef.current = () => {
     setActionError(null);
     setEditingTrack(null);
     dismissAppOverlays();
@@ -353,6 +355,10 @@ export function useAppShellController() {
     smartPlaylists.closeBuilder();
     vibes.selectVibe(null);
     libraryBrowse.resetToRoot();
+  };
+
+  handleProfileSwitchedRef.current = () => {
+    resetAccountViewsRef.current();
     manualPlaylists.refreshList();
     smartPlaylists.refreshList();
     vibes.triggerTracksRefresh();
@@ -361,7 +367,7 @@ export function useAppShellController() {
     refreshBrowse();
     home.refresh();
     recap.refresh();
-    if (offline.isOnline && isAuthenticated) {
+    if (offline.isOnline && isAuthenticated && !isImpersonatingRef.current) {
       void offline.syncPendingPreferences();
       void offline.syncPendingPlayEvents();
     }
@@ -491,7 +497,6 @@ export function useAppShellController() {
     mainContentRef,
     searchInputRef,
     auth,
-    profiles,
     offline,
     tags,
     manualPlaylists,

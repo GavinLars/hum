@@ -990,6 +990,7 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
         "0020_dj_feedback",
         "0020a_play_event_dedup",
         "0020b_feedback_notes",
+        "0021_account_auth_sessions_and_invites",
       ]);
       assertSchemaMatchesDrizzle(legacyClient, "upgraded 0017 -> latest DB");
 
@@ -1062,6 +1063,7 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
         "0020_dj_feedback",
         "0020a_play_event_dedup",
         "0020b_feedback_notes",
+        "0021_account_auth_sessions_and_invites",
       ]);
       assertSchemaMatchesDrizzle(legacyClient, "upgraded 0018 -> latest DB");
 
@@ -1135,8 +1137,9 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
         "0020_dj_feedback",
         "0020a_play_event_dedup",
         "0020b_feedback_notes",
+        "0021_account_auth_sessions_and_invites",
       ]);
-      assertSchemaMatchesDrizzle(legacyClient, "upgraded 0019 -> 0020b DB");
+      assertSchemaMatchesDrizzle(legacyClient, "upgraded 0019 -> 0021 DB");
 
       // Valid feedback rows insert cleanly
       legacyClient.exec(`
@@ -1234,8 +1237,12 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
       `);
 
       const upgraded = runMigrations(legacyClient);
-      expect(upgraded.appliedIds).toEqual(["0020a_play_event_dedup", "0020b_feedback_notes"]);
-      assertSchemaMatchesDrizzle(legacyClient, "upgraded 0020 -> 0020b DB");
+      expect(upgraded.appliedIds).toEqual([
+        "0020a_play_event_dedup",
+        "0020b_feedback_notes",
+        "0021_account_auth_sessions_and_invites",
+      ]);
+      assertSchemaMatchesDrizzle(legacyClient, "upgraded 0020 -> 0021 DB");
 
       const remainingIds = legacyClient
         .prepare("SELECT id, profile_id FROM play_events ORDER BY rowid ASC")
@@ -1285,8 +1292,11 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
       `);
 
       const upgraded = runMigrations(legacyClient);
-      expect(upgraded.appliedIds).toEqual(["0020b_feedback_notes"]);
-      assertSchemaMatchesDrizzle(legacyClient, "upgraded 0020a -> 0020b DB");
+      expect(upgraded.appliedIds).toEqual([
+        "0020b_feedback_notes",
+        "0021_account_auth_sessions_and_invites",
+      ]);
+      assertSchemaMatchesDrizzle(legacyClient, "upgraded 0020a -> 0021 DB");
 
       // Valid notes insert cleanly with default status = 'open'
       legacyClient.exec(`
@@ -1317,6 +1327,168 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
       legacyClient.exec("DELETE FROM profiles WHERE id = 'prof-notes';");
       expect(legacyClient.prepare("SELECT id FROM feedback_notes ORDER BY id ASC").all()).toEqual([
         { id: "note-default" },
+      ]);
+    } finally {
+      legacyClient.close();
+    }
+  });
+
+  it("upgrades pre-0021 DB to 0021_account_auth_sessions_and_invites with Drizzle parity, admin promotion for Gavin, zero data loss, CHECK constraints, and CASCADE", () => {
+    const legacyClient = openInMemorySqlite();
+    try {
+      legacyClient.exec(`
+        CREATE TABLE IF NOT EXISTS __hum_migrations (
+          id TEXT PRIMARY KEY NOT NULL,
+          applied_at TEXT NOT NULL
+        );
+      `);
+      const insertMig = legacyClient.prepare(
+        "INSERT INTO __hum_migrations (id, applied_at) VALUES (?, ?)",
+      );
+      for (const migration of HUM_MIGRATIONS) {
+        if (migration.id >= "0021_account_auth_sessions_and_invites") {
+          break;
+        }
+        if (migration.apply) {
+          migration.apply(legacyClient);
+        } else {
+          legacyClient.exec(migration.sql);
+        }
+        insertMig.run(migration.id, "2026-12-23T00:00:00.000Z");
+      }
+
+      // Seed rich pre-0021 personal data across preferences, playlists, smart playlists,
+      // play events, EQ overrides, DJ feedback, and feedback notes, plus a secondary legacy profile.
+      legacyClient.exec(`
+        INSERT INTO library_roots (id, name, path, kind, created_at)
+        VALUES ('root-pre21', 'Music', '/music', 'watched', '2026-12-23T00:00:00.000Z');
+        INSERT INTO tracks (
+          id, library_root_id, relative_path, content_hash, codec, duration_seconds,
+          size_bytes, mtime_ms, title, play_count, added_at, updated_at
+        ) VALUES (
+          'trk-pre21', 'root-pre21', 'keep.opus', 'h-keep', 'opus', 210,
+          2048, 1000, 'Keep Me', 3, '2026-12-23T00:00:00.000Z', '2026-12-23T00:00:00.000Z'
+        );
+        INSERT INTO profiles (id, name, avatar_color, is_default, created_at, updated_at)
+        VALUES
+          ('prof-legacy-a', 'Brother', 'emerald', 0, '2026-12-23T00:00:00.000Z', '2026-12-23T00:00:00.000Z'),
+          ('prof-legacy-b', 'Guest', 'sky', 0, '2026-12-23T00:01:00.000Z', '2026-12-23T00:01:00.000Z');
+        INSERT INTO profile_track_preferences (profile_id, track_id, preference, updated_at)
+        VALUES ('default', 'trk-pre21', 'liked', '2026-12-23T01:00:00.000Z');
+        INSERT INTO playlists (id, name, description, cover_style, created_at, updated_at, profile_id)
+        VALUES ('pl-gavin', 'Road Trip', 'Highway', 'mosaic', '2026-12-23T01:00:00.000Z', '2026-12-23T01:00:00.000Z', 'default');
+        INSERT INTO playlist_tracks (playlist_id, track_id, position, added_at)
+        VALUES ('pl-gavin', 'trk-pre21', 0, '2026-12-23T01:00:00.000Z');
+        INSERT INTO smart_playlists (id, name, rule_group_json, sort_field, sort_direction, track_limit, created_at, updated_at, profile_id)
+        VALUES ('sp-gavin', 'Liked Tracks', '{"combinator":"and","conditions":[{"field":"preference","operator":"equals","value":"liked"}],"groups":[]}', 'addedAt', 'desc', NULL, '2026-12-23T01:00:00.000Z', '2026-12-23T01:00:00.000Z', 'default');
+        INSERT INTO play_events (id, track_id, played_at, listened_seconds, completed, profile_id)
+        VALUES ('pe-gavin', 'trk-pre21', '2026-12-23T02:00:00.000Z', 200, 1, 'default');
+        INSERT INTO dj_feedback (id, profile_id, chapter_kind, vibe_slug, artist, genre, track_id, event, created_at)
+        VALUES ('dj-gavin', 'default', 'time_of_day_vibe', 'car', 'Artist', 'rock', 'trk-pre21', 'completed', '2026-12-23T02:05:00.000Z');
+        INSERT INTO feedback_notes (id, profile_id, category, status, body, created_at, updated_at)
+        VALUES ('fn-gavin', 'default', 'idea', 'open', 'CarPlay next', '2026-12-23T02:10:00.000Z', '2026-12-23T02:10:00.000Z');
+      `);
+
+      const upgraded = runMigrations(legacyClient);
+      expect(upgraded.appliedIds).toEqual(["0021_account_auth_sessions_and_invites"]);
+      assertSchemaMatchesDrizzle(legacyClient, "upgraded 0020b -> 0021 DB");
+
+      // Default Gavin profile is promoted to 'admin' with username = 'gavin'; legacy non-default profiles stay 'member' with NULL username.
+      const migratedProfiles = legacyClient
+        .prepare(
+          "SELECT id, name, username, password_hash, role, disabled_at FROM profiles ORDER BY is_default DESC, id ASC",
+        )
+        .all();
+      expect(migratedProfiles).toEqual([
+        {
+          id: "default",
+          name: "Gavin",
+          username: "gavin",
+          password_hash: null,
+          role: "admin",
+          disabled_at: null,
+        },
+        {
+          id: "prof-legacy-a",
+          name: "Brother",
+          username: null,
+          password_hash: null,
+          role: "member",
+          disabled_at: null,
+        },
+        {
+          id: "prof-legacy-b",
+          name: "Guest",
+          username: null,
+          password_hash: null,
+          role: "member",
+          disabled_at: null,
+        },
+      ]);
+
+      // Zero data loss across all personal tables for Gavin.
+      expect(
+        legacyClient
+          .prepare(
+            "SELECT preference FROM profile_track_preferences WHERE profile_id = 'default' AND track_id = 'trk-pre21'",
+          )
+          .get(),
+      ).toEqual({ preference: "liked" });
+      expect(
+        legacyClient.prepare("SELECT id, name FROM playlists WHERE profile_id = 'default'").all(),
+      ).toEqual([{ id: "pl-gavin", name: "Road Trip" }]);
+      expect(
+        legacyClient.prepare("SELECT id FROM smart_playlists WHERE profile_id = 'default'").all(),
+      ).toEqual([{ id: "sp-gavin" }]);
+      expect(
+        legacyClient.prepare("SELECT id FROM play_events WHERE profile_id = 'default'").all(),
+      ).toEqual([{ id: "pe-gavin" }]);
+      expect(
+        legacyClient.prepare("SELECT id FROM dj_feedback WHERE profile_id = 'default'").all(),
+      ).toEqual([{ id: "dj-gavin" }]);
+      expect(
+        legacyClient.prepare("SELECT id FROM feedback_notes WHERE profile_id = 'default'").all(),
+      ).toEqual([{ id: "fn-gavin" }]);
+
+      // Case-insensitive partial unique index rejects duplicate usernames regardless of case, while allowing multiple NULLs.
+      expect(() =>
+        legacyClient.exec("UPDATE profiles SET username = 'GAVIN' WHERE id = 'prof-legacy-a';"),
+      ).toThrow();
+
+      // CHECK constraints reject invalid role and invalid invite_codes counts.
+      expect(() =>
+        legacyClient.exec("UPDATE profiles SET role = 'superadmin' WHERE id = 'prof-legacy-a';"),
+      ).toThrow();
+      expect(() =>
+        legacyClient.exec(`
+          INSERT INTO invite_codes (id, code_hash, code_prefix, label, created_by_profile_id, max_uses, used_count, created_at)
+          VALUES ('inv-bad-max', 'h1', 'HUM', '', 'default', 0, 0, '2026-12-23T03:00:00.000Z');
+        `),
+      ).toThrow();
+      expect(() =>
+        legacyClient.exec(`
+          INSERT INTO invite_codes (id, code_hash, code_prefix, label, created_by_profile_id, max_uses, used_count, created_at)
+          VALUES ('inv-bad-used', 'h2', 'HUM', '', 'default', 1, 2, '2026-12-23T03:00:00.000Z');
+        `),
+      ).toThrow();
+
+      // Deleting a Profile cascades cleanly to its account_sessions and invite_codes.
+      legacyClient.exec(`
+        INSERT INTO account_sessions (id, profile_id, token_hash, device_label, created_at, last_used_at)
+        VALUES
+          ('sess-def', 'default', 'tok-def', 'Desktop', '2026-12-23T03:00:00.000Z', '2026-12-23T03:00:00.000Z'),
+          ('sess-a', 'prof-legacy-a', 'tok-a', 'iPhone', '2026-12-23T03:00:00.000Z', '2026-12-23T03:00:00.000Z');
+        INSERT INTO invite_codes (id, code_hash, code_prefix, label, created_by_profile_id, max_uses, used_count, created_at)
+        VALUES
+          ('inv-def', 'code-def', 'HUM-1', 'Gavin', 'default', 2, 0, '2026-12-23T03:00:00.000Z'),
+          ('inv-a', 'code-a', 'HUM-2', 'Legacy', 'prof-legacy-a', 1, 0, '2026-12-23T03:00:00.000Z');
+      `);
+      legacyClient.exec("DELETE FROM profiles WHERE id = 'prof-legacy-a';");
+      expect(legacyClient.prepare("SELECT id FROM account_sessions ORDER BY id ASC").all()).toEqual(
+        [{ id: "sess-def" }],
+      );
+      expect(legacyClient.prepare("SELECT id FROM invite_codes ORDER BY id ASC").all()).toEqual([
+        { id: "inv-def" },
       ]);
     } finally {
       legacyClient.close();

@@ -1,0 +1,290 @@
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { type HumDatabase, openHumDatabase } from "@hum/db";
+import { AudioQualityTierSchema } from "@hum/domain";
+import { afterEach, describe, expect, it } from "vitest";
+import { createAuthenticatedServerApp } from "./test-auth-helpers.js";
+
+const tempDirs: string[] = [];
+const openDatabases: HumDatabase[] = [];
+
+async function makeTempDir(prefix: string): Promise<string> {
+  const dir = await mkdtemp(path.join(os.tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+function openTestDb(): HumDatabase {
+  const db = openHumDatabase({ path: ":memory:" });
+  openDatabases.push(db);
+  return db;
+}
+
+function createToneWavBuffer(frequencyHz = 440, durationMs = 300): Buffer {
+  const sampleRate = 22050;
+  const numSamples = Math.max(1, Math.floor((sampleRate * durationMs) / 1000));
+  const dataByteLength = numSamples * 2;
+  const buffer = Buffer.alloc(44 + dataByteLength);
+  buffer.write("RIFF", 0, "ascii");
+  buffer.writeUInt32LE(36 + dataByteLength, 4);
+  buffer.write("WAVE", 8, "ascii");
+  buffer.write("fmt ", 12, "ascii");
+  buffer.writeUInt32LE(16, 16);
+  buffer.writeUInt16LE(1, 20);
+  buffer.writeUInt16LE(1, 22);
+  buffer.writeUInt32LE(sampleRate, 24);
+  buffer.writeUInt32LE(sampleRate * 2, 28);
+  buffer.writeUInt16LE(2, 32);
+  buffer.writeUInt16LE(16, 34);
+  buffer.write("data", 36, "ascii");
+  buffer.writeUInt32LE(dataByteLength, 40);
+  for (let i = 0; i < numSamples; i += 1) {
+    const sample = Math.round(Math.sin((2 * Math.PI * frequencyHz * i) / sampleRate) * 12000);
+    buffer.writeInt16LE(sample, 44 + i * 2);
+  }
+  return buffer;
+}
+
+afterEach(async () => {
+  while (openDatabases.length > 0) {
+    openDatabases.pop()?.close();
+  }
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+describe("GET /api/tracks/:id/stream AudioQualityTier & FamilyMode enforcement", () => {
+  it("streams quality=direct, quality=high (256k AAC-LC), quality=compact (128k AAC-LC), and iOS Opus fallback", async () => {
+    const db = openTestDb();
+    const musicDir = await makeTempDir("hum-quality-music-");
+    const cacheDir = await makeTempDir("hum-quality-cache-");
+
+    const wavBytes = createToneWavBuffer(440, 300);
+    await writeFile(path.join(musicDir, "lossless.wav"), wavBytes);
+    // Real RIFF/WAVE bytes indexed with Opus metadata so FFmpeg demuxes via -format_whitelist.
+    await writeFile(path.join(musicDir, "club.opus"), wavBytes);
+
+    const root = db.libraryRoots.create({
+      name: "Quality Music",
+      path: musicDir,
+      kind: "watched",
+    });
+
+    const wavTrack = db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "lossless.wav",
+      contentHash: "sha256:quality-wav-1",
+      codec: "PCM",
+      bitrateKbps: 352,
+      durationSeconds: 0.3,
+      sizeBytes: wavBytes.byteLength,
+      mtimeMs: 1_700_000_000_000,
+      metadata: {
+        title: "Lossless Tone",
+        artist: "Tier Artist",
+        album: "Tier Album",
+        albumArtist: "Tier Artist",
+        trackNumber: 1,
+        year: 2026,
+        genres: ["electronic"],
+      },
+    });
+
+    const opusTrack = db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "club.opus",
+      contentHash: "sha256:quality-opus-1",
+      codec: "Opus",
+      bitrateKbps: 128,
+      durationSeconds: 0.3,
+      sizeBytes: wavBytes.byteLength,
+      mtimeMs: 1_700_000_000_000,
+      metadata: {
+        title: "Club Opus",
+        artist: "Tier Artist",
+        album: "Tier Album",
+        albumArtist: "Tier Artist",
+        trackNumber: 2,
+        year: 2026,
+        genres: ["electronic"],
+      },
+    });
+
+    const { app } = await createAuthenticatedServerApp({
+      db,
+      transcodeCacheDir: cacheDir,
+    });
+
+    // 1. Direct byte-range passthrough for lossless WAV even with ios=1.
+    const directWav = await app.request(`/api/tracks/${wavTrack.id}/stream?quality=direct&ios=1`, {
+      headers: { Range: "bytes=0-63" },
+    });
+    expect(directWav.status).toBe(206);
+    expect(directWav.headers.get("X-Hum-Stream-Profile")).toBe("direct");
+    expect(directWav.headers.get("X-Hum-Audio-Quality")).toBe("direct");
+    expect(directWav.headers.get("Content-Type")).toBe("audio/wav");
+    expect(Buffer.from(await directWav.arrayBuffer())).toEqual(wavBytes.subarray(0, 64));
+
+    // 2. High quality (256 kbps AAC-LC) for Opus track.
+    const highOpus = await app.request(`/api/tracks/${opusTrack.id}/stream?quality=high`);
+    expect(highOpus.status).toBe(200);
+    expect(highOpus.headers.get("X-Hum-Stream-Profile")).toBe("transcoded");
+    expect(highOpus.headers.get("X-Hum-Audio-Quality")).toBe("high");
+    expect(highOpus.headers.get("Content-Type")).toBe("audio/mp4");
+    const highBytes = Buffer.from(await highOpus.arrayBuffer());
+    expect(highBytes.subarray(4, 8).toString("ascii")).toBe("ftyp");
+
+    // 3. Compact quality (128 kbps AAC-LC) for Opus track.
+    const compactOpus = await app.request(`/api/tracks/${opusTrack.id}/stream?quality=compact`);
+    expect(compactOpus.status).toBe(200);
+    expect(compactOpus.headers.get("X-Hum-Stream-Profile")).toBe("transcoded");
+    expect(compactOpus.headers.get("X-Hum-Audio-Quality")).toBe("compact");
+    expect(compactOpus.headers.get("Content-Type")).toBe("audio/mp4");
+    expect(compactOpus.headers.get("ETag")).not.toBe(highOpus.headers.get("ETag"));
+
+    // 4. Safe fallback to 'high' (256k AAC-LC) when direct + ios=1 is requested on an .opus track.
+    const iosDirectOpus = await app.request(
+      `/api/tracks/${opusTrack.id}/stream?quality=direct&ios=1`,
+    );
+    expect(iosDirectOpus.status).toBe(200);
+    expect(iosDirectOpus.headers.get("X-Hum-Stream-Profile")).toBe("transcoded");
+    expect(iosDirectOpus.headers.get("X-Hum-Audio-Quality")).toBe("high");
+    expect(iosDirectOpus.headers.get("Content-Type")).toBe("audio/mp4");
+
+    // 5. Invalid quality parameter is rejected with 400.
+    const invalidQuality = await app.request(`/api/tracks/${wavTrack.id}/stream?quality=ultra`);
+    expect(invalidQuality.status).toBe(400);
+  });
+
+  it("enforces fail-closed FamilyMode variant rules across every AudioQualityTier", async () => {
+    const db = openTestDb();
+    const musicDir = await makeTempDir("hum-quality-family-music-");
+    const cacheDir = await makeTempDir("hum-quality-family-cache-");
+    const cleanVariantsDir = await makeTempDir("hum-quality-family-clean-");
+    await mkdir(cleanVariantsDir, { recursive: true });
+
+    const explicitBytes = createToneWavBuffer(440, 250);
+    const cleanBytes = createToneWavBuffer(880, 250);
+    await writeFile(path.join(musicDir, "explicit.wav"), explicitBytes);
+    await writeFile(path.join(musicDir, "clean.wav"), cleanBytes);
+
+    const root = db.libraryRoots.create({
+      name: "Family Quality Music",
+      path: musicDir,
+      kind: "watched",
+    });
+
+    const explicitTrack = db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "explicit.wav",
+      contentHash: "sha256:explicit-tier-1",
+      codec: "PCM",
+      bitrateKbps: 352,
+      durationSeconds: 0.25,
+      sizeBytes: explicitBytes.byteLength,
+      mtimeMs: 1_700_000_000_000,
+      metadata: {
+        title: "Explicit Track",
+        artist: "Tier Artist",
+        album: "Tier Album",
+        albumArtist: "Tier Artist",
+        trackNumber: 1,
+        year: 2026,
+        genres: ["hip-hop"],
+      },
+    });
+    db.tracks.setContentRating(explicitTrack.id, "explicit", "manual");
+
+    const cleanTrack = db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "clean.wav",
+      contentHash: "sha256:clean-tier-1",
+      codec: "PCM",
+      bitrateKbps: 352,
+      durationSeconds: 0.25,
+      sizeBytes: cleanBytes.byteLength,
+      mtimeMs: 1_700_000_000_000,
+      metadata: {
+        title: "Explicit Track (Clean)",
+        artist: "Tier Artist",
+        album: "Tier Album",
+        albumArtist: "Tier Artist",
+        trackNumber: 2,
+        year: 2026,
+        genres: ["hip-hop"],
+      },
+    });
+    db.tracks.setContentRating(cleanTrack.id, "clean", "manual");
+
+    const { app } = await createAuthenticatedServerApp({
+      db,
+      transcodeCacheDir: cacheDir,
+      cleanVariantsDir,
+    });
+
+    // Enable FamilyMode for the active profile.
+    const patchRes = await app.request("/api/settings", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ familyMode: true }),
+    });
+    expect(patchRes.status).toBe(200);
+
+    // Without a CleanVariant, every AudioQualityTier must fail closed (403 in FamilyMode, 404 for ?variant=clean).
+    for (const quality of AudioQualityTierSchema.options) {
+      const blocked = await app.request(
+        `/api/tracks/${explicitTrack.id}/stream?quality=${quality}`,
+      );
+      expect(blocked.status).toBe(403);
+
+      const missingClean = await app.request(
+        `/api/tracks/${explicitTrack.id}/stream?quality=${quality}&variant=clean`,
+      );
+      expect(missingClean.status).toBe(404);
+
+      const blockedPrewarm = await app.request(
+        `/api/tracks/${explicitTrack.id}/prewarm?quality=${quality}`,
+        { method: "POST" },
+      );
+      expect(blockedPrewarm.status).toBe(403);
+
+      const missingCleanPrewarm = await app.request(
+        `/api/tracks/${explicitTrack.id}/prewarm?quality=${quality}&variant=clean`,
+        { method: "POST" },
+      );
+      expect(missingCleanPrewarm.status).toBe(404);
+    }
+
+    // Link CleanVariant: every AudioQualityTier now streams and prewarms the clean counterpart with X-Hum-Audio-Variant: clean.
+    db.cleanVariants.setVariant(explicitTrack.id, {
+      kind: "linked_track",
+      linkedTrackId: cleanTrack.id,
+    });
+
+    for (const quality of AudioQualityTierSchema.options) {
+      const prewarmRes = await app.request(
+        `/api/tracks/${explicitTrack.id}/prewarm?quality=${quality}`,
+        { method: "POST" },
+      );
+      expect([200, 202]).toContain(prewarmRes.status);
+      expect(prewarmRes.headers.get("X-Hum-Audio-Variant")).toBe("clean");
+      expect(prewarmRes.headers.get("X-Hum-Audio-Quality")).toBe(quality);
+      expect(prewarmRes.headers.get("Cache-Control")).toBe("no-store");
+
+      const swapped = await app.request(
+        `/api/tracks/${explicitTrack.id}/stream?quality=${quality}`,
+      );
+      expect(swapped.status).toBe(200);
+      expect(swapped.headers.get("X-Hum-Audio-Variant")).toBe("clean");
+      expect(swapped.headers.get("X-Hum-Audio-Quality")).toBe(quality);
+      if (quality === "direct") {
+        expect(Buffer.from(await swapped.arrayBuffer())).toEqual(cleanBytes);
+      }
+    }
+  });
+});

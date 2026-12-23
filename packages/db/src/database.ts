@@ -6,6 +6,10 @@ import { HumDatabaseError } from "./errors.js";
 import { type MigrationResult, runMigrations } from "./migrations.js";
 import { createNodeSQLiteDrizzle } from "./node-sqlite-driver.js";
 import {
+  type AccountRepository,
+  createAccountRepository,
+} from "./repositories/account-repository.js";
+import {
   type ArtistTopTracksRepository,
   createArtistTopTracksRepository,
 } from "./repositories/artist-top-tracks-repository.js";
@@ -93,6 +97,7 @@ export interface ReadOnlySqliteQueryClient {
 }
 
 export interface HumDatabase {
+  readonly accounts: AccountRepository;
   readonly profiles: ProfileRepository;
   readonly profileSettings: ProfileSettingsRepository;
   readonly tracks: TrackRepository;
@@ -227,6 +232,7 @@ export function openHumDatabase(options: OpenDatabaseOptions): HumDatabase {
 
   const db = createNodeSQLiteDrizzle(client, humSchema);
   const queryClient = createReadOnlyQueryClient(client);
+  const accounts = createAccountRepository(db, client);
   const profiles = createProfileRepository(db, client);
   const profileSettings = createProfileSettingsRepository(db);
   const tracks = createTrackRepository(db, client);
@@ -234,6 +240,7 @@ export function openHumDatabase(options: OpenDatabaseOptions): HumDatabase {
   const playlists = createPlaylistRepository(db, client);
 
   return {
+    accounts,
     profiles,
     profileSettings,
     tracks,

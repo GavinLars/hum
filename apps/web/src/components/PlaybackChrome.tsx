@@ -14,6 +14,7 @@ export interface PlaybackChromeProps {
   readonly eq: EqualizerController;
   readonly isOnline: boolean;
   readonly isAuthenticated: boolean;
+  readonly isAdmin?: boolean | undefined;
   readonly mobileSheetExpanded: boolean;
   readonly desktopLyricsOpen: boolean;
   readonly eqOpen: boolean;
@@ -26,7 +27,7 @@ export interface PlaybackChromeProps {
   readonly onCloseEq: () => void;
   readonly onPreferenceChange: (track: Track, nextPreference: Preference) => void;
   readonly onToggleVibe?: ((track: Track, vibeId: VibeId) => Promise<void>) | undefined;
-  readonly onEditMetadata: (track: Track) => void;
+  readonly onEditMetadata?: ((track: Track) => void) | undefined;
   readonly onAddToPlaylist?: ((track: Track) => void) | undefined;
   readonly onSaveQueueAsPlaylist?: ((tracks: readonly Track[]) => void) | undefined;
   readonly onOpenQueue: () => void;
@@ -45,6 +46,7 @@ export function PlaybackChrome({
   eq,
   isOnline,
   isAuthenticated,
+  isAdmin = false,
   mobileSheetExpanded,
   desktopLyricsOpen,
   eqOpen,
@@ -144,6 +146,7 @@ export function PlaybackChrome({
         eqProfileName={eq.activeProfile.name}
         isOnline={isOnline}
         isAuthenticated={isAuthenticated}
+        isAdmin={isAdmin}
         getCachedLyrics={getCachedLyrics}
         onClose={handleCloseDesktopExpanded}
         onToggleEq={onToggleEq}
@@ -161,6 +164,7 @@ export function PlaybackChrome({
         player={player}
         isOnline={isOnline}
         isAuthenticated={isAuthenticated}
+        isAdmin={isAdmin}
         getCachedLyrics={getCachedLyrics}
         onClose={onCloseDesktopLyrics}
       />
@@ -180,6 +184,7 @@ export function PlaybackChrome({
         onOpenEq={onOpenEq}
         isOnline={isOnline}
         isAuthenticated={isAuthenticated}
+        isAdmin={isAdmin}
         getCachedLyrics={getCachedLyrics}
         onNavigateToArtist={canNavigateToArtist}
         onNavigateToAlbum={canNavigateToAlbum}
@@ -190,6 +195,7 @@ export function PlaybackChrome({
         eq={eq}
         currentTrack={player.currentTrack}
         isAuthenticated={isAuthenticated}
+        isAdmin={isAdmin}
         isOnline={isOnline}
         onClose={onCloseEq}
       />

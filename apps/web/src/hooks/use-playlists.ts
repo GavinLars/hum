@@ -6,7 +6,7 @@ import type {
   Track,
   UpdatePlaylistInput,
 } from "@hum/domain";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type AddPlaylistTracksResponse, type HumApiClient, defaultApiClient } from "../api/client";
 
 export interface ManualPlaylistTracksViewState {
@@ -129,14 +129,27 @@ export function usePlaylists(options: UsePlaylistsOptions): PlaylistsController 
     EMPTY_MANUAL_PLAYLIST_TRACKS,
   );
   const [tracksRefreshNonce, setTracksRefreshNonce] = useState(0);
+  const listReqVersionRef = useRef(0);
 
   const refreshList = useCallback((): void => {
-    if (!isAuthenticated || !isOnline) {
+    listReqVersionRef.current += 1;
+    const reqVersion = listReqVersionRef.current;
+    if (!isAuthenticated) {
+      setPlaylists([]);
+      setSelectedPlaylistId(null);
+      setTracksState(EMPTY_MANUAL_PLAYLIST_TRACKS);
+      return;
+    }
+    if (!isOnline) {
       return;
     }
     void apiClient
       .listPlaylists()
-      .then((items) => setPlaylists(items))
+      .then((items) => {
+        if (listReqVersionRef.current === reqVersion) {
+          setPlaylists(items);
+        }
+      })
       .catch(() => {
         // Non-fatal when offline; previously loaded list stays visible.
       });

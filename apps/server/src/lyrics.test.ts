@@ -11,6 +11,7 @@ import {
   SERVER_VERSION,
   createServerApp,
 } from "./index.js";
+import { createAuthenticatedServerApp } from "./test-auth-helpers.js";
 
 const LyricsEnvelopeSchema = z.strictObject({
   lyrics: LyricsSchema,
@@ -88,7 +89,7 @@ describe("GET /api/tracks/:id/lyrics & LyricsResolver", () => {
     const lrclibFetch = vi.fn<LyricsFetchLike>(
       async () => new Response("Not Found", { status: 404 }),
     );
-    const { app } = createServerApp({ db, lrclibFetch });
+    const { app } = await createAuthenticatedServerApp({ db, lrclibFetch });
 
     const firstRes = await app.request(`/api/tracks/${track.id}/lyrics`);
     expect(firstRes.status).toBe(200);
@@ -218,7 +219,7 @@ describe("GET /api/tracks/:id/lyrics & LyricsResolver", () => {
     const lrclibFetch = vi.fn<LyricsFetchLike>(
       async () => new Response("Not Found", { status: 404 }),
     );
-    const { app } = createServerApp({ db, lrclibFetch });
+    const { app } = await createAuthenticatedServerApp({ db, lrclibFetch });
 
     const junctionRes = await app.request(`/api/tracks/${linkedTrack.id}/lyrics`);
     expect(junctionRes.status).toBe(200);
@@ -364,7 +365,7 @@ describe("GET /api/tracks/:id/lyrics & LyricsResolver", () => {
       });
     });
 
-    const { app } = createServerApp({ db, lrclibFetch });
+    const { app } = await createAuthenticatedServerApp({ db, lrclibFetch });
 
     // 1. Found via LRCLIB + cached on 2nd call
     const foundRes1 = await app.request(`/api/tracks/${foundTrack.id}/lyrics`);
@@ -412,22 +413,21 @@ describe("GET /api/tracks/:id/lyrics & LyricsResolver", () => {
     expect(db.lyrics.getByTrackId(flakyTrack.id)?.status).toBe("found");
   });
 
-  it("returns 404 for unknown Track id and enforces passphrase auth when enabled", async () => {
+  it("returns 404 for unknown Track id and enforces account authentication", async () => {
     const db = openTestDb();
     const { app } = createServerApp({
       db,
-      auth: { passphrase: "secret-lyrics-passphrase" },
       lrclibFetch: async () => new Response("Not Found", { status: 404 }),
     });
 
     const unauthRes = await app.request("/api/tracks/missing-track/lyrics");
     expect(unauthRes.status).toBe(401);
 
-    const { app: openApp } = createServerApp({
+    const { app: authedApp } = await createAuthenticatedServerApp({
       db,
       lrclibFetch: async () => new Response("Not Found", { status: 404 }),
     });
-    const missingRes = await openApp.request("/api/tracks/missing-track/lyrics");
+    const missingRes = await authedApp.request("/api/tracks/missing-track/lyrics");
     expect(missingRes.status).toBe(404);
   });
 
@@ -514,7 +514,7 @@ describe("GET /api/tracks/:id/lyrics & LyricsResolver", () => {
       return new Response("Not Found", { status: 404 });
     });
 
-    const { app } = createServerApp({ db, lrclibFetch });
+    const { app } = await createAuthenticatedServerApp({ db, lrclibFetch });
 
     // Auto-fetch rejects the mismatched /api/get radio edit and picks the Rumours studio match from /api/search
     const autoRes = await app.request(`/api/tracks/${track.id}/lyrics`);

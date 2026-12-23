@@ -95,7 +95,6 @@ export function OfflineLocalShell({
             onTogglePlayPause={player.togglePlayPause}
             onPreferenceChange={onPreferenceChange}
             onSelectTag={() => undefined}
-            onEditMetadata={() => undefined}
             onPlayTrackNext={player.playTrackNext}
             onEnqueueTrack={player.enqueueTrack}
           />
@@ -118,7 +117,6 @@ export function OfflineLocalShell({
         onOpenEq={() => onEqOpenChange(true)}
         onCloseEq={() => onEqOpenChange(false)}
         onPreferenceChange={onPreferenceChange}
-        onEditMetadata={() => undefined}
         onOpenQueue={() => onSelectSection("queue")}
       />
     </div>

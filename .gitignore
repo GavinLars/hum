@@ -26,3 +26,16 @@ data/clean-variants/
 .env.local
 .DS_Store
 Thumbs.db
+
+# Native iOS / Xcode / SwiftPM build & local signing artifacts
+apps/ios/Hum.xcodeproj/
+apps/ios/DerivedData/
+apps/ios/.build/
+apps/ios/Packages/HumKit/.build/
+apps/ios/Packages/HumKit/.swiftpm/
+apps/ios/Config/Signing.local.xcconfig
+apps/ios/Config/ExportOptions.plist
+xcuserdata/
+*.xcuserstate
+*.xcarchive
+*.ipa

@@ -31,7 +31,7 @@ export interface TrackActionSheetProps {
   readonly onToggleVibe?: ((track: Track, vibeId: VibeId) => Promise<void>) | undefined;
   readonly onGoToAlbum?: ((albumName: string, artist?: string | null) => void) | undefined;
   readonly onGoToArtist?: ((artistName: string) => void) | undefined;
-  readonly onEditMetadata: (track: Track) => void;
+  readonly onEditMetadata?: ((track: Track) => void) | undefined;
   readonly onRemoveFromPlaylist?: ((track: Track) => void) | undefined;
 }
 
@@ -242,17 +242,19 @@ export function TrackActionSheet({
             </div>
           ) : null}
 
-          <button
-            type="button"
-            className="track-action-sheet-item"
-            onClick={() => {
-              onEditMetadata(track);
-              onClose();
-            }}
-          >
-            <Pencil size={18} />
-            <span>Edit Track Metadata</span>
-          </button>
+          {onEditMetadata ? (
+            <button
+              type="button"
+              className="track-action-sheet-item"
+              onClick={() => {
+                onEditMetadata(track);
+                onClose();
+              }}
+            >
+              <Pencil size={18} />
+              <span>Edit Track Metadata</span>
+            </button>
+          ) : null}
 
           {onRemoveFromPlaylist ? (
             <button

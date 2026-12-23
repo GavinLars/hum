@@ -85,12 +85,14 @@ const DEFAULT_STORAGE_INFO: StoragePersistenceInfo = {
 export function useOfflineBundles(options: {
   readonly apiClient?: HumApiClient | undefined;
   readonly enabled: boolean;
+  readonly activeProfileId?: string | undefined;
   readonly getActiveProfileId?: (() => string) | undefined;
   readonly getFamilyMode?: (() => boolean) | undefined;
   readonly onPreferencesSynced?: ((tracks: readonly Track[]) => void) | undefined;
   readonly onPlayEventsSynced?: ((tracks: readonly Track[]) => void) | undefined;
 }): OfflineBundlesController {
   const apiClient = options.apiClient ?? defaultApiClient;
+  const activeProfileIdProp = options.activeProfileId;
   const getActiveProfileIdRef = useRef(options.getActiveProfileId);
   getActiveProfileIdRef.current = options.getActiveProfileId;
   const getFamilyModeRef = useRef(options.getFamilyMode);
@@ -101,8 +103,8 @@ export function useOfflineBundles(options: {
   onPlayEventsSyncedRef.current = options.onPlayEventsSynced;
 
   const resolveActiveProfileId = useCallback(
-    (): string => getActiveProfileIdRef.current?.() ?? DEFAULT_PROFILE_ID,
-    [],
+    (): string => activeProfileIdProp ?? getActiveProfileIdRef.current?.() ?? DEFAULT_PROFILE_ID,
+    [activeProfileIdProp],
   );
 
   const managerRef = useRef<OfflineBundleManager | null>(null);
@@ -131,13 +133,14 @@ export function useOfflineBundles(options: {
 
   const refreshState = useCallback(async (): Promise<void> => {
     const manager = getManager();
+    const profileId = resolveActiveProfileId();
     try {
       const [nextBundles, nextCachedTracks, nextPending, nextPendingPlays, nextStorage] =
         await Promise.all([
           manager.listBundles(),
           manager.listCachedTracks(),
-          manager.listPendingPreferences(),
-          manager.listPendingPlayEvents(),
+          manager.listPendingPreferences(profileId),
+          manager.listPendingPlayEvents(profileId),
           manager.getStorageInfo(),
         ]);
       setBundles(nextBundles);
@@ -149,7 +152,7 @@ export function useOfflineBundles(options: {
     } catch (err: unknown) {
       setErrorMessage(err instanceof Error ? err.message : "Unable to read offline bundle storage");
     }
-  }, [getManager]);
+  }, [getManager, resolveActiveProfileId]);
 
   const syncPendingPreferences = useCallback(async (): Promise<void> => {
     if (typeof navigator !== "undefined" && !navigator.onLine) {
@@ -424,23 +427,23 @@ export function useOfflineBundles(options: {
 
   const queuePreference = useCallback(
     async (trackId: string, preference: Preference): Promise<void> => {
-      const updated = await getManager().queuePreference(
-        trackId,
-        preference,
-        resolveActiveProfileId(),
-      );
-      setPendingPreferences(updated);
+      const profileId = resolveActiveProfileId();
+      await getManager().queuePreference(trackId, preference, profileId);
+      const scoped = await getManager().listPendingPreferences(profileId);
+      setPendingPreferences(scoped);
     },
     [getManager, resolveActiveProfileId],
   );
 
   const queuePlayEvent = useCallback(
     async (input: PendingPlayEventInput): Promise<void> => {
-      const updated = await getManager().queuePlayEvent({
+      const profileId = input.profileId ?? resolveActiveProfileId();
+      await getManager().queuePlayEvent({
         ...input,
-        profileId: input.profileId ?? resolveActiveProfileId(),
+        profileId,
       });
-      setPendingPlayEvents(updated);
+      const scoped = await getManager().listPendingPlayEvents(resolveActiveProfileId());
+      setPendingPlayEvents(scoped);
     },
     [getManager, resolveActiveProfileId],
   );

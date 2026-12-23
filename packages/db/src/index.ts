@@ -16,6 +16,19 @@ export {
 export { HumDatabaseError, type HumDatabaseErrorCode } from "./errors.js";
 export type { MigrationDefinition, MigrationResult } from "./migrations.js";
 export type {
+  AccountRepository,
+  ActiveAccountSessionLookup,
+  ConsumeInviteCodeAndCreateAccountInput,
+  ConsumeInviteCodeResult,
+  CreateAccountProfileInput,
+  CreateAccountSessionInput,
+  CreateDbInviteCodeInput,
+  ProfileAuthRecord,
+  RevokeSessionByIdOptions,
+  RevokeSessionsOptions,
+  SetProfileCredentialsInput,
+} from "./repositories/account-repository.js";
+export type {
   ArtistTopTracksCacheRecord,
   ArtistTopTracksRepository,
   ReplaceArtistTopTracksInput,

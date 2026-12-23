@@ -62,7 +62,7 @@ export interface AlbumDetailViewProps {
   readonly onTogglePlayPause: () => void;
   readonly onPreferenceChange: (track: Track, next: Preference) => void;
   readonly onToggleVibe?: ((track: Track, vibeId: VibeId) => Promise<void>) | undefined;
-  readonly onEditMetadata: (track: Track) => void;
+  readonly onEditMetadata?: ((track: Track) => void) | undefined;
   readonly onPlayTrackNext: (track: Track) => void;
   readonly onEnqueueTrack: (track: Track) => void;
   readonly onStartRadio?: ((seed: RadioSeed, options?: StartRadioOptions) => void) | undefined;

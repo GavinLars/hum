@@ -31,7 +31,7 @@ export interface TrackListProps {
   readonly onPreferenceChange: (track: Track, next: Preference) => void;
   readonly onToggleVibe?: ((track: Track, vibeId: VibeId) => Promise<void>) | undefined;
   readonly onSelectTag: (tagName: string) => void;
-  readonly onEditMetadata: (track: Track) => void;
+  readonly onEditMetadata?: ((track: Track) => void) | undefined;
   readonly onPlayTrackNext: (track: Track) => void;
   readonly onEnqueueTrack: (track: Track) => void;
   readonly onStartRadio?: ((track: Track) => void) | undefined;
@@ -354,18 +354,20 @@ export function TrackList({
                       <FolderPlus size={14} />
                     </button>
                   ) : null}
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    title="Edit Track Metadata & Tags"
-                    aria-label={`Edit metadata for ${track.metadata.title}`}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      onEditMetadata(track);
-                    }}
-                  >
-                    <Pencil size={15} />
-                  </button>
+                  {onEditMetadata ? (
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      title="Edit Track Metadata & Tags"
+                      aria-label={`Edit metadata for ${track.metadata.title}`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onEditMetadata(track);
+                      }}
+                    >
+                      <Pencil size={15} />
+                    </button>
+                  ) : null}
                 </div>
 
                 <button

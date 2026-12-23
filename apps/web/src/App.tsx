@@ -1,3 +1,4 @@
+import { ShieldAlert } from "lucide-react";
 import { AppHeader } from "./components/AppHeader";
 import { AppOverlays } from "./components/AppOverlays";
 import { renderAppStatusGate } from "./components/AppStatusGates";
@@ -38,7 +39,6 @@ export function App(): React.JSX.Element {
     mainContentRef,
     searchInputRef,
     auth,
-    profiles,
     offline,
     tags,
     manualPlaylists,
@@ -64,7 +64,14 @@ export function App(): React.JSX.Element {
     derived,
   } = shell;
 
-  const { authState, isAuthenticated } = auth;
+  const { isAuthenticated, isAdmin, effectiveProfile, isImpersonating } = auth;
+
+  const handleEditMetadata = (track: typeof editingTrack): void => {
+    if (!isAdmin) {
+      return;
+    }
+    setEditingTrack(track);
+  };
 
   const statusGate = renderAppStatusGate({
     auth,
@@ -89,21 +96,23 @@ export function App(): React.JSX.Element {
     <FamilyModeContext.Provider value={familyMode.enabled}>
       <div
         className={`app-shell ${player.isPlaying ? "app-shell--playing" : ""} ${player.currentTrack ? "app-shell--has-track" : ""} ${desktopLyricsOpen && player.currentTrack ? "app-shell--lyrics-open" : ""}`}
-        onDragEnter={uploads.dragHandlers.onDragEnter}
-        onDragOver={uploads.dragHandlers.onDragOver}
-        onDragLeave={uploads.dragHandlers.onDragLeave}
-        onDrop={uploads.dragHandlers.onDrop}
+        onDragEnter={isAdmin ? uploads.dragHandlers.onDragEnter : undefined}
+        onDragOver={isAdmin ? uploads.dragHandlers.onDragOver : undefined}
+        onDragLeave={isAdmin ? uploads.dragHandlers.onDragLeave : undefined}
+        onDrop={isAdmin ? uploads.dragHandlers.onDrop : undefined}
       >
         <div className="ambient-backdrop" aria-hidden="true" />
 
-        <input
-          ref={uploads.fileInputRef}
-          type="file"
-          multiple
-          accept="audio/*,.mp3,.flac,.m4a,.aac,.ogg,.opus,.wav"
-          className="sr-only"
-          onChange={uploads.handleFileInputChange}
-        />
+        {isAdmin ? (
+          <input
+            ref={uploads.fileInputRef}
+            type="file"
+            multiple
+            accept="audio/*,.mp3,.flac,.m4a,.aac,.ogg,.opus,.wav"
+            className="sr-only"
+            onChange={uploads.handleFileInputChange}
+          />
+        ) : null}
 
         <Sidebar
           activeSection={activeSection}
@@ -113,14 +122,15 @@ export function App(): React.JSX.Element {
           tags={tags}
           playlists={manualPlaylists.playlists}
           smartPlaylists={smartPlaylists.smartPlaylists}
-          libraryRootCount={libraryRoots.libraryRoots.length}
+          libraryRootCount={isAdmin ? libraryRoots.libraryRoots.length : 0}
           queueCount={player.queueMetrics.upNextCount}
           offlineBundleCount={offline.bundles.length}
           pendingPreferenceCount={offline.pendingPreferences.length}
           isOnline={offline.isOnline}
-          authEnabled={authState.status === "ready" ? authState.authEnabled : false}
-          activeProfile={profiles.activeProfile}
-          onOpenProfilePicker={profiles.openPicker}
+          isAdmin={isAdmin}
+          isImpersonating={isImpersonating}
+          effectiveProfile={effectiveProfile}
+          onOpenAccountSettings={() => navigation.handleSelectSection("settings")}
           onSelectSection={navigation.handleSelectSection}
           onSelectTag={setSelectedTag}
           onSelectPlaylist={navigation.handleSelectSidebarPlaylist}
@@ -139,6 +149,26 @@ export function App(): React.JSX.Element {
         />
 
         <main ref={mainContentRef} className="main-content">
+          {isImpersonating && effectiveProfile ? (
+            <output className="impersonation-banner">
+              <div className="impersonation-banner-copy">
+                <ShieldAlert size={15} />
+                <span>
+                  Viewing as <strong>{effectiveProfile.name}</strong>
+                  {effectiveProfile.username ? ` (@${effectiveProfile.username})` : ""}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="btn-secondary btn-xs impersonation-banner-btn"
+                disabled={auth.isSwitchingImpersonation || !offline.isOnline}
+                onClick={() => void auth.stopImpersonation()}
+              >
+                {auth.isSwitchingImpersonation ? "Returning…" : "Return to Admin"}
+              </button>
+            </output>
+          ) : null}
+
           <AppHeader
             activeSection={activeSection}
             sectionHeading={derived.sectionHeading}
@@ -158,13 +188,13 @@ export function App(): React.JSX.Element {
             sortBy={sortBy}
             sortDirection={sortDirection}
             isOnline={offline.isOnline}
+            isAdmin={isAdmin}
             pendingPreferenceCount={offline.pendingPreferences.length}
             isSyncingPreferences={offline.isSyncingPreferences}
             tags={tags}
             selectedTag={selectedTag}
             errorBannerMessage={derived.errorBannerMessage}
-            activeProfile={profiles.activeProfile}
-            onOpenProfilePicker={profiles.openPicker}
+            effectiveProfile={effectiveProfile}
             onLibraryBrowseModeChange={libraryBrowse.setMode}
             onAlbumSortByChange={libraryBrowse.setAlbumSortBy}
             onToggleAlbumSortDirection={libraryBrowse.toggleAlbumSortDirection}
@@ -184,7 +214,7 @@ export function App(): React.JSX.Element {
             onSelectTag={setSelectedTag}
             librarySettings={librarySettings}
             onOpenHiddenLiveDrawer={() => setHiddenLiveDrawerOpen(true)}
-            onOpenFamilyModeDrawer={familyMode.openDrawer}
+            onOpenFamilyModeDrawer={isAdmin ? familyMode.openDrawer : undefined}
             onDismissError={() => {
               setActionError(null);
               paginatedTracks.refresh();
@@ -209,7 +239,7 @@ export function App(): React.JSX.Element {
             libraryRoots={libraryRoots}
             librarySettings={librarySettings}
             familyMode={familyMode}
-            profiles={profiles}
+            auth={auth}
             eq={eq}
             onOpenEq={() => setEqOpen(true)}
             onOpenHiddenLiveDrawer={() => setHiddenLiveDrawerOpen(true)}
@@ -224,9 +254,9 @@ export function App(): React.JSX.Element {
             player={player}
             onShuffleTracks={actionHandlers.handleShuffleTracks}
             onPreferenceChange={trackMutations.handlePreferenceChange}
-            onToggleVibe={trackMutations.handleToggleVibe}
+            onToggleVibe={isAdmin ? trackMutations.handleToggleVibe : undefined}
             onSelectTagFromTrack={actionHandlers.handleSelectTagFromTrack}
-            onEditMetadata={setEditingTrack}
+            onEditMetadata={isAdmin ? handleEditMetadata : undefined}
             onAddToPlaylist={playlistModals.openAddToPlaylist}
             onOpenCreateManualPlaylist={playlistModals.openCreate}
             onOpenEditManualPlaylist={playlistModals.openEdit}
@@ -250,6 +280,7 @@ export function App(): React.JSX.Element {
           eq={eq}
           isOnline={offline.isOnline}
           isAuthenticated={isAuthenticated}
+          isAdmin={isAdmin}
           mobileSheetExpanded={mobileSheetExpanded}
           desktopLyricsOpen={desktopLyricsOpen}
           eqOpen={eqOpen}
@@ -261,8 +292,8 @@ export function App(): React.JSX.Element {
           onOpenEq={() => setEqOpen(true)}
           onCloseEq={() => setEqOpen(false)}
           onPreferenceChange={trackMutations.handlePreferenceChange}
-          onToggleVibe={trackMutations.handleToggleVibe}
-          onEditMetadata={setEditingTrack}
+          onToggleVibe={isAdmin ? trackMutations.handleToggleVibe : undefined}
+          onEditMetadata={isAdmin ? handleEditMetadata : undefined}
           onAddToPlaylist={playlistModals.openAddToPlaylist}
           onSaveQueueAsPlaylist={playlistModals.openSaveQueue}
           onOpenQueue={() => navigation.handleSelectSection("queue")}
@@ -280,19 +311,18 @@ export function App(): React.JSX.Element {
         />
 
         <AppOverlays
-          editingTrack={editingTrack}
+          editingTrack={isAdmin ? editingTrack : null}
           hiddenLiveDrawerOpen={hiddenLiveDrawerOpen}
           universalSearchOpen={universalSearchOpen}
           isAuthenticated={isAuthenticated}
+          isAdmin={isAdmin}
           isOnline={offline.isOnline}
           activeTrackId={player.currentTrack?.id ?? null}
           librarySettings={librarySettings}
           familyMode={familyMode}
-          profiles={profiles}
           manualPlaylists={manualPlaylists}
           playlistModals={playlistModals}
           uploads={uploads}
-          onManageProfiles={() => navigation.handleSelectSection("settings")}
           onCloseMetadataDrawer={() => setEditingTrack(null)}
           onCloseHiddenLiveDrawer={() => setHiddenLiveDrawerOpen(false)}
           onCloseUniversalSearch={() => setUniversalSearchOpen(false)}

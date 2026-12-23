@@ -78,7 +78,24 @@ export function useLibrarySettings(options: UseLibrarySettingsOptions): LibraryS
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: refreshNonce intentionally retriggers loading settings.
   useEffect(() => {
-    if (!isAuthenticated || !isOnline) {
+    if (!isAuthenticated) {
+      latestCrossfadeReqIdRef.current += 1;
+      applyStatus({
+        hideLiveRecordings: false,
+        hiddenLiveTrackCount: 0,
+        likedLiveTrackCount: 0,
+        familyMode: false,
+        explicitTrackCount: 0,
+        cleanedTrackCount: 0,
+        uncleanedExplicitTrackCount: 0,
+        crossfadeSeconds: 0,
+        smartCrossfade: true,
+      });
+      setErrorMessage(null);
+      setIsLoading(false);
+      return;
+    }
+    if (!isOnline) {
       return;
     }
 

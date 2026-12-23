@@ -19,20 +19,20 @@ import {
   WifiOff,
 } from "lucide-react";
 import { lazy, useState } from "react";
+import type { AuthBootstrapController } from "../hooks/use-auth-bootstrap";
 import type { EqualizerController } from "../hooks/use-equalizer";
 import type { FamilyModeController } from "../hooks/use-family-mode";
 import type { LibraryRootsController } from "../hooks/use-library-roots";
 import type { LibrarySettingsController } from "../hooks/use-library-settings";
-import type { ProfilesController } from "../hooks/use-profiles";
 import {
   readDefaultOfflineDownloadQuality,
   writeDefaultOfflineDownloadQuality,
 } from "../offline/download-quality-storage";
 import type { OfflineBundlesController } from "../offline/use-offline-bundles";
 import { isIosWebKit } from "../player/web-audio-eq";
+import { AccountSecurityCard } from "./AccountSecurityCard";
 import { LazyViewBoundary } from "./LazyViewBoundary";
 import { LibraryFoldersView } from "./LibraryFoldersView";
-import { ManageProfilesSection } from "./ManageProfilesSection";
 import { PlaybackDebugLogPanel } from "./PlaybackDebugLogPanel";
 import { SettingsAutoVibesCard } from "./SettingsAutoVibesCard";
 import { SettingsFeedbackNotesCard } from "./SettingsFeedbackNotesCard";
@@ -42,8 +42,12 @@ const LazyMetadataCleanupDrawer = lazy(() =>
   import("./MetadataCleanupDrawer").then((m) => ({ default: m.MetadataCleanupDrawer })),
 );
 
+const LazyAdminAccountsPanel = lazy(() =>
+  import("./AdminAccountsPanel").then((m) => ({ default: m.AdminAccountsPanel })),
+);
+
 export interface SettingsViewProps {
-  readonly profiles: ProfilesController;
+  readonly auth: AuthBootstrapController;
   readonly eq: EqualizerController;
   readonly libraryRoots: LibraryRootsController;
   readonly librarySettings: LibrarySettingsController;
@@ -79,7 +83,7 @@ function crossfadeSecondsToSliderIndex(seconds: number): number {
 }
 
 export function SettingsView({
-  profiles,
+  auth,
   eq,
   libraryRoots,
   librarySettings,
@@ -98,6 +102,7 @@ export function SettingsView({
     readDefaultOfflineDownloadQuality(),
   );
   const [cleanupDrawerOpen, setCleanupDrawerOpen] = useState(false);
+  const isAdmin = auth.isAdmin;
   const isIosDevice = isIosWebKit();
   const crossfadeActive = !isIosDevice && librarySettings.crossfadeSeconds > 0;
   const crossfadeSliderIndex = crossfadeSecondsToSliderIndex(librarySettings.crossfadeSeconds);
@@ -109,11 +114,18 @@ export function SettingsView({
 
   return (
     <div className="panel-scroll settings-view">
-      {/* 0. Household Profiles */}
-      <ManageProfilesSection profilesController={profiles} isOnline={isOnline} />
+      {/* 0. Account & Security */}
+      <AccountSecurityCard auth={auth} isOnline={isOnline} />
+
+      {/* 0.25. Admin Accounts & Invites (strictly React.lazy, admin-only) */}
+      {isAdmin ? (
+        <LazyViewBoundary resetKey="admin-accounts" label="Accounts and Invites">
+          <LazyAdminAccountsPanel auth={auth} isOnline={isOnline} />
+        </LazyViewBoundary>
+      ) : null}
 
       {/* 0.5. Cross-Device Feedback Notes */}
-      <SettingsFeedbackNotesCard key={profiles.activeProfileId} isOnline={isOnline} />
+      <SettingsFeedbackNotesCard key={auth.activeProfileId} isOnline={isOnline} />
 
       {/* 1. Playback & Audio */}
       <section className="settings-group" aria-label="Playback and Audio">
@@ -327,14 +339,16 @@ export function SettingsView({
                 />
                 <span>{familyMode.enabled ? "On" : "Off"}</span>
               </label>
-              <button
-                type="button"
-                className="btn-secondary btn-xs"
-                disabled={!isOnline}
-                onClick={familyMode.openDrawer}
-              >
-                Manage Explicit &amp; Clean
-              </button>
+              {isAdmin ? (
+                <button
+                  type="button"
+                  className="btn-secondary btn-xs"
+                  disabled={!isOnline}
+                  onClick={familyMode.openDrawer}
+                >
+                  Manage Explicit &amp; Clean
+                </button>
+              ) : null}
             </div>
           </div>
         </div>
@@ -398,31 +412,35 @@ export function SettingsView({
             </div>
           </div>
 
-          <SettingsAutoVibesCard isOnline={isOnline} onLibraryChanged={onLibraryChanged} />
+          {isAdmin ? (
+            <SettingsAutoVibesCard isOnline={isOnline} onLibraryChanged={onLibraryChanged} />
+          ) : null}
 
-          <div className="settings-row">
-            <div className="settings-row-copy">
-              <div className="settings-row-title-line">
-                <Sparkles size={15} className="settings-inline-icon" />
-                <span className="settings-row-title">Metadata Cleanup</span>
+          {isAdmin ? (
+            <div className="settings-row">
+              <div className="settings-row-copy">
+                <div className="settings-row-title-line">
+                  <Sparkles size={15} className="settings-inline-icon" />
+                  <span className="settings-row-title">Metadata Cleanup</span>
+                </div>
+                <div className="settings-row-sub">
+                  Merge duplicate artist spellings, strip rip clutter from track titles, and fix
+                  album release years with 1-click undo.
+                </div>
               </div>
-              <div className="settings-row-sub">
-                Merge duplicate artist spellings, strip rip clutter from track titles, and fix album
-                release years with 1-click undo.
+              <div className="settings-row-control">
+                <button
+                  type="button"
+                  className="btn-secondary btn-xs"
+                  disabled={!isOnline}
+                  onClick={() => setCleanupDrawerOpen(true)}
+                >
+                  <Sparkles size={13} />
+                  <span>Open Metadata Cleanup</span>
+                </button>
               </div>
             </div>
-            <div className="settings-row-control">
-              <button
-                type="button"
-                className="btn-secondary btn-xs"
-                disabled={!isOnline}
-                onClick={() => setCleanupDrawerOpen(true)}
-              >
-                <Sparkles size={13} />
-                <span>Open Metadata Cleanup</span>
-              </button>
-            </div>
-          </div>
+          ) : null}
 
           <div className="settings-row">
             <div className="settings-row-copy">
@@ -492,13 +510,15 @@ export function SettingsView({
           </div>
         </div>
 
-        <LibraryFoldersView
-          controller={libraryRoots}
-          isOnline={isOnline}
-          librarySettings={librarySettings}
-          onOpenHiddenLiveDrawer={onOpenHiddenLiveDrawer}
-          embedded
-        />
+        {isAdmin ? (
+          <LibraryFoldersView
+            controller={libraryRoots}
+            isOnline={isOnline}
+            librarySettings={librarySettings}
+            onOpenHiddenLiveDrawer={onOpenHiddenLiveDrawer}
+            embedded
+          />
+        ) : null}
       </section>
 
       {/* 3. Offline & Storage */}
@@ -589,7 +609,7 @@ export function SettingsView({
         </div>
       </details>
 
-      {cleanupDrawerOpen ? (
+      {isAdmin && cleanupDrawerOpen ? (
         <LazyViewBoundary resetKey="metadata-cleanup-drawer" label="Metadata Cleanup">
           <LazyMetadataCleanupDrawer
             open={cleanupDrawerOpen}

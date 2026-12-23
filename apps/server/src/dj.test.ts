@@ -1,7 +1,8 @@
 import { type HumDatabase, openHumDatabase } from "@hum/db";
 import { DjFeedbackResponseSchema, DjNextSetResponseSchema } from "@hum/domain";
 import { afterEach, describe, expect, it } from "vitest";
-import { createServerApp } from "./index.js";
+import { IMPERSONATE_COOKIE_NAME } from "./index.js";
+import { createAuthenticatedServerApp } from "./test-auth-helpers.js";
 
 const openDatabases: HumDatabase[] = [];
 
@@ -147,7 +148,7 @@ describe("POST /api/dj/next-set & POST /api/dj/feedback", () => {
   it("scopes DJ generation and feedback per Profile, honors FamilyMode and Hide Live Recordings, and sets Cache-Control: no-store", async () => {
     const db = openTestDb();
     seedDjTracks(db);
-    const { app } = createServerApp({ db });
+    const { app } = await createAuthenticatedServerApp({ db });
 
     // Enable FamilyMode & Hide Live Recordings on default profile
     db.settings.setFamilyMode(true, "default");
@@ -198,7 +199,7 @@ describe("POST /api/dj/next-set & POST /api/dj/feedback", () => {
     });
     expect(selectRes.status).toBe(200);
     const profileCookie = selectRes.headers.get("set-cookie")?.split(";")[0] ?? "";
-    expect(profileCookie).toContain("hum_profile_id=");
+    expect(profileCookie).toContain(`${IMPERSONATE_COOKIE_NAME}=`);
 
     const brotherFbRes = await app.request("/api/dj/feedback", {
       method: "POST",

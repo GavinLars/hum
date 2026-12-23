@@ -8,7 +8,7 @@ import { ApiError } from "../errors.js";
 import { parseValue } from "../schemas.js";
 import { nodeReadableToWebStream } from "../static-assets.js";
 
-const IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable";
+const IMMUTABLE_CACHE_CONTROL = "private, max-age=31536000, immutable";
 
 export interface ArtworkRoutesDeps {
   readonly db: HumDatabase;
@@ -48,6 +48,7 @@ export function createArtworkRoutes({ db, indexer, mediaStreamer }: ArtworkRoute
     const headers = new Headers({
       ETag: etag,
       "Cache-Control": IMMUTABLE_CACHE_CONTROL,
+      Vary: "Cookie, Authorization",
       "X-Content-Type-Options": "nosniff",
     });
 

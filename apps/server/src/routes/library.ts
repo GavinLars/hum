@@ -2,6 +2,7 @@ import type { HumDatabase } from "@hum/db";
 import type { ScanRun } from "@hum/domain";
 import type { LibraryIndexer } from "@hum/library-indexer";
 import { Hono } from "hono";
+import { requireAdminMiddleware } from "../account-auth.js";
 import { ApiError } from "../errors.js";
 import { getActiveProfileId } from "../profile-session.js";
 import {
@@ -34,6 +35,13 @@ export function createLibraryRoutes({
   maxUploadBytes,
 }: LibraryRoutesDeps): Hono {
   const routes = new Hono();
+  const requireAdmin = requireAdminMiddleware();
+
+  routes.use("/library-roots", requireAdmin);
+  routes.use("/library-roots/*", requireAdmin);
+  routes.use("/scans", requireAdmin);
+  routes.use("/scans/*", requireAdmin);
+  routes.use("/uploads", requireAdmin);
 
   // Library Roots
   routes.get("/library-roots", (c) => {

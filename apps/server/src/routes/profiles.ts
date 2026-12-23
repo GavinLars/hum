@@ -1,9 +1,14 @@
 import type { HumDatabase } from "@hum/db";
 import { type Context, Hono } from "hono";
+import {
+  type AccountAuthService,
+  getAuthContext,
+  getEffectiveProfileId,
+  requireAdminMiddleware,
+} from "../account-auth.js";
 import { ApiError } from "../errors.js";
 import {
   type ProfileSessionService,
-  getActiveProfileId,
   hashProfilePin,
   verifyProfilePin,
 } from "../profile-session.js";
@@ -20,6 +25,7 @@ import {
 
 export interface ProfileRoutesDeps {
   readonly db: HumDatabase;
+  readonly auth: AccountAuthService;
   readonly profileSession: ProfileSessionService;
 }
 
@@ -50,13 +56,30 @@ function assertPinVerifiedWithRateLimit(
   profileSession.clearPinAttempts(profileId);
 }
 
-export function createProfileRoutes({ db, profileSession }: ProfileRoutesDeps): Hono {
+/**
+ * Legacy household Profile management endpoints locked strictly behind `requireAdmin`
+ * so `'member'` accounts can never enumerate, modify, or switch into other Profiles.
+ */
+export function createProfileRoutes({ db, auth, profileSession }: ProfileRoutesDeps): Hono {
   const routes = new Hono();
+  const requireAdmin = requireAdminMiddleware();
+
+  routes.use("/profiles", async (c, next) => {
+    c.header("Cache-Control", "no-store");
+    await next();
+    c.header("Cache-Control", "no-store");
+  });
+  routes.use("/profiles/*", async (c, next) => {
+    c.header("Cache-Control", "no-store");
+    await next();
+    c.header("Cache-Control", "no-store");
+  });
+  routes.use("/profiles", requireAdmin);
+  routes.use("/profiles/*", requireAdmin);
 
   routes.get("/profiles", (c) => {
     const items = db.profiles.list();
-    const activeProfileId = getActiveProfileId(c);
-    c.header("Cache-Control", "no-store");
+    const activeProfileId = getEffectiveProfileId(c);
     return c.json({ items, activeProfileId });
   });
 
@@ -68,7 +91,6 @@ export function createProfileRoutes({ db, profileSession }: ProfileRoutesDeps): 
       avatarColor: body.avatarColor,
       pinHash,
     });
-    c.header("Cache-Control", "no-store");
     return c.json({ profile }, 201);
   });
 
@@ -80,7 +102,7 @@ export function createProfileRoutes({ db, profileSession }: ProfileRoutesDeps): 
       throw new ApiError(404, "NOT_FOUND", `Profile "${id}" not found`);
     }
 
-    const activeProfileId = getActiveProfileId(c);
+    const activeProfileId = getEffectiveProfileId(c);
     const storedPinHash = db.profiles.getPinHashById(id);
     if (storedPinHash !== null && storedPinHash.length > 0 && activeProfileId !== id) {
       assertPinVerifiedWithRateLimit(
@@ -103,24 +125,31 @@ export function createProfileRoutes({ db, profileSession }: ProfileRoutesDeps): 
     if (!profile) {
       throw new ApiError(404, "NOT_FOUND", `Profile "${id}" not found`);
     }
-    if (activeProfileId === id && body.pin !== undefined) {
-      // Refresh the active session's signed cookie so its HMAC matches the updated PIN binding,
-      // while invalidating stale cookies on other devices.
-      profileSession.issueProfileCookie(c, profile.id);
-    }
-    c.header("Cache-Control", "no-store");
     return c.json({ profile });
   });
 
   routes.delete("/profiles/:id", async (c) => {
+    const { actor, effectiveProfile } = getAuthContext(c);
     const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Profile id");
     const body = await parseOptionalJsonBody(c, DeleteProfileBodySchema, {});
     const existing = db.profiles.getById(id);
     if (!existing) {
       throw new ApiError(404, "NOT_FOUND", `Profile "${id}" not found`);
     }
+    if (existing.id === actor.id) {
+      throw new ApiError(409, "CONFLICT", "Cannot delete your own account");
+    }
+    if (
+      existing.role === "admin" &&
+      db.profiles
+        .list()
+        .filter((p) => p.id !== existing.id && p.role === "admin" && p.disabledAt === null)
+        .length === 0
+    ) {
+      throw new ApiError(409, "CONFLICT", "Cannot delete the last active admin account");
+    }
 
-    const activeProfileId = getActiveProfileId(c);
+    const activeProfileId = effectiveProfile.id;
     const storedPinHash = db.profiles.getPinHashById(id);
     if (storedPinHash !== null && storedPinHash.length > 0 && activeProfileId !== id) {
       assertPinVerifiedWithRateLimit(
@@ -139,18 +168,22 @@ export function createProfileRoutes({ db, profileSession }: ProfileRoutesDeps): 
     }
     profileSession.clearPinAttempts(id);
     if (activeProfileId === id) {
-      profileSession.clearProfileCookie(c);
+      auth.clearImpersonationCookie(c);
+      profileSession.clearLegacyProfileCookie(c);
     }
-    c.header("Cache-Control", "no-store");
     return c.body(null, 204);
   });
 
   routes.post("/profiles/:id/select", async (c) => {
+    const { actor, session } = getAuthContext(c);
     const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Profile id");
     const body = await parseOptionalJsonBody(c, SelectProfileBodySchema, {});
     const profile = db.profiles.getById(id);
     if (!profile) {
       throw new ApiError(404, "NOT_FOUND", `Profile "${id}" not found`);
+    }
+    if (profile.disabledAt !== null) {
+      throw new ApiError(409, "ACCOUNT_DISABLED", `Cannot select disabled Profile "${profile.id}"`);
     }
 
     const storedPinHash = db.profiles.getPinHashById(id);
@@ -165,8 +198,11 @@ export function createProfileRoutes({ db, profileSession }: ProfileRoutesDeps): 
       );
     }
 
-    profileSession.issueProfileCookie(c, profile.id);
-    c.header("Cache-Control", "no-store");
+    if (profile.id === actor.id) {
+      auth.clearImpersonationCookie(c);
+    } else {
+      auth.issueImpersonationCookie(c, actor.id, session.id, profile.id);
+    }
     return c.json({ profile, activeProfileId: profile.id });
   });
 

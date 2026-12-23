@@ -1,6 +1,5 @@
-import type { PlaylistSummary, Profile, SmartPlaylist, Tag } from "@hum/domain";
+import type { AuthUser, PlaylistSummary, SmartPlaylist, Tag } from "@hum/domain";
 import {
-  ArrowLeftRight,
   BarChart3,
   CloudDownload,
   Disc3,
@@ -85,9 +84,10 @@ export interface SidebarProps {
   readonly offlineBundleCount: number;
   readonly pendingPreferenceCount: number;
   readonly isOnline: boolean;
-  readonly authEnabled: boolean;
-  readonly activeProfile?: Profile | null | undefined;
-  readonly onOpenProfilePicker?: (() => void) | undefined;
+  readonly isAdmin: boolean;
+  readonly isImpersonating?: boolean | undefined;
+  readonly effectiveProfile?: AuthUser | null | undefined;
+  readonly onOpenAccountSettings?: (() => void) | undefined;
   readonly onSelectSection: (section: NavigationSection) => void;
   readonly onSelectTag: (tagName: string | null) => void;
   readonly onSelectPlaylist: (playlistId: string | null) => void;
@@ -112,9 +112,10 @@ export function Sidebar({
   offlineBundleCount,
   pendingPreferenceCount,
   isOnline,
-  authEnabled,
-  activeProfile,
-  onOpenProfilePicker,
+  isAdmin,
+  isImpersonating = false,
+  effectiveProfile,
+  onOpenAccountSettings,
   onSelectSection,
   onSelectTag,
   onSelectPlaylist,
@@ -165,26 +166,30 @@ export function Sidebar({
       </div>
 
       <nav className="sidebar-nav">
-        {activeProfile && onOpenProfilePicker ? (
+        {effectiveProfile ? (
           <button
             type="button"
             className="sidebar-profile-trigger"
-            disabled={!isOnline}
-            onClick={onOpenProfilePicker}
-            aria-label={`Active Profile: ${activeProfile.name}. Switch Profile`}
+            onClick={onOpenAccountSettings}
+            aria-label={`Signed in as ${effectiveProfile.name}. Open Account Settings`}
           >
             <ProfileAvatar
-              name={activeProfile.name}
-              avatarColor={activeProfile.avatarColor}
+              name={effectiveProfile.name}
+              avatarColor={effectiveProfile.avatarColor}
               size="sm"
-              hasPin={activeProfile.hasPin}
-              showPinBadge
             />
             <span className="sidebar-profile-copy">
-              <span className="sidebar-profile-name">{activeProfile.name}</span>
-              <span className="sidebar-profile-hint">Switch Profile</span>
+              <span className="sidebar-profile-name">{effectiveProfile.name}</span>
+              <span className="sidebar-profile-hint">
+                {isImpersonating
+                  ? "Impersonating"
+                  : effectiveProfile.username
+                    ? `@${effectiveProfile.username}`
+                    : effectiveProfile.role === "admin"
+                      ? "Admin"
+                      : "Member"}
+              </span>
             </span>
-            <ArrowLeftRight size={14} className="sidebar-profile-hint" />
           </button>
         ) : null}
 
@@ -259,7 +264,9 @@ export function Sidebar({
         >
           <Settings size={16} />
           <span>Settings</span>
-          {libraryRootCount > 0 ? <span className="nav-badge">{libraryRootCount}</span> : null}
+          {isAdmin && libraryRootCount > 0 ? (
+            <span className="nav-badge">{libraryRootCount}</span>
+          ) : null}
         </button>
 
         <button
@@ -442,16 +449,21 @@ export function Sidebar({
       </nav>
 
       <div className="sidebar-footer">
-        <button type="button" className="btn-upload" disabled={!isOnline} onClick={onTriggerUpload}>
-          <Upload size={15} />
-          <span>Upload Audio</span>
-        </button>
-        {authEnabled ? (
-          <button type="button" className="nav-item nav-item--subtle" onClick={onLogout}>
-            <LogOut size={15} />
-            <span>Lock Session</span>
+        {isAdmin ? (
+          <button
+            type="button"
+            className="btn-upload"
+            disabled={!isOnline}
+            onClick={onTriggerUpload}
+          >
+            <Upload size={15} />
+            <span>Upload Audio</span>
           </button>
         ) : null}
+        <button type="button" className="nav-item nav-item--subtle" onClick={onLogout}>
+          <LogOut size={15} />
+          <span>Sign Out</span>
+        </button>
       </div>
     </aside>
   );

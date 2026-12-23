@@ -39,7 +39,7 @@ export interface ManualPlaylistTrackRowProps {
   readonly onPlayTrackNext: (track: Track) => void;
   readonly onEnqueueTrack: (track: Track) => void;
   readonly onAddToPlaylist: (track: Track) => void;
-  readonly onEditMetadata: (track: Track) => void;
+  readonly onEditMetadata?: ((track: Track) => void) | undefined;
   readonly onRemoveTrack: (trackId: string) => void;
   readonly onOpenActionSheet: (trackId: string) => void;
   readonly onNavigateToArtist?: ((artistName: string) => void) | undefined;
@@ -294,18 +294,20 @@ export function ManualPlaylistTrackRow({
         >
           <FolderPlus size={14} />
         </button>
-        <button
-          type="button"
-          className="icon-btn"
-          title="Edit Track Metadata & Tags"
-          aria-label={`Edit metadata for ${track.metadata.title}`}
-          onClick={(event) => {
-            event.stopPropagation();
-            onEditMetadata(track);
-          }}
-        >
-          <Pencil size={14} />
-        </button>
+        {onEditMetadata ? (
+          <button
+            type="button"
+            className="icon-btn"
+            title="Edit Track Metadata & Tags"
+            aria-label={`Edit metadata for ${track.metadata.title}`}
+            onClick={(event) => {
+              event.stopPropagation();
+              onEditMetadata(track);
+            }}
+          >
+            <Pencil size={14} />
+          </button>
+        ) : null}
         <button
           type="button"
           className="icon-btn rule-remove-btn"

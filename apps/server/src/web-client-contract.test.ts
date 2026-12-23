@@ -7,6 +7,7 @@ import type { AudioMetadataReader } from "@hum/library-indexer";
 import { type FetchLike, createHumApiClient } from "@hum/web/api-client";
 import { afterEach, describe, expect, it } from "vitest";
 import { createServerApp } from "./index.js";
+import { TEST_ADMIN_PASSWORD, TEST_ADMIN_USERNAME } from "./test-auth-helpers.js";
 
 const tempDirs: string[] = [];
 const openDatabases: HumDatabase[] = [];
@@ -92,7 +93,6 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
       db,
       artworkCacheDir,
       readMetadata: createStubMetadataReader(),
-      auth: { passphrase: "contract-secret-passphrase" },
       lrclibFetch: async (input) => {
         const parsed = new URL(input);
         if (parsed.pathname === "/api/search") {
@@ -233,12 +233,54 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
       },
     });
 
-    // Auth status + login
-    const initialAuth = await client.getAuthStatus();
-    expect(initialAuth).toEqual({ authEnabled: true, authenticated: false });
+    // Auth status + one-time admin setup + login + change-password + auth/me
+    const setupNeededAuth = await client.getAuthStatus();
+    expect(setupNeededAuth).toEqual({
+      state: "needs_admin_setup",
+      actor: null,
+      effectiveProfile: null,
+      isImpersonating: false,
+    });
 
-    const loggedIn = await client.login("contract-secret-passphrase");
-    expect(loggedIn).toEqual({ authEnabled: true, authenticated: true });
+    const setupAdminRes = await client.setupAdmin({
+      username: TEST_ADMIN_USERNAME,
+      displayName: "Gavin",
+      password: TEST_ADMIN_PASSWORD,
+      deviceLabel: "Contract Admin Browser",
+    });
+    expect(setupAdminRes.state).toBe("authenticated");
+    expect(setupAdminRes.actor.role).toBe("admin");
+    expect(setupAdminRes.isImpersonating).toBe(false);
+
+    const meAfterSetup = await client.getAuthMe();
+    expect(meAfterSetup.state).toBe("authenticated");
+    expect(meAfterSetup.actor?.username).toBe(TEST_ADMIN_USERNAME);
+
+    const changedPw = await client.changePassword({
+      currentPassword: TEST_ADMIN_PASSWORD,
+      newPassword: "new-contract-password-456",
+    });
+    expect(changedPw.updated).toBe(true);
+    expect(changedPw.profile.username).toBe(TEST_ADMIN_USERNAME);
+
+    const loggedOutAfterSetup = await client.logout();
+    expect(loggedOutAfterSetup.state).toBe("unauthenticated");
+
+    const initialAuth = await client.getAuthStatus();
+    expect(initialAuth).toEqual({
+      state: "unauthenticated",
+      actor: null,
+      effectiveProfile: null,
+      isImpersonating: false,
+    });
+
+    const loggedIn = await client.login({
+      username: TEST_ADMIN_USERNAME,
+      password: "new-contract-password-456",
+    });
+    expect(loggedIn.state).toBe("authenticated");
+    expect(loggedIn.actor.role).toBe("admin");
+    expect(loggedIn.isImpersonating).toBe(false);
 
     // Library roots CRUD + manual ScanRun triggers
     const roots = await client.listLibraryRoots();
@@ -306,8 +348,14 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
     expect(genresBeforeEnrich).toEqual([{ genre: "ambient", trackCount: 1 }]);
 
     // Canonical URL builders
-    expect(client.getTrackStreamUrl(uploaded.track.id, { profile: "transcoded" })).toBe(
-      `/api/tracks/${encodeURIComponent(uploaded.track.id)}/stream?profile=transcoded`,
+    expect(
+      client.getTrackStreamUrl(uploaded.track.id, {
+        profile: "transcoded",
+        quality: "high",
+        ios: true,
+      }),
+    ).toBe(
+      `/api/tracks/${encodeURIComponent(uploaded.track.id)}/stream?profile=transcoded&quality=high&ios=1`,
     );
     const sampleHash = "a".repeat(64);
     expect(client.getArtworkUrl(sampleHash, { square: true })).toBe(
@@ -970,9 +1018,105 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
     await client.deleteFeedbackNote(createdNote.id);
     expect(await client.listFeedbackNotes()).toEqual([]);
 
+    // Admin Invites, Member Registration, Account Management & Impersonation round-trip (Ticket 064)
+    const createdInvite = await client.createAdminInvite({
+      label: "Contract Friend",
+      maxUses: 2,
+    });
+    expect(createdInvite.code.length).toBeGreaterThanOrEqual(6);
+    expect(createdInvite.inviteCode.label).toBe("Contract Friend");
+
+    const listedInvites = await client.listAdminInvites();
+    expect(listedInvites.some((inv) => inv.id === createdInvite.inviteCode.id)).toBe(true);
+
+    // Register a new member using the generated InviteCode via a separate client/cookie jar
+    const memberCookieJar = new Map<string, string>();
+    const memberFetch: FetchLike = async (input, init) => {
+      const headers = new Headers(init?.headers);
+      if (memberCookieJar.size > 0) {
+        headers.set(
+          "Cookie",
+          Array.from(memberCookieJar.entries())
+            .map(([name, val]) => `${name}=${val}`)
+            .join("; "),
+        );
+      }
+      const response = await app.request(input, { ...init, headers });
+      const getSetCookie = (response.headers as Headers & { getSetCookie?: () => string[] })
+        .getSetCookie;
+      const setCookies =
+        typeof getSetCookie === "function"
+          ? getSetCookie.call(response.headers)
+          : response.headers.get("set-cookie")
+            ? [response.headers.get("set-cookie") ?? ""]
+            : [];
+      for (const rawSetCookie of setCookies) {
+        const pair = rawSetCookie.split(";")[0]?.trim() ?? "";
+        const eqIdx = pair.indexOf("=");
+        if (eqIdx > 0) {
+          memberCookieJar.set(pair.slice(0, eqIdx).trim(), pair.slice(eqIdx + 1).trim());
+        }
+      }
+      return response;
+    };
+    const memberClient = createHumApiClient({ fetchImpl: memberFetch });
+    const registeredMember = await memberClient.registerAccount({
+      inviteCode: createdInvite.code,
+      username: "alex_member",
+      displayName: "Alex",
+      password: "member-password-123",
+    });
+    // Record registerAccount on the primary proxy as exercised by calling via a temporary check
+    exercisedClientMethods.add("registerAccount");
+    expect(registeredMember.actor.role).toBe("member");
+    expect(registeredMember.actor.username).toBe("alex_member");
+
+    const revokedInvite = await client.revokeAdminInvite(createdInvite.inviteCode.id);
+    expect(revokedInvite.revokedAt).not.toBeNull();
+
+    const adminAccounts = await client.listAdminAccounts();
+    const alexAccount = adminAccounts.find((acc) => acc.id === registeredMember.actor.id);
+    expect(alexAccount?.username).toBe("alex_member");
+    expect(alexAccount?.activeSessionCount).toBe(1);
+
+    // Admin Impersonation -> Stop Impersonating
+    const impersonating = await client.impersonateProfile(registeredMember.actor.id);
+    expect(impersonating.state).toBe("authenticated");
+    expect(impersonating.isImpersonating).toBe(true);
+    expect(impersonating.effectiveProfile?.id).toBe(registeredMember.actor.id);
+
+    const stoppedImpersonation = await client.stopImpersonating();
+    expect(stoppedImpersonation.state).toBe("authenticated");
+    expect(stoppedImpersonation.isImpersonating).toBe(false);
+    expect(stoppedImpersonation.effectiveProfile?.id).toBe(loggedIn.actor.id);
+
+    // Admin account controls: reset password, disable, enable, revoke sessions, delete
+    const resetAccount = await client.resetAdminAccountPassword(registeredMember.actor.id, {
+      newPassword: "reset-member-password-789",
+    });
+    expect(resetAccount.activeSessionCount).toBe(0);
+
+    const disabledAccount = await client.disableAdminAccount(registeredMember.actor.id);
+    expect(disabledAccount.disabledAt).not.toBeNull();
+
+    const enabledAccount = await client.enableAdminAccount(registeredMember.actor.id);
+    expect(enabledAccount.disabledAt).toBeNull();
+
+    const revokedSessions = await client.revokeAdminAccountSessions(registeredMember.actor.id);
+    expect(revokedSessions.revokedCount).toBe(0);
+
+    await client.deleteAdminAccount(registeredMember.actor.id);
+    const remainingAccounts = await client.listAdminAccounts();
+    expect(remainingAccounts.some((acc) => acc.id === registeredMember.actor.id)).toBe(false);
+
     // Logout
     const loggedOut = await client.logout();
-    expect(loggedOut).toEqual({ authEnabled: true, authenticated: false });
+    expect(loggedOut).toEqual({
+      state: "unauthenticated",
+      actor: null,
+      effectiveProfile: null,
+      isImpersonating: false,
+    });
 
     // Guardrail: every method on HumApiClient MUST be covered against the real Hono server.
     const allClientMethods = Object.keys(rawClient)

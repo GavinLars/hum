@@ -3,8 +3,8 @@ import {
   AlbumListSortFieldSchema,
   type ArtistListSortField,
   ArtistListSortFieldSchema,
+  type AuthUser,
   type PlaylistSummary,
-  type Profile,
   type SmartPlaylist,
   type SortDirection,
   type Tag,
@@ -175,6 +175,7 @@ export interface AppHeaderProps {
   readonly sortBy: TrackListSortField;
   readonly sortDirection: SortDirection;
   readonly isOnline: boolean;
+  readonly isAdmin?: boolean | undefined;
   readonly pendingPreferenceCount: number;
   readonly isSyncingPreferences: boolean;
   readonly tags: readonly Tag[];
@@ -197,8 +198,7 @@ export interface AppHeaderProps {
   readonly onSelectTag: (tagName: string | null) => void;
   readonly onDismissError: () => void;
   readonly librarySettings?: LibrarySettingsController | undefined;
-  readonly activeProfile?: Profile | null | undefined;
-  readonly onOpenProfilePicker?: (() => void) | undefined;
+  readonly effectiveProfile?: AuthUser | null | undefined;
   readonly onOpenHiddenLiveDrawer?: (() => void) | undefined;
   readonly onOpenFamilyModeDrawer?: (() => void) | undefined;
 }
@@ -222,6 +222,7 @@ export function AppHeader({
   sortBy,
   sortDirection,
   isOnline,
+  isAdmin = false,
   pendingPreferenceCount,
   isSyncingPreferences,
   tags,
@@ -244,8 +245,7 @@ export function AppHeader({
   onSelectTag,
   onDismissError,
   librarySettings,
-  activeProfile,
-  onOpenProfilePicker,
+  effectiveProfile,
   onOpenHiddenLiveDrawer,
   onOpenFamilyModeDrawer,
 }: AppHeaderProps): React.JSX.Element {
@@ -253,7 +253,8 @@ export function AppHeader({
   const isArtistsGrid = showLibraryBrowseSwitcher && libraryBrowseMode === "artists";
   const showSearchAndSort = showLibraryTrackList && !isBrowseDetailOpen;
   const showMobileUpload =
-    (activeSection === "library" && !isBrowseDetailOpen) || activeSection === "settings";
+    isAdmin &&
+    ((activeSection === "library" && !isBrowseDetailOpen) || activeSection === "settings");
   const showTopBarControls = showSearchAndSort || showMobileUpload;
   const searchPlaceholder = isAlbumsGrid
     ? "Filter albums or artists…"
@@ -282,8 +283,16 @@ export function AppHeader({
                 className="family-mode-header-pill"
                 disabled={!isOnline}
                 onClick={onOpenFamilyModeDrawer ?? onOpenSettings}
-                aria-label="Family Mode active — manage explicit and clean tracks"
-                title="Family Mode is active — click to manage explicit and clean tracks"
+                aria-label={
+                  onOpenFamilyModeDrawer
+                    ? "Family Mode active — manage explicit and clean tracks"
+                    : "Family Mode active — open Settings"
+                }
+                title={
+                  onOpenFamilyModeDrawer
+                    ? "Family Mode is active — click to manage explicit and clean tracks"
+                    : "Family Mode is active — click to open Settings"
+                }
               >
                 <ShieldCheck size={13} />
                 <span>Family Mode</span>
@@ -349,18 +358,17 @@ export function AppHeader({
             >
               <Settings size={18} />
             </button>
-            {activeProfile && onOpenProfilePicker ? (
+            {effectiveProfile ? (
               <button
                 type="button"
                 className="top-bar-profile-btn"
-                disabled={!isOnline}
-                onClick={onOpenProfilePicker}
-                aria-label={`Switch Profile (current: ${activeProfile.name})`}
-                title={`Profile: ${activeProfile.name} — Switch Profile`}
+                onClick={onOpenSettings}
+                aria-label={`Signed in as ${effectiveProfile.name}. Open Settings`}
+                title={`Account: ${effectiveProfile.name}`}
               >
                 <ProfileAvatar
-                  name={activeProfile.name}
-                  avatarColor={activeProfile.avatarColor}
+                  name={effectiveProfile.name}
+                  avatarColor={effectiveProfile.avatarColor}
                   size="xs"
                 />
               </button>

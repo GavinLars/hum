@@ -49,12 +49,13 @@ export interface DesktopExpandedPlayerProps {
   readonly eqProfileName: string;
   readonly isOnline: boolean;
   readonly isAuthenticated: boolean;
+  readonly isAdmin?: boolean | undefined;
   readonly getCachedLyrics?: ((trackId: string) => Promise<Lyrics | null>) | undefined;
   readonly onClose: () => void;
   readonly onToggleEq: () => void;
   readonly onPreferenceChange: (track: Track, next: Preference) => void;
   readonly onToggleVibe?: ((track: Track, vibeId: VibeId) => Promise<void>) | undefined;
-  readonly onEditMetadata: (track: Track) => void;
+  readonly onEditMetadata?: ((track: Track) => void) | undefined;
   readonly onAddToPlaylist?: ((track: Track) => void) | undefined;
   readonly onSaveQueueAsPlaylist?: ((tracks: readonly Track[]) => void) | undefined;
   readonly onNavigateToArtist?: ((artistName: string) => void) | undefined;
@@ -69,6 +70,7 @@ export function DesktopExpandedPlayer({
   eqProfileName,
   isOnline,
   isAuthenticated,
+  isAdmin = false,
   getCachedLyrics,
   onClose,
   onToggleEq,
@@ -132,7 +134,7 @@ export function DesktopExpandedPlayer({
   const hasRightPanel = effectiveShowLyrics || showQueue;
   const bothPanelsOpen = effectiveShowLyrics && showQueue;
   const bodyLayout = bothPanelsOpen ? "both" : hasRightPanel ? "single" : "solo";
-  const canFixLyrics = isOnline && isAuthenticated;
+  const canFixLyrics = isOnline && isAuthenticated && isAdmin;
 
   return (
     <dialog
@@ -326,15 +328,17 @@ export function DesktopExpandedPlayer({
                     <FolderPlus size={16} />
                   </button>
                 ) : null}
-                <button
-                  type="button"
-                  className="icon-btn desktop-expanded-action-btn"
-                  title="Edit Track Metadata"
-                  aria-label="Edit current track metadata"
-                  onClick={() => onEditMetadata(currentTrack)}
-                >
-                  <Pencil size={16} />
-                </button>
+                {onEditMetadata ? (
+                  <button
+                    type="button"
+                    className="icon-btn desktop-expanded-action-btn"
+                    title="Edit Track Metadata"
+                    aria-label="Edit current track metadata"
+                    onClick={() => onEditMetadata(currentTrack)}
+                  >
+                    <Pencil size={16} />
+                  </button>
+                ) : null}
               </div>
             </div>
 

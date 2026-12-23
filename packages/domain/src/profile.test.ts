@@ -46,23 +46,44 @@ describe("@hum/domain Profile schemas and helpers", () => {
     expect(ProfilePinSchema.safeParse("1234\n").success).toBe(false);
   });
 
-  it("validates ProfileSchema and rejects unknown fields such as pinHash", () => {
+  it("validates ProfileSchema and rejects unknown fields such as passwordHash, pinHash, and tokenHash", () => {
     const valid = {
       id: "default",
+      username: "gavin",
       name: "Gavin",
       avatarColor: "indigo",
+      role: "admin",
+      hasPassword: true,
       hasPin: false,
       isDefault: true,
+      disabledAt: null,
       createdAt: "2026-12-22T12:00:00.000Z",
       updatedAt: "2026-12-22T12:00:00.000Z",
     };
     expect(ProfileSchema.parse(valid)).toEqual(valid);
+    expect(ProfileSchema.parse({ ...valid, username: null, role: "member" })).toEqual({
+      ...valid,
+      username: null,
+      role: "member",
+    });
 
-    // Strict schema must never allow leaking pinHash onto Profile objects.
+    // Strict schema must never allow leaking secret hashes onto Profile objects.
     expect(
       ProfileSchema.safeParse({
         ...valid,
         pinHash: "scrypt$salt$hash",
+      }).success,
+    ).toBe(false);
+    expect(
+      ProfileSchema.safeParse({
+        ...valid,
+        passwordHash: "scrypt$salt$hash",
+      }).success,
+    ).toBe(false);
+    expect(
+      ProfileSchema.safeParse({
+        ...valid,
+        tokenHash: "sha256-token-hash",
       }).success,
     ).toBe(false);
 

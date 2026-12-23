@@ -11,6 +11,7 @@ function hasCompletedLoudnessAnalysis(analysis: TrackAudioAnalysis): boolean {
 export interface UseTrackAudioAnalysisOptions {
   readonly apiClient: HumApiClient;
   readonly canSync: boolean;
+  readonly canAnalyze?: boolean | undefined;
   readonly currentTrackId: string | null;
   readonly shouldAutoAnalyze: boolean;
   readonly onError: (message: string) => void;
@@ -32,6 +33,7 @@ export interface TrackAudioAnalysisController {
 export function useTrackAudioAnalysis({
   apiClient,
   canSync,
+  canAnalyze = false,
   currentTrackId,
   shouldAutoAnalyze,
   onError,
@@ -108,7 +110,11 @@ export function useTrackAudioAnalysis({
           return;
         }
 
-        if (!shouldAutoAnalyze || attemptedFailedTrackIdsRef.current.has(targetTrackId)) {
+        if (
+          !canAnalyze ||
+          !shouldAutoAnalyze ||
+          attemptedFailedTrackIdsRef.current.has(targetTrackId)
+        ) {
           return;
         }
 
@@ -142,10 +148,10 @@ export function useTrackAudioAnalysis({
     return () => {
       controller.abort();
     };
-  }, [apiClient, canSync, currentTrackId, shouldAutoAnalyze]);
+  }, [apiClient, canAnalyze, canSync, currentTrackId, shouldAutoAnalyze]);
 
   const refreshLibraryAnalysisStatus = useCallback(async (): Promise<void> => {
-    if (!canSync) {
+    if (!canAnalyze) {
       return;
     }
     try {
@@ -156,10 +162,10 @@ export function useTrackAudioAnalysis({
     } catch {
       // Leave previous status intact on transient polling failures.
     }
-  }, [apiClient, canSync]);
+  }, [apiClient, canAnalyze]);
 
   const startLibraryAnalysis = useCallback(async (): Promise<void> => {
-    if (!canSync) {
+    if (!canAnalyze) {
       return;
     }
     setIsStartingLibraryAnalysis(true);
@@ -175,13 +181,13 @@ export function useTrackAudioAnalysis({
         setIsStartingLibraryAnalysis(false);
       }
     }
-  }, [apiClient, canSync, onError]);
+  }, [apiClient, canAnalyze, onError]);
 
   const isBatchRunning = libraryAnalysisStatus?.state === "running";
 
   // Poll library batch analysis status while a background run is active.
   useEffect(() => {
-    if (!canSync || !isBatchRunning) {
+    if (!canAnalyze || !isBatchRunning) {
       return;
     }
 
@@ -221,7 +227,7 @@ export function useTrackAudioAnalysis({
       clearInterval(timer);
       controller.abort();
     };
-  }, [apiClient, canSync, isBatchRunning]);
+  }, [apiClient, canAnalyze, isBatchRunning]);
 
   return useMemo(
     () => ({

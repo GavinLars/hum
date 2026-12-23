@@ -1,6 +1,7 @@
 import type { HumDatabase } from "@hum/db";
 import { ApplyMetadataCleanupInputSchema } from "@hum/domain";
 import { Hono } from "hono";
+import { requireAdminMiddleware } from "../account-auth.js";
 import {
   IdParamSchema,
   MetadataCleanupHistoryQuerySchema,
@@ -15,6 +16,7 @@ export interface MetadataCleanupRoutesDeps {
 
 export function createMetadataCleanupRoutes({ db }: MetadataCleanupRoutesDeps): Hono {
   const routes = new Hono();
+  routes.use("/metadata-cleanup/*", requireAdminMiddleware());
 
   routes.get("/metadata-cleanup/plan", (c) => {
     const plan = db.metadataCleanup.getPlan();

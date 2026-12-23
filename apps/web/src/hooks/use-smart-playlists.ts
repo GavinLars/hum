@@ -1,5 +1,5 @@
 import type { OfflineBundle, SmartPlaylist, Track } from "@hum/domain";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type CreateSmartPlaylistInput, type HumApiClient, defaultApiClient } from "../api/client";
 
 export type SmartPlaylistBuilderMode = "closed" | "create" | "edit";
@@ -83,14 +83,29 @@ export function useSmartPlaylists(options: UseSmartPlaylistsOptions): SmartPlayl
     EMPTY_SMART_PLAYLIST_TRACKS,
   );
   const [tracksRefreshNonce, setTracksRefreshNonce] = useState(0);
+  const listReqVersionRef = useRef(0);
 
   const refreshList = useCallback((): void => {
-    if (!isAuthenticated || !isOnline) {
+    listReqVersionRef.current += 1;
+    const reqVersion = listReqVersionRef.current;
+    if (!isAuthenticated) {
+      setSmartPlaylists([]);
+      setSelectedPlaylistId(null);
+      setBuilderMode("closed");
+      setBuilderSeedDraft(null);
+      setTracksState(EMPTY_SMART_PLAYLIST_TRACKS);
+      return;
+    }
+    if (!isOnline) {
       return;
     }
     void apiClient
       .listSmartPlaylists()
-      .then((items) => setSmartPlaylists(items))
+      .then((items) => {
+        if (listReqVersionRef.current === reqVersion) {
+          setSmartPlaylists(items);
+        }
+      })
       .catch(() => {
         // Non-fatal when offline; previously loaded list stays visible.
       });

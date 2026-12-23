@@ -37,6 +37,9 @@ const REQUIRED_GITIGNORE_ENTRIES = [
   ".venv-clean-audio/",
   ".venv-lyrics/",
   "data/clean-variants/",
+  "apps/ios/Hum.xcodeproj/",
+  "apps/ios/Config/Signing.local.xcconfig",
+  "apps/ios/Config/ExportOptions.plist",
 ];
 const FORBIDDEN_EXPLICIT_BADGE_CLASS_PATTERN =
   /\b(?:explicit-badge|content-rating-explicit-badge|content-rating-clean-badge)\b/;
@@ -912,6 +915,332 @@ async function checkCrossRuntimeCleanAudioContracts(errors) {
       `DJ scoring bounds check failed: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
+
+  // 7. Verify Account Auth, Admin RBAC, secret-hash non-leakage, and AudioQualityTier single-source invariants (Spec 008 / Retro 008).
+  const accountAuthPath = "apps/server/src/account-auth.ts";
+  try {
+    const accountAuthSrc = await readFile(accountAuthPath, "utf8");
+    const accountAuthAst = ts.createSourceFile(
+      accountAuthPath,
+      accountAuthSrc,
+      ts.ScriptTarget.Latest,
+      true,
+    );
+    let accessesEffectiveProfileRole = false;
+    function scanAccountAuth(node) {
+      if (
+        ts.isPropertyAccessExpression(node) &&
+        node.name.text === "role" &&
+        node.expression.getText(accountAuthAst).endsWith("effectiveProfile")
+      ) {
+        accessesEffectiveProfileRole = true;
+      }
+      ts.forEachChild(node, scanAccountAuth);
+    }
+    scanAccountAuth(accountAuthAst);
+    if (
+      !accountAuthSrc.includes('authCtx.actor.role !== "admin"') ||
+      accessesEffectiveProfileRole
+    ) {
+      errors.push(
+        `${accountAuthPath}: requireAdminMiddleware must check actor.role === "admin" and never trust effectiveProfile.role`,
+      );
+    }
+    if (!accountAuthSrc.includes("expectedSessionId")) {
+      errors.push(
+        `${accountAuthPath}: impersonation cookies must be cryptographically bound to AccountSession.id`,
+      );
+    }
+  } catch (err) {
+    errors.push(
+      `Account auth middleware check failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+
+  const adminProtectedRouteFiles = [
+    "apps/server/src/routes/admin-accounts.ts",
+    "apps/server/src/routes/profiles.ts",
+    "apps/server/src/routes/library.ts",
+    "apps/server/src/routes/metadata-cleanup.ts",
+    "apps/server/src/routes/metadata.ts",
+    "apps/server/src/routes/vibes.ts",
+    "apps/server/src/routes/family-mode.ts",
+    "apps/server/src/routes/tags.ts",
+    "apps/server/src/routes/tracks.ts",
+    "apps/server/src/routes/eq.ts",
+  ];
+  for (const routeFile of adminProtectedRouteFiles) {
+    try {
+      const routeSrc = await readFile(routeFile, "utf8");
+      if (!routeSrc.includes("requireAdminMiddleware")) {
+        errors.push(
+          `${routeFile}: admin-bearing route module must import and enforce requireAdminMiddleware`,
+        );
+      }
+    } catch (err) {
+      errors.push(
+        `Admin RBAC route check failed for ${routeFile}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  // Verify no HTTP route file references raw DB secret hash columns, and auth/admin routes enforce no-store + rate limits.
+  const serverRoutesDir = "apps/server/src/routes";
+  try {
+    const routeEntries = await readdir(serverRoutesDir, { withFileTypes: true });
+    for (const entry of routeEntries) {
+      if (!entry.isFile() || !entry.name.endsWith(".ts") || entry.name.endsWith(".test.ts")) {
+        continue;
+      }
+      const relRoutePath = `${serverRoutesDir}/${entry.name}`;
+      const routeSrc = await readFile(relRoutePath, "utf8");
+      if (/\b(?:password_hash|token_hash|code_hash|pin_hash)\b/.test(routeSrc)) {
+        errors.push(
+          `${relRoutePath}: must never reference raw secret hash columns (password_hash/token_hash/code_hash/pin_hash) in HTTP routes`,
+        );
+      }
+    }
+
+    const authRoutesSrc = await readFile("apps/server/src/routes/auth.ts", "utf8");
+    if (
+      !authRoutesSrc.includes("no-store") ||
+      !authRoutesSrc.includes("checkLoginRateLimit") ||
+      !authRoutesSrc.includes("checkRegisterRateLimit") ||
+      !authRoutesSrc.includes("checkSetupAdminRateLimit")
+    ) {
+      errors.push(
+        "apps/server/src/routes/auth.ts: must enforce Cache-Control: no-store and rate limits on login, register, and setup-admin",
+      );
+    }
+    const adminRoutesSrc = await readFile("apps/server/src/routes/admin-accounts.ts", "utf8");
+    if (!adminRoutesSrc.includes("no-store")) {
+      errors.push("apps/server/src/routes/admin-accounts.ts: must enforce Cache-Control: no-store");
+    }
+  } catch (err) {
+    errors.push(
+      `Server route secret-hygiene check failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+
+  // Verify AudioQualityTier single-source schema usage & FFmpeg sandbox flags.
+  try {
+    const mediaProfileSrc = await readFile("packages/media-streamer/src/profile.ts", "utf8");
+    if (
+      !mediaProfileSrc.includes("AudioQualityTierSchema") ||
+      !mediaProfileSrc.includes('"-protocol_whitelist"') ||
+      !mediaProfileSrc.includes('"-format_whitelist"')
+    ) {
+      errors.push(
+        "packages/media-streamer/src/profile.ts: must use canonical AudioQualityTierSchema from @hum/domain and enforce FFmpeg -protocol_whitelist/-format_whitelist",
+      );
+    }
+    const serverSchemasSrc = await readFile("apps/server/src/schemas.ts", "utf8");
+    if (!serverSchemasSrc.includes("AudioQualityTierSchema")) {
+      errors.push(
+        "apps/server/src/schemas.ts: StreamTrackQuerySchema must use canonical AudioQualityTierSchema from @hum/domain",
+      );
+    }
+    const trackRoutesSrc = await readFile("apps/server/src/routes/tracks.ts", "utf8");
+    if (!trackRoutesSrc.includes("resolveAudioQualityTier")) {
+      errors.push(
+        "apps/server/src/routes/tracks.ts: must derive X-Hum-Audio-Quality via @hum/media-streamer resolveAudioQualityTier",
+      );
+    }
+  } catch (err) {
+    errors.push(
+      `AudioQualityTier guardrail check failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+}
+
+async function collectSwiftFiles(dirPath) {
+  const files = [];
+  let entries;
+  try {
+    entries = await readdir(dirPath, { withFileTypes: true });
+  } catch {
+    return files;
+  }
+  for (const entry of entries) {
+    const fullPath = path.join(dirPath, entry.name);
+    if (entry.isDirectory()) {
+      files.push(...(await collectSwiftFiles(fullPath)));
+    } else if (entry.isFile() && entry.name.endsWith(".swift")) {
+      files.push(fullPath);
+    }
+  }
+  return files;
+}
+
+const FORBIDDEN_IOS_COPY_PATTERNS = [
+  ...FORBIDDEN_CONSUMER_COPY_PATTERNS,
+  { label: "OSStatus", pattern: /\bOSStatus\b/ },
+  { label: "Application Support", pattern: /\bApplication Support\b/ },
+];
+
+async function checkIosNativeInvariants(errors) {
+  const swiftRoots = ["apps/ios/HumApp", "apps/ios/Packages/HumKit/Sources"];
+  const swiftFiles = [];
+  for (const root of swiftRoots) {
+    swiftFiles.push(...(await collectSwiftFiles(root)));
+  }
+
+  for (const filePath of swiftFiles) {
+    const relPosixPath = toPosixRelative(filePath);
+    const content = await readFile(filePath, "utf8");
+    const lines = content.split(/\r?\n/);
+
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i] ?? "";
+      const trimmed = line.trim();
+      if (trimmed.startsWith("//") || trimmed.startsWith("/*") || trimmed.startsWith("*")) {
+        continue;
+      }
+
+      // 1. Canonical glossary terms in non-test Swift declarations.
+      const declMatch =
+        /\b(?:struct|class|actor|enum|protocol|typealias|func|var|let|case)\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(
+          line,
+        );
+      if (declMatch?.[1]) {
+        const forbidden = findForbiddenGlossaryTerm(declMatch[1]);
+        if (forbidden) {
+          errors.push(
+            `${relPosixPath}:${i + 1}: forbidden glossary synonym "${declMatch[1]}" (matched "${forbidden}"); use canonical docs/glossary.md terms`,
+          );
+        }
+      }
+
+      // 2. Bearer tokens / passwords must NEVER be stored in UserDefaults.
+      if (
+        /\b(?:UserDefaults|userDefaults)\b/.test(line) &&
+        /\b(?:token|bearer|password|secret)\b/i.test(line)
+      ) {
+        errors.push(
+          `${relPosixPath}:${i + 1}: forbidden credential/token reference in UserDefaults (Bearer tokens must live strictly in Keychain)`,
+        );
+      }
+
+      // 3. Consumer-facing copy in HumApp must not leak engineering/OS jargon.
+      if (relPosixPath.startsWith("apps/ios/HumApp/")) {
+        for (const strMatch of line.matchAll(/"([^"\\]*(?:\\.[^"\\]*)*)"/g)) {
+          const literal = strMatch[1] ?? "";
+          for (const { label, pattern } of FORBIDDEN_IOS_COPY_PATTERNS) {
+            if (pattern.test(literal)) {
+              errors.push(
+                `${relPosixPath}:${i + 1}: consumer-facing iOS/CarPlay string leaks internal term "${label}"`,
+              );
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // 4. Keychain accessibility, iCloud backup exclusion, FamilyMode, Lock Screen & iOS SDK compile checks.
+  try {
+    const sessionStoreSrc = await readFile(
+      "apps/ios/Packages/HumKit/Sources/HumKit/Auth/SessionStore.swift",
+      "utf8",
+    );
+    if (!sessionStoreSrc.includes("kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly")) {
+      errors.push(
+        "apps/ios/Packages/HumKit/Sources/HumKit/Auth/SessionStore.swift: KeychainSessionStore must enforce kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly",
+      );
+    }
+
+    const nowPlayingSrc = await readFile(
+      "apps/ios/Packages/HumKit/Sources/HumKit/Audio/NowPlayingController.swift",
+      "utf8",
+    );
+    if (
+      !nowPlayingSrc.includes("skipForwardCommand.isEnabled = false") ||
+      !nowPlayingSrc.includes("skipBackwardCommand.isEnabled = false")
+    ) {
+      errors.push(
+        "apps/ios/Packages/HumKit/Sources/HumKit/Audio/NowPlayingController.swift: must explicitly keep skipForwardCommand and skipBackwardCommand disabled",
+      );
+    }
+    let inMacOsGuard = false;
+    const npLines = nowPlayingSrc.split(/\r?\n/);
+    for (let i = 0; i < npLines.length; i += 1) {
+      const trimmed = (npLines[i] ?? "").trim();
+      if (trimmed.startsWith("#if os(macOS)")) {
+        inMacOsGuard = true;
+      } else if (trimmed.startsWith("#endif")) {
+        inMacOsGuard = false;
+      } else if (trimmed.includes("infoCenter.playbackState") && !inMacOsGuard) {
+        errors.push(
+          `apps/ios/Packages/HumKit/Sources/HumKit/Audio/NowPlayingController.swift:${i + 1}: MPNowPlayingInfoCenter.playbackState is unavailable on iOS and must be wrapped in #if os(macOS)`,
+        );
+      }
+    }
+
+    const offlineStoreSrc = await readFile(
+      "apps/ios/Packages/HumKit/Sources/HumKit/Offline/OfflineStore.swift",
+      "utf8",
+    );
+    if (!offlineStoreSrc.includes("isExcludedFromBackup = true")) {
+      errors.push(
+        "apps/ios/Packages/HumKit/Sources/HumKit/Offline/OfflineStore.swift: must set URLResourceValues.isExcludedFromBackup = true on offline directories and files",
+      );
+    }
+
+    const outboxSrc = await readFile(
+      "apps/ios/Packages/HumKit/Sources/HumKit/Offline/OfflineMutationOutbox.swift",
+      "utf8",
+    );
+    if (!outboxSrc.includes("isExcludedFromBackup = true") || !outboxSrc.includes("isFlushing")) {
+      errors.push(
+        "apps/ios/Packages/HumKit/Sources/HumKit/Offline/OfflineMutationOutbox.swift: must enforce isExcludedFromBackup = true and actor-reentrant flush serialization (isFlushing)",
+      );
+    }
+
+    const offlineModelsSrc = await readFile(
+      "apps/ios/Packages/HumKit/Sources/HumKit/Offline/OfflineModels.swift",
+      "utf8",
+    );
+    if (!offlineModelsSrc.includes("X-Hum-Audio-Variant")) {
+      errors.push(
+        "apps/ios/Packages/HumKit/Sources/HumKit/Offline/OfflineModels.swift: OfflineVariantGuard must validate X-Hum-Audio-Variant fail-closed",
+      );
+    }
+
+    const engineSrc = await readFile(
+      "apps/ios/Packages/HumKit/Sources/HumKit/Audio/HumAudioEngine.swift",
+      "utf8",
+    );
+    if (!engineSrc.includes("matchesRequiredFamilyModeVariant")) {
+      errors.push(
+        "apps/ios/Packages/HumKit/Sources/HumKit/Audio/HumAudioEngine.swift: must enforce fail-closed FamilyMode variant validation before adopting gapless/repeat-one items",
+      );
+    }
+
+    const entitlementsSrc = await readFile("apps/ios/HumApp/CarPlay.entitlements", "utf8");
+    if (!entitlementsSrc.includes("com.apple.developer.carplay-audio")) {
+      errors.push(
+        "apps/ios/HumApp/CarPlay.entitlements: must declare com.apple.developer.carplay-audio entitlement",
+      );
+    }
+
+    const infoPlistSrc = await readFile("apps/ios/HumApp/Info.plist", "utf8");
+    for (const required of [
+      "CPTemplateApplicationSceneSessionRoleApplication",
+      "UIBackgroundModes",
+      "<string>audio</string>",
+      "ITSAppUsesNonExemptEncryption",
+    ]) {
+      if (!infoPlistSrc.includes(required)) {
+        errors.push(`apps/ios/HumApp/Info.plist: missing required iOS/CarPlay entry "${required}"`);
+      }
+    }
+  } catch (err) {
+    errors.push(
+      `Native iOS guardrail check failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+
+  return swiftFiles.length;
 }
 
 async function main() {
@@ -961,6 +1290,7 @@ async function main() {
 
   await checkIosViewportHtml(errors);
   await checkCrossRuntimeCleanAudioContracts(errors);
+  const swiftCount = await checkIosNativeInvariants(errors);
   const cssCount = await checkStylesheetCeilings(errors);
 
   if (errors.length > 0) {
@@ -973,7 +1303,7 @@ async function main() {
   }
 
   console.log(
-    `arch:check passed (${checkedCount} TS files, ${cssCount} CSS files: no deep imports, no raw SELECT *, canonical glossary terms, clean consumer copy, <ContentRatingBadge> containment, iOS PWA audio/viewport guards, routing/Escape/state-updater discipline, CSS manifest parity, cross-runtime clean-audio/gitignore contracts, within file-size ceilings).`,
+    `arch:check passed (${checkedCount} TS files, ${cssCount} CSS files, ${swiftCount} Swift files: no deep imports, no raw SELECT *, canonical glossary terms, clean consumer copy, <ContentRatingBadge> containment, iOS PWA & native iOS/CarPlay guards, routing/Escape/state-updater discipline, CSS manifest parity, cross-runtime clean-audio/gitignore contracts, within file-size ceilings).`,
   );
 }
 

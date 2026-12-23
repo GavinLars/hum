@@ -11,6 +11,7 @@ import type {
   PlaylistCoverStyle,
   Preference,
   ProfileAvatarColor,
+  ProfileRole,
   SortDirection,
   SortField,
   VibeId,
@@ -38,14 +39,66 @@ export const profilesTable = sqliteTable(
     isDefault: integer("is_default", { mode: "boolean" }).notNull().default(false),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
+    username: text("username"),
+    passwordHash: text("password_hash"),
+    role: text("role").$type<ProfileRole>().notNull().default("member"),
+    disabledAt: text("disabled_at"),
   },
   (table) => [
     uniqueIndex("idx_profiles_name_nocase").on(sql`${table.name} COLLATE NOCASE`),
+    uniqueIndex("idx_profiles_username_unique")
+      .on(sql`${table.username} COLLATE NOCASE`)
+      .where(sql`${table.username} IS NOT NULL`),
     check(
       "chk_profiles_avatar_color",
       sql`${table.avatarColor} IN ('indigo', 'emerald', 'rose', 'amber', 'sky', 'violet', 'teal', 'coral')`,
     ),
     check("chk_profiles_is_default", sql`${table.isDefault} IN (0, 1)`),
+    check("chk_profiles_role", sql`${table.role} IN ('admin', 'member')`),
+  ],
+);
+
+export const accountSessionsTable = sqliteTable(
+  "account_sessions",
+  {
+    id: text("id").primaryKey(),
+    profileId: text("profile_id")
+      .notNull()
+      .references(() => profilesTable.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull(),
+    deviceLabel: text("device_label").notNull().default("Unknown Device"),
+    createdAt: text("created_at").notNull(),
+    lastUsedAt: text("last_used_at").notNull(),
+    revokedAt: text("revoked_at"),
+  },
+  (table) => [
+    uniqueIndex("idx_account_sessions_token_hash").on(table.tokenHash),
+    index("idx_account_sessions_profile_revoked").on(table.profileId, table.revokedAt),
+  ],
+);
+
+export const inviteCodesTable = sqliteTable(
+  "invite_codes",
+  {
+    id: text("id").primaryKey(),
+    codeHash: text("code_hash").notNull(),
+    codePrefix: text("code_prefix").notNull(),
+    label: text("label").notNull().default(""),
+    createdByProfileId: text("created_by_profile_id")
+      .notNull()
+      .references(() => profilesTable.id, { onDelete: "cascade" }),
+    maxUses: integer("max_uses").notNull().default(1),
+    usedCount: integer("used_count").notNull().default(0),
+    expiresAt: text("expires_at"),
+    revokedAt: text("revoked_at"),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("idx_invite_codes_code_hash").on(table.codeHash),
+    index("idx_invite_codes_created_by_profile_id").on(table.createdByProfileId),
+    check("chk_invite_codes_max_uses", sql`${table.maxUses} >= 1`),
+    check("chk_invite_codes_used_count", sql`${table.usedCount} >= 0`),
+    check("chk_invite_codes_used_lte_max", sql`${table.usedCount} <= ${table.maxUses}`),
   ],
 );
 

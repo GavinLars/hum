@@ -1,6 +1,12 @@
 import {
+  type AccountAuthStatus,
+  AccountAuthStatusSchema,
+  type AudioQualityTier,
+  type AuthSessionResponse,
+  AuthSessionResponseSchema,
   type ContentRating,
   type GenreSummary,
+  type LoginInput,
   type Preference,
   type SortDirection,
   type StreamAudioVariant,
@@ -15,6 +21,12 @@ import {
   TranscodeFormatSchema,
 } from "@hum/domain";
 import { z } from "zod";
+import {
+  type AccountAndAdminApiClientMethods,
+  type ChangePasswordResponse,
+  type RevokeAccountSessionsResponse,
+  createAccountAndAdminApiMethods,
+} from "./admin-accounts-types.js";
 import {
   type AlbumPageResponse,
   AlbumPageResponseSchema,
@@ -84,6 +96,7 @@ import {
 import { type StatsApiClientMethods, createStatsApiMethods } from "./stats-types.js";
 import { type VibesApiClientMethods, createVibesApiMethods } from "./vibes-types.js";
 
+export type { ChangePasswordResponse, RevokeAccountSessionsResponse };
 export type {
   CreateListeningProfileInput,
   EstimateMissingAudioFeaturesRequestOptions,
@@ -146,15 +159,8 @@ const TrackPageResponseSchema: z.ZodType<TrackPageResponse> = z.strictObject({
   totalCount: z.int().nonnegative(),
 });
 
-export interface AuthStatusResponse {
-  readonly authEnabled: boolean;
-  readonly authenticated: boolean;
-}
-
-const AuthStatusResponseSchema: z.ZodType<AuthStatusResponse> = z.strictObject({
-  authEnabled: z.boolean(),
-  authenticated: z.boolean(),
-});
+export type AuthStatusResponse = AccountAuthStatus;
+export type AuthLoginResponse = AuthSessionResponse;
 
 const TrackEnvelopeSchema = z.strictObject({
   track: TrackSchema,
@@ -214,6 +220,8 @@ export interface TrackMetadataUpdate {
 
 export interface StreamUrlOptions {
   readonly profile?: StreamProfile | undefined;
+  readonly quality?: AudioQualityTier | undefined;
+  readonly ios?: boolean | undefined;
   readonly maxBitrateKbps?: number | undefined;
   readonly format?: TranscodeFormat | undefined;
   readonly variant?: StreamAudioVariant | undefined;
@@ -258,7 +266,8 @@ const PrewarmTrackResponseSchema: z.ZodType<PrewarmTrackResponse> = z.discrimina
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
 export interface HumApiClient
-  extends DjApiClientMethods,
+  extends AccountAndAdminApiClientMethods,
+    DjApiClientMethods,
     EqApiClientMethods,
     FamilyModeApiClientMethods,
     FeedbackNotesApiClientMethods,
@@ -276,7 +285,7 @@ export interface HumApiClient
     StatsApiClientMethods,
     VibesApiClientMethods {
   getAuthStatus(signal?: AbortSignal): Promise<AuthStatusResponse>;
-  login(passphrase: string): Promise<AuthStatusResponse>;
+  login(input: LoginInput): Promise<AuthLoginResponse>;
   logout(): Promise<AuthStatusResponse>;
   listTracks(params?: ListTracksParams, signal?: AbortSignal): Promise<TrackPageResponse>;
   listAlbums(params?: ListAlbumsParams, signal?: AbortSignal): Promise<AlbumPageResponse>;
@@ -395,6 +404,12 @@ function buildStreamOptionsQueryString(streamOptions: StreamUrlOptions = {}): st
   if (streamOptions.profile !== undefined) {
     params.set("profile", streamOptions.profile);
   }
+  if (streamOptions.quality !== undefined) {
+    params.set("quality", streamOptions.quality);
+  }
+  if (streamOptions.ios !== undefined) {
+    params.set("ios", streamOptions.ios ? "1" : "0");
+  }
   if (streamOptions.maxBitrateKbps !== undefined) {
     params.set("maxBitrateKbps", String(streamOptions.maxBitrateKbps));
   }
@@ -440,6 +455,7 @@ export function createHumApiClient(
   }
 
   return {
+    ...createAccountAndAdminApiMethods(requestJson, requestVoid),
     ...createDjApiMethods(requestJson),
     ...createEqApiMethods(requestJson, requestVoid),
     ...createFamilyModeApiMethods(requestJson),
@@ -458,22 +474,22 @@ export function createHumApiClient(
     ...createStatsApiMethods(requestJson),
     ...createVibesApiMethods(requestJson),
     getAuthStatus(signal?: AbortSignal): Promise<AuthStatusResponse> {
-      return requestJson("/api/auth/status", AuthStatusResponseSchema, {
+      return requestJson("/api/auth/status", AccountAuthStatusSchema, {
         method: "GET",
         ...(signal ? { signal } : {}),
       });
     },
 
-    login(passphrase: string): Promise<AuthStatusResponse> {
-      return requestJson("/api/auth/login", AuthStatusResponseSchema, {
+    login(input: LoginInput): Promise<AuthLoginResponse> {
+      return requestJson("/api/auth/login", AuthSessionResponseSchema, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ passphrase }),
+        body: JSON.stringify(input),
       });
     },
 
     logout(): Promise<AuthStatusResponse> {
-      return requestJson("/api/auth/logout", AuthStatusResponseSchema, {
+      return requestJson("/api/auth/logout", AccountAuthStatusSchema, {
         method: "POST",
       });
     },

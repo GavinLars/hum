@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { requireAdminMiddleware } from "../account-auth.js";
 import type { MetadataEnricher } from "../metadata-enricher.js";
 import { StartMetadataEnrichmentBodySchema, parseOptionalJsonBody } from "../schemas.js";
 
@@ -8,6 +9,7 @@ export interface MetadataRoutesDeps {
 
 export function createMetadataRoutes({ metadataEnricher }: MetadataRoutesDeps): Hono {
   const routes = new Hono();
+  routes.use("/metadata/*", requireAdminMiddleware());
 
   routes.post("/metadata/enrich", async (c) => {
     const body = await parseOptionalJsonBody(c, StartMetadataEnrichmentBodySchema, {});

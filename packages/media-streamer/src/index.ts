@@ -16,9 +16,11 @@ export {
   resolveContainedTrackFile,
 } from "./path-containment.js";
 export {
+  COMPACT_QUALITY_TRANSCODE_BITRATE_KBPS,
   DEFAULT_TRANSCODE_BITRATE_KBPS,
   type DirectStreamNegotiationReason,
   FFMPEG_ALLOWED_INPUT_FORMATS,
+  HIGH_QUALITY_TRANSCODE_BITRATE_KBPS,
   LOSSY_TRANSCODE_FLOOR_BITRATE_KBPS,
   MAX_TRANSCODE_BITRATE_KBPS,
   MIN_TRANSCODE_BITRATE_KBPS,
@@ -31,6 +33,7 @@ export {
   TRANSCODE_FORMATS,
   type TranscodeFormat,
   type TranscodedStreamNegotiationReason,
+  resolveAudioQualityTier,
   resolveStreamProfile,
 } from "./profile.js";
 export {

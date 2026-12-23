@@ -86,16 +86,74 @@ function parseOrThrow<T>(schema: z.ZodType<T>, input: unknown, context: string):
   return result.data;
 }
 
-function rowToProfile(row: typeof profilesTable.$inferSelect): Profile {
+export function rowToProfile(row: typeof profilesTable.$inferSelect): Profile {
   return ProfileSchema.parse({
     id: row.id,
+    username: row.username,
     name: row.name,
     avatarColor: row.avatarColor,
+    role: row.role,
+    hasPassword: row.passwordHash !== null && row.passwordHash.length > 0,
     hasPin: row.pinHash !== null && row.pinHash.length > 0,
     isDefault: row.isDefault,
+    disabledAt: row.disabledAt,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   });
+}
+
+export function seedNewProfileDefaults(
+  db: NodeSQLiteDatabase<HumSchema>,
+  profileId: string,
+  nowIso: string,
+): void {
+  db.insert(profileSettingsTable)
+    .values({
+      profileId,
+      familyMode: false,
+      hideLiveRecordings: false,
+      crossfadeSeconds: 0,
+      smartCrossfade: true,
+      updatedAt: nowIso,
+    })
+    .run();
+
+  // Seed built-in ListeningProfiles scoped to the new Profile.
+  for (const seed of BUILT_IN_LISTENING_PROFILES) {
+    db.insert(listeningProfilesTable)
+      .values({
+        id: `${profileId}:${seed.id}`,
+        profileId,
+        name: seed.name,
+        isBuiltIn: true,
+        hz60: seed.bands.hz60,
+        hz230: seed.bands.hz230,
+        hz910: seed.bands.hz910,
+        hz3600: seed.bands.hz3600,
+        hz14000: seed.bands.hz14000,
+        preampDb: seed.preampDb,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      })
+      .run();
+  }
+
+  // Seed built-in starter SmartPlaylists scoped to the new Profile.
+  for (const starter of BUILT_IN_STARTER_SMART_PLAYLISTS) {
+    db.insert(smartPlaylistsTable)
+      .values({
+        id: randomUUID(),
+        profileId,
+        name: starter.name,
+        ruleGroupJson: JSON.stringify(starter.ruleGroup),
+        sortField: starter.sortOrder.field,
+        sortDirection: starter.sortOrder.direction,
+        trackLimit: starter.limit,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      })
+      .run();
+  }
 }
 
 function rowToProfileSettings(row: typeof profileSettingsTable.$inferSelect): ProfileSettings {
@@ -185,62 +243,20 @@ export function createProfileRepository(
           db.insert(profilesTable)
             .values({
               id,
+              username: null,
               name: parsed.name,
               avatarColor,
+              passwordHash: null,
+              role: "member",
               pinHash,
               isDefault: false,
+              disabledAt: null,
               createdAt: nowIso,
               updatedAt: nowIso,
             })
             .run();
 
-          db.insert(profileSettingsTable)
-            .values({
-              profileId: id,
-              familyMode: false,
-              hideLiveRecordings: false,
-              crossfadeSeconds: 0,
-              smartCrossfade: true,
-              updatedAt: nowIso,
-            })
-            .run();
-
-          // Seed built-in ListeningProfiles scoped to the new Profile.
-          for (const seed of BUILT_IN_LISTENING_PROFILES) {
-            db.insert(listeningProfilesTable)
-              .values({
-                id: `${id}:${seed.id}`,
-                profileId: id,
-                name: seed.name,
-                isBuiltIn: true,
-                hz60: seed.bands.hz60,
-                hz230: seed.bands.hz230,
-                hz910: seed.bands.hz910,
-                hz3600: seed.bands.hz3600,
-                hz14000: seed.bands.hz14000,
-                preampDb: seed.preampDb,
-                createdAt: nowIso,
-                updatedAt: nowIso,
-              })
-              .run();
-          }
-
-          // Seed built-in starter SmartPlaylists scoped to the new Profile.
-          for (const starter of BUILT_IN_STARTER_SMART_PLAYLISTS) {
-            db.insert(smartPlaylistsTable)
-              .values({
-                id: randomUUID(),
-                profileId: id,
-                name: starter.name,
-                ruleGroupJson: JSON.stringify(starter.ruleGroup),
-                sortField: starter.sortOrder.field,
-                sortDirection: starter.sortOrder.direction,
-                trackLimit: starter.limit,
-                createdAt: nowIso,
-                updatedAt: nowIso,
-              })
-              .run();
-          }
+          seedNewProfileDefaults(db, id, nowIso);
 
           const persisted = db.select().from(profilesTable).where(eq(profilesTable.id, id)).get();
           if (!persisted) {

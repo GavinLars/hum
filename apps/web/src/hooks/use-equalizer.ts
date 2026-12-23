@@ -27,6 +27,7 @@ export interface UseEqualizerOptions {
   readonly apiClient?: HumApiClient | undefined;
   readonly profileId?: string | undefined;
   readonly isAuthenticated: boolean;
+  readonly isAdmin?: boolean | undefined;
   readonly isOnline: boolean;
   readonly currentTrackId: string | null;
   readonly getAudioElement: () => HTMLAudioElement;
@@ -70,6 +71,7 @@ export function useEqualizer({
   apiClient = defaultApiClient,
   profileId = DEFAULT_PROFILE_ID,
   isAuthenticated,
+  isAdmin = false,
   isOnline,
   currentTrackId,
   getAudioElement,
@@ -169,6 +171,7 @@ export function useEqualizer({
   const analysis = useTrackAudioAnalysis({
     apiClient,
     canSync: canPersist,
+    canAnalyze: canPersist && isAdmin,
     currentTrackId,
     shouldAutoAnalyze: autoEqEnabled || loudnessNormalizationEnabled,
     onError: handleAnalysisError,

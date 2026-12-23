@@ -4,7 +4,8 @@ import path from "node:path";
 import { type HumDatabase, openHumDatabase } from "@hum/db";
 import { DEFAULT_PROFILE_ID } from "@hum/domain";
 import { afterEach, describe, expect, it } from "vitest";
-import { PROFILE_COOKIE_NAME, createServerApp, hashProfilePin, verifyProfilePin } from "./index.js";
+import { IMPERSONATE_COOKIE_NAME, hashProfilePin, verifyProfilePin } from "./index.js";
+import { createAuthenticatedServerApp } from "./test-auth-helpers.js";
 
 const openDatabases: HumDatabase[] = [];
 const tempDirs: string[] = [];
@@ -87,7 +88,7 @@ describe("Profile PIN crypto helpers", () => {
 describe("Profile session API, PIN security & HTTP route isolation", () => {
   it("enforces PIN validation, constant-time verification, cookie flags, forged/stale fallback, and zero pin_hash exposure", async () => {
     const db = openTestDb();
-    const { app } = createServerApp({ db });
+    const { app, adminCookie } = await createAuthenticatedServerApp({ db });
 
     // 1. Default listing starts with Gavin and never exposes pin_hash
     const listInitialRes = await app.request("/api/profiles");
@@ -132,7 +133,7 @@ describe("Profile session API, PIN security & HTTP route isolation", () => {
       body: JSON.stringify({ pin: "48" }),
     });
     expect(malformedSelectRes.status).toBe(400);
-    expect(extractCookiePair(malformedSelectRes, PROFILE_COOKIE_NAME)).toBeNull();
+    expect(extractCookiePair(malformedSelectRes, IMPERSONATE_COOKIE_NAME)).toBeNull();
 
     // 5. Selecting PIN-protected profile with missing or wrong PIN -> 401 and no cookie issued
     const missingPinRes = await app.request(`/api/profiles/${brotherId}/select`, {
@@ -141,7 +142,7 @@ describe("Profile session API, PIN security & HTTP route isolation", () => {
       body: JSON.stringify({}),
     });
     expect(missingPinRes.status).toBe(401);
-    expect(extractCookiePair(missingPinRes, PROFILE_COOKIE_NAME)).toBeNull();
+    expect(extractCookiePair(missingPinRes, IMPERSONATE_COOKIE_NAME)).toBeNull();
 
     const wrongPinRes = await app.request(`/api/profiles/${brotherId}/select`, {
       method: "POST",
@@ -149,17 +150,17 @@ describe("Profile session API, PIN security & HTTP route isolation", () => {
       body: JSON.stringify({ pin: "0000" }),
     });
     expect(wrongPinRes.status).toBe(401);
-    expect(extractCookiePair(wrongPinRes, PROFILE_COOKIE_NAME)).toBeNull();
+    expect(extractCookiePair(wrongPinRes, IMPERSONATE_COOKIE_NAME)).toBeNull();
 
     // 6. Forged unsigned cookie attempting to bypass PIN falls back safely to default profile
     const forgedRes = await app.request("/api/profiles", {
-      headers: { Cookie: `${PROFILE_COOKIE_NAME}=${brotherId}` },
+      headers: { Cookie: `${IMPERSONATE_COOKIE_NAME}=${brotherId}` },
     });
     expect(forgedRes.status).toBe(200);
     const forgedBody = (await forgedRes.json()) as { activeProfileId: string };
     expect(forgedBody.activeProfileId).toBe(DEFAULT_PROFILE_ID);
 
-    // 7. Correct PIN issues HttpOnly, SameSite=Lax, Secure (on HTTPS) cookie
+    // 7. Correct PIN issues HttpOnly, SameSite=Lax, Secure (on HTTPS) impersonation cookie
     const selectHttpsRes = await app.request(`/api/profiles/${brotherId}/select`, {
       method: "POST",
       headers: {
@@ -178,7 +179,7 @@ describe("Profile session API, PIN security & HTTP route isolation", () => {
 
     const setCookies = getAllSetCookieHeaders(selectHttpsRes);
     const profileSetCookie = setCookies.find((header) =>
-      header.startsWith(`${PROFILE_COOKIE_NAME}=`),
+      header.startsWith(`${IMPERSONATE_COOKIE_NAME}=`),
     );
     expect(profileSetCookie).toBeDefined();
     expect(profileSetCookie).toMatch(/HttpOnly/i);
@@ -186,20 +187,30 @@ describe("Profile session API, PIN security & HTTP route isolation", () => {
     expect(profileSetCookie).toMatch(/Secure/i);
     expect(profileSetCookie).toMatch(/Path=\//i);
 
-    const brotherCookie = extractCookiePair(selectHttpsRes, PROFILE_COOKIE_NAME);
+    const brotherCookie = extractCookiePair(selectHttpsRes, IMPERSONATE_COOKIE_NAME);
     expect(brotherCookie).not.toBeNull();
 
-    // 8. Signed cookie persists across simulated server restart against the same DB
-    const restarted = createServerApp({ db });
-    const afterRestartRes = await restarted.app.request("/api/profiles", {
-      headers: { Cookie: brotherCookie ?? "" },
+    // 8. Signed cookie persists across simulated server restart for the same AccountSession,
+    //    and is rejected if replayed against a different AccountSession
+    const restarted = await createAuthenticatedServerApp({ db });
+    const afterRestartRes = await restarted.rawApp.request("/api/profiles", {
+      headers: { Cookie: `${adminCookie}; ${brotherCookie ?? ""}` },
     });
     expect(afterRestartRes.status).toBe(200);
     const afterRestartBody = (await afterRestartRes.json()) as { activeProfileId: string };
     expect(afterRestartBody.activeProfileId).toBe(brotherId);
 
-    // 9. PIN authorization on PATCH / DELETE + cookie revocation on PIN rotation
-    // 9a. Unauthenticated cross-profile PATCH and DELETE on PIN-protected Brother are rejected (401)
+    const crossSessionReplayRes = await restarted.app.request("/api/profiles", {
+      headers: { Cookie: brotherCookie ?? "" },
+    });
+    expect(crossSessionReplayRes.status).toBe(200);
+    const crossSessionReplayBody = (await crossSessionReplayRes.json()) as {
+      activeProfileId: string;
+    };
+    expect(crossSessionReplayBody.activeProfileId).toBe(DEFAULT_PROFILE_ID);
+
+    // 9. PIN authorization on PATCH / DELETE
+    // 9a. Cross-profile PATCH and DELETE on PIN-protected Brother without currentPin are rejected (401)
     const unauthPatchRes = await app.request(`/api/profiles/${brotherId}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -212,7 +223,7 @@ describe("Profile session API, PIN security & HTTP route isolation", () => {
     });
     expect(unauthDeleteRes.status).toBe(401);
 
-    // 9b. Authorized PATCH by active Brother session rotates PIN, refreshes active cookie, and revokes old cookies
+    // 9b. Authorized PATCH while impersonating Brother rotates PIN
     const patchPinRes = await app.request(`/api/profiles/${brotherId}`, {
       method: "PATCH",
       headers: {
@@ -228,23 +239,6 @@ describe("Profile session API, PIN security & HTTP route isolation", () => {
     assertNoPinHashLeaked(patchedBody);
     expect(patchedBody.profile.name).toBe("Alex");
     expect(patchedBody.profile.hasPin).toBe(true);
-
-    // Pre-rotation cookie from another device is immediately revoked and falls back to default
-    const revokedCookieRes = await app.request("/api/profiles", {
-      headers: { Cookie: brotherCookie ?? "" },
-    });
-    expect(((await revokedCookieRes.json()) as { activeProfileId: string }).activeProfileId).toBe(
-      DEFAULT_PROFILE_ID,
-    );
-
-    const rotatedBrotherCookie = extractCookiePair(patchPinRes, PROFILE_COOKIE_NAME);
-    expect(rotatedBrotherCookie).not.toBeNull();
-    const activeRotatedRes = await app.request("/api/profiles", {
-      headers: { Cookie: rotatedBrotherCookie ?? "" },
-    });
-    expect(((await activeRotatedRes.json()) as { activeProfileId: string }).activeProfileId).toBe(
-      brotherId,
-    );
 
     const oldPinRes = await app.request(`/api/profiles/${brotherId}/select`, {
       method: "POST",
@@ -274,17 +268,17 @@ describe("Profile session API, PIN security & HTTP route isolation", () => {
       method: "POST",
     });
     expect(noPinSelectRes.status).toBe(200);
-    const unlockedBrotherCookie = extractCookiePair(noPinSelectRes, PROFILE_COOKIE_NAME);
+    const unlockedBrotherCookie = extractCookiePair(noPinSelectRes, IMPERSONATE_COOKIE_NAME);
     expect(unlockedBrotherCookie).not.toBeNull();
 
-    // 10. Deleting active profile clears hum_profile_id cookie; stale cookie falls back safely
+    // 10. Deleting active impersonated profile clears impersonation cookie; stale cookie falls back safely
     const deleteActiveRes = await app.request(`/api/profiles/${brotherId}`, {
       method: "DELETE",
       headers: { Cookie: unlockedBrotherCookie ?? "" },
     });
     expect(deleteActiveRes.status).toBe(204);
     const clearedSetCookie = getAllSetCookieHeaders(deleteActiveRes).find((header) =>
-      header.startsWith(`${PROFILE_COOKIE_NAME}=`),
+      header.startsWith(`${IMPERSONATE_COOKIE_NAME}=`),
     );
     expect(clearedSetCookie).toBeDefined();
     expect(clearedSetCookie).toMatch(/Max-Age=0/i);
@@ -296,7 +290,7 @@ describe("Profile session API, PIN security & HTTP route isolation", () => {
     const staleBody = (await staleCookieRes.json()) as { activeProfileId: string };
     expect(staleBody.activeProfileId).toBe(DEFAULT_PROFILE_ID);
 
-    // 11. Deleting the last remaining profile returns 409 CONFLICT
+    // 11. Deleting your own admin account returns 409 CONFLICT
     const deleteLastRes = await app.request(`/api/profiles/${DEFAULT_PROFILE_ID}`, {
       method: "DELETE",
     });
@@ -306,7 +300,7 @@ describe("Profile session API, PIN security & HTTP route isolation", () => {
   it("rate-limits repeated failed PIN attempts with 429 + Retry-After and resets after cooldown", async () => {
     const db = openTestDb();
     let nowMs = 1_700_000_000_000;
-    const { app } = createServerApp({ db, profileSessionNow: () => nowMs });
+    const { app } = await createAuthenticatedServerApp({ db, profileSessionNow: () => nowMs });
 
     const createRes = await app.request("/api/profiles", {
       method: "POST",
@@ -400,9 +394,9 @@ describe("Profile session API, PIN security & HTTP route isolation", () => {
       },
     });
 
-    const { app } = createServerApp({ db });
+    const { app } = await createAuthenticatedServerApp({ db });
 
-    // Create second profile ("Brother") and obtain its cookie
+    // Create second profile ("Brother") and obtain its impersonation cookie
     const brotherCreateRes = await app.request("/api/profiles", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -415,7 +409,7 @@ describe("Profile session API, PIN security & HTTP route isolation", () => {
       method: "POST",
     });
     expect(brotherSelectRes.status).toBe(200);
-    const brotherCookie = extractCookiePair(brotherSelectRes, PROFILE_COOKIE_NAME);
+    const brotherCookie = extractCookiePair(brotherSelectRes, IMPERSONATE_COOKIE_NAME);
     expect(brotherCookie).not.toBeNull();
     const brotherHeaders = { Cookie: brotherCookie ?? "" };
 

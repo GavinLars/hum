@@ -18,8 +18,10 @@ import { deflateSync } from "node:zlib";
 import type { LibraryRoot } from "@hum/domain";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  COMPACT_QUALITY_TRANSCODE_BITRATE_KBPS,
   DEFAULT_MAX_TRANSCODE_CACHE_BYTES,
   FFMPEG_ALLOWED_IMAGE_INPUT_FORMATS,
+  HIGH_QUALITY_TRANSCODE_BITRATE_KBPS,
   LOSSY_TRANSCODE_FLOOR_BITRATE_KBPS,
   MediaStreamerError,
   SQUARE_ARTWORK_SIZE_PX,
@@ -1282,6 +1284,136 @@ describe("@hum/media-streamer", () => {
       ).rejects.toSatisfy(
         (err: unknown) => err instanceof MediaStreamerError && err.code === "PATH_TRAVERSAL",
       );
+    });
+  });
+
+  describe("AudioQualityTier resolution & transcoding", () => {
+    it("resolves high (256k AAC-LC), compact (128k AAC-LC), and direct (with iOS Opus fallback)", () => {
+      const opusTrack = { relativePath: "sets/club.opus", codec: "Opus", bitrateKbps: 128 };
+      const flacTrack = { relativePath: "lossless/studio.flac", codec: "FLAC", bitrateKbps: 1024 };
+      const alacTrack = { relativePath: "lossless/master.m4a", codec: "ALAC", bitrateKbps: 950 };
+      const wavTrack = { relativePath: "lossless/tone.wav", codec: "PCM", bitrateKbps: 1411 };
+      const mp3Track = { relativePath: "pop/hit.mp3", codec: "MPEG 1 Layer 3", bitrateKbps: 320 };
+
+      // High tier always produces 256 kbps AAC-LC (even for 128k Opus sources).
+      const opusHigh = resolveStreamProfile(opusTrack, { requestedQuality: "high" });
+      expect(opusHigh).toEqual({
+        profile: "transcoded",
+        contentType: "audio/mp4",
+        sourceCodec: "opus",
+        reason: "explicit_transcode_request",
+        transcodeFormat: "aac",
+        targetBitrateKbps: HIGH_QUALITY_TRANSCODE_BITRATE_KBPS,
+      });
+
+      // Compact tier produces 128 kbps AAC-LC.
+      const flacCompact = resolveStreamProfile(flacTrack, { requestedQuality: "compact" });
+      expect(flacCompact).toEqual({
+        profile: "transcoded",
+        contentType: "audio/mp4",
+        sourceCodec: "flac",
+        reason: "explicit_transcode_request",
+        transcodeFormat: "aac",
+        targetBitrateKbps: COMPACT_QUALITY_TRANSCODE_BITRATE_KBPS,
+      });
+
+      // Direct tier passes through lossless/iOS-native formats even with iosClient: true.
+      for (const nativeTrack of [flacTrack, alacTrack, wavTrack, mp3Track]) {
+        const directIos = resolveStreamProfile(nativeTrack, {
+          requestedQuality: "direct",
+          iosClient: true,
+        });
+        expect(directIos.profile).toBe("direct");
+        expect(directIos.transcodeFormat).toBeNull();
+        expect(directIos.targetBitrateKbps).toBeNull();
+      }
+
+      // Direct tier on Desktop passes Opus through directly.
+      const opusDirectDesktop = resolveStreamProfile(opusTrack, {
+        requestedQuality: "direct",
+        userAgent: DESKTOP_CHROME_UA,
+      });
+      expect(opusDirectDesktop.profile).toBe("direct");
+      expect(opusDirectDesktop.contentType).toBe("audio/opus");
+
+      // Direct tier with iosClient: true (or iOS UA) safely falls back to high (256k AAC-LC) on Opus.
+      const opusDirectIosFlag = resolveStreamProfile(opusTrack, {
+        requestedQuality: "direct",
+        iosClient: true,
+      });
+      expect(opusDirectIosFlag).toEqual({
+        profile: "transcoded",
+        contentType: "audio/mp4",
+        sourceCodec: "opus",
+        reason: "unsupported_client_codec",
+        transcodeFormat: "aac",
+        targetBitrateKbps: HIGH_QUALITY_TRANSCODE_BITRATE_KBPS,
+      });
+
+      const opusDirectIosUa = resolveStreamProfile(opusTrack, {
+        requestedQuality: "direct",
+        userAgent: IOS_SAFARI_UA,
+      });
+      expect(opusDirectIosUa.profile).toBe("transcoded");
+      expect(opusDirectIosUa.targetBitrateKbps).toBe(HIGH_QUALITY_TRANSCODE_BITRATE_KBPS);
+    });
+
+    it("streams real FFmpeg 256k high and 128k compact AAC-LC alongside byte-range direct", async () => {
+      const wavBytes = createToneWavFixture({ durationMs: 400 });
+      const wavPath = path.join(musicDir, "tier-tone.wav");
+      await writeFile(wavPath, wavBytes);
+      const track = makeTrackDescriptor(musicRoot.id, "tier-tone.wav", wavBytes, {
+        codec: "PCM",
+        bitrateKbps: 352,
+      });
+
+      const streamer = createMediaStreamer({ libraryRoots: [musicRoot], cacheDir });
+
+      const direct = await streamer.openStream({
+        track,
+        requestedQuality: "direct",
+        iosClient: true,
+        rangeHeader: "bytes=0-127",
+      });
+      expect(direct.status).toBe(206);
+      expect(direct.resolved.profile).toBe("direct");
+      expect(direct.stream).not.toBeNull();
+      if (direct.stream) {
+        const chunk = await readStreamToBuffer(direct.stream);
+        expect(chunk.byteLength).toBe(128);
+        expect(chunk).toEqual(wavBytes.subarray(0, 128));
+      }
+
+      const high = await streamer.openStream({
+        track,
+        requestedQuality: "high",
+      });
+      expect(high.status).toBe(200);
+      expect(high.resolved.profile).toBe("transcoded");
+      expect(high.resolved.targetBitrateKbps).toBe(256);
+      if (high.status !== 200) {
+        throw new Error(`Expected 200 for high quality stream, got ${high.status}`);
+      }
+      expect(high.headers["Content-Type"]).toBe("audio/mp4");
+      const highBytes = await readStreamToBuffer(high.stream);
+      expect(highBytes.byteLength).toBeGreaterThan(1000);
+      expect(highBytes.subarray(4, 8).toString("ascii")).toBe("ftyp");
+
+      const compact = await streamer.openStream({
+        track,
+        requestedQuality: "compact",
+      });
+      expect(compact.status).toBe(200);
+      expect(compact.resolved.profile).toBe("transcoded");
+      expect(compact.resolved.targetBitrateKbps).toBe(128);
+      if (compact.status !== 200) {
+        throw new Error(`Expected 200 for compact quality stream, got ${compact.status}`);
+      }
+      expect(compact.headers["Content-Type"]).toBe("audio/mp4");
+      const compactBytes = await readStreamToBuffer(compact.stream);
+      expect(compactBytes.byteLength).toBeGreaterThan(1000);
+      expect(compactBytes.subarray(4, 8).toString("ascii")).toBe("ftyp");
+      expect(high.headers.ETag).not.toBe(compact.headers.ETag);
     });
   });
 });

@@ -13,6 +13,7 @@ export interface DesktopLyricsPanelProps {
   readonly player: AudioPlayerController;
   readonly isOnline: boolean;
   readonly isAuthenticated: boolean;
+  readonly isAdmin?: boolean | undefined;
   readonly getCachedLyrics?: ((trackId: string) => Promise<Lyrics | null>) | undefined;
   readonly onClose: () => void;
 }
@@ -22,6 +23,7 @@ export function DesktopLyricsPanel({
   player,
   isOnline,
   isAuthenticated,
+  isAdmin = false,
   getCachedLyrics,
   onClose,
 }: DesktopLyricsPanelProps): React.JSX.Element | null {
@@ -102,7 +104,7 @@ export function DesktopLyricsPanel({
           onSeekTo={seekTo}
           variant="desktop"
           track={currentTrack}
-          canFixLyrics={isOnline && isAuthenticated}
+          canFixLyrics={isOnline && isAuthenticated && isAdmin}
         />
       </div>
     </aside>

@@ -2,7 +2,7 @@ import { type HumDatabase, openHumDatabase } from "@hum/db";
 import { FeedbackNoteSchema } from "@hum/domain";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
-import { createServerApp } from "./index.js";
+import { createAuthenticatedServerApp } from "./test-auth-helpers.js";
 
 const openDatabases: HumDatabase[] = [];
 
@@ -41,7 +41,7 @@ function extractCookieHeader(response: Response): string {
 describe("FeedbackNotes HTTP API", () => {
   it("supports CRUD, query filtering, validation errors, 404s, and Cache-Control: no-store", async () => {
     const db = openTestDb();
-    const { app } = createServerApp({ db });
+    const { app } = await createAuthenticatedServerApp({ db });
 
     const initialRes = await app.request("/api/feedback-notes");
     expect(initialRes.status).toBe(200);
@@ -154,7 +154,7 @@ describe("FeedbackNotes HTTP API", () => {
 
   it("strictly isolates FeedbackNotes across Profiles", async () => {
     const db = openTestDb();
-    const { app } = createServerApp({ db });
+    const { app } = await createAuthenticatedServerApp({ db });
     const profileB = db.profiles.create({ name: "Profile B", avatarColor: "violet" });
 
     // Create a note under default profile (Profile A)

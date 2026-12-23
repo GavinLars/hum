@@ -1,0 +1,16 @@
+// Copy this file to Signing.local.xcconfig (gitignored) on your macOS VM
+// before running `xcodegen generate`.
+//
+// Find your 10-character Apple Team ID in App Store Connect / Developer Portal
+// (Membership details) or in Xcode -> Settings -> Accounts.
+//
+// IMPORTANT: HUM_PRODUCT_BUNDLE_IDENTIFIER MUST match the explicit App ID
+// in Apple Developer Portal that has the approved
+// `com.apple.developer.carplay-audio` entitlement enabled.
+
+HUM_DEVELOPMENT_TEAM = YOUR_10_CHAR_TEAM_ID
+HUM_PRODUCT_BUNDLE_IDENTIFIER = com.yourdomain.hum
+HUM_CODE_SIGN_STYLE = Automatic
+
+// Note: xcconfig treats `//` as a comment, so keep `$()` between the slashes.
+HUM_DEFAULT_SERVER_URL = https:/$()/gavins-pc.tail892ada.ts.net:4173

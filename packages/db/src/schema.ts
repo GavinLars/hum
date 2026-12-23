@@ -1,8 +1,10 @@
 import {
+  accountSessionsTable,
   artistTopTracksTable,
   cleanVariantsTable,
   djFeedbackTable,
   feedbackNotesTable,
+  inviteCodesTable,
   listeningProfilesTable,
   metadataCleanupBatchesTable,
   playEventsTable,
@@ -29,11 +31,13 @@ import {
 } from "./schema-library.js";
 
 export {
+  accountSessionsTable,
   artistTopTracksTable,
   artworkTable,
   cleanVariantsTable,
   djFeedbackTable,
   feedbackNotesTable,
+  inviteCodesTable,
   libraryRootsTable,
   listeningProfilesTable,
   metadataCleanupBatchesTable,
@@ -64,6 +68,8 @@ export const humSchema = {
   trackTagsTable,
   trackVibeOverridesTable,
   profilesTable,
+  accountSessionsTable,
+  inviteCodesTable,
   profileTrackPreferencesTable,
   profileSettingsTable,
   smartPlaylistsTable,

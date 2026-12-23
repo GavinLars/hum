@@ -44,7 +44,7 @@ export interface PlayerBarProps {
   readonly onPreferenceChange: (track: Track, next: Preference) => void;
   readonly onToggleVibe?: ((track: Track, vibeId: VibeId) => Promise<void>) | undefined;
   readonly isOnline?: boolean | undefined;
-  readonly onEditMetadata: (track: Track) => void;
+  readonly onEditMetadata?: ((track: Track) => void) | undefined;
   readonly onAddToPlaylist?: ((track: Track) => void) | undefined;
   readonly onOpenQueue: () => void;
   readonly onPlayWhenEmpty?: (() => void) | undefined;
@@ -295,18 +295,20 @@ export function PlayerBar({
                       ) : null}
                     </div>
                   ) : null}
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="player-bar-more-item"
-                    onClick={() => {
-                      setMoreMenuOpen(false);
-                      onEditMetadata(currentTrack);
-                    }}
-                  >
-                    <Pencil size={15} />
-                    <span>Edit Track Metadata</span>
-                  </button>
+                  {onEditMetadata ? (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="player-bar-more-item"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        onEditMetadata(currentTrack);
+                      }}
+                    >
+                      <Pencil size={15} />
+                      <span>Edit Track Metadata</span>
+                    </button>
+                  ) : null}
                 </div>
               ) : null}
             </div>

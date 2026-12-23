@@ -1,0 +1,235 @@
+import Foundation
+import XCTest
+@testable import HumKit
+
+final class CodableContractTests: XCTestCase {
+    private let decoder = JSONDecoder()
+    private let encoder = JSONEncoder()
+
+    func testDecodeAuthStatusVariants() throws {
+        let authenticated = try decoder.decode(
+            AccountAuthStatus.self,
+            from: Data(ContractFixtures.authStatusAuthenticatedJSON.utf8)
+        )
+        guard case let .authenticated(actor, effectiveProfile, isImpersonating) = authenticated else {
+            return XCTFail("Expected .authenticated state")
+        }
+        XCTAssertEqual(actor.id, "default")
+        XCTAssertEqual(actor.username, "gavin")
+        XCTAssertEqual(actor.role, .admin)
+        XCTAssertEqual(actor.avatarColor, .indigo)
+        XCTAssertEqual(actor.initials, "GA")
+        XCTAssertEqual(effectiveProfile.id, "default")
+        XCTAssertFalse(isImpersonating)
+
+        let unauthenticated = try decoder.decode(
+            AccountAuthStatus.self,
+            from: Data(ContractFixtures.authStatusUnauthenticatedJSON.utf8)
+        )
+        XCTAssertEqual(unauthenticated, .unauthenticated)
+
+        let needsSetup = try decoder.decode(
+            AccountAuthStatus.self,
+            from: Data(ContractFixtures.authStatusNeedsAdminSetupJSON.utf8)
+        )
+        XCTAssertEqual(needsSetup, .needsAdminSetup)
+    }
+
+    func testDecodeAuthSessionResponse() throws {
+        let sessionResponse = try decoder.decode(
+            AuthSessionResponse.self,
+            from: Data(ContractFixtures.authSessionResponseJSON.utf8)
+        )
+        XCTAssertEqual(sessionResponse.state, "authenticated")
+        XCTAssertEqual(sessionResponse.profile.role, .member)
+        XCTAssertEqual(sessionResponse.profile.initials, "AR")
+        XCTAssertEqual(sessionResponse.session.deviceLabel, "iPhone Air")
+        XCTAssertEqual(sessionResponse.token, "hum_opaque_bearer_token_32bytes_hex")
+    }
+
+    func testDecodeTrackPageAndFamilyModeHelpers() throws {
+        let page = try decoder.decode(
+            TrackPage.self,
+            from: Data(ContractFixtures.trackPageJSON.utf8)
+        )
+        XCTAssertEqual(page.totalCount, 2772)
+        XCTAssertEqual(page.nextCursor, "eyJpZCI6InRyay0wMDIifQ")
+        XCTAssertEqual(page.items.count, 2)
+
+        let first = page.items[0]
+        XCTAssertEqual(first.metadata.title, "One More Time")
+        XCTAssertEqual(first.preference, .liked)
+        XCTAssertEqual(first.autoVibeIds, [.car, .hype])
+        XCTAssertFalse(first.isExplicit)
+        XCTAssertFalse(first.isHiddenInFamilyMode(true))
+
+        let second = page.items[1]
+        XCTAssertTrue(second.isExplicit)
+        XCTAssertTrue(second.hasCleanVariant)
+        XCTAssertEqual(second.cleanVariantKind, .generatedAudio)
+        XCTAssertFalse(second.isHiddenInFamilyMode(true))
+    }
+
+    func testDecodeHomeFeedResponseWithAllRecentlyPlayedVariants() throws {
+        let feed = try decoder.decode(
+            HomeFeedResponse.self,
+            from: Data(ContractFixtures.homeFeedResponseJSON.utf8)
+        )
+        XCTAssertEqual(feed.recentlyPlayed.count, 3)
+        XCTAssertTrue(feed.hideLiveRecordings)
+        XCTAssertFalse(feed.familyMode)
+
+        if case let .album(album, _) = feed.recentlyPlayed[0] {
+            XCTAssertEqual(album.album, "Discovery")
+            XCTAssertEqual(album.trackCount, 14)
+        } else {
+            XCTFail("Expected first recentlyPlayed item to be .album")
+        }
+
+        if case let .track(track, _) = feed.recentlyPlayed[1] {
+            XCTAssertEqual(track.id, "trk-001")
+        } else {
+            XCTFail("Expected second recentlyPlayed item to be .track")
+        }
+
+        if case let .playlist(playlist, _) = feed.recentlyPlayed[2] {
+            XCTAssertEqual(playlist.id, "pl-roadtrip")
+            XCTAssertEqual(playlist.coverStyle, .mosaic)
+        } else {
+            XCTFail("Expected third recentlyPlayed item to be .playlist")
+        }
+
+        XCTAssertEqual(feed.vibes.count, 1)
+        XCTAssertEqual(feed.vibes[0].vibe.id, .lateNight)
+        XCTAssertEqual(feed.vibes[0].trackCount, 88)
+    }
+
+    func testDecodeDjNextSetResponse() throws {
+        let response = try decoder.decode(
+            DjNextSetResponse.self,
+            from: Data(ContractFixtures.djNextSetResponseJSON.utf8)
+        )
+        XCTAssertEqual(response.set.setId, "dj-set-99")
+        XCTAssertEqual(response.set.kind, .timeOfDayVibe)
+        XCTAssertEqual(response.set.vibeSlug, .lateNight)
+        XCTAssertEqual(response.set.trackIds, ["trk-001", "trk-002"])
+        XCTAssertEqual(response.tracks.count, 2)
+    }
+
+    func testDecodePlaylistAndSmartPlaylistResponses() throws {
+        let playlistDetail = try decoder.decode(
+            PlaylistDetailResponse.self,
+            from: Data(ContractFixtures.playlistDetailResponseJSON.utf8)
+        )
+        XCTAssertEqual(playlistDetail.playlist.name, "Desert Highway")
+        XCTAssertEqual(playlistDetail.totalCount, 1)
+        XCTAssertEqual(playlistDetail.items.first?.id, "trk-001")
+
+        let smartResponse = try decoder.decode(
+            SmartPlaylistTracksResponse.self,
+            from: Data(ContractFixtures.smartPlaylistTracksResponseJSON.utf8)
+        )
+        XCTAssertEqual(smartResponse.smartPlaylist.name, "Liked Tracks")
+        XCTAssertNil(smartResponse.smartPlaylist.limit)
+        XCTAssertEqual(smartResponse.smartPlaylist.ruleGroup.conditions.count, 3)
+
+        // Verify PreviewSmartPlaylistInput explicitly encodes `"limit": null` when nil
+        // (required by server Zod `.nullable()` without `.optional()`).
+        let previewInput = PreviewSmartPlaylistInput(
+            ruleGroup: smartResponse.smartPlaylist.ruleGroup,
+            sortOrder: smartResponse.smartPlaylist.sortOrder,
+            limit: nil,
+            vibeId: .car
+        )
+        let encoded = try encoder.encode(previewInput)
+        let jsonObject = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: encoded) as? [String: Any]
+        )
+        XCTAssertTrue(jsonObject.keys.contains("limit"))
+        XCTAssertTrue(jsonObject["limit"] is NSNull)
+        XCTAssertEqual(jsonObject["vibeId"] as? String, "car")
+    }
+
+    func testDecodeLyricsFoundAndNotFound() throws {
+        struct Envelope: Decodable { let lyrics: Lyrics }
+
+        let foundEnvelope = try decoder.decode(
+            Envelope.self,
+            from: Data(ContractFixtures.lyricsFoundEnvelopeJSON.utf8)
+        )
+        guard case let .found(trackId, source, plainLyrics, _, syncedLines, hasWordTimings, _) = foundEnvelope.lyrics else {
+            return XCTFail("Expected .found Lyrics")
+        }
+        XCTAssertEqual(trackId, "trk-001")
+        XCTAssertEqual(source, .lrclib)
+        XCTAssertNotNil(plainLyrics)
+        XCTAssertTrue(hasWordTimings)
+        XCTAssertEqual(syncedLines.count, 1)
+        XCTAssertEqual(syncedLines[0].words?.count, 3)
+
+        let notFoundEnvelope = try decoder.decode(
+            Envelope.self,
+            from: Data(ContractFixtures.lyricsNotFoundEnvelopeJSON.utf8)
+        )
+        guard case let .notFound(missingTrackId, _) = notFoundEnvelope.lyrics else {
+            return XCTFail("Expected .notFound Lyrics")
+        }
+        XCTAssertEqual(missingTrackId, "trk-002")
+    }
+
+    func testDecodeSearchRadioFlowOrderStatsSettingsAndPrewarm() throws {
+        let search = try decoder.decode(
+            UniversalSearchResult.self,
+            from: Data(ContractFixtures.universalSearchResultJSON.utf8)
+        )
+        XCTAssertEqual(search.query, "daft")
+        if case let .artist(artist) = search.topResult {
+            XCTAssertEqual(artist.artist, "Daft Punk")
+        } else {
+            XCTFail("Expected topResult to be .artist")
+        }
+
+        let radio = try decoder.decode(
+            RadioResponse.self,
+            from: Data(ContractFixtures.radioResponseJSON.utf8)
+        )
+        XCTAssertEqual(radio.mode, .balanced)
+        XCTAssertEqual(radio.seed, .album(album: "Discovery", albumArtist: "Daft Punk"))
+
+        let flow = try decoder.decode(
+            FlowOrderResponse.self,
+            from: Data(ContractFixtures.flowOrderResponseJSON.utf8)
+        )
+        XCTAssertEqual(flow.mode, .smooth)
+        XCTAssertEqual(flow.summary.harmonicMatches, 1)
+
+        let playResult = try decoder.decode(
+            RecordPlayEventResult.self,
+            from: Data(ContractFixtures.recordPlayEventResultJSON.utf8)
+        )
+        XCTAssertTrue(playResult.countedAsPlay)
+        XCTAssertEqual(playResult.playEvent.listenedSeconds, 245.5)
+
+        let settings = try decoder.decode(
+            LibrarySettingsStatus.self,
+            from: Data(ContractFixtures.librarySettingsStatusJSON.utf8)
+        )
+        XCTAssertTrue(settings.hideLiveRecordings)
+        XCTAssertEqual(settings.uncleanedExplicitTrackCount, 25)
+        XCTAssertEqual(settings.crossfadeSeconds, 4)
+
+        let warming = try decoder.decode(
+            PrewarmTrackResponse.self,
+            from: Data(ContractFixtures.prewarmWarmingJSON.utf8)
+        )
+        XCTAssertEqual(warming.status, .warming)
+        XCTAssertEqual(warming.targetBitrateKbps, 256)
+
+        let notNeeded = try decoder.decode(
+            PrewarmTrackResponse.self,
+            from: Data(ContractFixtures.prewarmNotNeededJSON.utf8)
+        )
+        XCTAssertEqual(notNeeded.status, .notNeeded)
+        XCTAssertNil(notNeeded.transcodeFormat)
+    }
+}

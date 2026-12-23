@@ -91,16 +91,16 @@ describe("HumApiClient", () => {
       jsonResponse(
         {
           error: {
-            code: "INVALID_PASSPHRASE",
-            message: "Invalid passphrase",
+            code: "INVALID_CREDENTIALS",
+            message: "Invalid username or password",
           },
         },
         401,
       );
 
     const client = createHumApiClient({ fetchImpl: errorFetch });
-    await expect(client.login("wrong")).rejects.toEqual(
-      new HumApiError(401, "INVALID_PASSPHRASE", "Invalid passphrase"),
+    await expect(client.login({ username: "gavin", password: "wrong" })).rejects.toEqual(
+      new HumApiError(401, "INVALID_CREDENTIALS", "Invalid username or password"),
     );
   });
 

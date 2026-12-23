@@ -1,5 +1,7 @@
 import path from "node:path";
 import {
+  type AudioQualityTier,
+  AudioQualityTierSchema,
   type StreamProfile,
   StreamProfileSchema,
   type Track,
@@ -11,6 +13,8 @@ import { MediaStreamerError } from "./errors.js";
 export const MIN_TRANSCODE_BITRATE_KBPS = 32;
 export const MAX_TRANSCODE_BITRATE_KBPS = 512;
 export const DEFAULT_TRANSCODE_BITRATE_KBPS = 192;
+export const HIGH_QUALITY_TRANSCODE_BITRATE_KBPS = 256;
+export const COMPACT_QUALITY_TRANSCODE_BITRATE_KBPS = 128;
 export const LOSSY_TRANSCODE_FLOOR_BITRATE_KBPS = 128;
 
 const CLEAN_TRANSCODE_BITRATE_TIERS_KBPS = [
@@ -52,6 +56,8 @@ export interface StreamProfileContext {
   readonly userAgent?: string | undefined;
   readonly accept?: string | undefined;
   readonly requestedProfile?: StreamProfile | undefined;
+  readonly requestedQuality?: AudioQualityTier | undefined;
+  readonly iosClient?: boolean | undefined;
   readonly maxBitrateKbps?: number | undefined;
   readonly preferredTranscodeFormat?: TranscodeFormat | undefined;
   readonly defaultTranscodeBitrateKbps?: number | undefined;
@@ -343,6 +349,18 @@ export function resolveStreamProfile(
     requestedProfile = parsedProfile.data;
   }
 
+  let requestedQuality: AudioQualityTier | undefined;
+  if (context?.requestedQuality !== undefined) {
+    const parsedQuality = AudioQualityTierSchema.safeParse(context.requestedQuality);
+    if (!parsedQuality.success) {
+      throw new MediaStreamerError(
+        "VALIDATION_ERROR",
+        `Unsupported requestedQuality: "${String(context.requestedQuality)}"`,
+      );
+    }
+    requestedQuality = parsedQuality.data;
+  }
+
   const defaultBitrate =
     context?.defaultTranscodeBitrateKbps !== undefined
       ? validateBitrateKbps(context.defaultTranscodeBitrateKbps, "defaultTranscodeBitrateKbps")
@@ -359,6 +377,55 @@ export function resolveStreamProfile(
     track.bitrateKbps,
     maxBitrateKbps ?? defaultBitrate,
   );
+
+  if (requestedQuality !== undefined) {
+    const tierTranscodeFormat = chooseTranscodeFormat(
+      context?.preferredTranscodeFormat ?? "aac",
+      acceptTypes,
+    );
+    if (requestedQuality === "high") {
+      return {
+        profile: "transcoded",
+        contentType: getTranscodeContentType(tierTranscodeFormat),
+        sourceCodec: format.codec,
+        reason: "explicit_transcode_request",
+        transcodeFormat: tierTranscodeFormat,
+        targetBitrateKbps: HIGH_QUALITY_TRANSCODE_BITRATE_KBPS,
+      };
+    }
+    if (requestedQuality === "compact") {
+      return {
+        profile: "transcoded",
+        contentType: getTranscodeContentType(tierTranscodeFormat),
+        sourceCodec: format.codec,
+        reason: "explicit_transcode_request",
+        transcodeFormat: tierTranscodeFormat,
+        targetBitrateKbps: COMPACT_QUALITY_TRANSCODE_BITRATE_KBPS,
+      };
+    }
+    // requestedQuality === "direct": passthrough lossless/native formats, but safely fall back
+    // to 'high' (256k AAC-LC) when an iOS client requests an iOS-incompatible codec (e.g. Opus).
+    const isIosClient =
+      context?.iosClient === true || detectClientFamily(context?.userAgent) === "ios-webkit";
+    if (isIosClient && !clientNativelySupportsCodec("ios-webkit", format.codec)) {
+      return {
+        profile: "transcoded",
+        contentType: getTranscodeContentType(tierTranscodeFormat),
+        sourceCodec: format.codec,
+        reason: "unsupported_client_codec",
+        transcodeFormat: tierTranscodeFormat,
+        targetBitrateKbps: HIGH_QUALITY_TRANSCODE_BITRATE_KBPS,
+      };
+    }
+    return {
+      profile: "direct",
+      contentType: format.contentType,
+      sourceCodec: format.codec,
+      reason: "explicit_direct_request",
+      transcodeFormat: null,
+      targetBitrateKbps: null,
+    };
+  }
 
   if (requestedProfile === "transcoded") {
     return {
@@ -421,6 +488,16 @@ export function resolveStreamProfile(
     transcodeFormat: null,
     targetBitrateKbps: null,
   };
+}
+
+/**
+ * Derives the canonical `AudioQualityTier` label from a negotiated `ResolvedStream`.
+ */
+export function resolveAudioQualityTier(resolved: ResolvedStream): AudioQualityTier {
+  if (resolved.profile === "direct") {
+    return "direct";
+  }
+  return resolved.targetBitrateKbps >= HIGH_QUALITY_TRANSCODE_BITRATE_KBPS ? "high" : "compact";
 }
 
 /**
