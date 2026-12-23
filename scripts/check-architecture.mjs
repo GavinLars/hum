@@ -843,6 +843,75 @@ async function checkCrossRuntimeCleanAudioContracts(errors) {
       `Profile route security check failed: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
+
+  // 5. Verify Desktop Crossfade & SleepTimer enforce iOS WebKit bypass + fail-closed FamilyMode.
+  const crossfadeEnginePath = "apps/web/src/player/crossfade-engine.ts";
+  try {
+    const crossfadeSrc = await readFile(crossfadeEnginePath, "utf8");
+    if (!crossfadeSrc.includes("isIosWebKit")) {
+      errors.push(
+        `${crossfadeEnginePath}: must explicitly guard iOS WebKit bypass via isIosWebKit`,
+      );
+    }
+    if (
+      !crossfadeSrc.includes("isTrackHiddenInFamilyMode") ||
+      !crossfadeSrc.includes("resolveStreamVariantForPlayer")
+    ) {
+      errors.push(
+        `${crossfadeEnginePath}: must enforce fail-closed FamilyMode checks (isTrackHiddenInFamilyMode + resolveStreamVariantForPlayer) on Deck B`,
+      );
+    }
+  } catch (err) {
+    errors.push(
+      `Crossfade iOS/FamilyMode check failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+
+  const sleepTimerPath = "apps/web/src/player/use-sleep-timer.ts";
+  try {
+    const sleepTimerSrc = await readFile(sleepTimerPath, "utf8");
+    if (!sleepTimerSrc.includes("isIosWebKit")) {
+      errors.push(
+        `${sleepTimerPath}: must explicitly guard iOS WebKit clean pause via isIosWebKit`,
+      );
+    }
+  } catch (err) {
+    errors.push(`SleepTimer iOS check failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
+
+  // 6. Verify hum DJ HTTP routes enforce Profile isolation + FamilyMode + no-store and scoring bounds dj_feedback weights.
+  const djRoutesPath = "apps/server/src/routes/dj.ts";
+  try {
+    const djRoutesSrc = await readFile(djRoutesPath, "utf8");
+    if (
+      !djRoutesSrc.includes("getActiveProfileId") ||
+      !djRoutesSrc.includes("familyMode") ||
+      !djRoutesSrc.includes("hideLiveRecordings") ||
+      !djRoutesSrc.includes("no-store")
+    ) {
+      errors.push(
+        `${djRoutesPath}: DJ endpoints must enforce getActiveProfileId, familyMode, hideLiveRecordings, and Cache-Control: no-store`,
+      );
+    }
+  } catch (err) {
+    errors.push(
+      `DJ route isolation check failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+
+  const djScoringPath = "packages/playlist-engine/src/dj-scoring.ts";
+  try {
+    const djScoringSrc = await readFile(djScoringPath, "utf8");
+    if (!djScoringSrc.includes("DJ_FEEDBACK_WEIGHT_BOUNDS")) {
+      errors.push(
+        `${djScoringPath}: must enforce bounded DJ_FEEDBACK_WEIGHT_BOUNDS so accumulated feedback cannot override chapter variety or pivot guards`,
+      );
+    }
+  } catch (err) {
+    errors.push(
+      `DJ scoring bounds check failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
 }
 
 async function main() {

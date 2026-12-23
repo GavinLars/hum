@@ -7,6 +7,7 @@ import {
   type TrackAudioAnalysis,
 } from "@hum/domain";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { attachAudioElementListeners } from "./audio-events.js";
 import {
   type CrossfadeAudioElement,
   type CrossfadeDeckPromotion,
@@ -18,7 +19,10 @@ import {
   createSwappableAudioAdapter,
   resolveCrossfadeNextCandidate,
 } from "./crossfade-engine.js";
+import { type FlushedPlayEvent, createListeningTracker } from "./listening-tracker.js";
+import { type PlaybackAudioSource, createPlaybackDebugLog } from "./playback-log.js";
 import { type PlaybackQueueState, createPlaybackQueueStateFromParts } from "./playback-queue.js";
+import type { QueuePrewarmScheduler } from "./prewarm-scheduler.js";
 import type { SleepTimerMode } from "./use-sleep-timer.js";
 
 function makeTrack(
@@ -870,5 +874,249 @@ describe("createDesktopCrossfadeEngine", () => {
     engine.cancel();
     engine.onTimeUpdate(166, 180);
     expect(engine.getPhase()).toBe("staging");
+  });
+
+  it("fails closed in finalizeCrossfade when FamilyMode toggles ON, CleanVariant is removed, or SleepTimer enters end_of_track mid-fade", () => {
+    vi.useFakeTimers();
+
+    const deckA = createFakeDeck("A", 180);
+    deckA.setPaused(false);
+    const deckB = createFakeDeck("B", 180);
+    const webAudio = createFakeWebAudioBridge();
+    const t1 = makeTrack("t1", { durationSeconds: 180 });
+    const t2Cleaned = makeTrack("t2", {
+      durationSeconds: 180,
+      contentRating: "explicit",
+      cleanVariantKind: "generated_audio",
+    });
+    const tracks = new Map<string, Track>([
+      [t1.id, t1],
+      [t2Cleaned.id, t2Cleaned],
+    ]);
+    let familyMode = false;
+    let sleepTimerMode: SleepTimerMode = "off";
+    const promoteSpy = vi.fn();
+
+    const engine = createDesktopCrossfadeEngine({
+      webAudioEngine: webAudio.bridge,
+      createStagingAudio: () => deckB.audio,
+      getActiveAudio: () => deckA.audio,
+      getQueueState: () => createQueue(["t1", "t2"], 0),
+      getTrackById: (id) => tracks.get(id) ?? null,
+      getLoadedTrackId: () => "t1",
+      getFamilyMode: () => familyMode,
+      getSleepTimerState: () => ({ mode: sleepTimerMode, isFadingOut: false }),
+      getConfig: () => ({
+        crossfadeSeconds: 5,
+        smartCrossfade: false,
+        eqEnabled: false,
+        loudnessNormalizationEnabled: false,
+      }),
+      getVolumeAndMuted: () => ({ volume: 0.9, muted: false }),
+      getTrackStreamUrl: (id, opts) =>
+        opts?.variant === "clean"
+          ? `/api/tracks/${id}/stream?variant=clean`
+          : `/api/tracks/${id}/stream`,
+      onPromoteDeck: promoteSpy,
+      isIosWebKit: () => false,
+    });
+
+    // 1. Stage & begin fading t2 as "original" while FamilyMode is OFF
+    engine.onTimeUpdate(165, 180);
+    deckB.dispatch("canplay");
+    engine.onTimeUpdate(175, 180);
+    expect(engine.getPhase()).toBe("crossfading");
+
+    // FamilyMode flips ON before completion -> finalizeCrossfade MUST fail closed (variant mismatch!)
+    familyMode = true;
+    expect(engine.completeIfInFlight()).toBe(false);
+    expect(promoteSpy).not.toHaveBeenCalled();
+    expect(engine.getPhase()).toBe("idle");
+    expect(deckB.audio.paused).toBe(true);
+
+    // 2. Stage & begin fading t2 as "clean" under FamilyMode ON, then unlink CleanVariant mid-fade
+    engine.onTimeUpdate(165, 180);
+    expect(deckB.audio.src).toBe("/api/tracks/t2/stream?variant=clean");
+    deckB.dispatch("canplay");
+    engine.onTimeUpdate(175, 180);
+    expect(engine.getPhase()).toBe("crossfading");
+
+    tracks.set(
+      "t2",
+      makeTrack("t2", {
+        durationSeconds: 180,
+        contentRating: "explicit",
+        cleanVariantKind: null,
+      }),
+    );
+    expect(engine.completeIfInFlight()).toBe(false);
+    expect(promoteSpy).not.toHaveBeenCalled();
+    expect(engine.getPhase()).toBe("idle");
+
+    // 3. SleepTimer switches to end_of_track mid-fade -> completeIfInFlight aborts without promoting
+    tracks.set("t2", t2Cleaned);
+    engine.onTimeUpdate(165, 180);
+    deckB.dispatch("canplay");
+    engine.onTimeUpdate(175, 180);
+    expect(engine.getPhase()).toBe("crossfading");
+
+    sleepTimerMode = "end_of_track";
+    expect(engine.completeIfInFlight()).toBe(false);
+    expect(promoteSpy).not.toHaveBeenCalled();
+    expect(engine.getPhase()).toBe("idle");
+  });
+
+  it("emits exactly one completed PlayEvent for the outgoing track across swappable-adapter crossfade promotion and ended race", () => {
+    vi.useFakeTimers();
+    let clockMs = Date.parse("2026-12-22T22:00:00.000Z");
+
+    const deckA = createFakeDeck("A", 180);
+    deckA.setPaused(false);
+    const deckB = createFakeDeck("B", 180);
+    const webAudio = createFakeWebAudioBridge();
+    const t1 = makeTrack("t1", { durationSeconds: 180 });
+    const t2 = makeTrack("t2", { durationSeconds: 180 });
+    const tracks = new Map<string, Track>([
+      [t1.id, t1],
+      [t2.id, t2],
+    ]);
+
+    const adapter = createSwappableAudioAdapter(deckA.audio);
+    let activeAudio = deckA.audio;
+    let loadedTrackId: string | null = "t1";
+    let loadNonce = 1;
+    let activeSource: PlaybackAudioSource = "sw-or-network";
+    let lastKnownTime = 0;
+    let queueState = createQueue(["t1", "t2"], 0);
+    const emitted: FlushedPlayEvent[] = [];
+
+    const tracker = createListeningTracker({ now: () => clockMs });
+    tracker.selectTrack("t1", 180);
+    tracker.onPlaying(0);
+    clockMs += 175_000;
+    tracker.onTimeUpdate(175, false, 1);
+
+    const prewarmScheduler: QueuePrewarmScheduler = {
+      schedule: vi.fn(),
+      cancel: vi.fn(),
+      dispose: vi.fn(),
+    };
+
+    const crossfadeEngine = createDesktopCrossfadeEngine({
+      webAudioEngine: webAudio.bridge,
+      createStagingAudio: () => deckB.audio,
+      getActiveAudio: () => activeAudio,
+      getQueueState: () => queueState,
+      getTrackById: (id) => tracks.get(id) ?? null,
+      getLoadedTrackId: () => loadedTrackId,
+      getFamilyMode: () => false,
+      getSleepTimerState: () => ({ mode: "off", isFadingOut: false }),
+      getConfig: () => ({
+        crossfadeSeconds: 5,
+        smartCrossfade: false,
+        eqEnabled: false,
+        loudnessNormalizationEnabled: false,
+      }),
+      getVolumeAndMuted: () => ({ volume: 0.9, muted: false }),
+      getTrackStreamUrl: (id) => `/api/tracks/${id}/stream`,
+      onPromoteDeck: (promotion) => {
+        const flushed = tracker.flush({
+          completed: true,
+          mediaCurrentTimeSeconds: promotion.outgoingEndedTimeSeconds,
+        });
+        if (flushed) {
+          emitted.push(flushed);
+        }
+        tracker.selectTrack(promotion.nextTrack.id, promotion.nextTrack.durationSeconds);
+        tracker.onPlaying(promotion.newAudio.currentTime);
+        loadNonce += 1;
+        loadedTrackId = promotion.nextTrack.id;
+        activeAudio = promotion.newAudio;
+        adapter.swapTo(promotion.newAudio);
+        queueState = promotion.nextQueueState;
+      },
+      isIosWebKit: () => false,
+    });
+
+    const detach = attachAudioElementListeners({
+      audio: adapter,
+      getLoadedTrackId: () => loadedTrackId,
+      setLoadedTrackId: (id) => {
+        loadedTrackId = id;
+      },
+      getQueueState: () => queueState,
+      getTrackById: (id) => tracks.get(id) ?? null,
+      getTrackStreamUrl: (id) => `/api/tracks/${id}/stream`,
+      getLoadNonce: () => loadNonce,
+      advanceLoadNonce: () => {
+        loadNonce += 1;
+        return loadNonce;
+      },
+      getListeningTracker: () => tracker,
+      getOfflineFallbackTriedTrack: () => null,
+      setOfflineFallbackTriedTrack: vi.fn(),
+      resolveOfflineAudioUrl: () => undefined,
+      setActiveBlobUrl: vi.fn(),
+      getActiveSource: () => activeSource,
+      setActiveSource: (src) => {
+        activeSource = src;
+      },
+      getLastKnownTime: () => lastKnownTime,
+      setLastKnownTime: (sec) => {
+        lastKnownTime = sec;
+      },
+      setMediaSessionTrack: vi.fn(),
+      commitQueueState: (next) => {
+        queueState = next;
+      },
+      setIsPlaying: vi.fn(),
+      setIsBuffering: vi.fn(),
+      setCurrentTime: vi.fn(),
+      setDuration: vi.fn(),
+      setErrorMessage: vi.fn(),
+      setStatusNotice: vi.fn(),
+      getConsecutiveOfflineSkips: () => 0,
+      incrementConsecutiveOfflineSkips: () => 1,
+      resetConsecutiveOfflineSkips: vi.fn(),
+      emitPlayEvent: (ev) => {
+        if (ev) {
+          emitted.push(ev);
+        }
+      },
+      revokeActiveBlobUrl: vi.fn(),
+      prewarmScheduler,
+      startPlayback: vi.fn(),
+      onBeforeEnded: () => crossfadeEngine.completeIfInFlight(),
+      onTimeProgress: (t, d) => crossfadeEngine.onTimeUpdate(t, d),
+      onAudioPaused: () => crossfadeEngine.cancel(),
+      playbackLog: createPlaybackDebugLog(),
+    });
+
+    try {
+      // Stage and begin crossfade at 175s
+      deckA.audio.currentTime = 165;
+      deckA.dispatch("timeupdate");
+      deckB.dispatch("canplay");
+      deckA.audio.currentTime = 175;
+      deckA.dispatch("timeupdate");
+      expect(crossfadeEngine.getPhase()).toBe("crossfading");
+
+      // Deck A fires ended during crossfade -> onBeforeEnded promotes Deck B ONCE
+      clockMs += 5_000;
+      deckA.audio.currentTime = 180;
+      deckA.dispatch("ended");
+
+      // Advancing timers past completionTimer must NOT double-flush or re-promote
+      vi.advanceTimersByTime(6_000);
+
+      expect(emitted).toHaveLength(1);
+      expect(emitted[0]?.trackId).toBe("t1");
+      expect(emitted[0]?.completed).toBe(true);
+      expect(loadedTrackId).toBe("t2");
+      expect(adapter.getActiveAudio()).toBe(deckB.audio);
+    } finally {
+      detach();
+      crossfadeEngine.dispose();
+    }
   });
 });

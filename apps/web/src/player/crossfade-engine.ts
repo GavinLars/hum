@@ -345,16 +345,31 @@ export function createDesktopCrossfadeEngine<
     const promotedSource = stagedSource;
     const outgoingEndedTimeSeconds = Math.max(oldAudio.currentTime, activeFadeOutgoingDuration);
 
-    // Recompute queue advance against the latest PlaybackQueueState so any tracks
-    // enqueued during the overlap are preserved rather than overwritten.
+    // Recompute queue advance and fail-closed FamilyMode/SleepTimer guards against the latest
+    // live state so edits/toggles during overlap can never promote an unsafe or unwanted deck.
+    const sleepTimer = options.getSleepTimerState();
+    if (sleepTimer.mode === "end_of_track" || sleepTimer.isFadingOut) {
+      cancel();
+      return false;
+    }
     const latestQueue = options.getQueueState();
+    if (latestQueue.queue.repeatMode === "one") {
+      cancel();
+      return false;
+    }
     const freshNextQueue = advancePlaybackQueue(latestQueue, "ended");
     const freshNextId = getCurrentTrackId(freshNextQueue.queue);
     if (freshNextId !== candidate.nextTrack.id) {
       cancel();
       return false;
     }
-    if (isTrackHiddenInFamilyMode(candidate.nextTrack, options.getFamilyMode())) {
+    const familyMode = options.getFamilyMode();
+    const latestNextTrack = options.getTrackById(candidate.nextTrack.id);
+    if (
+      !latestNextTrack ||
+      isTrackHiddenInFamilyMode(latestNextTrack, familyMode) ||
+      resolveStreamVariantForPlayer(latestNextTrack, familyMode).variant !== candidate.variant
+    ) {
       cancel();
       return false;
     }
@@ -385,7 +400,7 @@ export function createDesktopCrossfadeEngine<
       oldAudio,
       newAudio,
       nextQueueState: freshNextQueue,
-      nextTrack: candidate.nextTrack,
+      nextTrack: latestNextTrack,
       nextVariant: candidate.variant,
       nextSource: promotedSource,
       nextBlobUrl: promotedBlobUrl,
@@ -507,11 +522,15 @@ export function createDesktopCrossfadeEngine<
       const familyMode = options.getFamilyMode();
 
       if (phase === "crossfading") {
+        const latestNextTrack = stagedCandidate
+          ? options.getTrackById(stagedCandidate.nextTrack.id)
+          : null;
         if (
           queueState.queue.repeatMode === "one" ||
           !stagedCandidate ||
-          isTrackHiddenInFamilyMode(stagedCandidate.nextTrack, familyMode) ||
-          resolveStreamVariantForPlayer(stagedCandidate.nextTrack, familyMode).variant !==
+          !latestNextTrack ||
+          isTrackHiddenInFamilyMode(latestNextTrack, familyMode) ||
+          resolveStreamVariantForPlayer(latestNextTrack, familyMode).variant !==
             stagedCandidate.variant
         ) {
           cancel();

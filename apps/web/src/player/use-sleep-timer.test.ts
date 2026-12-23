@@ -158,4 +158,46 @@ describe("useSleepTimer (createSleepTimerEngine)", () => {
 
     engine.dispose();
   });
+
+  it("catches an expired iOS countdown synchronously on track ended when background setInterval was throttled", () => {
+    let clockMs = Date.parse("2026-12-22T22:00:00.000Z");
+    const audio = createFakeAudio(0.9);
+    const onExpired = vi.fn();
+    const onBeforeFadeOrExpire = vi.fn();
+    const engine = createSleepTimerEngine({
+      getAudio: () => audio,
+      getUserVolume: () => 0.9,
+      onExpired,
+      onBeforeFadeOrExpire,
+      isIos: true,
+      now: () => clockMs,
+    });
+
+    engine.setPreset(15);
+    expect(engine.getState().mode).toBe("countdown");
+
+    // Simulate iOS background suspension where wall clock jumps past 15m without setInterval firing
+    clockMs += 16 * 60 * 1000;
+
+    // `<audio>` fires `ended`: consumeEndOfTrackExpiry must catch expiry synchronously with zero volume writes
+    expect(engine.consumeEndOfTrackExpiry()).toBe(true);
+    expect(engine.getState().mode).toBe("off");
+    expect(onBeforeFadeOrExpire).toHaveBeenCalledTimes(1);
+    expect(onExpired).toHaveBeenCalledWith("Sleep timer paused playback");
+    expect(audio.volumeWrites).toHaveLength(0);
+
+    // Selecting end_of_track immediately cancels any active crossfade via onBeforeFadeOrExpire
+    engine.setPreset("end_of_track");
+    expect(onBeforeFadeOrExpire).toHaveBeenCalledTimes(2);
+
+    // syncNow() immediately reconciles an expired countdown on foreground visibility wake
+    engine.setPreset(15);
+    clockMs += 15 * 60 * 1000 + 1000;
+    engine.syncNow();
+    expect(audio.paused).toBe(true);
+    expect(engine.getState().mode).toBe("off");
+    expect(audio.volumeWrites).toHaveLength(0);
+
+    engine.dispose();
+  });
 });

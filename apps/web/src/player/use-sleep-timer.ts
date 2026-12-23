@@ -43,6 +43,7 @@ export interface SleepTimerEngine {
   setPreset(preset: SleepTimerPreset): void;
   cancel(): void;
   consumeEndOfTrackExpiry(): boolean;
+  syncNow(): void;
   notifyUserVolumeChanged(nextVolume: number): void;
   dispose(): void;
 }
@@ -202,6 +203,7 @@ export function createSleepTimerEngine(options: SleepTimerEngineOptions): SleepT
       return;
     }
     if (preset === "end_of_track") {
+      options.onBeforeFadeOrExpire?.();
       expiresAtMs = null;
       emitState({
         mode: "end_of_track",
@@ -226,16 +228,33 @@ export function createSleepTimerEngine(options: SleepTimerEngineOptions): SleepT
   }
 
   function consumeEndOfTrackExpiry(): boolean {
-    if (state.mode !== "end_of_track") {
-      return false;
+    if (state.mode === "end_of_track") {
+      clearTick();
+      options.onBeforeFadeOrExpire?.();
+      fadeBaseVolume = null;
+      expiresAtMs = null;
+      emitState(OFF_SLEEP_TIMER_STATE);
+      options.onExpired?.("Sleep timer paused at end of track");
+      return true;
     }
-    clearTick();
-    options.onBeforeFadeOrExpire?.();
-    fadeBaseVolume = null;
-    expiresAtMs = null;
-    emitState(OFF_SLEEP_TIMER_STATE);
-    options.onExpired?.("Sleep timer paused at end of track");
-    return true;
+    // On iOS WebKit background/lock-screen, `setInterval` may be suspended past timer expiry;
+    // catch expired countdowns synchronously inside `<audio>` `ended` so playback pauses cleanly.
+    if (state.mode === "countdown" && expiresAtMs !== null && now() >= expiresAtMs) {
+      clearTick();
+      options.onBeforeFadeOrExpire?.();
+      restoreFadeVolumeIfNeeded();
+      expiresAtMs = null;
+      emitState(OFF_SLEEP_TIMER_STATE);
+      options.onExpired?.("Sleep timer paused playback");
+      return true;
+    }
+    return false;
+  }
+
+  function syncNow(): void {
+    if (state.mode === "countdown") {
+      tick();
+    }
   }
 
   function notifyUserVolumeChanged(nextVolume: number): void {
@@ -254,6 +273,7 @@ export function createSleepTimerEngine(options: SleepTimerEngineOptions): SleepT
     setPreset,
     cancel,
     consumeEndOfTrackExpiry,
+    syncNow,
     notifyUserVolumeChanged,
     dispose,
   };
@@ -285,7 +305,18 @@ export function useSleepTimer(params: UseSleepTimerParams): UseSleepTimerResult 
 
   useEffect(() => {
     const engine = engineRef.current;
+    const handleVisibilityChange = (): void => {
+      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+        engine?.syncNow();
+      }
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", handleVisibilityChange);
+    }
     return () => {
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", handleVisibilityChange);
+      }
       engine?.dispose();
     };
   }, []);

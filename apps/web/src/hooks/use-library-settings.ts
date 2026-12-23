@@ -118,14 +118,20 @@ export function useLibrarySettings(options: UseLibrarySettingsOptions): LibraryS
       if (!isAuthenticated || !isOnline) {
         return;
       }
+      latestCrossfadeReqIdRef.current += 1;
+      const reqId = latestCrossfadeReqIdRef.current;
       setIsUpdating(true);
       setErrorMessage(null);
       try {
         const status = await apiClient.updateLibrarySettings({ hideLiveRecordings: enabled });
-        applyStatus(status);
-        onSettingsChangedRef.current?.();
+        if (latestCrossfadeReqIdRef.current === reqId) {
+          applyStatus(status);
+          onSettingsChangedRef.current?.();
+        }
       } catch (err: unknown) {
-        setErrorMessage(err instanceof Error ? err.message : "Failed to update live filter");
+        if (latestCrossfadeReqIdRef.current === reqId) {
+          setErrorMessage(err instanceof Error ? err.message : "Failed to update live filter");
+        }
       } finally {
         setIsUpdating(false);
       }
@@ -138,14 +144,20 @@ export function useLibrarySettings(options: UseLibrarySettingsOptions): LibraryS
       if (!isAuthenticated || !isOnline) {
         return;
       }
+      latestCrossfadeReqIdRef.current += 1;
+      const reqId = latestCrossfadeReqIdRef.current;
       setIsUpdating(true);
       setErrorMessage(null);
       try {
         const status = await apiClient.updateLibrarySettings({ familyMode: enabled });
-        applyStatus(status);
-        onSettingsChangedRef.current?.();
+        if (latestCrossfadeReqIdRef.current === reqId) {
+          applyStatus(status);
+          onSettingsChangedRef.current?.();
+        }
       } catch (err: unknown) {
-        setErrorMessage(err instanceof Error ? err.message : "Failed to update Family Mode");
+        if (latestCrossfadeReqIdRef.current === reqId) {
+          setErrorMessage(err instanceof Error ? err.message : "Failed to update Family Mode");
+        }
       } finally {
         setIsUpdating(false);
       }
@@ -210,6 +222,7 @@ export function useLibrarySettings(options: UseLibrarySettingsOptions): LibraryS
   );
 
   const refresh = useCallback((): void => {
+    latestCrossfadeReqIdRef.current += 1;
     setRefreshNonce((prev) => prev + 1);
   }, []);
 

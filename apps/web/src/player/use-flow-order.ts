@@ -16,6 +16,7 @@ import type { QueueUndoController } from "./use-queue-undo";
 
 export interface UseFlowOrderParams {
   readonly apiClient: HumApiClient;
+  readonly profileIdRef: MutableRefObject<string>;
   readonly isOnline: boolean;
   readonly familyModeRef: MutableRefObject<boolean>;
   readonly queueStateRef: MutableRefObject<PlaybackQueueState>;
@@ -50,6 +51,7 @@ export interface UseFlowOrderResult {
 export function useFlowOrder(params: UseFlowOrderParams): UseFlowOrderResult {
   const {
     apiClient,
+    profileIdRef,
     isOnline,
     familyModeRef,
     queueStateRef,
@@ -87,6 +89,7 @@ export function useFlowOrder(params: UseFlowOrderParams): UseFlowOrderResult {
       }
 
       const candidateIds = [currentId, ...upcoming].slice(0, MAX_FLOW_ORDER_TRACK_IDS);
+      const requestProfileId = profileIdRef.current;
       inFlightRef.current = true;
       setIsFlowOrdering(true);
       setErrorMessage(null);
@@ -96,6 +99,9 @@ export function useFlowOrder(params: UseFlowOrderParams): UseFlowOrderResult {
           anchorTrackId: currentId,
           mode,
         });
+        if (profileIdRef.current !== requestProfileId) {
+          return;
+        }
         const latest = queueStateRef.current;
         if (getCurrentTrackId(latest.queue) !== currentId) {
           return;
@@ -125,6 +131,7 @@ export function useFlowOrder(params: UseFlowOrderParams): UseFlowOrderResult {
       getCurrentAudioTime,
       isOnline,
       isPlayingRef,
+      profileIdRef,
       queueStateRef,
       recordUndo,
       setErrorMessage,
@@ -165,6 +172,7 @@ export function useFlowOrder(params: UseFlowOrderParams): UseFlowOrderResult {
         }
       }
       const boundedIds = uniqueIds.slice(0, MAX_FLOW_ORDER_TRACK_IDS);
+      const requestProfileId = profileIdRef.current;
 
       inFlightRef.current = true;
       setIsFlowOrdering(true);
@@ -174,17 +182,21 @@ export function useFlowOrder(params: UseFlowOrderParams): UseFlowOrderResult {
           trackIds: boundedIds,
           mode,
         });
+        if (profileIdRef.current !== requestProfileId) {
+          return;
+        }
         const ordered: Track[] = [];
         const seen = new Set<string>();
+        const activeFamilyMode = familyModeRef.current;
         for (const id of result.trackIds) {
           const track = trackById.get(id);
-          if (track && !seen.has(id)) {
+          if (track && !seen.has(id) && !isTrackHiddenInFamilyMode(track, activeFamilyMode)) {
             seen.add(id);
             ordered.push(track);
           }
         }
         for (const track of playable) {
-          if (!seen.has(track.id)) {
+          if (!seen.has(track.id) && !isTrackHiddenInFamilyMode(track, activeFamilyMode)) {
             seen.add(track.id);
             ordered.push(track);
           }
@@ -203,7 +215,15 @@ export function useFlowOrder(params: UseFlowOrderParams): UseFlowOrderResult {
         setIsFlowOrdering(false);
       }
     },
-    [apiClient, familyModeRef, isOnline, playTrackFromList, setErrorMessage, setStatusNotice],
+    [
+      apiClient,
+      familyModeRef,
+      isOnline,
+      playTrackFromList,
+      profileIdRef,
+      setErrorMessage,
+      setStatusNotice,
+    ],
   );
 
   return {

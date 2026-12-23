@@ -149,6 +149,7 @@ export function useQueueAutoplay(params: UseQueueAutoplayParams): QueueAutoplayC
     lastPrefetchedKeyRef.current = prefetchKey;
 
     const controller = new AbortController();
+    let settled = false;
     setIsLoadingAutoplay(true);
 
     const excludeTrackIds = buildAutoplayExcludeIds(currentTrackId, queueStateRef.current);
@@ -168,6 +169,7 @@ export function useQueueAutoplay(params: UseQueueAutoplayParams): QueueAutoplayC
           return;
         }
         if (response.tracks.length === 0) {
+          settled = true;
           return;
         }
         const latestState = queueStateRef.current;
@@ -175,6 +177,7 @@ export function useQueueAutoplay(params: UseQueueAutoplayParams): QueueAutoplayC
         if (latestCurrentId !== currentTrackId) {
           return;
         }
+        settled = true;
         registerContextTracks(response.tracks);
         const nextState = appendContextTracksToQueue(
           latestState,
@@ -199,6 +202,9 @@ export function useQueueAutoplay(params: UseQueueAutoplayParams): QueueAutoplayC
 
     return () => {
       controller.abort();
+      if (!settled && lastPrefetchedKeyRef.current === prefetchKey) {
+        lastPrefetchedKeyRef.current = null;
+      }
       setIsLoadingAutoplay(false);
     };
   }, [

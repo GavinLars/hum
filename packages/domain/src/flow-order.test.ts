@@ -242,4 +242,24 @@ describe("computeFlowOrder", () => {
     expect(new Set(result.trackIds).size).toBe(150);
     expect(elapsedMs).toBeLessThan(200);
   });
+
+  it("handles empty/single-track lists cleanly and does not apply same-artist penalties to Unknown Artist tracks", () => {
+    const empty = computeFlowOrder([]);
+    expect(empty.trackIds).toEqual([]);
+    expect(empty.summary.transitionCount).toBe(0);
+
+    const single = computeFlowOrder([makeTrack("solo")]);
+    expect(single.trackIds).toEqual(["solo"]);
+    expect(single.summary.transitionCount).toBe(0);
+
+    const features = makeFeatures({ bpm: 120, musicalKey: "8A", energy: 0.65, valence: 0.6 });
+    const unknownA = makeTrack("u1", { artist: "Unknown Artist", audioFeatures: features });
+    const unknownB = makeTrack("u2", { artist: "Unknown Artist", audioFeatures: features });
+    const knownA = makeTrack("k1", { artist: "Known Band", audioFeatures: features });
+    const knownB = makeTrack("k2", { artist: "Known Band", audioFeatures: features });
+
+    expect(scoreTransition(unknownA, unknownB).score).toBeGreaterThan(
+      scoreTransition(knownA, knownB).score,
+    );
+  });
 });

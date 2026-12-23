@@ -88,7 +88,9 @@ export function SleepTimerPopover({
           <div className="sleep-timer-popover-header">
             <span className="sleep-timer-popover-title">Sleep Timer</span>
             {isActive && state.label ? (
-              <span className="sleep-timer-popover-badge">{state.label} left</span>
+              <span className="sleep-timer-popover-badge">
+                {state.mode === "end_of_track" ? "End of track" : `${state.label} left`}
+              </span>
             ) : null}
           </div>
           {SLEEP_TIMER_PRESETS.map((preset) => {

@@ -47,6 +47,8 @@ export function useAudioPlayer(
       : (onTrackPlayedOrOptions ?? {});
 
   const profileId = options.profileId ?? DEFAULT_PROFILE_ID;
+  const profileIdRef = useRef(profileId);
+  profileIdRef.current = profileId;
   const isOnline = options.isOnline ?? true;
   const isAuthenticated = options.isAuthenticated ?? true;
   const crossfadeSeconds = options.crossfadeSeconds ?? 0;
@@ -527,6 +529,8 @@ export function useAudioPlayer(
   const djSession = useDjSession({
     apiClient,
     profileId,
+    familyMode,
+    familyModeRef,
     isOnline,
     isAuthenticated,
     currentTrack,
@@ -561,6 +565,7 @@ export function useAudioPlayer(
 
   const { isFlowOrdering, flowOrderQueue, playTracksInFlowOrder } = useFlowOrder({
     apiClient,
+    profileIdRef,
     isOnline,
     familyModeRef,
     queueStateRef,

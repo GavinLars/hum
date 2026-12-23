@@ -1,6 +1,13 @@
 import { type HumDatabase, openHumDatabase } from "@hum/db";
 import type { CamelotKey, DjChapterKind } from "@hum/domain";
 import { afterEach, describe, expect, it } from "vitest";
+import {
+  DJ_CANDIDATE_FEEDBACK_SCORE_BOUNDS,
+  DJ_FEEDBACK_WEIGHT_BOUNDS,
+  type DjFeedbackSignalRow,
+  buildDjFeedbackWeights,
+  scoreFeedbackForCandidate,
+} from "./dj-scoring.js";
 import { createPlaylistEngine } from "./engine.js";
 
 const openDatabases: HumDatabase[] = [];
@@ -496,5 +503,153 @@ describe("hum DJ adaptive chapter engine (generateNextDjSet)", () => {
         expect(track.preference).toBe("liked");
       }
     }
+  });
+
+  it("clamps dj_feedback weights within strict bounds so extreme history never overrides back-to-back or pivot variety guards", () => {
+    // 1. Unit bounds verification across 200 extreme feedback events
+    const positiveRows: DjFeedbackSignalRow[] = Array.from({ length: 200 }, (_, i) => ({
+      chapterKind: "heavy_rotation",
+      vibeSlug: "hype",
+      artist: "Pulse Runner",
+      genre: "electronic",
+      trackId: "t-hype-1",
+      event: "completed",
+      createdAt: `2026-12-22T20:${String(i % 60).padStart(2, "0")}:00.000Z`,
+    }));
+    const posWeights = buildDjFeedbackWeights(positiveRows);
+    expect(posWeights.chapterKind.get("heavy_rotation")).toBeLessThanOrEqual(
+      DJ_FEEDBACK_WEIGHT_BOUNDS.chapterKind.max,
+    );
+    expect(posWeights.vibe.get("hype")).toBeLessThanOrEqual(DJ_FEEDBACK_WEIGHT_BOUNDS.vibe.max);
+    expect(posWeights.artist.get("pulse runner")).toBeLessThanOrEqual(
+      DJ_FEEDBACK_WEIGHT_BOUNDS.artist.max,
+    );
+    expect(posWeights.genre.get("electronic")).toBeLessThanOrEqual(
+      DJ_FEEDBACK_WEIGHT_BOUNDS.genre.max,
+    );
+    expect(posWeights.track.get("t-hype-1")).toBeLessThanOrEqual(
+      DJ_FEEDBACK_WEIGHT_BOUNDS.track.max,
+    );
+
+    const negativeRows: DjFeedbackSignalRow[] = Array.from({ length: 200 }, (_, i) => ({
+      chapterKind: "energy_lift",
+      vibeSlug: "gym",
+      artist: "Kinetic",
+      genre: "edm",
+      trackId: "t-hype-2",
+      event: i % 2 === 0 ? "pivot_set" : "early_skip",
+      createdAt: `2026-12-22T21:${String(i % 60).padStart(2, "0")}:00.000Z`,
+    }));
+    const negWeights = buildDjFeedbackWeights(negativeRows);
+    expect(negWeights.chapterKind.get("energy_lift")).toBeGreaterThanOrEqual(
+      DJ_FEEDBACK_WEIGHT_BOUNDS.chapterKind.min,
+    );
+    expect(negWeights.vibe.get("gym")).toBeGreaterThanOrEqual(DJ_FEEDBACK_WEIGHT_BOUNDS.vibe.min);
+    expect(negWeights.artist.get("kinetic")).toBeGreaterThanOrEqual(
+      DJ_FEEDBACK_WEIGHT_BOUNDS.artist.min,
+    );
+    expect(negWeights.genre.get("edm")).toBeGreaterThanOrEqual(DJ_FEEDBACK_WEIGHT_BOUNDS.genre.min);
+    expect(negWeights.track.get("t-hype-2")).toBeGreaterThanOrEqual(
+      DJ_FEEDBACK_WEIGHT_BOUNDS.track.min,
+    );
+
+    const dummyCandidate = {
+      track: {
+        id: "t-hype-2",
+        libraryRootId: "r",
+        relativePath: "a.opus",
+        contentHash: "h",
+        artworkHash: null,
+        codec: "opus",
+        bitrateKbps: 192,
+        durationSeconds: 180,
+        sizeBytes: 1000,
+        mtimeMs: 1,
+        metadata: {
+          title: "T",
+          artist: "Kinetic",
+          album: "A",
+          albumArtist: "Kinetic",
+          trackNumber: 1,
+          year: 2024,
+          genres: ["edm"],
+        },
+        preference: "neutral" as const,
+        tags: ["gym"],
+        playCount: 0,
+        addedAt: "2026-12-22T00:00:00.000Z",
+        updatedAt: "2026-12-22T00:00:00.000Z",
+        missing: false,
+        contentRating: "clean" as const,
+        contentRatingSource: "manual" as const,
+        cleanVariantKind: null,
+      },
+      primaryArtist: "Kinetic",
+      primaryArtistNormalized: "kinetic",
+      normalizedGenres: ["edm"],
+      displayGenres: ["edm"],
+      vibes: ["gym" as const],
+      audioFeatures: null,
+      integratedLufs: null,
+      playStats: { completedCount: 0, recentPlayCount: 0, lastPlayedAtMs: null },
+      addedAtMs: 0,
+    };
+    const candScore = scoreFeedbackForCandidate(dummyCandidate, negWeights);
+    expect(candScore).toBeGreaterThanOrEqual(DJ_CANDIDATE_FEEDBACK_SCORE_BOUNDS.min);
+    expect(candScore).toBeLessThanOrEqual(DJ_CANDIDATE_FEEDBACK_SCORE_BOUNDS.max);
+
+    // 2. End-to-end pivot guard: even after 60 completed events on heavy_rotation + pivots on others,
+    //    requesting pivotRequested from heavy_rotation MUST still switch to a fresh chapter kind!
+    const db = createTestDb();
+    seedLibrary(db, createDiverseCatalog());
+    for (const id of ["t-rock-1", "t-rock-2", "t-rock-3", "t-rock-4"]) {
+      db.tracks.setPreference(id, "liked", "default");
+      db.stats.recordPlayEvent(
+        id,
+        { listenedSeconds: 200, completed: true, playedAt: "2026-12-20T12:00:00.000Z" },
+        "default",
+      );
+    }
+    for (let i = 0; i < 60; i += 1) {
+      db.djFeedback.record({
+        profileId: "default",
+        chapterKind: "heavy_rotation",
+        artist: "Desert Echo",
+        genre: "indie rock",
+        trackId: "t-rock-1",
+        event: "completed",
+        createdAt: `2026-12-22T18:${String(i % 60).padStart(2, "0")}:00.000Z`,
+      });
+    }
+    for (const otherKind of [
+      "time_of_day_vibe",
+      "energy_lift",
+      "fresh_additions",
+      "genre_deep_dive",
+      "artist_spotlight",
+      "rediscover_liked",
+    ] as const) {
+      for (let i = 0; i < 10; i += 1) {
+        db.djFeedback.record({
+          profileId: "default",
+          chapterKind: otherKind,
+          event: "pivot_set",
+          createdAt: `2026-12-22T19:0${i}:00.000Z`,
+        });
+      }
+    }
+
+    const engine = createPlaylistEngine({ sqlite: db.queryClient });
+    const pivoted = engine.generateNextDjSet(
+      {
+        localHour: 15,
+        pivotRequested: true,
+        previousChapterKind: "heavy_rotation",
+        recentChapterKinds: ["heavy_rotation"],
+      },
+      { profileId: "default", now: () => new Date("2026-12-22T20:00:00.000Z") },
+    );
+    expect(pivoted.tracks.length).toBeGreaterThanOrEqual(3);
+    expect(pivoted.set.kind).not.toBe("heavy_rotation");
   });
 });

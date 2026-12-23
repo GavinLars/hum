@@ -9,6 +9,7 @@ import {
   type PlaybackContextSource,
   type Track,
   extractPrimaryArtist,
+  isTrackHiddenInFamilyMode,
 } from "@hum/domain";
 import { type MutableRefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { HumApiClient } from "../api/client";
@@ -38,6 +39,8 @@ export interface DjSessionController {
 export interface UseDjSessionParams {
   readonly apiClient: HumApiClient;
   readonly profileId: string;
+  readonly familyMode: boolean;
+  readonly familyModeRef: MutableRefObject<boolean>;
   readonly isOnline: boolean;
   readonly isAuthenticated: boolean;
   readonly currentTrack: Track | null;
@@ -150,6 +153,16 @@ export function isEarlyDjSkip(listenedSeconds: number, durationSeconds: number):
   );
 }
 
+export function filterPlayableDjTracks(
+  tracks: readonly Track[],
+  familyMode: boolean,
+): readonly Track[] {
+  if (!familyMode) {
+    return tracks;
+  }
+  return tracks.filter((track) => !isTrackHiddenInFamilyMode(track, true));
+}
+
 function extractFeedbackTrackMeta(track: Track | undefined): {
   readonly artist: string | null;
   readonly genre: string | null;
@@ -159,7 +172,7 @@ function extractFeedbackTrackMeta(track: Track | undefined): {
   }
   const primary = extractPrimaryArtist(track.metadata.artist, track.metadata.albumArtist);
   return {
-    artist: primary !== "Unknown Artist" ? primary : null,
+    artist: primary.length > 0 && primary !== "Unknown Artist" ? primary : null,
     genre: track.metadata.genres[0] ?? null,
   };
 }
@@ -175,6 +188,8 @@ export function useDjSession(params: UseDjSessionParams): UseDjSessionResult {
   const {
     apiClient,
     profileId,
+    familyMode,
+    familyModeRef,
     isOnline,
     isAuthenticated,
     currentTrack,
@@ -225,6 +240,8 @@ export function useDjSession(params: UseDjSessionParams): UseDjSessionResult {
   isOnlineRef.current = isOnline;
   const isAuthenticatedRef = useRef(isAuthenticated);
   isAuthenticatedRef.current = isAuthenticated;
+  const profileIdRef = useRef(profileId);
+  profileIdRef.current = profileId;
 
   const sendFeedback = useCallback(
     (set: DjSet, event: DjFeedbackEvent, trackId: string | null, keepalive = false): void => {
@@ -342,6 +359,11 @@ export function useDjSession(params: UseDjSessionParams): UseDjSessionResult {
     [apiClient],
   );
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: familyMode toggle must clear prefetch latch so upcoming chapters re-fetch fail-closed.
+  useEffect(() => {
+    lastPrefetchedKeyRef.current = null;
+  }, [familyMode]);
+
   // Synchronous-safe next-chapter pre-fetch: queues the next DjSet while <= 1 context track
   // remains so iOS WebKit `ended` handoffs stay 100% synchronous with zero network pause.
   const remainingContextCount = queueState.contextTrackIds.length;
@@ -370,13 +392,15 @@ export function useDjSession(params: UseDjSessionParams): UseDjSessionResult {
       return;
     }
 
-    const prefetchKey = `${lastQueuedSet.setId}:${currentTrackId}:${remainingContextCount}`;
+    const prefetchKey = `${profileId}:${familyMode ? "fm" : "std"}:${lastQueuedSet.setId}:${currentTrackId}:${remainingContextCount}`;
     if (lastPrefetchedKeyRef.current === prefetchKey) {
       return;
     }
     lastPrefetchedKeyRef.current = prefetchKey;
 
+    const requestProfileId = profileId;
     const controller = new AbortController();
+    let settled = false;
     setIsLoadingNextSet(true);
 
     const snapshot = queueStateRef.current;
@@ -399,7 +423,12 @@ export function useDjSession(params: UseDjSessionParams): UseDjSessionResult {
       controller.signal,
     )
       .then((response) => {
-        if (controller.signal.aborted || response.tracks.length === 0) {
+        if (controller.signal.aborted || profileIdRef.current !== requestProfileId) {
+          return;
+        }
+        const safeTracks = filterPlayableDjTracks(response.tracks, familyModeRef.current);
+        if (safeTracks.length === 0) {
+          settled = true;
           return;
         }
         const latestState = queueStateRef.current;
@@ -410,8 +439,9 @@ export function useDjSession(params: UseDjSessionParams): UseDjSessionResult {
           return;
         }
 
-        const nextTrackIds = response.tracks.map((track) => track.id);
-        registerContextTracks(response.tracks);
+        settled = true;
+        const nextTrackIds = safeTracks.map((track) => track.id);
+        registerContextTracks(safeTracks);
         recentChapterKindsRef.current = appendBoundedChapterKind(
           recentChapterKindsRef.current,
           response.set.kind,
@@ -442,6 +472,9 @@ export function useDjSession(params: UseDjSessionParams): UseDjSessionResult {
 
     return () => {
       controller.abort();
+      if (!settled && lastPrefetchedKeyRef.current === prefetchKey) {
+        lastPrefetchedKeyRef.current = null;
+      }
       setIsLoadingNextSet(false);
     };
   }, [
@@ -449,9 +482,12 @@ export function useDjSession(params: UseDjSessionParams): UseDjSessionResult {
     activeSetId,
     commitQueueState,
     currentTrackId,
+    familyMode,
+    familyModeRef,
     fetchNextChapterWithFallback,
     isAuthenticated,
     isOnline,
+    profileId,
     queueStateRef,
     registerContextTracks,
     remainingContextCount,
@@ -484,20 +520,21 @@ export function useDjSession(params: UseDjSessionParams): UseDjSessionResult {
         return;
       }
 
-      const firstTrack = response.tracks[0];
+      const safeTracks = filterPlayableDjTracks(response.tracks, familyModeRef.current);
+      const firstTrack = safeTracks[0];
       if (!firstTrack) {
         setStatusNotice("No eligible tracks available for hum DJ");
         return;
       }
 
-      const trackIds = response.tracks.map((track) => track.id);
+      const trackIds = safeTracks.map((track) => track.id);
       recentChapterKindsRef.current = [response.set.kind];
       lastQueuedSetRef.current = response.set;
       lastPrefetchedKeyRef.current = null;
       setChaptersByTrackId(addSetTracksToMap(new Map(), response.set, trackIds));
       setFallbackSet(response.set);
 
-      playTrackFromList(firstTrack, response.tracks, DJ_CONTEXT_SOURCE);
+      playTrackFromList(firstTrack, safeTracks, DJ_CONTEXT_SOURCE);
       setStatusNotice(`hum DJ · ${response.set.headline}`);
     } catch (err) {
       if (requestNonceRef.current !== nonce) {
@@ -511,6 +548,7 @@ export function useDjSession(params: UseDjSessionParams): UseDjSessionResult {
       }
     }
   }, [
+    familyModeRef,
     fetchNextChapterWithFallback,
     isAuthenticated,
     isOnline,
@@ -554,13 +592,14 @@ export function useDjSession(params: UseDjSessionParams): UseDjSessionResult {
         return;
       }
 
-      const firstTrack = response.tracks[0];
+      const safeTracks = filterPlayableDjTracks(response.tracks, familyModeRef.current);
+      const firstTrack = safeTracks[0];
       if (!firstTrack) {
         setStatusNotice("No fresh tracks available to switch vibes");
         return;
       }
 
-      const trackIds = response.tracks.map((track) => track.id);
+      const trackIds = safeTracks.map((track) => track.id);
       recentChapterKindsRef.current = appendBoundedChapterKind(
         recentChapterKindsRef.current,
         response.set.kind,
@@ -570,7 +609,7 @@ export function useDjSession(params: UseDjSessionParams): UseDjSessionResult {
       setChaptersByTrackId(addSetTracksToMap(new Map(), response.set, trackIds));
       setFallbackSet(response.set);
 
-      playTrackFromList(firstTrack, response.tracks, DJ_CONTEXT_SOURCE);
+      playTrackFromList(firstTrack, safeTracks, DJ_CONTEXT_SOURCE);
       setStatusNotice(`Switched to ${response.set.headline}`);
     } catch (err) {
       if (requestNonceRef.current !== nonce) {
@@ -584,6 +623,7 @@ export function useDjSession(params: UseDjSessionParams): UseDjSessionResult {
       }
     }
   }, [
+    familyModeRef,
     fetchNextChapterWithFallback,
     isAuthenticated,
     isOnline,

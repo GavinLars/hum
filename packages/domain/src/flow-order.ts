@@ -250,8 +250,10 @@ function scoreLufsSimilarity(
 }
 
 function normalizePrimaryArtist(track: FlowOrderTrackInput): string {
-  const primary = extractPrimaryArtist(track.artist, track.albumArtist ?? null);
-  return primary.trim().toLowerCase();
+  const primary = extractPrimaryArtist(track.artist, track.albumArtist ?? null)
+    .trim()
+    .toLowerCase();
+  return primary === "unknown artist" ? "" : primary;
 }
 
 interface PreparedFlowTrack {

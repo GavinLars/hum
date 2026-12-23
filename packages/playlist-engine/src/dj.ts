@@ -566,7 +566,11 @@ export function generateNextDjSet(
       totalProfilePlays,
       likedTrackCount,
       feedbackCount: feedbackRows.length,
-      isColdStart: totalProfilePlays === 0 && likedTrackCount === 0 && feedbackRows.length === 0,
+      isColdStart:
+        totalProfilePlays === 0 &&
+        playStatsByTrackId.size === 0 &&
+        likedTrackCount === 0 &&
+        feedbackRows.length === 0,
       nowMs,
     };
 

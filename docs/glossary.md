@@ -30,6 +30,12 @@
 | **Family Mode** | `FamilyMode` | Persisted global listening mode (`familyMode: boolean`) that transparently streams and caches each explicit `Track`'s `CleanVariant` when available, and hides/skips un-cleaned explicit `Track`s (never bleeping or muting to silence). |
 | **Artist Top Track** | `ArtistTopTrack` | Cached real-world popularity ranking for an artist's tracks (fetched from zero-key public APIs such as Deezer/ListenBrainz and matched to owned `Track`s in SQLite) surfaced on Artist pages. |
 | **Radio Seed** | `RadioSeed` | A `Track`, artist, or album used to generate an owned-library Radio or Autoplay continuation queue from genres, `Vibe`s, `TrackAudioAnalysis`, and `Preference` signals. |
+| **Profile** | `Profile` | A household listener profile (name, avatar color/initials, optional 4-digit PIN hash) stored in SQLite. Scopes personal `Preference`s, `Playlist`s, `SmartPlaylist`s, `PlayEvent`s, `ListeningProfile`s, `TrackEqOverride`s, `FamilyMode`/`Hide Live Recordings` settings, and `DjSession` taste while sharing the underlying music library. |
+| **Audio Features** | `AudioFeatures` | Extended acoustic descriptors stored alongside `TrackAudioAnalysis` in SQLite (`bpm`, Camelot `musicalKey`, `energy`, `valence`, `introSilenceMs`, `outroSilenceMs`), powering automatic `Vibe` tagging, `FlowOrder` sequencing, Desktop Crossfade cueing, and `DjSet` curation. |
+| **Flow Order** | `FlowOrder` | A transition-aware track sequencing algorithm that orders a `PlaybackQueue`, `Playlist`, or `DjSet` by compatible BPM, Camelot harmonic key, and smooth energy progression so consecutive tracks blend naturally on all devices. |
+| **Sleep Timer** | `SleepTimer` | A cross-platform playback countdown timer (`15m`, `30m`, `45m`, `60m`, or `'end_of_track'`) that cleanly pauses playback when expired (with a gentle volume fade-out on Desktop and clean stop on iOS WebKit). |
+| **DJ Session / DJ Set** | `DjSession` / `DjSet` | A `Profile`-scoped personalized continuous listening mode (`hum` DJ) organized into themed 3–5 track chapters (`DjSet`) sequenced via `FlowOrder`, with live reason banners, 1-tap "Switch Vibe / Next Set" pivoting, and adaptive learning from completions and skips. |
+| **Metadata Cleanup Plan** | `MetadataCleanupPlan` | A previewable, non-destructive batch of SQLite `TrackMetadata` fixes (artist alias merges, `"Artist - "` / junk-tag title stripping, and release-year normalization) with explicit user approval and reversible batch snapshots. |
 
 ## Naming Rules
 

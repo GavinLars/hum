@@ -92,6 +92,28 @@ export interface ProposedChapter extends SelectedDjChapter {
 
 const FEEDBACK_DECAY_BASE = 0.94;
 
+/**
+ * Hard bounds on decayed `dj_feedback` dimension weights so sustained listening history
+ * strongly steers chapter curation while remaining strictly below the `-100` back-to-back
+ * variety guard and `-140` explicit pivot penalty in `selectBestDjChapter`.
+ */
+export const DJ_FEEDBACK_WEIGHT_BOUNDS = {
+  chapterKind: { min: -6, max: 6 },
+  vibe: { min: -5, max: 5 },
+  artist: { min: -6, max: 6 },
+  genre: { min: -5, max: 5 },
+  track: { min: -8, max: 4 },
+} as const;
+
+export const DJ_CANDIDATE_FEEDBACK_SCORE_BOUNDS = { min: -10, max: 6 } as const;
+
+function clampNumber(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) {
+    return 0;
+  }
+  return Math.max(min, Math.min(max, value));
+}
+
 export function normalizeDjKey(value: string | null | undefined): string {
   if (!value) {
     return "";
@@ -99,8 +121,13 @@ export function normalizeDjKey(value: string | null | undefined): string {
   return value.trim().toLowerCase().replace(/\s+/g, " ");
 }
 
-function addMapWeight<K>(map: Map<K, number>, key: K, delta: number): void {
-  map.set(key, (map.get(key) ?? 0) + delta);
+function addMapWeight<K>(
+  map: Map<K, number>,
+  key: K,
+  delta: number,
+  bounds: Readonly<{ min: number; max: number }>,
+): void {
+  map.set(key, clampNumber((map.get(key) ?? 0) + delta, bounds.min, bounds.max));
 }
 
 /**
@@ -150,20 +177,20 @@ export function buildDjFeedbackWeights(rows: readonly DjFeedbackSignalRow[]): Dj
         break;
     }
 
-    addMapWeight(chapterKind, row.chapterKind, chapterDelta);
+    addMapWeight(chapterKind, row.chapterKind, chapterDelta, DJ_FEEDBACK_WEIGHT_BOUNDS.chapterKind);
     if (row.vibeSlug !== null) {
-      addMapWeight(vibe, row.vibeSlug, vibeDelta);
+      addMapWeight(vibe, row.vibeSlug, vibeDelta, DJ_FEEDBACK_WEIGHT_BOUNDS.vibe);
     }
     const normArtist = normalizeDjKey(row.artist);
     if (normArtist.length > 0) {
-      addMapWeight(artist, normArtist, artistDelta);
+      addMapWeight(artist, normArtist, artistDelta, DJ_FEEDBACK_WEIGHT_BOUNDS.artist);
     }
     const normGenre = normalizeDjKey(row.genre);
     if (normGenre.length > 0) {
-      addMapWeight(genre, normGenre, genreDelta);
+      addMapWeight(genre, normGenre, genreDelta, DJ_FEEDBACK_WEIGHT_BOUNDS.genre);
     }
     if (row.trackId !== null && row.trackId.length > 0) {
-      addMapWeight(track, row.trackId, trackDelta);
+      addMapWeight(track, row.trackId, trackDelta, DJ_FEEDBACK_WEIGHT_BOUNDS.track);
     }
   }
 
@@ -195,7 +222,11 @@ export function scoreFeedbackForCandidate(
     }
   }
   score += bestVibeWeight * 0.6;
-  return score;
+  return clampNumber(
+    score,
+    DJ_CANDIDATE_FEEDBACK_SCORE_BOUNDS.min,
+    DJ_CANDIDATE_FEEDBACK_SCORE_BOUNDS.max,
+  );
 }
 
 export function estimateCandidateEnergy(candidate: DjCandidate): number {

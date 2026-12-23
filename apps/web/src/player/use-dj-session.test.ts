@@ -13,6 +13,7 @@ import type { QueuePrewarmScheduler } from "./prewarm-scheduler.js";
 import {
   addSetTracksToMap,
   collectRecentDjTrackIds,
+  filterPlayableDjTracks,
   isEarlyDjSkip,
   shouldPrefetchNextDjSet,
 } from "./use-dj-session.js";
@@ -289,5 +290,30 @@ describe("useDjSession helpers & synchronous iOS ended chapter handoff", () => {
     } finally {
       detach();
     }
+  });
+
+  it("filters DJ response tracks fail-closed when FamilyMode is active", () => {
+    const cleanTrack = makeTrack("dj-clean");
+    const explicitUncleaned: Track = {
+      ...makeTrack("dj-explicit-raw"),
+      contentRating: "explicit",
+      cleanVariantKind: null,
+    };
+    const explicitCleaned: Track = {
+      ...makeTrack("dj-explicit-cleaned"),
+      contentRating: "explicit",
+      cleanVariantKind: "generated_audio",
+    };
+
+    const all = [cleanTrack, explicitUncleaned, explicitCleaned];
+    expect(filterPlayableDjTracks(all, false).map((t) => t.id)).toEqual([
+      "dj-clean",
+      "dj-explicit-raw",
+      "dj-explicit-cleaned",
+    ]);
+    expect(filterPlayableDjTracks(all, true).map((t) => t.id)).toEqual([
+      "dj-clean",
+      "dj-explicit-cleaned",
+    ]);
   });
 });
