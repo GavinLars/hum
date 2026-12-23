@@ -21,6 +21,7 @@ export interface UseQueueAutoplayParams {
   readonly apiClient: HumApiClient;
   readonly isOnline: boolean;
   readonly isAuthenticated: boolean;
+  readonly suppressAutoplay?: boolean | undefined;
   readonly currentTrack: Track | null;
   readonly queueState: PlaybackQueueState;
   readonly queueStateRef: MutableRefObject<PlaybackQueueState>;
@@ -93,6 +94,7 @@ export function useQueueAutoplay(params: UseQueueAutoplayParams): QueueAutoplayC
     apiClient,
     isOnline,
     isAuthenticated,
+    suppressAutoplay = false,
     currentTrack,
     queueState,
     queueStateRef,
@@ -130,6 +132,7 @@ export function useQueueAutoplay(params: UseQueueAutoplayParams): QueueAutoplayC
   useEffect(() => {
     if (
       !autoplayEnabled ||
+      suppressAutoplay ||
       !isOnline ||
       !isAuthenticated ||
       !currentTrackId ||
@@ -209,6 +212,7 @@ export function useQueueAutoplay(params: UseQueueAutoplayParams): QueueAutoplayC
     queueStateRef,
     registerContextTracks,
     repeatMode,
+    suppressAutoplay,
     upNextCount,
   ]);
 

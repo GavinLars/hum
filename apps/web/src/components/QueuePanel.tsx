@@ -16,6 +16,7 @@ import { type PointerEvent, useEffect, useMemo, useRef, useState } from "react";
 import { computeDragAutoScrollDelta } from "../player/drag-auto-scroll";
 import { computeActiveRowScrollTop } from "../player/queue-auto-scroll";
 import type { AudioPlayerController } from "../player/use-audio-player";
+import { DjChapterBanner } from "./DjChapterBanner";
 import { QueueTrackRow } from "./QueueTrackRow";
 
 export interface QueuePanelProps {
@@ -375,6 +376,8 @@ export function QueuePanel({
           </button>
         </div>
       </div>
+
+      <DjChapterBanner dj={player.dj} isOnline={isOnline} variant="queue" />
 
       <ul
         ref={listRef}

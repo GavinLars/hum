@@ -5,6 +5,7 @@ import { applyMultiUserProfilesMigration } from "./migrations/0015-multi-user-pr
 import { applyAudioFeaturesMigration } from "./migrations/0017-audio-features.js";
 import { applyAutoVibeTagsMigration } from "./migrations/0018-auto-vibe-tags.js";
 import { applyAudioAnalysisLoudnessFlagMigration } from "./migrations/0019-audio-analysis-loudness-flag.js";
+import { applyDjFeedbackMigration } from "./migrations/0020-dj-feedback.js";
 
 export interface MigrationDefinition {
   readonly id: string;
@@ -572,6 +573,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_smart_playlists_name_nocase
       "Add loudness_analyzed flag on track_audio_analysis so AudioFeatures-only rows never suppress FFmpeg EBU R128 / Auto-EQ analysis",
     sql: "",
     apply: applyAudioAnalysisLoudnessFlagMigration,
+  },
+  {
+    id: "0020_dj_feedback",
+    description:
+      "Create Profile-scoped dj_feedback table for adaptive hum DJ chapter completions, early skips, and pivots",
+    sql: "",
+    apply: applyDjFeedbackMigration,
   },
 ];
 

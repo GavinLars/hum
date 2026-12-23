@@ -54,6 +54,7 @@ export interface UsePlayerTransportParams {
   readonly setMuted: (muted: boolean) => void;
   readonly setErrorMessage: (message: string | null) => void;
   readonly setStatusNotice: (message: string | null) => void;
+  readonly onBeforeManualNext?: (() => void) | undefined;
 }
 
 export interface PlayerTransportHandlers {
@@ -111,6 +112,7 @@ export function usePlayerTransport(params: UsePlayerTransportParams): PlayerTran
     setMuted,
     setErrorMessage,
     setStatusNotice,
+    onBeforeManualNext,
   } = params;
 
   const resumeCurrentAudio = useCallback(
@@ -141,6 +143,7 @@ export function usePlayerTransport(params: UsePlayerTransportParams): PlayerTran
   }, [cancelCrossfade, currentTrackId, getOrCreateAudio, resumeCurrentAudio]);
 
   const playNext = useCallback((): void => {
+    onBeforeManualNext?.();
     cancelCrossfade();
     consecutiveOfflineSkipsRef.current = 0;
     setStatusNotice(null);
@@ -169,6 +172,7 @@ export function usePlayerTransport(params: UsePlayerTransportParams): PlayerTran
     emitPlayEvent,
     getOrCreateAudio,
     listeningTrackerRef,
+    onBeforeManualNext,
     queueStateRef,
     setStatusNotice,
     startPlayback,

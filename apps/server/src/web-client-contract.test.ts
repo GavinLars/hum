@@ -905,6 +905,28 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
     expect(flowResult.trackIds).toHaveLength(flowTrackIds.length);
     expect(flowResult.summary.transitionCount).toBe(Math.max(0, flowTrackIds.length - 1));
 
+    // hum DJ next-set & feedback round-trip (Ticket 060)
+    const djSetRes = await client.getNextDjSet({
+      localHour: 22,
+      recentTrackIds: [],
+      recentChapterKinds: [],
+    });
+    expect(djSetRes.set.setId.length).toBeGreaterThan(0);
+    expect(djSetRes.tracks.length).toBeGreaterThanOrEqual(1);
+    expect(djSetRes.set.trackIds).toEqual(djSetRes.tracks.map((t) => t.id));
+
+    const djFeedbackRes = await client.recordDjFeedback({
+      chapterKind: djSetRes.set.kind,
+      event: "completed",
+      vibeSlug: djSetRes.set.vibeSlug ?? null,
+      artist: djSetRes.tracks[0]?.metadata.artist ?? null,
+      genre: djSetRes.tracks[0]?.metadata.genres[0] ?? null,
+      trackId: djSetRes.tracks[0]?.id ?? null,
+    });
+    expect(djFeedbackRes.feedback.chapterKind).toBe(djSetRes.set.kind);
+    expect(djFeedbackRes.feedback.event).toBe("completed");
+    expect(djFeedbackRes.feedback.profileId).toBe("default");
+
     // Logout
     const loggedOut = await client.logout();
     expect(loggedOut).toEqual({ authEnabled: true, authenticated: false });

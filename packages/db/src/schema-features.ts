@@ -3,12 +3,15 @@ import type {
   AudioFeaturesSource,
   CamelotKey,
   CleanVariantKind,
+  DjChapterKind,
+  DjFeedbackEvent,
   PlaylistCoverPreset,
   PlaylistCoverStyle,
   Preference,
   ProfileAvatarColor,
   SortDirection,
   SortField,
+  VibeId,
 } from "@hum/domain";
 import { sql } from "drizzle-orm";
 import {
@@ -414,4 +417,35 @@ export const metadataCleanupBatchesTable = sqliteTable(
     appliedAt: text("applied_at").notNull(),
   },
   (table) => [index("idx_metadata_cleanup_batches_applied_at").on(table.appliedAt)],
+);
+
+export const djFeedbackTable = sqliteTable(
+  "dj_feedback",
+  {
+    id: text("id").primaryKey(),
+    profileId: text("profile_id")
+      .notNull()
+      .references(() => profilesTable.id, { onDelete: "cascade" }),
+    chapterKind: text("chapter_kind").$type<DjChapterKind>().notNull(),
+    vibeSlug: text("vibe_slug").$type<VibeId>(),
+    artist: text("artist"),
+    genre: text("genre"),
+    trackId: text("track_id").references(() => tracksTable.id, { onDelete: "set null" }),
+    event: text("event").$type<DjFeedbackEvent>().notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [
+    index("idx_dj_feedback_profile_created").on(table.profileId, table.createdAt),
+    index("idx_dj_feedback_profile_chapter").on(table.profileId, table.chapterKind),
+    index("idx_dj_feedback_track_id").on(table.trackId),
+    check(
+      "chk_dj_feedback_chapter_kind",
+      sql`${table.chapterKind} IN ('heavy_rotation', 'time_of_day_vibe', 'rediscover_liked', 'energy_lift', 'artist_spotlight', 'genre_deep_dive', 'fresh_additions')`,
+    ),
+    check(
+      "chk_dj_feedback_vibe_slug",
+      sql`${table.vibeSlug} IS NULL OR ${table.vibeSlug} IN ('car', 'flight', 'focus', 'gym', 'late-night', 'chill', 'hype')`,
+    ),
+    check("chk_dj_feedback_event", sql`${table.event} IN ('completed', 'early_skip', 'pivot_set')`),
+  ],
 );

@@ -18,6 +18,10 @@ import {
   type CleanVariantRepository,
   createCleanVariantRepository,
 } from "./repositories/clean-variant-repository.js";
+import {
+  type DjFeedbackRepository,
+  createDjFeedbackRepository,
+} from "./repositories/dj-feedback-repository.js";
 import { type EqRepository, createEqRepository } from "./repositories/eq-repository.js";
 import { type HomeRepository, createHomeRepository } from "./repositories/home-repository.js";
 import { type LyricsRepository, createLyricsRepository } from "./repositories/lyrics-repository.js";
@@ -106,6 +110,7 @@ export interface HumDatabase {
   readonly artistTopTracks: ArtistTopTracksRepository;
   readonly cleanVariants: CleanVariantRepository;
   readonly vibes: VibeAutoTagRepository;
+  readonly djFeedback: DjFeedbackRepository;
   /** Narrow read-only SQLite query seam for query engines such as `@hum/playlist-engine`. */
   readonly queryClient: ReadOnlySqliteQueryClient;
   migrate(): MigrationResult;
@@ -245,6 +250,7 @@ export function openHumDatabase(options: OpenDatabaseOptions): HumDatabase {
     artistTopTracks: createArtistTopTracksRepository(db, client),
     cleanVariants: createCleanVariantRepository(db, client),
     vibes: createVibeAutoTagRepository(db, client),
+    djFeedback: createDjFeedbackRepository(db),
     queryClient,
 
     migrate(): MigrationResult {

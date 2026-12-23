@@ -30,6 +30,7 @@ import {
   buildListAlbumsQueryString,
   buildListArtistsQueryString,
 } from "./browse-types.js";
+import { type DjApiClientMethods, createDjApiMethods } from "./dj-types.js";
 import { type EqApiClientMethods, createEqApiMethods } from "./eq-types.js";
 import {
   type FamilyModeApiClientMethods,
@@ -249,7 +250,8 @@ const PrewarmTrackResponseSchema: z.ZodType<PrewarmTrackResponse> = z.discrimina
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
 export interface HumApiClient
-  extends EqApiClientMethods,
+  extends DjApiClientMethods,
+    EqApiClientMethods,
     FamilyModeApiClientMethods,
     HomeApiClientMethods,
     LibraryAdminApiClientMethods,
@@ -429,6 +431,7 @@ export function createHumApiClient(
   }
 
   return {
+    ...createDjApiMethods(requestJson),
     ...createEqApiMethods(requestJson, requestVoid),
     ...createFamilyModeApiMethods(requestJson),
     ...createHomeApiMethods(requestJson),

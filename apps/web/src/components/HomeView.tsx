@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import type { HomeFeedController } from "../hooks/use-home-feed";
 import type { AudioPlayerController } from "../player/use-audio-player";
+import { HomeDjHeroCard } from "./HomeDjHeroCard";
 import {
   HomeAlbumShelfCard,
   HomeCompactTrackGrid,
@@ -204,6 +205,8 @@ export function HomeView({
           </button>
         </div>
       </div>
+
+      <HomeDjHeroCard player={player} isOnline={isOnline} />
 
       <HomeContinueListeningCard
         home={home}

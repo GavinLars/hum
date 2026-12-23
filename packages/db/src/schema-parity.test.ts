@@ -987,6 +987,7 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
       expect(upgraded.appliedIds).toEqual([
         "0018_auto_vibe_tags",
         "0019_audio_analysis_loudness_flag",
+        "0020_dj_feedback",
       ]);
       assertSchemaMatchesDrizzle(legacyClient, "upgraded 0017 -> latest DB");
 
@@ -1054,8 +1055,11 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
       `);
 
       const upgraded = runMigrations(legacyClient);
-      expect(upgraded.appliedIds).toEqual(["0019_audio_analysis_loudness_flag"]);
-      assertSchemaMatchesDrizzle(legacyClient, "upgraded 0018 -> 0019 DB");
+      expect(upgraded.appliedIds).toEqual([
+        "0019_audio_analysis_loudness_flag",
+        "0020_dj_feedback",
+      ]);
+      assertSchemaMatchesDrizzle(legacyClient, "upgraded 0018 -> latest DB");
 
       expect(
         legacyClient
@@ -1079,6 +1083,94 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
           "UPDATE track_audio_analysis SET loudness_analyzed = 2 WHERE track_id = 'trk-real-lufs';",
         ),
       ).toThrow();
+    } finally {
+      legacyClient.close();
+    }
+  });
+
+  it("upgrades pre-0020 DB to 0020_dj_feedback with full Drizzle parity, CHECK constraints, Profile CASCADE, and Track SET NULL", () => {
+    const legacyClient = openInMemorySqlite();
+    try {
+      legacyClient.exec(`
+        CREATE TABLE IF NOT EXISTS __hum_migrations (
+          id TEXT PRIMARY KEY NOT NULL,
+          applied_at TEXT NOT NULL
+        );
+      `);
+      const insertMig = legacyClient.prepare(
+        "INSERT INTO __hum_migrations (id, applied_at) VALUES (?, ?)",
+      );
+      for (const migration of HUM_MIGRATIONS) {
+        if (migration.id >= "0020_dj_feedback") {
+          break;
+        }
+        if (migration.apply) {
+          migration.apply(legacyClient);
+        } else {
+          legacyClient.exec(migration.sql);
+        }
+        insertMig.run(migration.id, "2026-12-22T00:00:00.000Z");
+      }
+
+      legacyClient.exec(`
+        INSERT INTO library_roots (id, name, path, kind, created_at)
+        VALUES ('root-pre20', 'Music', '/music', 'watched', '2026-12-22T00:00:00.000Z');
+        INSERT INTO tracks (
+          id, library_root_id, relative_path, content_hash, codec, duration_seconds,
+          size_bytes, mtime_ms, title, added_at, updated_at
+        ) VALUES (
+          'trk-pre20', 'root-pre20', 'dj.opus', 'h-dj', 'opus', 210,
+          1000, 1000, 'DJ Track', '2026-12-22T00:00:00.000Z', '2026-12-22T00:00:00.000Z'
+        );
+        INSERT INTO profiles (id, name, avatar_color, is_default, created_at, updated_at)
+        VALUES ('prof-guest', 'Guest', 'emerald', 0, '2026-12-22T00:00:00.000Z', '2026-12-22T00:00:00.000Z');
+      `);
+
+      const upgraded = runMigrations(legacyClient);
+      expect(upgraded.appliedIds).toEqual(["0020_dj_feedback"]);
+      assertSchemaMatchesDrizzle(legacyClient, "upgraded 0019 -> 0020 DB");
+
+      // Valid feedback rows insert cleanly
+      legacyClient.exec(`
+        INSERT INTO dj_feedback (id, profile_id, chapter_kind, vibe_slug, artist, genre, track_id, event, created_at)
+        VALUES
+          ('fb-default', 'default', 'time_of_day_vibe', 'late-night', 'Artist A', 'ambient', 'trk-pre20', 'completed', '2026-12-22T20:00:00.000Z'),
+          ('fb-guest', 'prof-guest', 'energy_lift', 'hype', 'Artist B', 'electronic', 'trk-pre20', 'early_skip', '2026-12-22T20:01:00.000Z');
+      `);
+
+      // CHECK constraints reject invalid chapter_kind, vibe_slug, and event
+      expect(() =>
+        legacyClient.exec(`
+          INSERT INTO dj_feedback (id, profile_id, chapter_kind, event, created_at)
+          VALUES ('fb-bad-kind', 'default', 'unknown_chapter', 'completed', '2026-12-22T20:02:00.000Z');
+        `),
+      ).toThrow();
+      expect(() =>
+        legacyClient.exec(`
+          INSERT INTO dj_feedback (id, profile_id, chapter_kind, vibe_slug, event, created_at)
+          VALUES ('fb-bad-vibe', 'default', 'time_of_day_vibe', 'party', 'completed', '2026-12-22T20:02:00.000Z');
+        `),
+      ).toThrow();
+      expect(() =>
+        legacyClient.exec(`
+          INSERT INTO dj_feedback (id, profile_id, chapter_kind, event, created_at)
+          VALUES ('fb-bad-event', 'default', 'heavy_rotation', 'thumbs_down', '2026-12-22T20:02:00.000Z');
+        `),
+      ).toThrow();
+
+      // Deleting a Track sets dj_feedback.track_id = NULL without losing taste feedback
+      legacyClient.exec("DELETE FROM tracks WHERE id = 'trk-pre20';");
+      expect(
+        legacyClient
+          .prepare("SELECT track_id, event FROM dj_feedback WHERE id = 'fb-default'")
+          .get(),
+      ).toEqual({ track_id: null, event: "completed" });
+
+      // Deleting a Profile cascades to delete its dj_feedback rows while keeping other profiles intact
+      legacyClient.exec("DELETE FROM profiles WHERE id = 'prof-guest';");
+      expect(legacyClient.prepare("SELECT id FROM dj_feedback ORDER BY id ASC").all()).toEqual([
+        { id: "fb-default" },
+      ]);
     } finally {
       legacyClient.close();
     }

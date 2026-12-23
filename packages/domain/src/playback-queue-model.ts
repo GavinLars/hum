@@ -10,6 +10,7 @@ export const PlaybackContextKindSchema = z.enum([
   "smart-playlist",
   "vibe",
   "radio",
+  "dj",
   "library",
   "search",
   "offline",

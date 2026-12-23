@@ -197,8 +197,10 @@ export function useQueueActions(params: UseQueueActionsParams): QueueActionHandl
       }
 
       const previousState = queueStateRef.current;
+      const isDjContext = contextSource?.kind === "dj";
       const nextState = startPlaybackQueue(contextIds, effectiveTrack.id, previousState, {
         contextSource: contextSource ?? null,
+        ...(isDjContext ? { shuffle: false, preserveManualQueue: false } : {}),
       });
       applyContextStart(nextState, previousState);
     },

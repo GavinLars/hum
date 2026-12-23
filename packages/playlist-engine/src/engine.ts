@@ -1,5 +1,7 @@
 import {
   type CleanVariantKind,
+  type DjNextSetRequest,
+  type DjNextSetResponse,
   type FlowOrderRequest,
   type FlowOrderResponse,
   type RadioRequest,
@@ -16,6 +18,7 @@ import {
   type SmartPlaylistQuerySpec,
   compileSmartPlaylistQuery,
 } from "./compiler.js";
+import { type GenerateDjSetOptions, generateNextDjSet } from "./dj.js";
 import { PlaylistEngineError } from "./errors.js";
 import { computeQueueFlowOrder } from "./flow-order.js";
 import { type GenerateRadioOptions, generateOwnedLibraryRadio } from "./radio.js";
@@ -57,6 +60,7 @@ export interface PlaylistEngine {
     options?: CompileSmartPlaylistOptions,
   ): PlaylistEvaluationResult;
   generateRadio(request: RadioRequest, options?: GenerateRadioOptions): RadioResponse;
+  generateNextDjSet(request?: DjNextSetRequest, options?: GenerateDjSetOptions): DjNextSetResponse;
   computeFlowOrder(request: FlowOrderRequest): FlowOrderResponse;
 }
 
@@ -236,6 +240,13 @@ export function createPlaylistEngine(options: PlaylistEngineOptions): PlaylistEn
 
     generateRadio(request: RadioRequest, radioOptions?: GenerateRadioOptions): RadioResponse {
       return generateOwnedLibraryRadio(sqlite, request, radioOptions);
+    },
+
+    generateNextDjSet(
+      request?: DjNextSetRequest,
+      djOptions?: GenerateDjSetOptions,
+    ): DjNextSetResponse {
+      return generateNextDjSet(sqlite, request, djOptions);
     },
 
     computeFlowOrder(request: FlowOrderRequest): FlowOrderResponse {

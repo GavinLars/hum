@@ -35,6 +35,10 @@ export type {
   ListExplicitReviewInput,
 } from "./repositories/clean-variant-repository.js";
 export type {
+  DjFeedbackRepository,
+  RecordDjFeedbackInput,
+} from "./repositories/dj-feedback-repository.js";
+export type {
   CreateListeningProfileInput,
   EqRepository,
   EstimateMissingAudioFeaturesOptions,

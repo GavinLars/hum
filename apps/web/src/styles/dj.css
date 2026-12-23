@@ -1,0 +1,246 @@
+/* ==========================================================================
+   hum DJ — Home Hero Card & Live Chapter Banner (Ticket 060)
+   ========================================================================== */
+
+.home-dj-card {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 18px 22px;
+  border-radius: 18px;
+  background: linear-gradient(
+    135deg,
+    rgba(99, 102, 241, 0.22) 0%,
+    rgba(24, 27, 42, 0.94) 52%,
+    rgba(236, 72, 153, 0.18) 100%
+  );
+  border: 1px solid rgba(165, 180, 252, 0.28);
+  box-shadow: 0 18px 36px rgba(0, 0, 0, 0.36);
+}
+
+.home-dj-card--live {
+  border-color: rgba(129, 140, 248, 0.52);
+  background: linear-gradient(
+    135deg,
+    rgba(99, 102, 241, 0.28) 0%,
+    rgba(22, 26, 44, 0.95) 50%,
+    rgba(16, 185, 129, 0.18) 100%
+  );
+}
+
+.home-dj-card-emblem {
+  width: 56px;
+  height: 56px;
+  border-radius: 16px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(135deg, #6366f1 0%, #ec4899 100%);
+  color: #ffffff;
+  box-shadow: 0 10px 24px rgba(99, 102, 241, 0.35);
+}
+
+.home-dj-card-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.home-dj-card-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #a5b4fc;
+}
+
+.home-dj-card-title {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home-dj-card-subtitle {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.home-dj-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.home-dj-primary-btn,
+.home-dj-pivot-btn {
+  min-height: 44px;
+  padding: 0 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* Live DJ Chapter Banner (Queue & Now Playing) */
+.dj-chapter-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: linear-gradient(
+    135deg,
+    rgba(99, 102, 241, 0.2) 0%,
+    rgba(24, 27, 42, 0.9) 60%,
+    rgba(236, 72, 153, 0.14) 100%
+  );
+  border: 1px solid rgba(165, 180, 252, 0.28);
+}
+
+.dj-chapter-banner--queue {
+  margin: 0 0 12px;
+}
+
+.dj-chapter-banner--now-playing {
+  width: 100%;
+  margin: 0 0 10px;
+}
+
+.dj-chapter-banner-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dj-chapter-banner-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: #a5b4fc;
+}
+
+.dj-chapter-banner-prefetch {
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--text-secondary);
+}
+
+.dj-chapter-banner-headline {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dj-chapter-banner-subtitle {
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dj-pivot-btn {
+  min-height: 38px;
+  padding: 0 14px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(165, 180, 252, 0.35);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 150ms ease, border-color 150ms ease, transform 120ms ease;
+}
+
+.dj-pivot-btn:hover:not(:disabled) {
+  background: rgba(129, 140, 248, 0.25);
+  border-color: rgba(165, 180, 252, 0.6);
+}
+
+.dj-pivot-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+@media (max-width: 760px) {
+  .home-dj-card {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 14px;
+    padding: 16px;
+  }
+
+  .home-dj-card-emblem {
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+  }
+
+  .home-dj-card-title {
+    white-space: normal;
+  }
+
+  .home-dj-card-actions {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .home-dj-primary-btn,
+  .home-dj-pivot-btn {
+    flex: 1;
+    min-height: 44px;
+  }
+
+  .dj-chapter-banner {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .dj-chapter-banner-headline,
+  .dj-chapter-banner-subtitle {
+    white-space: normal;
+  }
+
+  .dj-pivot-btn {
+    width: 100%;
+    min-height: 44px;
+    font-size: 13.5px;
+  }
+}

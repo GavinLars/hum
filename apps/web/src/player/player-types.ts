@@ -10,6 +10,7 @@ import type {
 } from "@hum/domain";
 import type { FlushedPlayEvent } from "./listening-tracker";
 import type { PlaybackDebugLog } from "./playback-log";
+import type { DjSessionController } from "./use-dj-session";
 import type { StartRadioOptions } from "./use-queue-autoplay";
 import type { QueueUndoAction } from "./use-queue-undo";
 import type { SleepTimerController } from "./use-sleep-timer";
@@ -38,6 +39,7 @@ export interface AudioPlayerController {
   readonly isLoadingAutoplay: boolean;
   readonly isStartingRadio: boolean;
   readonly isFlowOrdering: boolean;
+  readonly dj: DjSessionController;
   readonly sleepTimer: SleepTimerController;
   playTrackFromList(
     track: Track,

@@ -18,6 +18,7 @@ import { createQueuePrewarmScheduler } from "./prewarm-scheduler";
 import { useAudioElementLifecycle } from "./use-audio-element-lifecycle";
 import { useCrossfadeEngine } from "./use-crossfade-engine";
 import { useDerivedQueueTracks } from "./use-derived-queue-tracks";
+import { useDjSession } from "./use-dj-session";
 import { useFlowOrder } from "./use-flow-order";
 import { usePlayerTransport } from "./use-player-transport";
 import {
@@ -101,6 +102,10 @@ export function useAudioPlayer(
   const crossfadeSyncVolumeRef = useRef<(v: number, m: boolean) => void>(() => undefined);
   const persistSessionNowRef = useRef<(seconds: number) => void>(() => undefined);
   const clearCurrentProfileSessionRef = useRef<() => void>(() => undefined);
+  const djNotifyCompletedRef = useRef<(trackId: string) => void>(() => undefined);
+  const djNotifyManualSkipRef = useRef<
+    (trackId: string, listenedSeconds: number, durationSeconds: number) => void
+  >(() => undefined);
 
   const revokeActiveBlobUrl = useCallback((): void => {
     if (activeBlobUrlRef.current) {
@@ -239,6 +244,9 @@ export function useAudioPlayer(
     (event: FlushedPlayEvent | null, keepalive = false): void => {
       if (!event) {
         return;
+      }
+      if (event.completed) {
+        djNotifyCompletedRef.current(event.trackId);
       }
       void dispatchPlayEvent(event, {
         recordTrackPlayEvent: (trackId, input, reqOptions) =>
@@ -379,6 +387,15 @@ export function useAudioPlayer(
   crossfadeCancelRef.current = crossfade.cancel;
   crossfadeSyncVolumeRef.current = crossfade.syncVolumeAndMuted;
 
+  const handleBeforeManualNext = useCallback((): void => {
+    const trackId = getCurrentTrackId(queueStateRef.current.queue);
+    if (!trackId) {
+      return;
+    }
+    const track = tracksByIdRef.current.get(trackId);
+    djNotifyManualSkipRef.current(trackId, getCurrentAudioTime(), track?.durationSeconds ?? 0);
+  }, [getCurrentAudioTime]);
+
   const dismissUndo = undo.dismissUndo;
   const transport = usePlayerTransport({
     audioRef,
@@ -418,6 +435,7 @@ export function useAudioPlayer(
     setMuted,
     setErrorMessage,
     setStatusNotice,
+    onBeforeManualNext: handleBeforeManualNext,
   });
 
   const { persistSessionNow, prepareForProfileSwitch, clearCurrentProfileSession } =
@@ -506,11 +524,30 @@ export function useAudioPlayer(
     undoQueueChange,
   } = queueActions;
 
+  const djSession = useDjSession({
+    apiClient,
+    profileId,
+    isOnline,
+    isAuthenticated,
+    currentTrack,
+    queueState,
+    queueStateRef,
+    tracksByIdRef,
+    registerContextTracks,
+    commitQueueState,
+    playTrackFromList,
+    setStatusNotice,
+    setErrorMessage,
+  });
+  djNotifyCompletedRef.current = djSession.notifyTrackCompleted;
+  djNotifyManualSkipRef.current = djSession.notifyManualSkip;
+
   const { autoplayEnabled, isLoadingAutoplay, isStartingRadio, toggleAutoplay, startRadio } =
     useQueueAutoplay({
       apiClient,
       isOnline,
       isAuthenticated,
+      suppressAutoplay: djSession.controller.active,
       currentTrack,
       queueState,
       queueStateRef,
@@ -560,6 +597,7 @@ export function useAudioPlayer(
       isLoadingAutoplay,
       isStartingRadio,
       isFlowOrdering,
+      dj: djSession.controller,
       sleepTimer,
       playTrackFromList,
       shuffleTracksFromList,
@@ -599,6 +637,7 @@ export function useAudioPlayer(
       currentTime,
       currentTrack,
       dismissUndo,
+      djSession.controller,
       duration,
       enqueueTrack,
       errorMessage,

@@ -21,6 +21,7 @@ import { useTrackLyrics } from "../hooks/use-track-lyrics";
 import { getCanonicalArtworkCacheKey } from "../offline/sw-constants";
 import type { AudioPlayerController } from "../player/use-audio-player";
 import { ContentRatingBadge } from "./ContentRatingBadge";
+import { DjChapterBanner } from "./DjChapterBanner";
 import { PreferenceButtons } from "./PreferenceButtons";
 import { QueuePanel } from "./QueuePanel";
 import { SleepTimerPopover } from "./SleepTimerPopover";
@@ -381,6 +382,8 @@ export function MobileNowPlaying({
             <div className={`sheet-lower ${isUtilityStage ? "sheet-lower--compact" : ""}`}>
               {!isUtilityStage ? (
                 <>
+                  <DjChapterBanner dj={player.dj} isOnline={isOnline} variant="now-playing" />
+
                   <div className="sheet-meta-row">
                     <div className="sheet-meta-text">
                       <h2 className="sheet-title track-title-with-badge">

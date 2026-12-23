@@ -47,6 +47,7 @@ import { type ProfileSessionService, createProfileSessionService } from "./profi
 import { createArtworkRoutes } from "./routes/artwork.js";
 import { createAuthRoutes } from "./routes/auth.js";
 import { createBrowseRoutes } from "./routes/browse.js";
+import { createDjRoutes } from "./routes/dj.js";
 import { createEqRoutes } from "./routes/eq.js";
 import { createFamilyModeRoutes } from "./routes/family-mode.js";
 import { createHomeRoutes } from "./routes/home.js";
@@ -289,6 +290,7 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
   protectedApi.route("/", createTagRoutes({ db }));
   protectedApi.route("/", createPlaylistRoutes({ db, artworkCache }));
   protectedApi.route("/", createQueueRoutes({ playlistEngine }));
+  protectedApi.route("/", createDjRoutes({ db, playlistEngine }));
   protectedApi.route("/", createRadioRoutes({ db, playlistEngine }));
   protectedApi.route("/", createSearchRoutes({ db }));
   protectedApi.route("/", createSettingsRoutes({ db }));

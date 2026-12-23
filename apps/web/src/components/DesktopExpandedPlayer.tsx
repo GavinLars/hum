@@ -29,6 +29,7 @@ import {
 } from "../player/expanded-player-layout";
 import type { AudioPlayerController } from "../player/use-audio-player";
 import { ContentRatingBadge } from "./ContentRatingBadge";
+import { DjChapterBanner } from "./DjChapterBanner";
 import { FixLyricsModal } from "./FixLyricsModal";
 import { PreferenceButtons } from "./PreferenceButtons";
 import { QueuePanel } from "./QueuePanel";
@@ -238,6 +239,8 @@ export function DesktopExpandedPlayer({
           data-layout={bodyLayout}
         >
           <section className="desktop-expanded-stage" aria-label="Current track controls">
+            <DjChapterBanner dj={player.dj} isOnline={isOnline} variant="now-playing" />
+
             <div className="desktop-expanded-artwork-wrap">
               <TrackArtwork
                 artworkHash={artworkHash}

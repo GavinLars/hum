@@ -18,6 +18,7 @@ export {
   type SqliteQueryClient,
   createPlaylistEngine,
 } from "./engine.js";
+export { type GenerateDjSetOptions, generateNextDjSet } from "./dj.js";
 export { PlaylistEngineError, type PlaylistEngineErrorCode } from "./errors.js";
 export { computeQueueFlowOrder } from "./flow-order.js";
 export { type GenerateRadioOptions, generateOwnedLibraryRadio } from "./radio.js";
