@@ -136,6 +136,7 @@ final class StreamResolverAndFamilyModeTests: XCTestCase {
         XCTAssertEqual(queryMap(opusURL)["ios"], "1")
     }
 
+    @MainActor
     func testFailClosedFamilyModeResolutionAndVariantSelection() throws {
         let explicitUncleaned = makeTrack(id: "trk-exp-raw", contentRating: .explicit, cleanVariantKind: nil)
         let explicitCleaned = makeTrack(id: "trk-exp-clean", contentRating: .explicit, cleanVariantKind: .generatedAudio)
@@ -199,6 +200,7 @@ final class StreamResolverAndFamilyModeTests: XCTestCase {
         XCTAssertEqual(queryMap(origURL)["variant"], "original")
     }
 
+    @MainActor
     func testOfflineLocalFileSeamPrioritizesCleanFileAndRejectsNonFileURLs() throws {
         let explicitCleaned = makeTrack(id: "trk-exp", contentRating: .explicit, cleanVariantKind: .generatedAudio)
         let cleanFile = URL(fileURLWithPath: "/tmp/offline/trk-exp-clean.m4a")

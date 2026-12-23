@@ -359,7 +359,7 @@ private actor MockBrowseAPIService: HumBrowseAPIServicing, HumAudioAPIServicing 
     }
 
     func setTrackPreference(trackId: String, preference: Preference) async throws -> Track {
-        BrowseViewModelsTests.makeTrack(id: trackId, title: "Updated \(trackId)", preference: preference)
+        await BrowseViewModelsTests.makeTrack(id: trackId, title: "Updated \(trackId)", preference: preference)
     }
 
     func getSettings() async throws -> LibrarySettingsStatus {
@@ -408,7 +408,7 @@ private actor MockBrowseAPIService: HumBrowseAPIServicing, HumAudioAPIServicing 
     }
 
     func recordPlayEvent(trackId: String, input: RecordPlayEventInput) async throws -> RecordPlayEventResult {
-        let track = BrowseViewModelsTests.makeTrack(id: trackId, title: trackId)
+        let track = await BrowseViewModelsTests.makeTrack(id: trackId, title: trackId)
         return RecordPlayEventResult(
             playEvent: PlayEvent(
                 id: "pe-1",
