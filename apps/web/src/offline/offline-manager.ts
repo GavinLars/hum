@@ -1,12 +1,13 @@
-import type {
-  Lyrics,
-  OfflineBundle,
-  PlaylistSummary,
-  Preference,
-  SmartPlaylist,
-  StreamAudioVariant,
-  Track,
-  Vibe,
+import {
+  DEFAULT_PROFILE_ID,
+  type Lyrics,
+  type OfflineBundle,
+  type PlaylistSummary,
+  type Preference,
+  type SmartPlaylist,
+  type StreamAudioVariant,
+  type Track,
+  type Vibe,
 } from "@hum/domain";
 import { type FetchLike, type HumApiClient, defaultApiClient } from "../api/client";
 import {
@@ -94,6 +95,7 @@ export interface PendingPlayEventInput {
   readonly listenedSeconds: number;
   readonly completed: boolean;
   readonly playedAt?: string | undefined;
+  readonly profileId?: string | undefined;
 }
 
 export interface PlayEventSyncResult {
@@ -138,13 +140,14 @@ export interface OfflineBundleManager {
   queuePreference(
     trackId: string,
     preference: Preference,
+    profileId?: string,
   ): Promise<readonly PendingPreferenceMutation[]>;
   syncCachedTrack(updated: Track): Promise<void>;
-  listPendingPreferences(): Promise<readonly PendingPreferenceMutation[]>;
-  syncPendingPreferences(): Promise<PreferenceSyncResult>;
+  listPendingPreferences(profileId?: string): Promise<readonly PendingPreferenceMutation[]>;
+  syncPendingPreferences(profileId?: string): Promise<PreferenceSyncResult>;
   queuePlayEvent(input: PendingPlayEventInput): Promise<readonly PendingPlayEvent[]>;
-  listPendingPlayEvents(): Promise<readonly PendingPlayEvent[]>;
-  syncPendingPlayEvents(): Promise<PlayEventSyncResult>;
+  listPendingPlayEvents(profileId?: string): Promise<readonly PendingPlayEvent[]>;
+  syncPendingPlayEvents(profileId?: string): Promise<PlayEventSyncResult>;
 }
 
 export interface CreateOfflineBundleManagerOptions {
@@ -338,11 +341,13 @@ export function createOfflineBundleManager(
     async queuePreference(
       trackId: string,
       preference: Preference,
+      profileId = DEFAULT_PROFILE_ID,
     ): Promise<readonly PendingPreferenceMutation[]> {
       await store.putPendingPreference({
         trackId,
         preference,
         queuedAt: now(),
+        profileId,
       });
 
       // Keep the offline cached Track snapshot consistent with the queued Preference.
@@ -365,14 +370,27 @@ export function createOfflineBundleManager(
       await updateCachedTrackSnapshot(store, updated);
     },
 
-    listPendingPreferences(): Promise<readonly PendingPreferenceMutation[]> {
-      return store.listPendingPreferences();
+    async listPendingPreferences(
+      profileId?: string,
+    ): Promise<readonly PendingPreferenceMutation[]> {
+      const all = await store.listPendingPreferences();
+      if (profileId === undefined) {
+        return all;
+      }
+      return all.filter((item) => (item.profileId ?? DEFAULT_PROFILE_ID) === profileId);
     },
 
-    async syncPendingPreferences(): Promise<PreferenceSyncResult> {
+    async syncPendingPreferences(profileId?: string): Promise<PreferenceSyncResult> {
+      const listScoped = async (): Promise<readonly PendingPreferenceMutation[]> => {
+        const all = await store.listPendingPreferences();
+        if (profileId === undefined) {
+          return all;
+        }
+        return all.filter((item) => (item.profileId ?? DEFAULT_PROFILE_ID) === profileId);
+      };
       const result = await flushPendingQueue({
         store,
-        listPending: () => store.listPendingPreferences(),
+        listPending: listScoped,
         getKey: (item) => item.trackId,
         send: (item) => apiClient.setTrackPreference(item.trackId, item.preference),
         remove: (trackId) => store.deletePendingPreference(trackId),
@@ -396,18 +414,30 @@ export function createOfflineBundleManager(
         listenedSeconds: input.listenedSeconds,
         completed: input.completed,
         playedAt: input.playedAt ?? now(),
+        profileId: input.profileId ?? DEFAULT_PROFILE_ID,
       });
       return store.listPendingPlayEvents();
     },
 
-    listPendingPlayEvents(): Promise<readonly PendingPlayEvent[]> {
-      return store.listPendingPlayEvents();
+    async listPendingPlayEvents(profileId?: string): Promise<readonly PendingPlayEvent[]> {
+      const all = await store.listPendingPlayEvents();
+      if (profileId === undefined) {
+        return all;
+      }
+      return all.filter((item) => (item.profileId ?? DEFAULT_PROFILE_ID) === profileId);
     },
 
-    async syncPendingPlayEvents(): Promise<PlayEventSyncResult> {
+    async syncPendingPlayEvents(profileId?: string): Promise<PlayEventSyncResult> {
+      const listScoped = async (): Promise<readonly PendingPlayEvent[]> => {
+        const all = await store.listPendingPlayEvents();
+        if (profileId === undefined) {
+          return all;
+        }
+        return all.filter((item) => (item.profileId ?? DEFAULT_PROFILE_ID) === profileId);
+      };
       const result = await flushPendingQueue({
         store,
-        listPending: () => store.listPendingPlayEvents(),
+        listPending: listScoped,
         getKey: (item) => item.id,
         send: async (item) => {
           const saved = await apiClient.recordTrackPlayEvent(item.trackId, {

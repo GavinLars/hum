@@ -16,6 +16,8 @@ import {
   SortOrderSchema,
   type TagOperator,
   type TextOperator,
+  type VibeId,
+  VibeIdSchema,
   ruleGroupTargetsDisliked,
 } from "@hum/domain";
 import { z } from "zod";
@@ -44,6 +46,8 @@ export interface CompileSmartPlaylistOptions {
   readonly familyMode?: boolean | undefined;
   /** Profile ID scoping Preference and PlayEvent counts. Defaults to `DEFAULT_PROFILE_ID`. */
   readonly profileId?: string | undefined;
+  /** When evaluating a built-in Vibe, excludes Tracks where the user permanently suppressed that Vibe. */
+  readonly vibeId?: VibeId | undefined;
 }
 
 const SmartPlaylistQuerySpecSchema: z.ZodType<SmartPlaylistQuerySpec> = z.strictObject({
@@ -57,6 +61,7 @@ const CompileSmartPlaylistOptionsSchema: z.ZodType<CompileSmartPlaylistOptions> 
   hideLiveRecordings: z.boolean().optional(),
   familyMode: z.boolean().optional(),
   profileId: z.string().trim().min(1).max(200).optional(),
+  vibeId: VibeIdSchema.optional(),
 });
 
 const LIKE_ESCAPE_CHAR = "\\";
@@ -438,6 +443,13 @@ export function compileSmartPlaylistQuery(
       "(t.content_rating != ? OR EXISTS (SELECT 1 FROM clean_variants cv WHERE cv.track_id = t.id AND (cv.kind = 'generated_audio' OR EXISTS (SELECT 1 FROM tracks lt WHERE lt.id = cv.linked_track_id AND lt.missing = 0 AND lt.content_rating != ?))))",
     );
     params.push("explicit", "explicit");
+  }
+
+  if (validatedOptions.vibeId !== undefined) {
+    whereClauses.push(
+      "NOT EXISTS (SELECT 1 FROM track_vibe_overrides tvo WHERE tvo.track_id = t.id AND tvo.vibe_slug = ? AND tvo.state = 'suppressed')",
+    );
+    params.push(validatedOptions.vibeId);
   }
 
   const ruleGroupClause = compileRuleGroup(

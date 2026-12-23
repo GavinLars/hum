@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import {
   type ApplyMetadataCleanupInput,
   ApplyMetadataCleanupInputSchema,
@@ -7,6 +7,7 @@ import {
   DEFAULT_CLEANUP_HISTORY_LIMIT,
   MAX_CLEANUP_HISTORY_LIMIT,
   type MetadataCleanupBatch,
+  type MetadataCleanupEditableField,
   type MetadataCleanupItem,
   type MetadataCleanupPlan,
   type MetadataCleanupTrackDiff,
@@ -125,6 +126,29 @@ function snapshotsEqual(a: MetadataCleanupTrackSnapshot, b: MetadataCleanupTrack
   );
 }
 
+function computeChangedFields(
+  before: MetadataCleanupTrackSnapshot,
+  after: MetadataCleanupTrackSnapshot,
+): MetadataCleanupEditableField[] {
+  const changed: MetadataCleanupEditableField[] = [];
+  if (before.title !== after.title) {
+    changed.push("title");
+  }
+  if (before.artist !== after.artist) {
+    changed.push("artist");
+  }
+  if (before.album !== after.album) {
+    changed.push("album");
+  }
+  if (before.albumArtist !== after.albumArtist) {
+    changed.push("albumArtist");
+  }
+  if (before.year !== after.year) {
+    changed.push("year");
+  }
+  return changed;
+}
+
 function buildBatchSummary(
   selectedItems: readonly MetadataCleanupItem[],
   customMerge: ApplyMetadataCleanupInput["customArtistMerge"],
@@ -162,7 +186,7 @@ function buildBatchSummary(
 export function createMetadataCleanupRepository(client: DatabaseSync): MetadataCleanupRepository {
   const updateTrackStmt = client.prepare(`
     UPDATE tracks
-    SET title = ?, artist = ?, album_artist = ?, year = ?, updated_at = ?
+    SET title = ?, artist = ?, album = ?, album_artist = ?, year = ?, updated_at = ?
     WHERE id = ?
   `);
 
@@ -266,7 +290,11 @@ export function createMetadataCleanupRepository(client: DatabaseSync): MetadataC
           if (!after || snapshotsEqual(before, after)) {
             continue;
           }
-          beforeSnapshots.push(before);
+          const changedFields = computeChangedFields(before, after);
+          if (changedFields.length === 0) {
+            continue;
+          }
+          beforeSnapshots.push({ ...before, changedFields });
           changedEntries.push({ trackId, after });
         }
 
@@ -284,6 +312,7 @@ export function createMetadataCleanupRepository(client: DatabaseSync): MetadataC
           updateTrackStmt.run(
             entry.after.title,
             entry.after.artist,
+            entry.after.album,
             entry.after.albumArtist,
             entry.after.year,
             now,
@@ -366,15 +395,54 @@ export function createMetadataCleanupRepository(client: DatabaseSync): MetadataC
 
         let restoredTrackCount = 0;
         for (const snapshot of snapshots) {
-          const result = updateTrackStmt.run(
-            snapshot.title,
-            snapshot.artist,
-            snapshot.albumArtist,
-            snapshot.year,
-            now,
-            snapshot.trackId,
-          );
-          if (Number(result.changes) > 0) {
+          const fieldsToRestore = snapshot.changedFields;
+          let changesCount: number;
+          if (fieldsToRestore && fieldsToRestore.length > 0) {
+            const setClauses: string[] = [];
+            const params: SQLInputValue[] = [];
+            for (const field of fieldsToRestore) {
+              switch (field) {
+                case "title":
+                  setClauses.push("title = ?");
+                  params.push(snapshot.title);
+                  break;
+                case "artist":
+                  setClauses.push("artist = ?");
+                  params.push(snapshot.artist);
+                  break;
+                case "album":
+                  setClauses.push("album = ?");
+                  params.push(snapshot.album);
+                  break;
+                case "albumArtist":
+                  setClauses.push("album_artist = ?");
+                  params.push(snapshot.albumArtist);
+                  break;
+                case "year":
+                  setClauses.push("year = ?");
+                  params.push(snapshot.year);
+                  break;
+              }
+            }
+            setClauses.push("updated_at = ?");
+            params.push(now, snapshot.trackId);
+            const result = client
+              .prepare(`UPDATE tracks SET ${setClauses.join(", ")} WHERE id = ?`)
+              .run(...params);
+            changesCount = Number(result.changes);
+          } else {
+            const result = updateTrackStmt.run(
+              snapshot.title,
+              snapshot.artist,
+              snapshot.album,
+              snapshot.albumArtist,
+              snapshot.year,
+              now,
+              snapshot.trackId,
+            );
+            changesCount = Number(result.changes);
+          }
+          if (changesCount > 0) {
             restoredTrackCount += 1;
           }
         }

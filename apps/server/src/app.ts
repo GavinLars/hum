@@ -126,6 +126,8 @@ export interface CreateServerAppOptions {
   readonly transcodeCacheMaxBytes?: number | undefined;
   /** Optional FFmpeg path passed to default MediaStreamer. */
   readonly ffmpegPath?: string | undefined;
+  /** Optional clock override for deterministic PIN rate-limiting tests. */
+  readonly profileSessionNow?: (() => number) | undefined;
   /** Optional directory containing built `apps/web` static PWA assets. */
   readonly staticAssetsDir?: string | undefined;
   /** Automatically watch & scan `watched` LibraryRoots when created. Defaults to false in unit app instances, true in `startServer`. */
@@ -155,6 +157,7 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
     db,
     sessionSecret: options.auth?.sessionSecret,
     secureCookies: options.auth?.secureCookies,
+    now: options.profileSessionNow,
   });
   const artworkCacheDir = options.artworkCacheDir ?? path.join(os.tmpdir(), "hum-artwork-cache");
   const artworkCache = createArtworkCache({
@@ -241,6 +244,7 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
     onScanComplete: (_rootId, scanRun) => {
       if (scanRun.addedCount > 0) {
         try {
+          db.eq.estimateMissingAudioFeatures();
           db.vibes.autoTagLibrary({ onlyUntagged: true });
         } catch (err) {
           console.error(

@@ -5,6 +5,7 @@ import {
   type SortOrder,
   type Track,
   TrackSchema,
+  type VibeId,
 } from "@hum/domain";
 import { z } from "zod";
 
@@ -57,6 +58,7 @@ export interface PreviewSmartPlaylistInput {
   readonly sortOrder: SortOrder;
   readonly limit: number | null;
   readonly includeMissing?: boolean | undefined;
+  readonly vibeId?: VibeId | undefined;
 }
 
 export interface SmartPlaylistApiClientMethods {

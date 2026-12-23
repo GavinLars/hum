@@ -4,6 +4,7 @@ import { HumDatabaseError } from "./errors.js";
 import { applyMultiUserProfilesMigration } from "./migrations/0015-multi-user-profiles.js";
 import { applyAudioFeaturesMigration } from "./migrations/0017-audio-features.js";
 import { applyAutoVibeTagsMigration } from "./migrations/0018-auto-vibe-tags.js";
+import { applyAudioAnalysisLoudnessFlagMigration } from "./migrations/0019-audio-analysis-loudness-flag.js";
 
 export interface MigrationDefinition {
   readonly id: string;
@@ -564,6 +565,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_smart_playlists_name_nocase
       "Add source provenance ('manual' | 'auto') to track_tags and create track_vibe_overrides for permanent manual Vibe pin/suppression protection",
     sql: "",
     apply: applyAutoVibeTagsMigration,
+  },
+  {
+    id: "0019_audio_analysis_loudness_flag",
+    description:
+      "Add loudness_analyzed flag on track_audio_analysis so AudioFeatures-only rows never suppress FFmpeg EBU R128 / Auto-EQ analysis",
+    sql: "",
+    apply: applyAudioAnalysisLoudnessFlagMigration,
   },
 ];
 

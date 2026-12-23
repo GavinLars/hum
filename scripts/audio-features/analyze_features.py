@@ -103,10 +103,12 @@ def query_candidate_tracks(
         clauses.append("(taa.features_source IS NULL OR taa.features_source != 'python_dsp')")
 
     if artist is not None:
+        escaped_artist = artist.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         clauses.append(
-            "(LOWER(COALESCE(t.artist, '')) LIKE LOWER(?) OR LOWER(COALESCE(t.album_artist, '')) LIKE LOWER(?))"
+            "(LOWER(COALESCE(t.artist, '')) LIKE LOWER(?) ESCAPE '\\' "
+            "OR LOWER(COALESCE(t.album_artist, '')) LIKE LOWER(?) ESCAPE '\\')"
         )
-        pattern = f"%{artist}%"
+        pattern = f"%{escaped_artist}%"
         params.extend([pattern, pattern])
 
     sql = f"""

@@ -266,4 +266,76 @@ describe("@hum/db FamilyMode, ContentRating & CleanVariant repositories", () => 
     expect(db.tracks.getById(manualClean.id)?.contentRating).toBe("clean");
     expect(db.tracks.getById(manualClean.id)?.contentRatingSource).toBe("manual");
   });
+
+  it("scopes suggestedCleanTrack preference and playCount strictly to the requesting Profile", () => {
+    const db = createTestDb();
+    const root = db.libraryRoots.create({ name: "Music", path: "/music", kind: "watched" });
+    const brother = db.profiles.create({ name: "Brother", avatarColor: "emerald" });
+
+    const explicitTrack = db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "artist/song-explicit.opus",
+      contentHash: "h-exp-iso",
+      codec: "opus",
+      bitrateKbps: 160,
+      durationSeconds: 200,
+      sizeBytes: 2000,
+      mtimeMs: 1,
+      metadata: {
+        title: "Firestorm",
+        artist: "Nova",
+        album: "Sparks",
+        albumArtist: "Nova",
+        trackNumber: 1,
+        year: 2025,
+        genres: ["Pop"],
+      },
+      contentRating: "explicit",
+      contentRatingSource: "tag",
+    });
+
+    const cleanTrack = db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "artist/song-clean.opus",
+      contentHash: "h-clean-iso",
+      codec: "opus",
+      bitrateKbps: 160,
+      durationSeconds: 200,
+      sizeBytes: 2000,
+      mtimeMs: 2,
+      metadata: {
+        title: "Firestorm (Clean)",
+        artist: "Nova",
+        album: "Sparks (Clean)",
+        albumArtist: "Nova",
+        trackNumber: 1,
+        year: 2025,
+        genres: ["Pop"],
+      },
+      contentRating: "clean",
+      contentRatingSource: "tag",
+    });
+
+    // Default profile likes & plays the clean counterpart, while Brother has neutral preference & 0 plays.
+    db.tracks.setPreference(cleanTrack.id, "liked");
+    db.tracks.incrementPlayCount(cleanTrack.id);
+
+    const gavinReview = db.cleanVariants.listExplicitTracksForReview({ filter: "needs_clean" });
+    const gavinSuggestion = gavinReview.find(
+      (item) => item.track.id === explicitTrack.id,
+    )?.suggestedCleanTrack;
+    expect(gavinSuggestion?.preference).toBe("liked");
+    expect(gavinSuggestion?.playCount).toBe(1);
+
+    const brotherReview = db.cleanVariants.listExplicitTracksForReview({
+      filter: "needs_clean",
+      profileId: brother.id,
+    });
+    const brotherSuggestion = brotherReview.find(
+      (item) => item.track.id === explicitTrack.id,
+    )?.suggestedCleanTrack;
+    expect(brotherSuggestion?.id).toBe(cleanTrack.id);
+    expect(brotherSuggestion?.preference).toBe("neutral");
+    expect(brotherSuggestion?.playCount).toBe(0);
+  });
 });

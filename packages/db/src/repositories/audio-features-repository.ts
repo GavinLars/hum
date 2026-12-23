@@ -15,7 +15,7 @@ import {
   TrackAudioAnalysisSchema,
   estimateHeuristicAudioFeatures,
 } from "@hum/domain";
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { HumDatabaseError } from "../errors.js";
 import type { NodeSQLiteDatabase } from "../node-sqlite-driver.js";
@@ -127,6 +127,7 @@ function rowToTrackAudioAnalysis(
       hz14000: row.hz14000,
     },
     analyzedAt: row.analyzedAt,
+    loudnessAnalyzed: row.loudnessAnalyzed,
     audioFeatures: rowToAudioFeatures(row),
   });
 }
@@ -193,6 +194,7 @@ export function createTrackAudioAnalysisMethods(
           introSilenceMs: features.introSilenceMs,
           outroSilenceMs: features.outroSilenceMs,
           featuresSource: features.featuresSource,
+          loudnessAnalyzed: false,
         })
         .onConflictDoUpdate({
           target: trackAudioAnalysisTable.trackId,
@@ -292,6 +294,7 @@ export function createTrackAudioAnalysisMethods(
         hz3600: parsed.autoEqBands.hz3600,
         hz14000: parsed.autoEqBands.hz14000,
         analyzedAt,
+        loudnessAnalyzed: true,
       };
 
       const conflictSet =
@@ -338,6 +341,7 @@ export function createTrackAudioAnalysisMethods(
             introSilenceMs: features?.introSilenceMs ?? null,
             outroSilenceMs: features?.outroSilenceMs ?? null,
             featuresSource: features?.featuresSource ?? null,
+            loudnessAnalyzed: true,
           })
           .onConflictDoUpdate({
             target: trackAudioAnalysisTable.trackId,
@@ -372,7 +376,9 @@ export function createTrackAudioAnalysisMethods(
         .select({ count: sql<number>`COUNT(*)` })
         .from(trackAudioAnalysisTable)
         .innerJoin(tracksTable, eq(trackAudioAnalysisTable.trackId, tracksTable.id))
-        .where(eq(tracksTable.missing, false))
+        .where(
+          and(eq(tracksTable.missing, false), eq(trackAudioAnalysisTable.loudnessAnalyzed, true)),
+        )
         .get();
 
       const totalTracks = Number(totalRow?.count ?? 0);
@@ -389,7 +395,15 @@ export function createTrackAudioAnalysisMethods(
         .select({ id: tracksTable.id })
         .from(tracksTable)
         .leftJoin(trackAudioAnalysisTable, eq(tracksTable.id, trackAudioAnalysisTable.trackId))
-        .where(and(eq(tracksTable.missing, false), isNull(trackAudioAnalysisTable.trackId)))
+        .where(
+          and(
+            eq(tracksTable.missing, false),
+            or(
+              isNull(trackAudioAnalysisTable.trackId),
+              eq(trackAudioAnalysisTable.loudnessAnalyzed, false),
+            ),
+          ),
+        )
         .orderBy(asc(tracksTable.id));
 
       if (limit !== undefined) {
@@ -438,6 +452,7 @@ export function createTrackAudioAnalysisMethods(
             hz910: trackAudioAnalysisTable.hz910,
             hz3600: trackAudioAnalysisTable.hz3600,
             hz14000: trackAudioAnalysisTable.hz14000,
+            loudnessAnalyzed: trackAudioAnalysisTable.loudnessAnalyzed,
             featuresSource: trackAudioAnalysisTable.featuresSource,
           })
           .from(tracksTable)
@@ -480,6 +495,7 @@ export function createTrackAudioAnalysisMethods(
 
           const analysisInput =
             row.analysisTrackId !== null &&
+            row.loudnessAnalyzed === true &&
             row.integratedLufs !== null &&
             row.hz60 !== null &&
             row.hz230 !== null &&

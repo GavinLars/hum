@@ -11,6 +11,7 @@ import { VibeIconGlyph } from "./VibeIconGlyph";
 
 export interface SettingsAutoVibesCardProps {
   readonly isOnline: boolean;
+  readonly onLibraryChanged?: (() => void) | undefined;
 }
 
 function formatAutoTagSummary(result: AutoTagVibesResult): string {
@@ -37,7 +38,10 @@ function formatAutoTagSummary(result: AutoTagVibesResult): string {
   return parts.join(" · ");
 }
 
-export function SettingsAutoVibesCard({ isOnline }: SettingsAutoVibesCardProps): React.JSX.Element {
+export function SettingsAutoVibesCard({
+  isOnline,
+  onLibraryChanged,
+}: SettingsAutoVibesCardProps): React.JSX.Element {
   const [status, setStatus] = useState<AutoTagVibesStatus | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isRunning, setIsRunning] = useState(false);
@@ -87,12 +91,15 @@ export function SettingsAutoVibesCard({ isOnline }: SettingsAutoVibesCardProps):
       const result = await defaultApiClient.autoTagVibes({ onlyUntagged: false });
       setStatus(result.status);
       setLastResult(result);
+      if (result.updatedTrackCount > 0) {
+        onLibraryChanged?.();
+      }
     } catch (err: unknown) {
       setErrorMessage(err instanceof Error ? err.message : "Could not auto-tag library Vibes.");
     } finally {
       setIsRunning(false);
     }
-  }, [isOnline, isRunning]);
+  }, [isOnline, isRunning, onLibraryChanged]);
 
   const countByVibe = new Map<VibeId, { readonly total: number; readonly auto: number }>();
   if (status) {

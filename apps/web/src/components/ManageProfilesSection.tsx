@@ -42,17 +42,21 @@ export function ManageProfilesSection({
   const [nameInput, setNameInput] = useState("");
   const [colorInput, setColorInput] = useState<ProfileAvatarColor>(DEFAULT_PROFILE_AVATAR_COLOR);
   const [pinInput, setPinInput] = useState("");
+  const [currentPinInput, setCurrentPinInput] = useState("");
   const [removePin, setRemovePin] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletePinInput, setDeletePinInput] = useState("");
 
   const openCreateForm = (): void => {
     clearError();
     setFormError(null);
     setConfirmDeleteId(null);
+    setDeletePinInput("");
     setNameInput("");
     setColorInput("emerald");
     setPinInput("");
+    setCurrentPinInput("");
     setRemovePin(false);
     setEditorMode({ kind: "create" });
   };
@@ -61,15 +65,18 @@ export function ManageProfilesSection({
     clearError();
     setFormError(null);
     setConfirmDeleteId(null);
+    setDeletePinInput("");
     setNameInput(profile.name);
     setColorInput(profile.avatarColor);
     setPinInput("");
+    setCurrentPinInput("");
     setRemovePin(false);
     setEditorMode({ kind: "edit", profile });
   };
 
   const closeForm = (): void => {
     setEditorMode({ kind: "closed" });
+    setCurrentPinInput("");
     setFormError(null);
   };
 
@@ -100,10 +107,18 @@ export function ManageProfilesSection({
       }
 
       if (editorMode.kind === "edit") {
+        const requiresCurrentPin =
+          editorMode.profile.hasPin && editorMode.profile.id !== activeProfileId;
+        const trimmedCurrentPin = currentPinInput.trim();
+        if (requiresCurrentPin && !ProfilePinSchema.safeParse(trimmedCurrentPin).success) {
+          setFormError("Enter this profile's current 4-digit PIN to save changes.");
+          return;
+        }
         const patch: {
           name?: string;
           avatarColor?: ProfileAvatarColor;
           pin?: string | null;
+          currentPin?: string;
         } = {};
         if (trimmedName !== editorMode.profile.name) {
           patch.name = trimmedName;
@@ -120,6 +135,9 @@ export function ManageProfilesSection({
           closeForm();
           return;
         }
+        if (requiresCurrentPin) {
+          patch.currentPin = trimmedCurrentPin;
+        }
         await updateProfile(editorMode.profile.id, patch);
         closeForm();
       }
@@ -128,12 +146,19 @@ export function ManageProfilesSection({
     }
   };
 
-  const handleDelete = async (profileId: string): Promise<void> => {
+  const handleDelete = async (profile: Profile): Promise<void> => {
+    const requiresCurrentPin = profile.hasPin && profile.id !== activeProfileId;
+    const trimmedDeletePin = deletePinInput.trim();
+    if (requiresCurrentPin && !ProfilePinSchema.safeParse(trimmedDeletePin).success) {
+      setFormError("Enter this profile's 4-digit PIN to confirm deletion.");
+      return;
+    }
     setFormError(null);
     try {
-      await deleteProfile(profileId);
+      await deleteProfile(profile.id, requiresCurrentPin ? trimmedDeletePin : undefined);
       setConfirmDeleteId(null);
-      if (editorMode.kind === "edit" && editorMode.profile.id === profileId) {
+      setDeletePinInput("");
+      if (editorMode.kind === "edit" && editorMode.profile.id === profile.id) {
         closeForm();
       }
     } catch (err: unknown) {
@@ -240,18 +265,38 @@ export function ManageProfilesSection({
               <div className="settings-row-control settings-row-control--wrap">
                 {isConfirmingDelete ? (
                   <>
+                    {profile.hasPin && !isCurrent ? (
+                      <input
+                        type="password"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        maxLength={4}
+                        autoComplete="off"
+                        aria-label={`Current PIN for ${profile.name}`}
+                        className="form-input profile-text-input"
+                        placeholder="PIN"
+                        value={deletePinInput}
+                        disabled={isMutating}
+                        onChange={(event) =>
+                          setDeletePinInput(event.target.value.replace(/\D/g, "").slice(0, 4))
+                        }
+                      />
+                    ) : null}
                     <button
                       type="button"
                       className="btn-danger btn-xs"
                       disabled={!isOnline || isMutating}
-                      onClick={() => void handleDelete(profile.id)}
+                      onClick={() => void handleDelete(profile)}
                     >
                       Confirm Delete
                     </button>
                     <button
                       type="button"
                       className="btn-ghost btn-xs"
-                      onClick={() => setConfirmDeleteId(null)}
+                      onClick={() => {
+                        setConfirmDeleteId(null);
+                        setDeletePinInput("");
+                      }}
                     >
                       Cancel
                     </button>
@@ -277,7 +322,11 @@ export function ManageProfilesSection({
                           : `Delete ${profile.name}`
                       }
                       aria-label={`Delete ${profile.name}`}
-                      onClick={() => setConfirmDeleteId(profile.id)}
+                      onClick={() => {
+                        setConfirmDeleteId(profile.id);
+                        setDeletePinInput("");
+                        setFormError(null);
+                      }}
                     >
                       <Trash2 size={13} />
                     </button>
@@ -338,6 +387,28 @@ export function ManageProfilesSection({
               ))}
             </div>
           </div>
+
+          {editorMode.kind === "edit" &&
+          editorMode.profile.hasPin &&
+          editorMode.profile.id !== activeProfileId ? (
+            <label className="form-field">
+              <span className="form-label">Current 4-Digit PIN (required to edit)</span>
+              <input
+                type="password"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                maxLength={4}
+                autoComplete="current-password"
+                className="form-input profile-text-input"
+                placeholder="Current 4-digit PIN"
+                value={currentPinInput}
+                disabled={isMutating}
+                onChange={(event) =>
+                  setCurrentPinInput(event.target.value.replace(/\D/g, "").slice(0, 4))
+                }
+              />
+            </label>
+          ) : null}
 
           <label className="form-field">
             <span className="form-label">

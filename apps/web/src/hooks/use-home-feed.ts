@@ -195,6 +195,7 @@ export function useHomeFeed({
           ruleGroup: vibe.ruleGroup,
           sortOrder: vibe.sortOrder,
           limit: vibe.limit,
+          vibeId: vibe.id,
         });
         const first = result.items[0];
         if (first) {

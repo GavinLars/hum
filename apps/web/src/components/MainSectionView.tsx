@@ -66,6 +66,7 @@ export interface MainSectionViewProps {
   readonly onOpenDisliked: () => void;
   readonly onSelectTagFromSettings: (tagName: string | null) => void;
   readonly onOpenOfflineBundles: () => void;
+  readonly onLibraryChanged: () => void;
   readonly offline: OfflineBundlesController;
   readonly player: AudioPlayerController;
   readonly onShuffleTracks: (
@@ -120,6 +121,7 @@ export function MainSectionView({
   onOpenDisliked,
   onSelectTagFromSettings,
   onOpenOfflineBundles,
+  onLibraryChanged,
   offline,
   player,
   onShuffleTracks,
@@ -330,6 +332,7 @@ export function MainSectionView({
           onOpenDisliked={onOpenDisliked}
           onSelectTag={onSelectTagFromSettings}
           onOpenOfflineBundles={onOpenOfflineBundles}
+          onLibraryChanged={onLibraryChanged}
         />
       </LazyViewBoundary>
     );

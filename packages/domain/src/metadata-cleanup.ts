@@ -25,6 +25,15 @@ export const MetadataCleanupCategorySchema = z.enum([
 ]);
 export type MetadataCleanupCategory = z.infer<typeof MetadataCleanupCategorySchema>;
 
+export const MetadataCleanupEditableFieldSchema = z.enum([
+  "title",
+  "artist",
+  "album",
+  "albumArtist",
+  "year",
+]);
+export type MetadataCleanupEditableField = z.infer<typeof MetadataCleanupEditableFieldSchema>;
+
 export const MetadataCleanupTrackSnapshotSchema = z.strictObject({
   trackId: NonEmptyTrimmedStringSchema,
   title: z.string(),
@@ -32,6 +41,7 @@ export const MetadataCleanupTrackSnapshotSchema = z.strictObject({
   album: z.string().nullable(),
   albumArtist: z.string().nullable(),
   year: ReleaseYearSchema.nullable(),
+  changedFields: z.array(MetadataCleanupEditableFieldSchema).min(1).max(5).optional(),
 });
 export type MetadataCleanupTrackSnapshot = z.infer<typeof MetadataCleanupTrackSnapshotSchema>;
 

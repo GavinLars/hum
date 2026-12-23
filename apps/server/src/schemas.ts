@@ -7,6 +7,7 @@ import {
   ContentRatingSchema,
   CreatePlaylistInputSchema,
   CreateProfileInputSchema,
+  DeleteProfileInputSchema,
   EqBandsSchema,
   EqGainDbSchema,
   FamilyModeReviewFilterSchema,
@@ -35,6 +36,7 @@ import {
   UpdateLibrarySettingsInputSchema,
   UpdatePlaylistInputSchema,
   UpdateProfileInputSchema,
+  VibeIdSchema,
 } from "@hum/domain";
 import { MAX_TRANSCODE_BITRATE_KBPS, MIN_TRANSCODE_BITRATE_KBPS } from "@hum/media-streamer";
 import type { Context } from "hono";
@@ -61,6 +63,7 @@ export const LoginBodySchema = z.strictObject({
 
 export const CreateProfileBodySchema = CreateProfileInputSchema;
 export const UpdateProfileBodySchema = UpdateProfileInputSchema;
+export const DeleteProfileBodySchema = DeleteProfileInputSchema;
 export const SelectProfileBodySchema = z.strictObject({
   pin: ProfilePinSchema.optional(),
 });
@@ -227,6 +230,7 @@ export const PreviewSmartPlaylistBodySchema = z.strictObject({
   includeMissing: z.boolean().optional(),
   hideLiveRecordings: z.boolean().optional(),
   familyMode: z.boolean().optional(),
+  vibeId: VibeIdSchema.optional(),
 });
 
 export const FamilyModeReviewQuerySchema = z.strictObject({

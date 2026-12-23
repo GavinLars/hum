@@ -1019,4 +1019,89 @@ describe("OfflineBundleManager", () => {
       await audioCache.match(getCanonicalTrackCacheKey(explicitWithVariant.id, "original")),
     ).toBeDefined();
   });
+
+  it("scopes offline pending preferences and play events per Profile so switching profiles never syncs into the wrong account", async () => {
+    const trackA = makeTrack("trk-profile-a");
+    const trackB = makeTrack("trk-profile-b");
+    const syncedPreferenceCalls: Array<{
+      readonly trackId: string;
+      readonly preference: Preference;
+    }> = [];
+    const syncedPlayCalls: string[] = [];
+
+    const apiFetch: FetchLike = async (input, init) => {
+      if (input.includes("/preference")) {
+        const trackId = input.includes("trk-profile-a") ? "trk-profile-a" : "trk-profile-b";
+        const body = JSON.parse(String(init?.body ?? "{}")) as { preference: Preference };
+        syncedPreferenceCalls.push({ trackId, preference: body.preference });
+        return new Response(
+          JSON.stringify({
+            track: makeTrack(trackId, { preference: body.preference }),
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (input.includes("/play-events")) {
+        const trackId = input.includes("trk-profile-a") ? "trk-profile-a" : "trk-profile-b";
+        syncedPlayCalls.push(trackId);
+        return new Response(
+          JSON.stringify({
+            playEvent: {
+              id: "pe-1",
+              trackId,
+              playedAt: "2026-12-22T12:00:00.000Z",
+              listenedSeconds: 90,
+              completed: true,
+            },
+            track: makeTrack(trackId, { playCount: 3 }),
+            countedAsPlay: true,
+          }),
+          { status: 201, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("Not Found", { status: 404 });
+    };
+
+    const manager = createOfflineBundleManager({
+      apiClient: createHumApiClient({ fetchImpl: apiFetch }),
+      store: createMemoryOfflineStore(),
+      audioCache: createMemoryAudioCacheAdapter(),
+      artworkCache: createMemoryAudioCacheAdapter(),
+      now: () => "2026-12-22T12:00:00.000Z",
+    });
+
+    // Queue mutations offline for both default and brother profiles
+    await manager.queuePreference(trackA.id, "liked", "default");
+    await manager.queuePreference(trackB.id, "disliked", "brother");
+    await manager.queuePlayEvent({
+      trackId: trackA.id,
+      listenedSeconds: 90,
+      completed: true,
+      profileId: "default",
+    });
+    await manager.queuePlayEvent({
+      trackId: trackB.id,
+      listenedSeconds: 120,
+      completed: true,
+      profileId: "brother",
+    });
+
+    // Syncing as default flushes ONLY default's queue; brother's mutations stay untouched in IndexedDB
+    const defaultPrefSync = await manager.syncPendingPreferences("default");
+    const defaultPlaySync = await manager.syncPendingPlayEvents("default");
+    expect(defaultPrefSync.syncedTracks.map((t) => t.id)).toEqual([trackA.id]);
+    expect(defaultPlaySync.syncedTracks.map((t) => t.id)).toEqual([trackA.id]);
+    expect(syncedPreferenceCalls).toEqual([{ trackId: trackA.id, preference: "liked" }]);
+    expect(syncedPlayCalls).toEqual([trackA.id]);
+    expect(await manager.listPendingPreferences("brother")).toHaveLength(1);
+    expect(await manager.listPendingPlayEvents("brother")).toHaveLength(1);
+
+    // Switching back to brother flushes brother's queued mutations cleanly
+    const brotherPrefSync = await manager.syncPendingPreferences("brother");
+    const brotherPlaySync = await manager.syncPendingPlayEvents("brother");
+    expect(brotherPrefSync.syncedTracks.map((t) => t.id)).toEqual([trackB.id]);
+    expect(brotherPlaySync.syncedTracks.map((t) => t.id)).toEqual([trackB.id]);
+    expect(await manager.listPendingPreferences()).toEqual([]);
+    expect(await manager.listPendingPlayEvents()).toEqual([]);
+  });
 });

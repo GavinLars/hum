@@ -487,7 +487,7 @@ export function useAudioPlayer(
   const prepareForProfileSwitch = useCallback((): void => {
     persistSessionNow(getCurrentAudioTime());
     emitPlayEvent(
-      listeningTrackerRef.current?.flush({ completed: false, resetTrack: true }) ?? null,
+      listeningTrackerRef.current?.flush({ completed: false, resetTrack: false }) ?? null,
     );
   }, [emitPlayEvent, getCurrentAudioTime, persistSessionNow]);
 
@@ -496,6 +496,7 @@ export function useAudioPlayer(
     if (queueProfileId === profileId) {
       return;
     }
+    listeningTrackerRef.current?.flush({ completed: false, resetTrack: true });
     stopAudioTransport();
     const nextSession = readPlaybackSession(undefined, profileId);
     const nextTracks = new Map<string, Track>();

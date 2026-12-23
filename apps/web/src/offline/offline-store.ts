@@ -47,12 +47,14 @@ export interface PendingPreferenceMutation {
   readonly trackId: string;
   readonly preference: Preference;
   readonly queuedAt: string;
+  readonly profileId?: string | undefined;
 }
 
 const PendingPreferenceMutationSchema: z.ZodType<PendingPreferenceMutation> = z.strictObject({
   trackId: z.string().min(1),
   preference: PreferenceSchema,
   queuedAt: z.iso.datetime({ offset: true }),
+  profileId: z.string().trim().min(1).max(200).optional(),
 });
 
 export interface PendingPlayEvent {
@@ -61,6 +63,7 @@ export interface PendingPlayEvent {
   readonly listenedSeconds: number;
   readonly completed: boolean;
   readonly playedAt: string;
+  readonly profileId?: string | undefined;
 }
 
 const PendingPlayEventSchema: z.ZodType<PendingPlayEvent> = z.strictObject({
@@ -69,6 +72,7 @@ const PendingPlayEventSchema: z.ZodType<PendingPlayEvent> = z.strictObject({
   listenedSeconds: z.number().finite().positive().max(MAX_PLAY_EVENT_SECONDS),
   completed: z.boolean(),
   playedAt: z.iso.datetime({ offset: true }),
+  profileId: z.string().trim().min(1).max(200).optional(),
 });
 
 export interface OfflineMetadataStore {

@@ -14,7 +14,7 @@ import {
   detectExplicitLyrics,
   findOwnedCleanVariantCandidates,
 } from "@hum/domain";
-import { asc, eq, ne } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { HumDatabaseError } from "../errors.js";
 import type { NodeSQLiteDatabase } from "../node-sqlite-driver.js";
@@ -381,12 +381,17 @@ export function createCleanVariantRepository(
       );
       let nonExplicitPool: readonly Track[] = [];
       if (needsSuggestion) {
-        const candidateRows = db
-          .select()
-          .from(tracksTable)
-          .where(ne(tracksTable.contentRating, "explicit"))
-          .all()
-          .filter((row) => !row.missing);
+        const rawCandidateRows = rawClient
+          .prepare(
+            `SELECT ${parts.selectColumnsSql}
+             FROM tracks t
+             ${parts.joinsSql}
+             WHERE t.missing = 0 AND t.content_rating != 'explicit'`,
+          )
+          .all(...parts.joinParams);
+        const candidateRows = rawCandidateRows.map((raw) =>
+          rawRowToTrackRow(parseOrThrow(RawTrackRowSchema, raw, "Corrupt candidate Track row")),
+        );
         nonExplicitPool = hydrateTrackRows(db, candidateRows);
       }
 

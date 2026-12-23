@@ -34,7 +34,7 @@ export interface ProfileApiClientMethods {
   listProfiles(signal?: AbortSignal): Promise<ProfilesListResponse>;
   createProfile(input: CreateProfileInput): Promise<Profile>;
   updateProfile(id: string, patch: UpdateProfileInput): Promise<Profile>;
-  deleteProfile(id: string): Promise<void>;
+  deleteProfile(id: string, currentPin?: string): Promise<void>;
   selectProfile(id: string, pin?: string): Promise<SelectProfileResponse>;
 }
 
@@ -75,9 +75,15 @@ export function createProfileApiMethods(
       return result.profile;
     },
 
-    deleteProfile(id: string): Promise<void> {
+    deleteProfile(id: string, currentPin?: string): Promise<void> {
       return requestVoid(`/api/profiles/${encodeURIComponent(id)}`, {
         method: "DELETE",
+        ...(currentPin !== undefined
+          ? {
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ currentPin }),
+            }
+          : {}),
       });
     },
 

@@ -91,7 +91,7 @@ export function createAudioAnalysisRunner(
     const force = analyzeOptions?.force === true;
     if (!force) {
       const cached = db.eq.getTrackAudioAnalysis(track.id);
-      if (cached !== null) {
+      if (cached !== null && cached.loudnessAnalyzed !== false) {
         return cached;
       }
     }
@@ -107,7 +107,7 @@ export function createAudioAnalysisRunner(
         // Re-check cache after waiting for a slot in case another request completed it.
         if (!force) {
           const cachedAfterWait = db.eq.getTrackAudioAnalysis(track.id);
-          if (cachedAfterWait !== null) {
+          if (cachedAfterWait !== null && cachedAfterWait.loudnessAnalyzed !== false) {
             return cachedAfterWait;
           }
         }

@@ -18,24 +18,28 @@ export function createMetadataCleanupRoutes({ db }: MetadataCleanupRoutesDeps): 
 
   routes.get("/metadata-cleanup/plan", (c) => {
     const plan = db.metadataCleanup.getPlan();
+    c.header("Cache-Control", "no-store");
     return c.json({ plan });
   });
 
   routes.post("/metadata-cleanup/apply", async (c) => {
     const body = await parseJsonBody(c, ApplyMetadataCleanupInputSchema);
     const result = db.metadataCleanup.applyCleanup(body);
+    c.header("Cache-Control", "no-store");
     return c.json({ result });
   });
 
   routes.get("/metadata-cleanup/history", (c) => {
     const query = parseQuery(c, MetadataCleanupHistoryQuerySchema);
     const batches = db.metadataCleanup.listHistory(query.limit);
+    c.header("Cache-Control", "no-store");
     return c.json({ batches });
   });
 
   routes.post("/metadata-cleanup/undo/:batchId", (c) => {
     const batchId = parseValue(IdParamSchema, c.req.param("batchId"), "Invalid batchId");
     const result = db.metadataCleanup.undoBatch(batchId);
+    c.header("Cache-Control", "no-store");
     return c.json({ result });
   });
 

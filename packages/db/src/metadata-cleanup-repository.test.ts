@@ -205,4 +205,59 @@ describe("MetadataCleanupRepository", () => {
     expect(db.tracks.getById(t1.id)?.metadata.artist).toBe("Ye");
     expect(db.tracks.getById(t1.id)?.metadata.albumArtist).toBe("Ye");
   });
+
+  it("restores only fields modified by the undone batch so later batches and manual edits are never clobbered", () => {
+    const db = createTestDb();
+    const root = db.libraryRoots.create({
+      name: "Music",
+      path: "/music",
+      kind: "watched",
+    });
+
+    const track = db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "c/1.opus",
+      contentHash: "hc1",
+      codec: "opus",
+      bitrateKbps: 160,
+      durationSeconds: 200,
+      sizeBytes: 1000,
+      mtimeMs: 1,
+      metadata: {
+        title: "Ye - Stronger (Official Video)",
+        artist: "Ye",
+        album: "Graduation",
+        albumArtist: "Ye",
+        trackNumber: 1,
+        year: 2007,
+        genres: ["Hip-Hop"],
+      },
+    });
+
+    // Batch 1: custom artist merge (only modifies artist + albumArtist)
+    const batch1 = db.metadataCleanup.applyCleanup({
+      customArtistMerge: { sourceArtist: "Ye", targetArtist: "Kanye West" },
+    });
+    expect(batch1.batch).not.toBeNull();
+
+    // Batch 2: title cleanup (only modifies title)
+    const planAfterBatch1 = db.metadataCleanup.getPlan();
+    expect(planAfterBatch1.titleCleanup).toHaveLength(1);
+    const batch2 = db.metadataCleanup.applyCleanup({
+      itemIds: planAfterBatch1.titleCleanup.map((item) => item.id),
+    });
+    expect(batch2.batch).not.toBeNull();
+
+    // Manual edit after both batches modifies release year
+    db.tracks.updateMetadata(track.id, { year: 2008 });
+
+    // Out-of-order Undo of Batch 1 must restore artist/albumArtist ONLY, preserving Batch 2's title & manual year!
+    db.metadataCleanup.undoBatch(batch1.batch?.id ?? "");
+    const afterUndoBatch1 = db.tracks.getById(track.id);
+    expect(afterUndoBatch1?.metadata.artist).toBe("Ye");
+    expect(afterUndoBatch1?.metadata.albumArtist).toBe("Ye");
+    expect(afterUndoBatch1?.metadata.title).toBe("Ye - Stronger");
+    expect(afterUndoBatch1?.metadata.year).toBe(2008);
+    expect(afterUndoBatch1?.metadata.album).toBe("Graduation");
+  });
 });

@@ -53,6 +53,7 @@ export interface SettingsViewProps {
   readonly onOpenDisliked: () => void;
   readonly onSelectTag: (tagName: string | null) => void;
   readonly onOpenOfflineBundles: () => void;
+  readonly onLibraryChanged?: (() => void) | undefined;
 }
 
 const QUALITY_LABELS: Readonly<Record<OfflineDownloadQuality, string>> = {
@@ -74,6 +75,7 @@ export function SettingsView({
   onOpenDisliked,
   onSelectTag,
   onOpenOfflineBundles,
+  onLibraryChanged,
 }: SettingsViewProps): React.JSX.Element {
   const [defaultQuality, setDefaultQuality] = useState<OfflineDownloadQuality>(() =>
     readDefaultOfflineDownloadQuality(),
@@ -295,7 +297,7 @@ export function SettingsView({
             </div>
           </div>
 
-          <SettingsAutoVibesCard isOnline={isOnline} />
+          <SettingsAutoVibesCard isOnline={isOnline} onLibraryChanged={onLibraryChanged} />
 
           <div className="settings-row">
             <div className="settings-row-copy">
@@ -492,6 +494,7 @@ export function SettingsView({
             open={cleanupDrawerOpen}
             isOnline={isOnline}
             onClose={() => setCleanupDrawerOpen(false)}
+            onMetadataChanged={onLibraryChanged}
           />
         </LazyViewBoundary>
       ) : null}

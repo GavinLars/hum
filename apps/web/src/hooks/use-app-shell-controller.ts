@@ -1,4 +1,10 @@
-import type { Preference, SortDirection, Track, TrackListSortField } from "@hum/domain";
+import {
+  DEFAULT_PROFILE_ID,
+  type Preference,
+  type SortDirection,
+  type Track,
+  type TrackListSortField,
+} from "@hum/domain";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { defaultApiClient } from "../api/client";
 import type { NavigationSection } from "../components/Sidebar";
@@ -92,9 +98,11 @@ export function useAppShellController() {
   }, []);
 
   const familyModeEnabledRef = useRef(false);
+  const activeProfileIdRef = useRef<string>(DEFAULT_PROFILE_ID);
   const offline = useOfflineBundles({
     apiClient: defaultApiClient,
     enabled: isAuthenticated,
+    getActiveProfileId: () => activeProfileIdRef.current,
     getFamilyMode: () => familyModeEnabledRef.current,
     onPreferencesSynced: handlePreferencesSynced,
     onPlayEventsSynced: handlePlayEventsSynced,
@@ -104,9 +112,13 @@ export function useAppShellController() {
     isAuthenticated,
     isOnline: offline.isOnline,
     onBeforeProfileSwitch: () => prepareProfileSwitchRef.current(),
-    onProfileSwitched: () => handleProfileSwitchedRef.current(),
+    onProfileSwitched: (nextProfileId) => {
+      activeProfileIdRef.current = nextProfileId;
+      handleProfileSwitchedRef.current();
+    },
   });
   const activeProfileId = profiles.activeProfileId;
+  activeProfileIdRef.current = activeProfileId;
 
   const { tags, refreshTags } = useLibraryTags(isAuthenticated, offline.isOnline);
 
@@ -336,6 +348,10 @@ export function useAppShellController() {
     refreshBrowse();
     home.refresh();
     recap.refresh();
+    if (offline.isOnline && isAuthenticated) {
+      void offline.syncPendingPreferences();
+      void offline.syncPendingPlayEvents();
+    }
   };
 
   const navigation = useAppNavigation({
@@ -483,6 +499,7 @@ export function useAppShellController() {
     navigation,
     actionHandlers,
     playlistModals,
+    handleLibraryChanged,
     handlePlayWhenEmpty,
     derived,
   };

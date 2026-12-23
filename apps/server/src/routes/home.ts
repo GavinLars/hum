@@ -34,7 +34,7 @@ export function createHomeRoutes({ db, playlistEngine }: HomeRoutesDeps): Hono {
           sortOrder: vibe.sortOrder,
           limit: vibe.limit,
         },
-        { hideLiveRecordings, familyMode, profileId },
+        { hideLiveRecordings, familyMode, profileId, vibeId: vibe.id },
       );
       return {
         vibe,

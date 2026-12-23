@@ -984,8 +984,11 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
       `);
 
       const upgraded = runMigrations(legacyClient);
-      expect(upgraded.appliedIds).toEqual(["0018_auto_vibe_tags"]);
-      assertSchemaMatchesDrizzle(legacyClient, "upgraded 0017 -> 0018 DB");
+      expect(upgraded.appliedIds).toEqual([
+        "0018_auto_vibe_tags",
+        "0019_audio_analysis_loudness_flag",
+      ]);
+      assertSchemaMatchesDrizzle(legacyClient, "upgraded 0017 -> latest DB");
 
       // Pre-existing track_tags row defaults to 'manual'
       expect(
@@ -997,6 +1000,85 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
       ).toEqual({ source: "manual" });
 
       assertAutoVibeConstraints(legacyClient, "trk-pre18");
+    } finally {
+      legacyClient.close();
+    }
+  });
+
+  it("backfills loudness_analyzed = 0 for heuristic placeholder rows on 0019 upgrade while preserving real FFmpeg rows and metadata_cleanup_batches", () => {
+    const legacyClient = openInMemorySqlite();
+    try {
+      legacyClient.exec(`
+        CREATE TABLE IF NOT EXISTS __hum_migrations (
+          id TEXT PRIMARY KEY NOT NULL,
+          applied_at TEXT NOT NULL
+        );
+      `);
+      const insertMig = legacyClient.prepare(
+        "INSERT INTO __hum_migrations (id, applied_at) VALUES (?, ?)",
+      );
+      for (const migration of HUM_MIGRATIONS) {
+        if (migration.id >= "0019_audio_analysis_loudness_flag") {
+          break;
+        }
+        if (migration.apply) {
+          migration.apply(legacyClient);
+        } else {
+          legacyClient.exec(migration.sql);
+        }
+        insertMig.run(migration.id, "2026-12-22T00:00:00.000Z");
+      }
+
+      legacyClient.exec(`
+        INSERT INTO library_roots (id, name, path, kind, created_at)
+        VALUES ('root-pre19', 'Music', '/music', 'watched', '2026-12-22T00:00:00.000Z');
+        INSERT INTO tracks (
+          id, library_root_id, relative_path, content_hash, codec, duration_seconds,
+          size_bytes, mtime_ms, title, added_at, updated_at
+        ) VALUES
+          ('trk-placeholder', 'root-pre19', 'a.opus', 'ha', 'opus', 200, 1000, 1000, 'Placeholder', '2026-12-22T00:00:00.000Z', '2026-12-22T00:00:00.000Z'),
+          ('trk-real-lufs', 'root-pre19', 'b.opus', 'hb', 'opus', 200, 1000, 1001, 'Real LUFS', '2026-12-22T00:00:00.000Z', '2026-12-22T00:00:00.000Z');
+
+        INSERT INTO track_audio_analysis (
+          track_id, integrated_lufs, recommended_preamp_db, hz60, hz230, hz910, hz3600, hz14000,
+          analyzed_at, bpm, energy, valence, features_source
+        ) VALUES
+          ('trk-placeholder', -11, 0, 0, 0, 0, 0, 0, '2026-12-22T00:00:00.000Z', 120, 0.7, 0.6, 'heuristic'),
+          ('trk-real-lufs', -15.4, 4.4, 1.1, 0.2, 0, -0.3, -0.6, '2026-12-22T00:00:00.000Z', 120, 0.7, 0.6, 'heuristic');
+
+        INSERT INTO metadata_cleanup_batches (
+          id, summary, before_json, applied_at
+        ) VALUES (
+          'batch-1', 'Artist Cleanup', '[]', '2026-12-22T00:00:00.000Z'
+        );
+      `);
+
+      const upgraded = runMigrations(legacyClient);
+      expect(upgraded.appliedIds).toEqual(["0019_audio_analysis_loudness_flag"]);
+      assertSchemaMatchesDrizzle(legacyClient, "upgraded 0018 -> 0019 DB");
+
+      expect(
+        legacyClient
+          .prepare("SELECT loudness_analyzed FROM track_audio_analysis WHERE track_id = ?")
+          .get("trk-placeholder"),
+      ).toEqual({ loudness_analyzed: 0 });
+      expect(
+        legacyClient
+          .prepare("SELECT loudness_analyzed FROM track_audio_analysis WHERE track_id = ?")
+          .get("trk-real-lufs"),
+      ).toEqual({ loudness_analyzed: 1 });
+      expect(
+        legacyClient
+          .prepare("SELECT id, summary FROM metadata_cleanup_batches WHERE id = ?")
+          .get("batch-1"),
+      ).toEqual({ id: "batch-1", summary: "Artist Cleanup" });
+
+      // CHECK constraint rejects non-boolean loudness_analyzed values
+      expect(() =>
+        legacyClient.exec(
+          "UPDATE track_audio_analysis SET loudness_analyzed = 2 WHERE track_id = 'trk-real-lufs';",
+        ),
+      ).toThrow();
     } finally {
       legacyClient.close();
     }

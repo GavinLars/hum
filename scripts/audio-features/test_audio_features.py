@@ -89,7 +89,8 @@ def _create_test_schema(conn: sqlite3.Connection) -> None:
             valence REAL CHECK (valence IS NULL OR (valence >= 0 AND valence <= 1)),
             intro_silence_ms INTEGER CHECK (intro_silence_ms IS NULL OR intro_silence_ms >= 0),
             outro_silence_ms INTEGER CHECK (outro_silence_ms IS NULL OR outro_silence_ms >= 0),
-            features_source TEXT CHECK (features_source IS NULL OR features_source IN ('heuristic', 'python_dsp'))
+            features_source TEXT CHECK (features_source IS NULL OR features_source IN ('heuristic', 'python_dsp')),
+            loudness_analyzed INTEGER NOT NULL DEFAULT 1 CHECK (loudness_analyzed IN (0, 1))
         );
         """
     )
@@ -260,6 +261,23 @@ class DspSignalTests(unittest.TestCase):
         self.assertGreaterEqual(high_features.intro_silence_ms, 0)
         self.assertGreaterEqual(high_features.outro_silence_ms, 0)
 
+    def test_compute_audio_features_sanitizes_non_finite_pcm_samples(self) -> None:
+        import numpy as np
+
+        sr = 22050
+        t = np.arange(sr * 2, dtype=np.float32) / float(sr)
+        samples = (0.3 * np.sin(2.0 * math.pi * 440.0 * t)).astype(np.float32)
+        samples[10] = np.nan
+        samples[20] = np.inf
+        samples[30] = -np.inf
+
+        features = compute_audio_features(samples, sr)
+        self.assertTrue(math.isfinite(features.energy))
+        self.assertTrue(math.isfinite(features.valence))
+        self.assertTrue(math.isfinite(features.estimated_lufs))
+        self.assertGreaterEqual(features.intro_silence_ms, 0)
+        self.assertGreaterEqual(features.outro_silence_ms, 0)
+
 
 class DatabaseAndSafetyTests(unittest.TestCase):
     def test_validation_rejects_out_of_bounds_values(self) -> None:
@@ -277,6 +295,7 @@ class DatabaseAndSafetyTests(unittest.TestCase):
         for bad in (
             AudioFeaturesResult(0.0, "8A", 0.5, 0.5, 0, 0, -12.0),
             AudioFeaturesResult(-90.0, "8A", 0.5, 0.5, 0, 0, -12.0),
+            AudioFeaturesResult(400.1, "8A", 0.5, 0.5, 0, 0, -12.0),
             AudioFeaturesResult(120.0, "13A", 0.5, 0.5, 0, 0, -12.0),
             AudioFeaturesResult(120.0, "8A", -0.1, 0.5, 0, 0, -12.0),
             AudioFeaturesResult(120.0, "8A", 1.1, 0.5, 0, 0, -12.0),
@@ -301,6 +320,9 @@ class DatabaseAndSafetyTests(unittest.TestCase):
 
             with self.assertRaises(ValueError):
                 resolve_contained_audio_path(str(root), "../secret.wav")
+
+            with self.assertRaises(ValueError):
+                resolve_contained_audio_path(str(root), "track.wav\x00.mp3")
 
     @unittest.skipUnless(_has_numpy(), "numpy required for FFmpeg decode test")
     def test_sandboxed_ffmpeg_rejects_ffconcat_polyglot_file(self) -> None:
@@ -331,6 +353,7 @@ class DatabaseAndSafetyTests(unittest.TestCase):
                 INSERT INTO tracks (id, library_root_id, relative_path, title, artist, duration_seconds, missing)
                 VALUES
                   ('trk-heuristic', 'root-1', 'tone.wav', 'Heuristic Track', 'Alpha', 2.0, 0),
+                  ('trk-fresh', 'root-1', 'tone.wav', 'Fresh Track', '100% Real_Band', 2.0, 0),
                   ('trk-dsp', 'root-1', 'tone.wav', 'Already DSP Track', 'Beta', 2.0, 0);
 
                 INSERT INTO track_audio_analysis (
@@ -353,13 +376,19 @@ class DatabaseAndSafetyTests(unittest.TestCase):
                 candidates = query_candidate_tracks(
                     wal_conn, artist=None, track_id=None, limit=None, force=False
                 )
-                self.assertEqual([c.track_id for c in candidates], ["trk-heuristic"])
+                self.assertEqual([c.track_id for c in candidates], ["trk-fresh", "trk-heuristic"])
+
+                # --artist escapes SQLite LIKE wildcards (% and _) literally
+                wildcard_only = query_candidate_tracks(
+                    wal_conn, artist="100% Real_", track_id=None, limit=None, force=False
+                )
+                self.assertEqual([c.track_id for c in wildcard_only], ["trk-fresh"])
 
                 # --force includes already-python_dsp tracks
                 forced = query_candidate_tracks(
                     wal_conn, artist=None, track_id=None, limit=None, force=True
                 )
-                self.assertEqual([c.track_id for c in forced], ["trk-heuristic", "trk-dsp"])
+                self.assertEqual([c.track_id for c in forced], ["trk-fresh", "trk-heuristic", "trk-dsp"])
             finally:
                 wal_conn.close()
 
@@ -398,7 +427,8 @@ class DatabaseAndSafetyTests(unittest.TestCase):
                 updated = wal_conn.execute(
                     """
                     SELECT integrated_lufs, recommended_preamp_db, hz60,
-                           bpm, musical_key, energy, valence, intro_silence_ms, outro_silence_ms, features_source
+                           bpm, musical_key, energy, valence, intro_silence_ms, outro_silence_ms,
+                           features_source, loudness_analyzed
                     FROM track_audio_analysis
                     WHERE track_id = 'trk-heuristic'
                     """
@@ -413,6 +443,28 @@ class DatabaseAndSafetyTests(unittest.TestCase):
                 self.assertEqual(updated["intro_silence_ms"], 120)
                 self.assertEqual(updated["outro_silence_ms"], 850)
                 self.assertEqual(updated["features_source"], "python_dsp")
+                self.assertEqual(updated["loudness_analyzed"], 1)
+
+                # Brand-new track_audio_analysis row inserted by python_dsp marks loudness_analyzed = 0
+                # so FFmpeg loudness/Auto-EQ analysis is not skipped later.
+                upsert_python_dsp_features(
+                    wal_conn,
+                    "trk-fresh",
+                    AudioFeaturesResult(
+                        bpm=112.0,
+                        musical_key="8A",
+                        energy=0.62,
+                        valence=0.51,
+                        intro_silence_ms=0,
+                        outro_silence_ms=0,
+                        estimated_lufs=-13.0,
+                    ),
+                )
+                fresh_row = wal_conn.execute(
+                    "SELECT features_source, loudness_analyzed FROM track_audio_analysis WHERE track_id = 'trk-fresh'"
+                ).fetchone()
+                self.assertEqual(fresh_row["features_source"], "python_dsp")
+                self.assertEqual(fresh_row["loudness_analyzed"], 0)
             finally:
                 wal_conn.close()
 

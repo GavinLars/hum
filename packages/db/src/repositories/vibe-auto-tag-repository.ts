@@ -238,6 +238,7 @@ export function createVibeAutoTagRepository(
         readonly valence: number | null;
         readonly introSilenceMs: number | null;
         readonly outroSilenceMs: number | null;
+        readonly loudnessAnalyzed: boolean | null;
         readonly featuresSource: AudioFeatures["featuresSource"] | null;
       }> = [];
 
@@ -263,6 +264,7 @@ export function createVibeAutoTagRepository(
               valence: trackAudioAnalysisTable.valence,
               introSilenceMs: trackAudioAnalysisTable.introSilenceMs,
               outroSilenceMs: trackAudioAnalysisTable.outroSilenceMs,
+              loudnessAnalyzed: trackAudioAnalysisTable.loudnessAnalyzed,
               featuresSource: trackAudioAnalysisTable.featuresSource,
             })
             .from(tracksTable)
@@ -296,6 +298,7 @@ export function createVibeAutoTagRepository(
                 valence: trackAudioAnalysisTable.valence,
                 introSilenceMs: trackAudioAnalysisTable.introSilenceMs,
                 outroSilenceMs: trackAudioAnalysisTable.outroSilenceMs,
+                loudnessAnalyzed: trackAudioAnalysisTable.loudnessAnalyzed,
                 featuresSource: trackAudioAnalysisTable.featuresSource,
               })
               .from(tracksTable)
@@ -405,11 +408,14 @@ export function createVibeAutoTagRepository(
         evaluatedTrackCount += 1;
 
         const overrides = overridesByTrack.get(row.id) ?? new Map<VibeId, TrackVibeOverrideState>();
+        const hasRealLoudness = row.analysisTrackId !== null && row.loudnessAnalyzed === true;
+        const audioFeatures = row.analysisTrackId !== null ? rowToAudioFeatures(row) : null;
         const analysisInput =
-          row.analysisTrackId !== null
+          hasRealLoudness || audioFeatures !== null
             ? {
-                integratedLufs: row.integratedLufs,
+                integratedLufs: hasRealLoudness ? row.integratedLufs : null,
                 autoEqBands:
+                  hasRealLoudness &&
                   row.hz60 !== null &&
                   row.hz230 !== null &&
                   row.hz910 !== null &&
@@ -423,7 +429,7 @@ export function createVibeAutoTagRepository(
                         hz14000: row.hz14000,
                       }
                     : null,
-                audioFeatures: rowToAudioFeatures(row),
+                audioFeatures,
               }
             : null;
 
@@ -509,10 +515,12 @@ export function createVibeAutoTagRepository(
           }
 
           if (samples.length < MAX_AUTO_TAG_SAMPLES) {
+            const safeTitle = row.title.trim().slice(0, 500) || "Untitled Track";
+            const trimmedArtist = row.artist?.trim() ?? "";
             samples.push({
               trackId: row.id,
-              title: row.title,
-              artist: row.artist,
+              title: safeTitle,
+              artist: trimmedArtist.length > 0 ? trimmedArtist.slice(0, 500) : null,
               assignedVibes: toAdd,
               removedVibes: toRemove,
             });

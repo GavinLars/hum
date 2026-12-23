@@ -55,7 +55,7 @@ export interface ProfilesController {
   selectProfile(profileId: string, pin?: string): Promise<Profile>;
   createProfile(input: CreateProfileInput): Promise<Profile>;
   updateProfile(id: string, patch: UpdateProfileInput): Promise<Profile>;
-  deleteProfile(id: string): Promise<void>;
+  deleteProfile(id: string, currentPin?: string): Promise<void>;
   refresh(): Promise<void>;
   clearError(): void;
 }
@@ -240,7 +240,7 @@ export function useProfiles(options: UseProfilesOptions): ProfilesController {
   );
 
   const deleteProfile = useCallback(
-    async (id: string): Promise<void> => {
+    async (id: string, currentPin?: string): Promise<void> => {
       const deletingActive = id === activeProfileIdRef.current;
       setIsMutating(true);
       setErrorMessage(null);
@@ -248,7 +248,7 @@ export function useProfiles(options: UseProfilesOptions): ProfilesController {
         if (deletingActive) {
           onBeforeProfileSwitchRef.current?.();
         }
-        await apiClient.deleteProfile(id);
+        await apiClient.deleteProfile(id, currentPin);
         const response = await apiClient.listProfiles();
         applyServerProfiles(response.items, response.activeProfileId);
       } catch (err: unknown) {

@@ -200,6 +200,7 @@ export interface TrackAudioAnalysis {
   readonly recommendedPreampDb: number;
   readonly autoEqBands: EqBands;
   readonly analyzedAt: string;
+  readonly loudnessAnalyzed?: boolean | undefined;
   readonly audioFeatures?: AudioFeatures | null | undefined;
 }
 
@@ -209,6 +210,7 @@ export const TrackAudioAnalysisSchema: z.ZodType<TrackAudioAnalysis> = z.strictO
   recommendedPreampDb: AutoEqPreampDbSchema,
   autoEqBands: AutoEqBandsSchema,
   analyzedAt: IsoDateTimeSchema,
+  loudnessAnalyzed: z.boolean().optional(),
   audioFeatures: AudioFeaturesSchema.nullable().optional(),
 });
 
@@ -324,10 +326,20 @@ export const BUILT_IN_LISTENING_PROFILES: readonly BuiltInListeningProfileSeed[]
   },
 ] as const;
 
+/**
+ * Extracts the canonical built-in ListeningProfile seed ID from either a default-profile ID
+ * (`"builtin-car"`) or a profile-namespaced ID (`"<profileId>:builtin-car"`).
+ */
+export function canonicalBuiltInListeningProfileId(id: string): string {
+  const colonIdx = id.lastIndexOf(":");
+  return colonIdx >= 0 ? id.slice(colonIdx + 1) : id;
+}
+
 export function getBuiltInListeningProfileSeed(
   id: string,
 ): BuiltInListeningProfileSeed | undefined {
-  return BUILT_IN_LISTENING_PROFILES.find((seed) => seed.id === id);
+  const canonicalId = canonicalBuiltInListeningProfileId(id);
+  return BUILT_IN_LISTENING_PROFILES.find((seed) => seed.id === canonicalId);
 }
 
 function clampRange(value: number, min: number, max: number): number {

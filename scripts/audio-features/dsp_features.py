@@ -23,6 +23,7 @@ DEFAULT_N_FFT = 2048
 DEFAULT_HOP_LENGTH = 512
 MIN_BPM = 60.0
 MAX_BPM = 190.0
+MAX_VALID_BPM = 400.0
 LOUDNESS_TARGET_LUFS = -11.0
 
 # Pitch class indices: 0=C, 1=C#/Db, 2=D, 3=D#/Eb, 4=E, 5=F, 6=F#/Gb, 7=G, 8=G#/Ab, 9=A, 10=A#/Bb, 11=B
@@ -109,6 +110,8 @@ def _frame_stft_magnitude(
     samples = np.asarray(mono, dtype=np.float32).reshape(-1)
     if samples.size == 0:
         return np.zeros((0, n_fft // 2 + 1), dtype=np.float32)
+    if not np.all(np.isfinite(samples)):
+        samples = np.nan_to_num(samples, nan=0.0, posinf=0.0, neginf=0.0)
 
     if samples.size < n_fft:
         padded = np.zeros(n_fft, dtype=np.float32)
@@ -145,6 +148,8 @@ def detect_intro_outro_silence_ms(
     total_ms = int(round((samples.size / float(sample_rate)) * 1000.0))
     if samples.size == 0 or total_ms <= 0:
         return 0, 0
+    if not np.all(np.isfinite(samples)):
+        samples = np.nan_to_num(samples, nan=0.0, posinf=0.0, neginf=0.0)
 
     frame_len = max(1, int(round(sample_rate * (frame_ms / 1000.0))))
     hop_len = max(1, int(round(sample_rate * (hop_ms / 1000.0))))
@@ -395,6 +400,8 @@ def compute_audio_features(mono: Any, sample_rate: int) -> AudioFeaturesResult:
             outro_silence_ms=0,
             estimated_lufs=LOUDNESS_TARGET_LUFS,
         )
+    if not np.all(np.isfinite(samples)):
+        samples = np.nan_to_num(samples, nan=0.0, posinf=0.0, neginf=0.0)
 
     intro_silence_ms, outro_silence_ms = detect_intro_outro_silence_ms(samples, sample_rate)
 
@@ -476,9 +483,11 @@ def compute_audio_features(mono: Any, sample_rate: int) -> AudioFeaturesResult:
 
 
 def validate_audio_features(features: AudioFeaturesResult) -> None:
-    """Validate DSP features against hum's SQLite CHECK constraints before persisting."""
-    if features.bpm is not None and (not math.isfinite(features.bpm) or features.bpm <= 0.0):
-        raise ValueError(f"Invalid BPM (must be > 0): {features.bpm!r}")
+    """Validate DSP features against hum's SQLite CHECK and domain schema bounds before persisting."""
+    if features.bpm is not None and (
+        not math.isfinite(features.bpm) or features.bpm <= 0.0 or features.bpm > MAX_VALID_BPM
+    ):
+        raise ValueError(f"Invalid BPM (must be in (0, {MAX_VALID_BPM:g}]): {features.bpm!r}")
     if features.musical_key is not None and features.musical_key not in VALID_CAMELOT_KEYS:
         raise ValueError(f"Invalid Camelot musical_key: {features.musical_key!r}")
     if not math.isfinite(features.energy) or not (0.0 <= features.energy <= 1.0):
@@ -493,16 +502,22 @@ def validate_audio_features(features: AudioFeaturesResult) -> None:
 
 def resolve_contained_audio_path(library_root_path: str, relative_path: str) -> Path:
     """Resolve track audio path and verify canonical realpath containment inside LibraryRoot."""
+    if "\x00" in library_root_path or "\x00" in relative_path:
+        raise ValueError(f"Audio path contains NUL byte: {relative_path!r}")
+
     root_real = os.path.realpath(library_root_path)
     joined = os.path.join(root_real, relative_path)
     target_real = os.path.realpath(joined)
 
+    root_norm = os.path.normcase(root_real)
+    target_norm = os.path.normcase(target_real)
+
     try:
-        common = os.path.commonpath([root_real, target_real])
+        common = os.path.commonpath([root_norm, target_norm])
     except ValueError as exc:
         raise ValueError(f"Audio path escapes library root: {relative_path!r}") from exc
 
-    if common != root_real or target_real == root_real:
+    if common != root_norm or target_norm == root_norm:
         raise ValueError(f"Audio path escapes library root: {relative_path!r}")
 
     path = Path(target_real)
@@ -529,6 +544,11 @@ def utc_now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
 
+def _has_loudness_analyzed_column(conn: sqlite3.Connection) -> bool:
+    rows = conn.execute("PRAGMA table_info('track_audio_analysis')").fetchall()
+    return any(str(row[1]) == "loudness_analyzed" for row in rows)
+
+
 def upsert_python_dsp_features(
     conn: sqlite3.Connection,
     track_id: str,
@@ -541,8 +561,56 @@ def upsert_python_dsp_features(
     timestamp = now_iso or utc_now_iso()
     fallback_lufs = _clamp(features.estimated_lufs, -120.0, 24.0)
     fallback_preamp = round(_clamp(LOUDNESS_TARGET_LUFS - fallback_lufs, -4.0, 6.0), 1)
+    include_loudness_flag = _has_loudness_analyzed_column(conn)
 
     with conn:
+        if include_loudness_flag:
+            conn.execute(
+                """
+                INSERT INTO track_audio_analysis (
+                    track_id,
+                    integrated_lufs,
+                    recommended_preamp_db,
+                    hz60,
+                    hz230,
+                    hz910,
+                    hz3600,
+                    hz14000,
+                    analyzed_at,
+                    bpm,
+                    musical_key,
+                    energy,
+                    valence,
+                    intro_silence_ms,
+                    outro_silence_ms,
+                    features_source,
+                    loudness_analyzed
+                )
+                VALUES (?, ?, ?, 0, 0, 0, 0, 0, ?, ?, ?, ?, ?, ?, ?, 'python_dsp', 0)
+                ON CONFLICT(track_id) DO UPDATE SET
+                    bpm = excluded.bpm,
+                    musical_key = excluded.musical_key,
+                    energy = excluded.energy,
+                    valence = excluded.valence,
+                    intro_silence_ms = excluded.intro_silence_ms,
+                    outro_silence_ms = excluded.outro_silence_ms,
+                    features_source = 'python_dsp'
+                """,
+                (
+                    track_id,
+                    fallback_lufs,
+                    fallback_preamp,
+                    timestamp,
+                    features.bpm,
+                    features.musical_key,
+                    features.energy,
+                    features.valence,
+                    features.intro_silence_ms,
+                    features.outro_silence_ms,
+                ),
+            )
+            return
+
         conn.execute(
             """
             INSERT INTO track_audio_analysis (

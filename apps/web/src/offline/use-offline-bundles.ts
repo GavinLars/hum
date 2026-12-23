@@ -1,13 +1,14 @@
-import type {
-  Lyrics,
-  OfflineBundle,
-  PlaylistSummary,
-  Preference,
-  SmartPlaylist,
-  StreamAudioVariant,
-  Track,
-  Vibe,
-  VibeId,
+import {
+  DEFAULT_PROFILE_ID,
+  type Lyrics,
+  type OfflineBundle,
+  type PlaylistSummary,
+  type Preference,
+  type SmartPlaylist,
+  type StreamAudioVariant,
+  type Track,
+  type Vibe,
+  type VibeId,
 } from "@hum/domain";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type HumApiClient, defaultApiClient } from "../api/client";
@@ -84,17 +85,25 @@ const DEFAULT_STORAGE_INFO: StoragePersistenceInfo = {
 export function useOfflineBundles(options: {
   readonly apiClient?: HumApiClient | undefined;
   readonly enabled: boolean;
+  readonly getActiveProfileId?: (() => string) | undefined;
   readonly getFamilyMode?: (() => boolean) | undefined;
   readonly onPreferencesSynced?: ((tracks: readonly Track[]) => void) | undefined;
   readonly onPlayEventsSynced?: ((tracks: readonly Track[]) => void) | undefined;
 }): OfflineBundlesController {
   const apiClient = options.apiClient ?? defaultApiClient;
+  const getActiveProfileIdRef = useRef(options.getActiveProfileId);
+  getActiveProfileIdRef.current = options.getActiveProfileId;
   const getFamilyModeRef = useRef(options.getFamilyMode);
   getFamilyModeRef.current = options.getFamilyMode;
   const onPreferencesSyncedRef = useRef(options.onPreferencesSynced);
   onPreferencesSyncedRef.current = options.onPreferencesSynced;
   const onPlayEventsSyncedRef = useRef(options.onPlayEventsSynced);
   onPlayEventsSyncedRef.current = options.onPlayEventsSynced;
+
+  const resolveActiveProfileId = useCallback(
+    (): string => getActiveProfileIdRef.current?.() ?? DEFAULT_PROFILE_ID,
+    [],
+  );
 
   const managerRef = useRef<OfflineBundleManager | null>(null);
   const getManager = useCallback((): OfflineBundleManager => {
@@ -147,9 +156,10 @@ export function useOfflineBundles(options: {
       return;
     }
     const manager = getManager();
+    const profileId = resolveActiveProfileId();
     let pending: readonly PendingPreferenceMutation[];
     try {
-      pending = await manager.listPendingPreferences();
+      pending = await manager.listPendingPreferences(profileId);
     } catch {
       return;
     }
@@ -159,7 +169,7 @@ export function useOfflineBundles(options: {
 
     setIsSyncingPreferences(true);
     try {
-      const result = await manager.syncPendingPreferences();
+      const result = await manager.syncPendingPreferences(profileId);
       if (result.syncedTracks.length > 0) {
         onPreferencesSyncedRef.current?.(result.syncedTracks);
       }
@@ -171,16 +181,17 @@ export function useOfflineBundles(options: {
     } finally {
       setIsSyncingPreferences(false);
     }
-  }, [getManager, refreshState]);
+  }, [getManager, refreshState, resolveActiveProfileId]);
 
   const syncPendingPlayEvents = useCallback(async (): Promise<void> => {
     if (typeof navigator !== "undefined" && !navigator.onLine) {
       return;
     }
     const manager = getManager();
+    const profileId = resolveActiveProfileId();
     let pending: readonly PendingPlayEvent[];
     try {
-      pending = await manager.listPendingPlayEvents();
+      pending = await manager.listPendingPlayEvents(profileId);
     } catch {
       return;
     }
@@ -189,7 +200,7 @@ export function useOfflineBundles(options: {
     }
 
     try {
-      const result = await manager.syncPendingPlayEvents();
+      const result = await manager.syncPendingPlayEvents(profileId);
       if (result.syncedTracks.length > 0) {
         onPlayEventsSyncedRef.current?.(result.syncedTracks);
       }
@@ -197,7 +208,7 @@ export function useOfflineBundles(options: {
     } catch {
       // Non-fatal; queued play events remain stored for the next reconnect.
     }
-  }, [getManager, refreshState]);
+  }, [getManager, refreshState, resolveActiveProfileId]);
 
   // Register Service Worker once on mount and warm the offline app shell immediately.
   useEffect(() => {
@@ -413,18 +424,25 @@ export function useOfflineBundles(options: {
 
   const queuePreference = useCallback(
     async (trackId: string, preference: Preference): Promise<void> => {
-      const updated = await getManager().queuePreference(trackId, preference);
+      const updated = await getManager().queuePreference(
+        trackId,
+        preference,
+        resolveActiveProfileId(),
+      );
       setPendingPreferences(updated);
     },
-    [getManager],
+    [getManager, resolveActiveProfileId],
   );
 
   const queuePlayEvent = useCallback(
     async (input: PendingPlayEventInput): Promise<void> => {
-      const updated = await getManager().queuePlayEvent(input);
+      const updated = await getManager().queuePlayEvent({
+        ...input,
+        profileId: input.profileId ?? resolveActiveProfileId(),
+      });
       setPendingPlayEvents(updated);
     },
-    [getManager],
+    [getManager, resolveActiveProfileId],
   );
 
   const syncCachedTrack = useCallback(

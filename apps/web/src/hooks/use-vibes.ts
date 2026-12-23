@@ -108,6 +108,7 @@ export function useVibes(options: UseVibesOptions): VibesController {
           ruleGroup: selectedVibe.ruleGroup,
           sortOrder: selectedVibe.sortOrder,
           limit: selectedVibe.limit,
+          vibeId: selectedVibe.id,
         },
         controller.signal,
       )

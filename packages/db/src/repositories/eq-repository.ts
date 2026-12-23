@@ -10,6 +10,7 @@ import {
   ListeningProfileSchema,
   type TrackEqOverride,
   TrackEqOverrideSchema,
+  canonicalBuiltInListeningProfileId,
 } from "@hum/domain";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
@@ -138,18 +139,15 @@ function rowToTrackEqOverride(row: typeof trackEqOverridesTable.$inferSelect): T
   });
 }
 
-function canonicalBuiltInId(id: string): string {
-  const colonIdx = id.lastIndexOf(":");
-  return colonIdx >= 0 ? id.slice(colonIdx + 1) : id;
-}
-
 function compareProfiles(a: ListeningProfile, b: ListeningProfile): number {
   if (a.isBuiltIn !== b.isBuiltIn) {
     return a.isBuiltIn ? -1 : 1;
   }
   if (a.isBuiltIn && b.isBuiltIn) {
-    const orderA = BUILT_IN_ORDER.get(canonicalBuiltInId(a.id)) ?? Number.MAX_SAFE_INTEGER;
-    const orderB = BUILT_IN_ORDER.get(canonicalBuiltInId(b.id)) ?? Number.MAX_SAFE_INTEGER;
+    const orderA =
+      BUILT_IN_ORDER.get(canonicalBuiltInListeningProfileId(a.id)) ?? Number.MAX_SAFE_INTEGER;
+    const orderB =
+      BUILT_IN_ORDER.get(canonicalBuiltInListeningProfileId(b.id)) ?? Number.MAX_SAFE_INTEGER;
     if (orderA !== orderB) {
       return orderA - orderB;
     }

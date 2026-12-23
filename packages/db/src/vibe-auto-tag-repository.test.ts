@@ -284,4 +284,46 @@ describe("VibeAutoTagRepository & manual override protection", () => {
     expect(db.tracks.getById(first.id)?.tags).toEqual(["car"]);
     expect(db.tracks.getById(second.id)?.tags).toContain("gym");
   });
+
+  it("handles blank artist metadata safely and clears pinned overrides (preserving suppressed) when a Vibe tag is deleted", () => {
+    const { db, rootId } = createTestDb();
+
+    const blankArtistTrack = db.tracks.upsertTrack({
+      libraryRootId: rootId,
+      relativePath: "blank-artist.opus",
+      contentHash: "hash-blank-artist",
+      codec: "opus",
+      bitrateKbps: 160,
+      durationSeconds: 185,
+      sizeBytes: 3_000_000,
+      mtimeMs: 1002,
+      metadata: {
+        title: "Instrumental Cut",
+        artist: null,
+        album: "Demo",
+        albumArtist: null,
+        trackNumber: 1,
+        year: 2025,
+        genres: ["Trap", "EDM"],
+      },
+    });
+
+    // Blank/whitespace artist must not throw Zod validation errors in AutoTagVibesResult.samples
+    const res = db.vibes.autoTagLibrary();
+    expect(res.updatedTrackCount).toBe(1);
+    expect(res.samples[0]?.artist).toBeNull();
+
+    // Pin 'chill' and suppress 'gym' on blankArtistTrack
+    db.tracks.attachTag(blankArtistTrack.id, "chill");
+    db.tracks.detachTag(blankArtistTrack.id, "gym");
+    expect(db.vibes.getAutoTagStatus().pinnedOverrideCount).toBe(1);
+    expect(db.vibes.getAutoTagStatus().suppressedOverrideCount).toBe(1);
+
+    // Deleting the 'chill' tag clears its stale 'pinned' override while keeping 'gym' suppressed
+    const chillTag = db.tags.list().find((t) => t.name === "chill");
+    expect(chillTag).toBeDefined();
+    expect(db.tags.delete(chillTag?.id ?? "")).toBe(true);
+    expect(db.vibes.getAutoTagStatus().pinnedOverrideCount).toBe(0);
+    expect(db.vibes.getAutoTagStatus().suppressedOverrideCount).toBe(1);
+  });
 });

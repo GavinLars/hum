@@ -3,6 +3,7 @@ import type { ScanRun } from "@hum/domain";
 import type { LibraryIndexer } from "@hum/library-indexer";
 import { Hono } from "hono";
 import { ApiError } from "../errors.js";
+import { getActiveProfileId } from "../profile-session.js";
 import {
   CreateLibraryRootBodySchema,
   IdParamSchema,
@@ -88,6 +89,7 @@ export function createLibraryRoutes({
     if (body.libraryRootId !== undefined) {
       const scanRun = await indexer.scanRoot(body.libraryRootId);
       if (scanRun.addedCount > 0) {
+        db.eq.estimateMissingAudioFeatures();
         db.vibes.autoTagLibrary({ onlyUntagged: true });
       }
       return c.json({ scanRuns: [scanRun] });
@@ -102,6 +104,7 @@ export function createLibraryRoutes({
       totalAdded += scanRun.addedCount;
     }
     if (totalAdded > 0) {
+      db.eq.estimateMissingAudioFeatures();
       db.vibes.autoTagLibrary({ onlyUntagged: true });
     }
     return c.json({ scanRuns });
@@ -166,8 +169,9 @@ export function createLibraryRoutes({
       data,
     });
 
+    const profileId = getActiveProfileId(c);
     db.vibes.autoTagTrackIds([result.track.id], { onlyUntagged: true });
-    const taggedTrack = db.tracks.getById(result.track.id) ?? result.track;
+    const taggedTrack = db.tracks.getById(result.track.id, profileId) ?? result.track;
 
     return c.json(
       {

@@ -59,6 +59,7 @@ export function App(): React.JSX.Element {
     navigation,
     actionHandlers,
     playlistModals,
+    handleLibraryChanged,
     handlePlayWhenEmpty,
     derived,
   } = shell;
@@ -218,6 +219,7 @@ export function App(): React.JSX.Element {
               setActiveSection("tags");
             }}
             onOpenOfflineBundles={() => navigation.handleSelectSection("offline")}
+            onLibraryChanged={handleLibraryChanged}
             offline={offline}
             player={player}
             onShuffleTracks={actionHandlers.handleShuffleTracks}

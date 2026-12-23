@@ -293,4 +293,60 @@ describe("BUILT_IN_VIBES SQL compilation and evaluation", () => {
     expect(hypeIds).not.toContain(metalTrack.id);
     expect(hypeIds).not.toContain(taggedHolidayTrack.id);
   });
+
+  it("honors permanently suppressed track_vibe_overrides even when genre/playCount fallback rules match", () => {
+    const { db, root, engine } = setupDb();
+    const now = "2026-06-01T12:00:00.000Z";
+
+    const metalTrack = db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "suppressed-metal.opus",
+      contentHash: "hash-suppressed-metal",
+      codec: "opus",
+      bitrateKbps: 160,
+      durationSeconds: 210,
+      sizeBytes: 3_000_000,
+      mtimeMs: 1_700_000_000_200,
+      metadata: {
+        title: "Heavy Riff",
+        artist: "Steel",
+        album: "Forge",
+        albumArtist: "Steel",
+        trackNumber: 1,
+        year: 2025,
+        genres: ["Metal", "Hard Rock"],
+      },
+      preference: "liked",
+      tags: ["gym"],
+      playCount: 15,
+      addedAt: now,
+      updatedAt: now,
+      missing: false,
+    });
+
+    const gymVibe = getBuiltInVibeById("gym");
+    const beforeSuppress = engine.evaluate(
+      {
+        ruleGroup: gymVibe.ruleGroup,
+        sortOrder: gymVibe.sortOrder,
+        limit: gymVibe.limit,
+      },
+      { vibeId: gymVibe.id },
+    );
+    expect(beforeSuppress.map((t) => t.id)).toContain(metalTrack.id);
+
+    // Manually removing 'gym' records a 'suppressed' override in track_vibe_overrides
+    db.tracks.detachTag(metalTrack.id, "gym");
+
+    // Evaluating Gym with vibeId MUST exclude the suppressed track even though Metal genre fallback matches!
+    const afterSuppress = engine.evaluate(
+      {
+        ruleGroup: gymVibe.ruleGroup,
+        sortOrder: gymVibe.sortOrder,
+        limit: gymVibe.limit,
+      },
+      { vibeId: gymVibe.id },
+    );
+    expect(afterSuppress.map((t) => t.id)).not.toContain(metalTrack.id);
+  });
 });

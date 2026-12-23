@@ -198,10 +198,27 @@ describe("Profile session API, PIN security & HTTP route isolation", () => {
     const afterRestartBody = (await afterRestartRes.json()) as { activeProfileId: string };
     expect(afterRestartBody.activeProfileId).toBe(brotherId);
 
-    // 9. PATCH profile: rotate PIN, verify old PIN fails & new PIN succeeds, then clear PIN
-    const patchPinRes = await app.request(`/api/profiles/${brotherId}`, {
+    // 9. PIN authorization on PATCH / DELETE + cookie revocation on PIN rotation
+    // 9a. Unauthenticated cross-profile PATCH and DELETE on PIN-protected Brother are rejected (401)
+    const unauthPatchRes = await app.request(`/api/profiles/${brotherId}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Hijacked", pin: null }),
+    });
+    expect(unauthPatchRes.status).toBe(401);
+
+    const unauthDeleteRes = await app.request(`/api/profiles/${brotherId}`, {
+      method: "DELETE",
+    });
+    expect(unauthDeleteRes.status).toBe(401);
+
+    // 9b. Authorized PATCH by active Brother session rotates PIN, refreshes active cookie, and revokes old cookies
+    const patchPinRes = await app.request(`/api/profiles/${brotherId}`, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: brotherCookie ?? "",
+      },
       body: JSON.stringify({ name: "Alex", pin: "7391" }),
     });
     expect(patchPinRes.status).toBe(200);
@@ -211,6 +228,23 @@ describe("Profile session API, PIN security & HTTP route isolation", () => {
     assertNoPinHashLeaked(patchedBody);
     expect(patchedBody.profile.name).toBe("Alex");
     expect(patchedBody.profile.hasPin).toBe(true);
+
+    // Pre-rotation cookie from another device is immediately revoked and falls back to default
+    const revokedCookieRes = await app.request("/api/profiles", {
+      headers: { Cookie: brotherCookie ?? "" },
+    });
+    expect(((await revokedCookieRes.json()) as { activeProfileId: string }).activeProfileId).toBe(
+      DEFAULT_PROFILE_ID,
+    );
+
+    const rotatedBrotherCookie = extractCookiePair(patchPinRes, PROFILE_COOKIE_NAME);
+    expect(rotatedBrotherCookie).not.toBeNull();
+    const activeRotatedRes = await app.request("/api/profiles", {
+      headers: { Cookie: rotatedBrotherCookie ?? "" },
+    });
+    expect(((await activeRotatedRes.json()) as { activeProfileId: string }).activeProfileId).toBe(
+      brotherId,
+    );
 
     const oldPinRes = await app.request(`/api/profiles/${brotherId}/select`, {
       method: "POST",
@@ -226,10 +260,11 @@ describe("Profile session API, PIN security & HTTP route isolation", () => {
     });
     expect(newPinRes.status).toBe(200);
 
+    // 9c. Cross-profile PATCH succeeds when currentPin is supplied
     const clearPinRes = await app.request(`/api/profiles/${brotherId}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ pin: null }),
+      body: JSON.stringify({ pin: null, currentPin: "7391" }),
     });
     expect(clearPinRes.status).toBe(200);
     const clearedBody = (await clearPinRes.json()) as { profile: { hasPin: boolean } };
@@ -239,11 +274,13 @@ describe("Profile session API, PIN security & HTTP route isolation", () => {
       method: "POST",
     });
     expect(noPinSelectRes.status).toBe(200);
+    const unlockedBrotherCookie = extractCookiePair(noPinSelectRes, PROFILE_COOKIE_NAME);
+    expect(unlockedBrotherCookie).not.toBeNull();
 
     // 10. Deleting active profile clears hum_profile_id cookie; stale cookie falls back safely
     const deleteActiveRes = await app.request(`/api/profiles/${brotherId}`, {
       method: "DELETE",
-      headers: { Cookie: brotherCookie ?? "" },
+      headers: { Cookie: unlockedBrotherCookie ?? "" },
     });
     expect(deleteActiveRes.status).toBe(204);
     const clearedSetCookie = getAllSetCookieHeaders(deleteActiveRes).find((header) =>
@@ -253,7 +290,7 @@ describe("Profile session API, PIN security & HTTP route isolation", () => {
     expect(clearedSetCookie).toMatch(/Max-Age=0/i);
 
     const staleCookieRes = await app.request("/api/profiles", {
-      headers: { Cookie: brotherCookie ?? "" },
+      headers: { Cookie: unlockedBrotherCookie ?? "" },
     });
     expect(staleCookieRes.status).toBe(200);
     const staleBody = (await staleCookieRes.json()) as { activeProfileId: string };
@@ -264,6 +301,47 @@ describe("Profile session API, PIN security & HTTP route isolation", () => {
       method: "DELETE",
     });
     expect(deleteLastRes.status).toBe(409);
+  });
+
+  it("rate-limits repeated failed PIN attempts with 429 + Retry-After and resets after cooldown", async () => {
+    const db = openTestDb();
+    let nowMs = 1_700_000_000_000;
+    const { app } = createServerApp({ db, profileSessionNow: () => nowMs });
+
+    const createRes = await app.request("/api/profiles", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Locked", avatarColor: "rose", pin: "2468" }),
+    });
+    const { profile } = (await createRes.json()) as { profile: { id: string } };
+
+    // 5 failed attempts return 401
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const failRes = await app.request(`/api/profiles/${profile.id}/select`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pin: "0000" }),
+      });
+      expect(failRes.status).toBe(401);
+    }
+
+    // 6th attempt within the 60s window returns 429 RATE_LIMITED with Retry-After even with correct PIN
+    const throttledRes = await app.request(`/api/profiles/${profile.id}/select`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pin: "2468" }),
+    });
+    expect(throttledRes.status).toBe(429);
+    expect(Number(throttledRes.headers.get("retry-after"))).toBeGreaterThan(0);
+
+    // After 61s cooldown, correct PIN succeeds cleanly
+    nowMs += 61_000;
+    const unlockedRes = await app.request(`/api/profiles/${profile.id}/select`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pin: "2468" }),
+    });
+    expect(unlockedRes.status).toBe(200);
   });
 
   it("isolates preferences, playlists, smart playlists, recap, home, settings, EQ, radio, and FamilyMode streaming across profiles", async () => {

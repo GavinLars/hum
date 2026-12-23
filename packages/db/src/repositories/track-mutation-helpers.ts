@@ -6,7 +6,6 @@ import {
   ContentRatingSchema,
   type ContentRatingSource,
   ContentRatingSourceSchema,
-  DEFAULT_PROFILE_ID,
   type Preference,
   PreferenceSchema,
   RelativePathSchema,
@@ -19,7 +18,7 @@ import {
   extractPrimaryArtist,
   isVibeTagName,
 } from "@hum/domain";
-import { and, eq } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { type TrackListSortField, TrackListSortFieldSchema } from "../cursor.js";
 import { HumDatabaseError } from "../errors.js";
@@ -422,12 +421,13 @@ export function upsertSingleTrackInCurrentTx(
     const defaultProfile = db
       .select({ id: profilesTable.id })
       .from(profilesTable)
-      .where(eq(profilesTable.id, DEFAULT_PROFILE_ID))
+      .orderBy(desc(profilesTable.isDefault), asc(profilesTable.createdAt), asc(profilesTable.id))
+      .limit(1)
       .get();
     if (defaultProfile) {
       db.insert(profileTrackPreferencesTable)
         .values({
-          profileId: DEFAULT_PROFILE_ID,
+          profileId: defaultProfile.id,
           trackId: id,
           preference: parsed.preference,
           updatedAt,

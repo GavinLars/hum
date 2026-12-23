@@ -46,7 +46,13 @@ export function createSmartPlaylistRoutes({ db, playlistEngine }: SmartPlaylistR
         sortOrder: body.sortOrder,
         limit: body.limit,
       },
-      { includeMissing: body.includeMissing, hideLiveRecordings, familyMode, profileId },
+      {
+        includeMissing: body.includeMissing,
+        hideLiveRecordings,
+        familyMode,
+        profileId,
+        vibeId: body.vibeId,
+      },
     );
     return c.json({
       items,

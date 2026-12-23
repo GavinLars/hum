@@ -797,7 +797,51 @@ async function checkCrossRuntimeCleanAudioContracts(errors) {
           );
         }
       }
+      if (entry.name === "dsp_features.py") {
+        if (!/MAX_VALID_BPM\s*=\s*400(?:\.0)?\b/.test(pySource)) {
+          errors.push(
+            `${relPosixPath}: must enforce MAX_VALID_BPM = 400.0 to match @hum/domain AudioFeaturesBpmSchema`,
+          );
+        }
+        if (
+          !pySource.includes("PRAGMA journal_mode = WAL") ||
+          !pySource.includes("PRAGMA busy_timeout") ||
+          !pySource.includes("PRAGMA foreign_keys = ON")
+        ) {
+          errors.push(
+            `${relPosixPath}: SQLite connection must enable WAL, foreign_keys=ON, and busy_timeout`,
+          );
+        }
+        if (!pySource.includes("loudness_analyzed")) {
+          errors.push(
+            `${relPosixPath}: python_dsp upserts must set loudness_analyzed = 0 on new rows so FFmpeg loudness analysis is not skipped`,
+          );
+        }
+      }
     }
+  }
+
+  // 4. Verify Profile HTTP routes enforce PIN verification + rate limiting and never serialize pinHash/pin_hash.
+  const profileRoutesPath = "apps/server/src/routes/profiles.ts";
+  try {
+    const profileRoutesSrc = await readFile(profileRoutesPath, "utf8");
+    if (/\bpin_hash\b/.test(profileRoutesSrc)) {
+      errors.push(
+        `${profileRoutesPath}: must never reference raw pin_hash column in HTTP route responses`,
+      );
+    }
+    if (
+      !profileRoutesSrc.includes("verifyProfilePin") ||
+      !profileRoutesSrc.includes("checkPinRateLimit")
+    ) {
+      errors.push(
+        `${profileRoutesPath}: must enforce verifyProfilePin and checkPinRateLimit on PIN-protected Profile operations`,
+      );
+    }
+  } catch (err) {
+    errors.push(
+      `Profile route security check failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
   }
 }
 

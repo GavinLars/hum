@@ -1,6 +1,10 @@
 import { createRequire } from "node:module";
 import type { DatabaseSync, DatabaseSyncOptions } from "node:sqlite";
-import { BUILT_IN_LISTENING_PROFILES } from "@hum/domain";
+import {
+  BUILT_IN_LISTENING_PROFILES,
+  canonicalBuiltInListeningProfileId,
+  getBuiltInListeningProfileSeed,
+} from "@hum/domain";
 import { afterEach, describe, expect, it } from "vitest";
 import { type HumDatabase, HumDatabaseError, openHumDatabase } from "./index.js";
 import { HUM_MIGRATIONS, runMigrations } from "./migrations.js";
@@ -555,5 +559,50 @@ describe("@hum/db EqRepository", () => {
       outroSilenceMs: 950,
       featuresSource: "python_dsp",
     });
+
+    // Feature-only rows (heuristic or python_dsp) MUST remain eligible for FFmpeg loudness analysis
+    // until upsertTrackAudioAnalysis runs real loudness/Auto-EQ measurements.
+    expect(punkRow?.loudnessAnalyzed).toBe(false);
+    expect(ambientRow?.loudnessAnalyzed).toBe(true);
+    expect(db.eq.getAudioAnalysisCounts()).toEqual({
+      totalTracks: 3,
+      analyzedTracks: 2,
+      unanalyzedTracks: 1,
+    });
+    expect(db.eq.listUnanalyzedTrackIds()).toEqual([unanalyzedTrack.id]);
+
+    // Upgrading unanalyzedTrack with python_dsp features still keeps loudnessAnalyzed = false
+    const dspOnly = db.eq.upsertTrackAudioFeatures(unanalyzedTrack.id, {
+      bpm: 162,
+      musicalKey: "10B",
+      energy: 0.88,
+      valence: 0.74,
+      introSilenceMs: 120,
+      outroSilenceMs: 400,
+      featuresSource: "python_dsp",
+    });
+    expect(dspOnly.loudnessAnalyzed).toBe(false);
+    expect(db.eq.listUnanalyzedTrackIds()).toEqual([unanalyzedTrack.id]);
+
+    // Running real FFmpeg loudness/Auto-EQ flips loudnessAnalyzed -> true while keeping python_dsp features
+    const loudnessDone = db.eq.upsertTrackAudioAnalysis(unanalyzedTrack.id, {
+      integratedLufs: -9.8,
+      recommendedPreampDb: -1.2,
+      autoEqBands: { hz60: -0.5, hz230: 0, hz910: 0.2, hz3600: -0.4, hz14000: -0.3 },
+    });
+    expect(loudnessDone.loudnessAnalyzed).toBe(true);
+    expect(loudnessDone.audioFeatures?.featuresSource).toBe("python_dsp");
+    expect(loudnessDone.audioFeatures?.bpm).toBe(162);
+    expect(db.eq.listUnanalyzedTrackIds()).toEqual([]);
+  });
+
+  it("maps profile-namespaced built-in ListeningProfile IDs to their canonical built-in seeds", () => {
+    const db = createTestDb();
+    const brother = db.profiles.create({ name: "Brother", avatarColor: "emerald" });
+    const brotherProfiles = db.eq.listProfiles(brother.id);
+    const brotherCar = brotherProfiles.find((p) => p.name === "Car");
+    expect(brotherCar?.id).toBe(`${brother.id}:builtin-car`);
+    expect(canonicalBuiltInListeningProfileId(brotherCar?.id ?? "")).toBe("builtin-car");
+    expect(getBuiltInListeningProfileSeed(brotherCar?.id ?? "")?.bands.hz60).toBe(3.5);
   });
 });

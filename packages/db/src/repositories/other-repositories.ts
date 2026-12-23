@@ -12,6 +12,7 @@ import {
   SortOrderSchema,
   type Tag,
   TagNameSchema,
+  isVibeTagName,
 } from "@hum/domain";
 import { and, asc, desc, eq } from "drizzle-orm";
 import { z } from "zod";
@@ -24,6 +25,7 @@ import {
   settingsTable,
   smartPlaylistsTable,
   tagsTable,
+  trackVibeOverridesTable,
 } from "../schema.js";
 import { type ProfileSettingsRepository, resolveProfileId } from "./profile-repository.js";
 
@@ -154,8 +156,28 @@ export function createTagRepository(db: NodeSQLiteDatabase<HumSchema>): TagRepos
 
     delete(id: string): boolean {
       const validId = parseOrThrow(NonEmptyStringSchema, id, "Invalid Tag id");
-      const res = db.delete(tagsTable).where(eq(tagsTable.id, validId)).run();
-      return res.changes > 0;
+      return db.transaction(() => {
+        const existing = db
+          .select({ id: tagsTable.id, name: tagsTable.name })
+          .from(tagsTable)
+          .where(eq(tagsTable.id, validId))
+          .get();
+        if (!existing) {
+          return false;
+        }
+        const res = db.delete(tagsTable).where(eq(tagsTable.id, validId)).run();
+        if (res.changes > 0 && isVibeTagName(existing.name)) {
+          db.delete(trackVibeOverridesTable)
+            .where(
+              and(
+                eq(trackVibeOverridesTable.vibeSlug, existing.name),
+                eq(trackVibeOverridesTable.state, "pinned"),
+              ),
+            )
+            .run();
+        }
+        return res.changes > 0;
+      });
     },
   };
 }

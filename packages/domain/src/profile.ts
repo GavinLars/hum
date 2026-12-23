@@ -75,6 +75,7 @@ export interface UpdateProfileInput {
   readonly name?: string | undefined;
   readonly avatarColor?: ProfileAvatarColor | undefined;
   readonly pin?: ProfilePin | null | undefined;
+  readonly currentPin?: ProfilePin | undefined;
 }
 
 export const UpdateProfileInputSchema: z.ZodType<UpdateProfileInput> = z
@@ -82,10 +83,23 @@ export const UpdateProfileInputSchema: z.ZodType<UpdateProfileInput> = z
     name: ProfileNameSchema.optional(),
     avatarColor: ProfileAvatarColorSchema.optional(),
     pin: ProfilePinSchema.nullable().optional(),
+    currentPin: ProfilePinSchema.optional(),
   })
-  .refine((value) => Object.keys(value).length > 0, {
-    message: "At least one Profile field must be provided",
-  });
+  .refine(
+    (value) =>
+      value.name !== undefined || value.avatarColor !== undefined || value.pin !== undefined,
+    {
+      message: "At least one Profile field must be provided",
+    },
+  );
+
+export interface DeleteProfileInput {
+  readonly currentPin?: ProfilePin | undefined;
+}
+
+export const DeleteProfileInputSchema: z.ZodType<DeleteProfileInput> = z.strictObject({
+  currentPin: ProfilePinSchema.optional(),
+});
 
 export const CrossfadeSecondsSchema: z.ZodType<number> = z
   .int()

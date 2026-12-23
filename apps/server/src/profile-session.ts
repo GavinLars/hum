@@ -9,6 +9,8 @@ export const PROFILE_COOKIE_NAME = "hum_profile_id";
 const PROFILE_COOKIE_VERSION = "v1";
 const PROFILE_COOKIE_TTL_SECONDS = 365 * 24 * 60 * 60; // 1 year
 const PROFILE_COOKIE_SECRET_SETTING_KEY = "profile_cookie_secret";
+const DEFAULT_PIN_MAX_FAILED_ATTEMPTS = 5;
+const DEFAULT_PIN_RATE_LIMIT_WINDOW_MS = 60_000;
 
 const SCRYPT_PREFIX = "scrypt";
 const SCRYPT_N = 16384;
@@ -134,11 +136,22 @@ export interface ProfileSessionConfig {
   readonly db: HumDatabase;
   readonly sessionSecret?: string | undefined;
   readonly secureCookies?: boolean | undefined;
+  readonly now?: (() => number) | undefined;
+  readonly maxFailedPinAttempts?: number | undefined;
+  readonly pinRateLimitWindowMs?: number | undefined;
+}
+
+export interface PinRateLimitStatus {
+  readonly allowed: boolean;
+  readonly retryAfterSeconds: number;
 }
 
 export interface ProfileSessionService {
   issueProfileCookie(c: Context, profileId: string): void;
   clearProfileCookie(c: Context): void;
+  checkPinRateLimit(profileId: string): PinRateLimitStatus;
+  recordFailedPinAttempt(profileId: string): void;
+  clearPinAttempts(profileId: string): void;
   resolveProfileMiddleware(): MiddlewareHandler;
 }
 
@@ -153,7 +166,11 @@ export function getActiveProfileId(c: Context): string {
 export function createProfileSessionService(config: ProfileSessionConfig): ProfileSessionService {
   const { db } = config;
   const forceSecure = config.secureCookies ?? false;
+  const now = config.now ?? Date.now;
+  const maxFailedPinAttempts = config.maxFailedPinAttempts ?? DEFAULT_PIN_MAX_FAILED_ATTEMPTS;
+  const pinRateLimitWindowMs = config.pinRateLimitWindowMs ?? DEFAULT_PIN_RATE_LIMIT_WINDOW_MS;
   let cachedSigningKey: Buffer | null = config.sessionSecret ? sha256(config.sessionSecret) : null;
+  const failedPinAttemptsByProfile = new Map<string, number[]>();
 
   function getSigningKey(): Buffer {
     if (cachedSigningKey) {
@@ -170,15 +187,28 @@ export function createProfileSessionService(config: ProfileSessionConfig): Profi
     return cachedSigningKey;
   }
 
+  function pinBindingTag(pinHash: string | null): string {
+    if (pinHash === null || pinHash.length === 0) {
+      return "none";
+    }
+    return createHash("sha256").update(pinHash, "utf8").digest("base64url");
+  }
+
+  function computeProfileSignature(profileId: string, pinHash: string | null): string {
+    const message = `${PROFILE_COOKIE_VERSION}.${profileId}.${pinBindingTag(pinHash)}`;
+    return createHmac("sha256", getSigningKey()).update(message, "utf8").digest("base64url");
+  }
+
   function signProfileId(profileId: string): string {
+    const storedPinHash = db.profiles.getPinHashById(profileId);
     const payload = `${PROFILE_COOKIE_VERSION}.${profileId}`;
-    const signature = createHmac("sha256", getSigningKey())
-      .update(payload, "utf8")
-      .digest("base64url");
+    const signature = computeProfileSignature(profileId, storedPinHash);
     return `${payload}.${signature}`;
   }
 
-  function verifyCookieToken(token: string | undefined): string | null {
+  function parseUnverifiedCookieToken(
+    token: string | undefined,
+  ): { readonly profileId: string; readonly providedSig: string } | null {
     if (!token) {
       return null;
     }
@@ -193,14 +223,66 @@ export function createProfileSessionService(config: ProfileSessionConfig): Profi
     if (version !== PROFILE_COOKIE_VERSION || profileId.length === 0 || providedSig.length === 0) {
       return null;
     }
-    const payload = `${version}.${profileId}`;
-    const expectedSig = createHmac("sha256", getSigningKey())
-      .update(payload, "utf8")
-      .digest("base64url");
-    if (!constantTimeEquals(Buffer.from(providedSig, "utf8"), Buffer.from(expectedSig, "utf8"))) {
+    return { profileId, providedSig };
+  }
+
+  function verifyProfileCookieToken(token: string | undefined): string | null {
+    const parsed = parseUnverifiedCookieToken(token);
+    if (!parsed) {
       return null;
     }
-    return profileId;
+    const existing = db.profiles.getById(parsed.profileId);
+    if (!existing) {
+      return null;
+    }
+    const storedPinHash = db.profiles.getPinHashById(existing.id);
+    const expectedSig = computeProfileSignature(existing.id, storedPinHash);
+    if (
+      !constantTimeEquals(Buffer.from(parsed.providedSig, "utf8"), Buffer.from(expectedSig, "utf8"))
+    ) {
+      return null;
+    }
+    return existing.id;
+  }
+
+  function pruneAttempts(profileId: string, currentMs: number): number[] {
+    const existing = failedPinAttemptsByProfile.get(profileId);
+    if (!existing || existing.length === 0) {
+      return [];
+    }
+    const cutoff = currentMs - pinRateLimitWindowMs;
+    const recent = existing.filter((ts) => ts > cutoff);
+    if (recent.length === 0) {
+      failedPinAttemptsByProfile.delete(profileId);
+    } else if (recent.length !== existing.length) {
+      failedPinAttemptsByProfile.set(profileId, recent);
+    }
+    return recent;
+  }
+
+  function checkPinRateLimit(profileId: string): PinRateLimitStatus {
+    const currentMs = now();
+    const recent = pruneAttempts(profileId, currentMs);
+    if (recent.length < maxFailedPinAttempts) {
+      return { allowed: true, retryAfterSeconds: 0 };
+    }
+    const oldestInWindow = recent[0] ?? currentMs;
+    const remainingMs = Math.max(1000, oldestInWindow + pinRateLimitWindowMs - currentMs);
+    return {
+      allowed: false,
+      retryAfterSeconds: Math.ceil(remainingMs / 1000),
+    };
+  }
+
+  function recordFailedPinAttempt(profileId: string): void {
+    const currentMs = now();
+    const recent = pruneAttempts(profileId, currentMs);
+    recent.push(currentMs);
+    failedPinAttemptsByProfile.set(profileId, recent);
+  }
+
+  function clearPinAttempts(profileId: string): void {
+    failedPinAttemptsByProfile.delete(profileId);
   }
 
   function issueProfileCookie(c: Context, profileId: string): void {
@@ -227,22 +309,22 @@ export function createProfileSessionService(config: ProfileSessionConfig): Profi
   return {
     issueProfileCookie,
     clearProfileCookie,
+    checkPinRateLimit,
+    recordFailedPinAttempt,
+    clearPinAttempts,
 
     resolveProfileMiddleware(): MiddlewareHandler {
       return async (c, next) => {
         const rawCookie = getCookie(c, PROFILE_COOKIE_NAME);
-        const verifiedProfileId = verifyCookieToken(rawCookie);
+        const verifiedProfileId = verifyProfileCookieToken(rawCookie);
 
         if (verifiedProfileId !== null) {
-          const existing = db.profiles.getById(verifiedProfileId);
-          if (existing) {
-            activeProfileByRequest.set(c.req.raw, existing.id);
-            await next();
-            return;
-          }
+          activeProfileByRequest.set(c.req.raw, verifiedProfileId);
+          await next();
+          return;
         }
 
-        // Fall back safely to default Profile when cookie is unset, invalid, or points to a deleted Profile.
+        // Fall back safely to default Profile when cookie is unset, invalid, rotated, or deleted.
         if (rawCookie !== undefined) {
           clearProfileCookie(c);
         }

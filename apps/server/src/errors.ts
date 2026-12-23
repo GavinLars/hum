@@ -10,6 +10,7 @@ export type ApiErrorCode =
   | "UNAUTHORIZED"
   | "INVALID_PASSPHRASE"
   | "INVALID_PIN"
+  | "RATE_LIMITED"
   | "FORBIDDEN"
   | "NOT_FOUND"
   | "CONFLICT"

@@ -4,6 +4,10 @@ import type { HumApiClient } from "../api/client";
 
 const BATCH_STATUS_POLL_INTERVAL_MS = 2000;
 
+function hasCompletedLoudnessAnalysis(analysis: TrackAudioAnalysis): boolean {
+  return analysis.loudnessAnalyzed !== false;
+}
+
 export interface UseTrackAudioAnalysisOptions {
   readonly apiClient: HumApiClient;
   readonly canSync: boolean;
@@ -84,12 +88,17 @@ export function useTrackAudioAnalysis({
           return;
         }
         if (existing !== null) {
-          analysisCacheRef.current.set(targetTrackId, existing);
+          if (hasCompletedLoudnessAnalysis(existing)) {
+            analysisCacheRef.current.set(targetTrackId, existing);
+            if (currentTrackIdRef.current === targetTrackId) {
+              setCurrentTrackAnalysis(existing);
+              setIsAnalyzingCurrentTrack(false);
+            }
+            return;
+          }
           if (currentTrackIdRef.current === targetTrackId) {
             setCurrentTrackAnalysis(existing);
-            setIsAnalyzingCurrentTrack(false);
           }
-          return;
         }
 
         if (inFlightTrackIdsRef.current.has(targetTrackId)) {
@@ -194,6 +203,7 @@ export function useTrackAudioAnalysis({
               .then((found) => {
                 if (
                   found !== null &&
+                  hasCompletedLoudnessAnalysis(found) &&
                   isMountedRef.current &&
                   currentTrackIdRef.current === activeId
                 ) {

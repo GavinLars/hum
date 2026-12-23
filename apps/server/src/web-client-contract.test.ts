@@ -803,6 +803,7 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
       name: "Brother Updated",
       avatarColor: "sky",
       pin: "1357",
+      currentPin: "2468",
     });
     expect(updatedBrother.name).toBe("Brother Updated");
     expect(updatedBrother.avatarColor).toBe("sky");
