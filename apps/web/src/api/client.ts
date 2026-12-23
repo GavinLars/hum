@@ -51,6 +51,10 @@ import {
   createLibraryAdminApiMethods,
 } from "./library-admin-types.js";
 import { type LyricsApiClientMethods, createLyricsApiMethods } from "./lyrics-types.js";
+import {
+  type MetadataCleanupApiClientMethods,
+  createMetadataCleanupApiMethods,
+} from "./metadata-cleanup-types.js";
 import { type MetadataApiClientMethods, createMetadataApiMethods } from "./metadata-types.js";
 import { type PlaylistApiClientMethods, createPlaylistApiMethods } from "./playlist-types.js";
 import {
@@ -248,6 +252,7 @@ export interface HumApiClient
     LibraryAdminApiClientMethods,
     LyricsApiClientMethods,
     MetadataApiClientMethods,
+    MetadataCleanupApiClientMethods,
     PlaylistApiClientMethods,
     ProfileApiClientMethods,
     RadioApiClientMethods,
@@ -425,6 +430,7 @@ export function createHumApiClient(
     ...createLibraryAdminApiMethods(requestJson, requestVoid),
     ...createLyricsApiMethods(requestJson),
     ...createMetadataApiMethods(requestJson),
+    ...createMetadataCleanupApiMethods(requestJson),
     ...createPlaylistApiMethods(requestJson, requestVoid),
     ...createProfileApiMethods(requestJson, requestVoid),
     ...createRadioApiMethods(requestJson),

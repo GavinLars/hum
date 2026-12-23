@@ -13,6 +13,7 @@ import {
   LibraryRootKindSchema,
   ListeningProfileNameSchema,
   MAX_ARTIST_TOP_TRACKS_LIMIT,
+  MAX_CLEANUP_HISTORY_LIMIT,
   MAX_HOME_SHELF_LIMIT,
   MAX_SMART_PLAYLIST_LIMIT,
   MAX_UNIVERSAL_SEARCH_LIMIT,
@@ -284,6 +285,10 @@ export const AnalyzeTrackAudioBodySchema = z.strictObject({
 export const StartMetadataEnrichmentBodySchema = z.strictObject({
   overwrite: z.boolean().optional(),
   retryMissed: z.boolean().optional(),
+});
+
+export const MetadataCleanupHistoryQuerySchema = z.strictObject({
+  limit: createQueryIntSchema(1, MAX_CLEANUP_HISTORY_LIMIT, "limit").optional(),
 });
 
 export const RecordPlayEventBodySchema = RecordPlayEventInputSchema;

@@ -48,6 +48,7 @@ export type {
   HomeShelvesData,
 } from "./repositories/home-repository.js";
 export type { LyricsRepository, UpsertTrackLyricsInput } from "./repositories/lyrics-repository.js";
+export type { MetadataCleanupRepository } from "./repositories/metadata-cleanup-repository.js";
 export type {
   AlbumEnrichmentTarget,
   AlbumTrackPosition,

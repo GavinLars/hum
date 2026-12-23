@@ -587,6 +587,17 @@ export const cleanVariantsTable = sqliteTable(
   ],
 );
 
+export const metadataCleanupBatchesTable = sqliteTable(
+  "metadata_cleanup_batches",
+  {
+    id: text("id").primaryKey(),
+    summary: text("summary").notNull(),
+    beforeJson: text("before_json").notNull(),
+    appliedAt: text("applied_at").notNull(),
+  },
+  (table) => [index("idx_metadata_cleanup_batches_applied_at").on(table.appliedAt)],
+);
+
 export const humSchema = {
   libraryRootsTable,
   tracksTable,
@@ -609,6 +620,7 @@ export const humSchema = {
   playEventsTable,
   artistTopTracksTable,
   cleanVariantsTable,
+  metadataCleanupBatchesTable,
 };
 
 export type HumSchema = typeof humSchema;

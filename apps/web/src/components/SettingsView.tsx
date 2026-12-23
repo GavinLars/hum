@@ -12,11 +12,12 @@ import {
   MicOff,
   ShieldCheck,
   Sliders,
+  Sparkles,
   ThumbsDown,
   Wifi,
   WifiOff,
 } from "lucide-react";
-import { useState } from "react";
+import { lazy, useState } from "react";
 import type { EqualizerController } from "../hooks/use-equalizer";
 import type { FamilyModeController } from "../hooks/use-family-mode";
 import type { LibraryRootsController } from "../hooks/use-library-roots";
@@ -27,10 +28,15 @@ import {
   writeDefaultOfflineDownloadQuality,
 } from "../offline/download-quality-storage";
 import type { OfflineBundlesController } from "../offline/use-offline-bundles";
+import { LazyViewBoundary } from "./LazyViewBoundary";
 import { LibraryFoldersView } from "./LibraryFoldersView";
 import { ManageProfilesSection } from "./ManageProfilesSection";
 import { PlaybackDebugLogPanel } from "./PlaybackDebugLogPanel";
 import { formatFileSize } from "./format";
+
+const LazyMetadataCleanupDrawer = lazy(() =>
+  import("./MetadataCleanupDrawer").then((m) => ({ default: m.MetadataCleanupDrawer })),
+);
 
 export interface SettingsViewProps {
   readonly profiles: ProfilesController;
@@ -71,6 +77,7 @@ export function SettingsView({
   const [defaultQuality, setDefaultQuality] = useState<OfflineDownloadQuality>(() =>
     readDefaultOfflineDownloadQuality(),
   );
+  const [cleanupDrawerOpen, setCleanupDrawerOpen] = useState(false);
 
   const handleQualityChange = (nextQuality: OfflineDownloadQuality): void => {
     setDefaultQuality(nextQuality);
@@ -290,6 +297,30 @@ export function SettingsView({
           <div className="settings-row">
             <div className="settings-row-copy">
               <div className="settings-row-title-line">
+                <Sparkles size={15} className="settings-inline-icon" />
+                <span className="settings-row-title">Metadata Cleanup</span>
+              </div>
+              <div className="settings-row-sub">
+                Merge duplicate artist spellings, strip rip clutter from track titles, and fix album
+                release years with 1-click undo.
+              </div>
+            </div>
+            <div className="settings-row-control">
+              <button
+                type="button"
+                className="btn-secondary btn-xs"
+                disabled={!isOnline}
+                onClick={() => setCleanupDrawerOpen(true)}
+              >
+                <Sparkles size={13} />
+                <span>Open Metadata Cleanup</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="settings-row">
+            <div className="settings-row-copy">
+              <div className="settings-row-title-line">
                 <ThumbsDown size={15} className="settings-inline-icon" />
                 <span className="settings-row-title">Disliked Tracks</span>
               </div>
@@ -451,6 +482,16 @@ export function SettingsView({
           <PlaybackDebugLogPanel embedded />
         </div>
       </details>
+
+      {cleanupDrawerOpen ? (
+        <LazyViewBoundary resetKey="metadata-cleanup-drawer" label="Metadata Cleanup">
+          <LazyMetadataCleanupDrawer
+            open={cleanupDrawerOpen}
+            isOnline={isOnline}
+            onClose={() => setCleanupDrawerOpen(false)}
+          />
+        </LazyViewBoundary>
+      ) : null}
     </div>
   );
 }

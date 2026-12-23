@@ -757,6 +757,30 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
     expect(afterDeleteProfiles.items).toHaveLength(1);
     expect(afterDeleteProfiles.activeProfileId).toBe("default");
 
+    // Metadata Cleanup Plan, Apply, History & Undo round-trip (Ticket 054)
+    const cleanupPlan = await client.getMetadataCleanupPlan();
+    expect(cleanupPlan.totalTrackCount).toBeGreaterThanOrEqual(1);
+
+    const cleanupApply = await client.applyMetadataCleanup({
+      customArtistMerge: {
+        sourceArtist: "Contract Artist",
+        targetArtist: "Contract Artist Canonical",
+      },
+    });
+    expect(cleanupApply.updatedTrackCount).toBeGreaterThanOrEqual(1);
+    expect(cleanupApply.batch).not.toBeNull();
+
+    const cleanupHistory = await client.listMetadataCleanupHistory(10);
+    expect(cleanupHistory.some((batch) => batch.id === cleanupApply.batch?.id)).toBe(true);
+
+    const cleanupUndo = await client.undoMetadataCleanupBatch(cleanupApply.batch?.id ?? "");
+    expect(cleanupUndo.restoredTrackCount).toBe(cleanupApply.updatedTrackCount);
+
+    const cleanupHistoryAfterUndo = await client.listMetadataCleanupHistory(10);
+    expect(cleanupHistoryAfterUndo.some((batch) => batch.id === cleanupApply.batch?.id)).toBe(
+      false,
+    );
+
     // Logout
     const loggedOut = await client.logout();
     expect(loggedOut).toEqual({ authEnabled: true, authenticated: false });

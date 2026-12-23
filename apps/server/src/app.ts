@@ -51,6 +51,7 @@ import { createEqRoutes } from "./routes/eq.js";
 import { createFamilyModeRoutes } from "./routes/family-mode.js";
 import { createHomeRoutes } from "./routes/home.js";
 import { createLibraryRoutes } from "./routes/library.js";
+import { createMetadataCleanupRoutes } from "./routes/metadata-cleanup.js";
 import { createMetadataRoutes } from "./routes/metadata.js";
 import { createPlaylistRoutes } from "./routes/playlists.js";
 import { createProfileRoutes } from "./routes/profiles.js";
@@ -264,6 +265,7 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
   protectedApi.route("/", createEqRoutes({ db, audioAnalysisRunner }));
   protectedApi.route("/", createFamilyModeRoutes({ db, mediaStreamer, cleanReleaseFinder }));
   protectedApi.route("/", createHomeRoutes({ db, playlistEngine }));
+  protectedApi.route("/", createMetadataCleanupRoutes({ db }));
   protectedApi.route("/", createMetadataRoutes({ metadataEnricher }));
   protectedApi.route("/", createStatsRoutes({ db }));
   protectedApi.route("/", createTrackRoutes({ db, mediaStreamer, lyricsResolver }));

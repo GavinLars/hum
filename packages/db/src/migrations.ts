@@ -197,6 +197,18 @@ CREATE INDEX IF NOT EXISTS idx_clean_variants_linked_track_id
   ON clean_variants(linked_track_id);
 `;
 
+const METADATA_CLEANUP_BATCHES_MIGRATION_SQL = `
+CREATE TABLE IF NOT EXISTS metadata_cleanup_batches (
+  id TEXT PRIMARY KEY NOT NULL,
+  summary TEXT NOT NULL,
+  before_json TEXT NOT NULL,
+  applied_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_metadata_cleanup_batches_applied_at
+  ON metadata_cleanup_batches(applied_at);
+`;
+
 function seedBuiltInListeningProfiles(client: DatabaseSync, now: string): void {
   const insertProfile = client.prepare(`
     INSERT OR IGNORE INTO listening_profiles (
@@ -530,6 +542,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_smart_playlists_name_nocase
     sql: "",
     disableForeignKeys: true,
     apply: applyMultiUserProfilesMigration,
+  },
+  {
+    id: "0016_metadata_cleanup_batches",
+    description:
+      "Create metadata_cleanup_batches table for transactional non-destructive MetadataCleanupPlan undo snapshots",
+    sql: METADATA_CLEANUP_BATCHES_MIGRATION_SQL,
   },
 ];
 
