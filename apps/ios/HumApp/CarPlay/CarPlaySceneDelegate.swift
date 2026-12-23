@@ -17,7 +17,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         self.coordinator = coordinator
         coordinator.connect(
             interfaceController: interfaceController,
-            traitCollection: templateApplicationScene.carTraitCollection
+            traitCollection: interfaceController.carTraitCollection
         )
     }
 

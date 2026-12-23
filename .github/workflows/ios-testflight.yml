@@ -44,7 +44,11 @@ jobs:
         run: swift test
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: |
+          curl -fsSL https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip -o "$RUNNER_TEMP/xcodegen.zip"
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen-pkg"
+          (cd "$RUNNER_TEMP/xcodegen-pkg/xcodegen" && ./install.sh)
+          xcodegen --version
 
       - name: Generate Hum.xcodeproj
         working-directory: apps/ios
@@ -93,7 +97,11 @@ jobs:
           xcodebuild -version
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: |
+          curl -fsSL https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip -o "$RUNNER_TEMP/xcodegen.zip"
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen-pkg"
+          (cd "$RUNNER_TEMP/xcodegen-pkg/xcodegen" && ./install.sh)
+          xcodegen --version
 
       - name: Configure Signing.local.xcconfig
         working-directory: apps/ios
