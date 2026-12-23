@@ -13,6 +13,7 @@ import type { PlaybackDebugLog } from "./playback-log";
 import type { StartRadioOptions } from "./use-queue-autoplay";
 import type { QueueUndoAction } from "./use-queue-undo";
 import type { SleepTimerController } from "./use-sleep-timer";
+import type { WebAudioEqEngine } from "./web-audio-eq";
 
 export interface AudioPlayerController {
   readonly queue: PlaybackQueue;
@@ -77,6 +78,7 @@ export interface AudioPlayerController {
   syncTrack(updated: Track): void;
   getAudioElement(): HTMLAudioElement;
   getCurrentAudioTime(): number;
+  readonly webAudioEngine: WebAudioEqEngine;
 }
 
 export interface UseAudioPlayerOptions {
@@ -84,6 +86,11 @@ export interface UseAudioPlayerOptions {
   readonly isOnline?: boolean | undefined;
   readonly isAuthenticated?: boolean | undefined;
   readonly familyMode?: boolean | undefined;
+  readonly crossfadeSeconds?: number | undefined;
+  readonly smartCrossfade?: boolean | undefined;
+  readonly getEqLoudnessState?:
+    | (() => { readonly eqEnabled: boolean; readonly loudnessNormalizationEnabled: boolean })
+    | undefined;
   readonly onTrackPlayed?: ((updatedTrack: Track) => void) | undefined;
   readonly resolveOfflineAudioUrl?:
     | ((trackId: string, variant?: StreamAudioVariant) => Promise<string | null>)

@@ -640,9 +640,24 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
     expect(retryMissedEnrich.enriched).toBe(0);
     expect(retryMissedEnrich.stillMissed).toBe(0);
 
-    // Library Settings (Hide Live Recordings) round-trip + filtering + liked override
+    // Library Settings (Hide Live Recordings + Desktop Crossfade) round-trip + filtering + liked override
     const initialSettings = await client.getLibrarySettings();
     expect(initialSettings.hideLiveRecordings).toBe(false);
+    expect(initialSettings.crossfadeSeconds).toBe(0);
+    expect(initialSettings.smartCrossfade).toBe(true);
+
+    const crossfadeUpdated = await client.updateLibrarySettings({
+      crossfadeSeconds: 6,
+      smartCrossfade: false,
+    });
+    expect(crossfadeUpdated.crossfadeSeconds).toBe(6);
+    expect(crossfadeUpdated.smartCrossfade).toBe(false);
+    const crossfadeReset = await client.updateLibrarySettings({
+      crossfadeSeconds: 0,
+      smartCrossfade: true,
+    });
+    expect(crossfadeReset.crossfadeSeconds).toBe(0);
+    expect(crossfadeReset.smartCrossfade).toBe(true);
 
     await client.updateTrackMetadata(wavUpload.track.id, {
       title: "Analysis Tone (Live at Red Rocks)",
@@ -811,6 +826,17 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
     const selectedBrother = await client.selectProfile(brotherProfile.id, "1357");
     expect(selectedBrother.activeProfileId).toBe(brotherProfile.id);
 
+    // Crossfade settings are strictly isolated per Profile via GET/PATCH /api/settings
+    const brotherInitialSettings = await client.getLibrarySettings();
+    expect(brotherInitialSettings.crossfadeSeconds).toBe(0);
+    expect(brotherInitialSettings.smartCrossfade).toBe(true);
+    const brotherCrossfade = await client.updateLibrarySettings({
+      crossfadeSeconds: 8,
+      smartCrossfade: false,
+    });
+    expect(brotherCrossfade.crossfadeSeconds).toBe(8);
+    expect(brotherCrossfade.smartCrossfade).toBe(false);
+
     const afterSelectProfiles = await client.listProfiles();
     expect(afterSelectProfiles.activeProfileId).toBe(brotherProfile.id);
 
@@ -818,6 +844,10 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
     const afterDeleteProfiles = await client.listProfiles();
     expect(afterDeleteProfiles.items).toHaveLength(1);
     expect(afterDeleteProfiles.activeProfileId).toBe("default");
+
+    const defaultSettingsAfterBrotherDelete = await client.getLibrarySettings();
+    expect(defaultSettingsAfterBrotherDelete.crossfadeSeconds).toBe(0);
+    expect(defaultSettingsAfterBrotherDelete.smartCrossfade).toBe(true);
 
     // Metadata Cleanup Plan, Apply, History & Undo round-trip (Ticket 054)
     const cleanupPlan = await client.getMetadataCleanupPlan();

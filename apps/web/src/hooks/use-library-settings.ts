@@ -1,3 +1,4 @@
+import { MAX_CROSSFADE_SECONDS, MIN_CROSSFADE_SECONDS } from "@hum/domain";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type HumApiClient, defaultApiClient } from "../api/client";
 
@@ -16,11 +17,15 @@ export interface LibrarySettingsController {
   readonly explicitTrackCount: number;
   readonly cleanedTrackCount: number;
   readonly uncleanedExplicitTrackCount: number;
+  readonly crossfadeSeconds: number;
+  readonly smartCrossfade: boolean;
   readonly isLoading: boolean;
   readonly isUpdating: boolean;
   readonly errorMessage: string | null;
   setHideLiveRecordings(enabled: boolean): Promise<void>;
   setFamilyMode(enabled: boolean): Promise<void>;
+  setCrossfadeSeconds(seconds: number): Promise<void>;
+  setSmartCrossfade(enabled: boolean): Promise<void>;
   refresh(): void;
   clearError(): void;
 }
@@ -38,10 +43,13 @@ export function useLibrarySettings(options: UseLibrarySettingsOptions): LibraryS
   const [explicitTrackCount, setExplicitTrackCount] = useState(0);
   const [cleanedTrackCount, setCleanedTrackCount] = useState(0);
   const [uncleanedExplicitTrackCount, setUncleanedExplicitTrackCount] = useState(0);
+  const [crossfadeSeconds, setCrossfadeSecondsState] = useState(0);
+  const [smartCrossfade, setSmartCrossfadeState] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
   const [isUpdating, setIsUpdating] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [refreshNonce, setRefreshNonce] = useState(0);
+  const latestCrossfadeReqIdRef = useRef(0);
 
   const applyStatus = useCallback(
     (status: {
@@ -52,6 +60,8 @@ export function useLibrarySettings(options: UseLibrarySettingsOptions): LibraryS
       readonly explicitTrackCount: number;
       readonly cleanedTrackCount: number;
       readonly uncleanedExplicitTrackCount: number;
+      readonly crossfadeSeconds: number;
+      readonly smartCrossfade: boolean;
     }): void => {
       setHideLiveRecordingsState(status.hideLiveRecordings);
       setHiddenLiveTrackCount(status.hiddenLiveTrackCount);
@@ -60,6 +70,8 @@ export function useLibrarySettings(options: UseLibrarySettingsOptions): LibraryS
       setExplicitTrackCount(status.explicitTrackCount);
       setCleanedTrackCount(status.cleanedTrackCount);
       setUncleanedExplicitTrackCount(status.uncleanedExplicitTrackCount);
+      setCrossfadeSecondsState(status.crossfadeSeconds);
+      setSmartCrossfadeState(status.smartCrossfade);
     },
     [],
   );
@@ -141,6 +153,62 @@ export function useLibrarySettings(options: UseLibrarySettingsOptions): LibraryS
     [apiClient, applyStatus, isAuthenticated, isOnline],
   );
 
+  const setCrossfadeSeconds = useCallback(
+    async (seconds: number): Promise<void> => {
+      const clamped = Math.max(
+        MIN_CROSSFADE_SECONDS,
+        Math.min(MAX_CROSSFADE_SECONDS, Math.round(seconds)),
+      );
+      setCrossfadeSecondsState(clamped);
+      if (!isAuthenticated || !isOnline) {
+        return;
+      }
+      latestCrossfadeReqIdRef.current += 1;
+      const reqId = latestCrossfadeReqIdRef.current;
+      setErrorMessage(null);
+      try {
+        const status = await apiClient.updateLibrarySettings({ crossfadeSeconds: clamped });
+        if (latestCrossfadeReqIdRef.current === reqId) {
+          applyStatus(status);
+        }
+      } catch (err: unknown) {
+        if (latestCrossfadeReqIdRef.current === reqId) {
+          setErrorMessage(
+            err instanceof Error ? err.message : "Failed to update crossfade setting",
+          );
+          setRefreshNonce((prev) => prev + 1);
+        }
+      }
+    },
+    [apiClient, applyStatus, isAuthenticated, isOnline],
+  );
+
+  const setSmartCrossfade = useCallback(
+    async (enabled: boolean): Promise<void> => {
+      setSmartCrossfadeState(enabled);
+      if (!isAuthenticated || !isOnline) {
+        return;
+      }
+      latestCrossfadeReqIdRef.current += 1;
+      const reqId = latestCrossfadeReqIdRef.current;
+      setErrorMessage(null);
+      try {
+        const status = await apiClient.updateLibrarySettings({ smartCrossfade: enabled });
+        if (latestCrossfadeReqIdRef.current === reqId) {
+          applyStatus(status);
+        }
+      } catch (err: unknown) {
+        if (latestCrossfadeReqIdRef.current === reqId) {
+          setErrorMessage(
+            err instanceof Error ? err.message : "Failed to update smart crossfade setting",
+          );
+          setRefreshNonce((prev) => prev + 1);
+        }
+      }
+    },
+    [apiClient, applyStatus, isAuthenticated, isOnline],
+  );
+
   const refresh = useCallback((): void => {
     setRefreshNonce((prev) => prev + 1);
   }, []);
@@ -158,17 +226,22 @@ export function useLibrarySettings(options: UseLibrarySettingsOptions): LibraryS
       explicitTrackCount,
       cleanedTrackCount,
       uncleanedExplicitTrackCount,
+      crossfadeSeconds,
+      smartCrossfade,
       isLoading,
       isUpdating,
       errorMessage,
       setHideLiveRecordings,
       setFamilyMode,
+      setCrossfadeSeconds,
+      setSmartCrossfade,
       refresh,
       clearError,
     }),
     [
       cleanedTrackCount,
       clearError,
+      crossfadeSeconds,
       errorMessage,
       explicitTrackCount,
       familyMode,
@@ -178,8 +251,11 @@ export function useLibrarySettings(options: UseLibrarySettingsOptions): LibraryS
       isUpdating,
       likedLiveTrackCount,
       refresh,
+      setCrossfadeSeconds,
       setFamilyMode,
       setHideLiveRecordings,
+      setSmartCrossfade,
+      smartCrossfade,
       uncleanedExplicitTrackCount,
     ],
   );

@@ -56,6 +56,7 @@ export interface UseQueueActionsParams {
   readonly emitPlayEvent: (event: FlushedPlayEvent | null, keepalive?: boolean) => void;
   readonly setErrorMessage: (message: string | null) => void;
   readonly setStatusNotice: (message: string | null) => void;
+  readonly onBeforeManualTrackSwitch?: (() => void) | undefined;
 }
 
 export interface QueueActionHandlers {
@@ -104,6 +105,7 @@ export function useQueueActions(params: UseQueueActionsParams): QueueActionHandl
     emitPlayEvent,
     setErrorMessage,
     setStatusNotice,
+    onBeforeManualTrackSwitch,
   } = params;
   const { recordUndo, consumeUndo } = undo;
 
@@ -113,6 +115,7 @@ export function useQueueActions(params: UseQueueActionsParams): QueueActionHandl
       if (!nextTrackId) {
         return;
       }
+      onBeforeManualTrackSwitch?.();
 
       if (isDestructiveQueueReplacement(previousState, nextState)) {
         recordUndo({
@@ -145,6 +148,7 @@ export function useQueueActions(params: UseQueueActionsParams): QueueActionHandl
       isPlayingRef,
       listeningTrackerRef,
       loadedTrackIdRef,
+      onBeforeManualTrackSwitch,
       recordUndo,
       startPlayback,
     ],
@@ -260,6 +264,7 @@ export function useQueueActions(params: UseQueueActionsParams): QueueActionHandl
       if (!targetId) {
         return;
       }
+      onBeforeManualTrackSwitch?.();
       if (targetId === loadedTrackIdRef.current) {
         emitPlayEvent(listeningTrackerRef.current?.flush({ completed: false }) ?? null);
         const audio = getOrCreateAudio();
@@ -278,6 +283,7 @@ export function useQueueActions(params: UseQueueActionsParams): QueueActionHandl
       getOrCreateAudio,
       listeningTrackerRef,
       loadedTrackIdRef,
+      onBeforeManualTrackSwitch,
       queueStateRef,
       setStatusNotice,
       startPlayback,
@@ -380,6 +386,7 @@ export function useQueueActions(params: UseQueueActionsParams): QueueActionHandl
       return;
     }
     prewarmScheduler.cancel();
+    onBeforeManualTrackSwitch?.();
     recordUndo({
       previousState: prev,
       reason: "clear-queue",
@@ -392,6 +399,7 @@ export function useQueueActions(params: UseQueueActionsParams): QueueActionHandl
     commitQueueState,
     getCurrentAudioTime,
     isPlayingRef,
+    onBeforeManualTrackSwitch,
     prewarmScheduler,
     queueStateRef,
     recordUndo,
@@ -408,6 +416,7 @@ export function useQueueActions(params: UseQueueActionsParams): QueueActionHandl
       : rawRestored;
     const restoredTrackId = getCurrentTrackId(restored.queue);
     if (restoredTrackId && restoredTrackId !== loadedTrackIdRef.current) {
+      onBeforeManualTrackSwitch?.();
       pendingResumeTimeRef.current = action.previousTimeSeconds;
       autoPlayNextLoadRef.current = action.wasPlaying;
     }
@@ -419,6 +428,7 @@ export function useQueueActions(params: UseQueueActionsParams): QueueActionHandl
     consumeUndo,
     familyModeRef,
     loadedTrackIdRef,
+    onBeforeManualTrackSwitch,
     pendingResumeTimeRef,
     setStatusNotice,
     tracksByIdRef,

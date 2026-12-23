@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Preference } from "./entities.js";
+import { CrossfadeSecondsSchema } from "./profile.js";
 
 export const HIDE_LIVE_RECORDINGS_SETTING_KEY = "library.hideLiveRecordings";
 
@@ -18,6 +19,8 @@ export const LibrarySettingsStatusSchema = z.strictObject({
   explicitTrackCount: z.int().nonnegative().default(0),
   cleanedTrackCount: z.int().nonnegative().default(0),
   uncleanedExplicitTrackCount: z.int().nonnegative().default(0),
+  crossfadeSeconds: CrossfadeSecondsSchema.default(0),
+  smartCrossfade: z.boolean().default(true),
 });
 
 export type LibrarySettingsStatus = z.infer<typeof LibrarySettingsStatusSchema>;
@@ -26,6 +29,8 @@ export const UpdateLibrarySettingsInputSchema = z
   .strictObject({
     hideLiveRecordings: z.boolean().optional(),
     familyMode: z.boolean().optional(),
+    crossfadeSeconds: CrossfadeSecondsSchema.optional(),
+    smartCrossfade: z.boolean().optional(),
   })
   .refine((value) => Object.keys(value).length > 0, {
     message: "At least one library setting field must be provided",

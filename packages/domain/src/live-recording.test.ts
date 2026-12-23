@@ -149,11 +149,26 @@ describe("LibrarySettings schemas", () => {
       explicitTrackCount: 0,
       cleanedTrackCount: 0,
       uncleanedExplicitTrackCount: 0,
+      crossfadeSeconds: 0,
+      smartCrossfade: true,
     });
     expect(UpdateLibrarySettingsInputSchema.safeParse({}).success).toBe(false);
     expect(UpdateLibrarySettingsInputSchema.safeParse({ hideLiveRecordings: false }).success).toBe(
       true,
     );
     expect(UpdateLibrarySettingsInputSchema.safeParse({ familyMode: true }).success).toBe(true);
+    expect(
+      UpdateLibrarySettingsInputSchema.safeParse({ crossfadeSeconds: 6, smartCrossfade: false })
+        .success,
+    ).toBe(true);
+    expect(UpdateLibrarySettingsInputSchema.safeParse({ crossfadeSeconds: -1 }).success).toBe(
+      false,
+    );
+    expect(UpdateLibrarySettingsInputSchema.safeParse({ crossfadeSeconds: 11 }).success).toBe(
+      false,
+    );
+    expect(UpdateLibrarySettingsInputSchema.safeParse({ crossfadeSeconds: 2.5 }).success).toBe(
+      false,
+    );
   });
 });

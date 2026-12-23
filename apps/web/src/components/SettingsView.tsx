@@ -5,6 +5,7 @@ import {
   type Tag,
 } from "@hum/domain";
 import {
+  AudioLines,
   ChevronRight,
   CloudDownload,
   FolderOpen,
@@ -28,6 +29,7 @@ import {
   writeDefaultOfflineDownloadQuality,
 } from "../offline/download-quality-storage";
 import type { OfflineBundlesController } from "../offline/use-offline-bundles";
+import { isIosWebKit } from "../player/web-audio-eq";
 import { LazyViewBoundary } from "./LazyViewBoundary";
 import { LibraryFoldersView } from "./LibraryFoldersView";
 import { ManageProfilesSection } from "./ManageProfilesSection";
@@ -61,6 +63,20 @@ const QUALITY_LABELS: Readonly<Record<OfflineDownloadQuality, string>> = {
   direct: "Original Quality (Direct files)",
 };
 
+const CROSSFADE_STOP_VALUES = [0, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const;
+
+function crossfadeSecondsToSliderIndex(seconds: number): number {
+  if (seconds <= 0) {
+    return 0;
+  }
+  for (let i = 0; i < CROSSFADE_STOP_VALUES.length; i += 1) {
+    if (CROSSFADE_STOP_VALUES[i] === seconds) {
+      return i;
+    }
+  }
+  return Math.max(1, Math.min(CROSSFADE_STOP_VALUES.length - 1, seconds - 1));
+}
+
 export function SettingsView({
   profiles,
   eq,
@@ -81,6 +97,9 @@ export function SettingsView({
     readDefaultOfflineDownloadQuality(),
   );
   const [cleanupDrawerOpen, setCleanupDrawerOpen] = useState(false);
+  const isIosDevice = isIosWebKit();
+  const crossfadeActive = !isIosDevice && librarySettings.crossfadeSeconds > 0;
+  const crossfadeSliderIndex = crossfadeSecondsToSliderIndex(librarySettings.crossfadeSeconds);
 
   const handleQualityChange = (nextQuality: OfflineDownloadQuality): void => {
     setDefaultQuality(nextQuality);
@@ -186,6 +205,84 @@ export function SettingsView({
                   onChange={(event) => eq.setLoudnessNormalizationEnabled(event.target.checked)}
                 />
                 <span>{eq.loudnessNormalizationEnabled ? "On" : "Off"}</span>
+              </label>
+            </div>
+          </div>
+
+          <div className="settings-row">
+            <div className="settings-row-copy">
+              <div className="settings-row-title-line">
+                <AudioLines size={15} className="settings-inline-icon" />
+                <span className="settings-row-title">Crossfade</span>
+                <span
+                  className={`offline-pill ${
+                    crossfadeActive ? "offline-pill--ready" : "offline-pill--cached"
+                  }`}
+                >
+                  {isIosDevice
+                    ? "Desktop only"
+                    : librarySettings.crossfadeSeconds === 0
+                      ? "Off"
+                      : `${librarySettings.crossfadeSeconds}s`}
+                </span>
+              </div>
+              <div className="settings-row-sub">
+                {isIosDevice
+                  ? "Crossfade is available on desktop browsers. Flow Order smooth transitions work on all devices."
+                  : "Smoothly blend the end of one track into the start of the next with equal-power overlap."}
+              </div>
+            </div>
+            <div className="settings-row-control">
+              <div
+                className={`settings-slider-control${isIosDevice ? " settings-slider-control--disabled" : ""}`}
+              >
+                <input
+                  type="range"
+                  className="settings-range-input"
+                  aria-label="Crossfade duration"
+                  min={0}
+                  max={CROSSFADE_STOP_VALUES.length - 1}
+                  step={1}
+                  value={crossfadeSliderIndex}
+                  disabled={isIosDevice || !isOnline}
+                  onChange={(event) => {
+                    const idx = Number.parseInt(event.target.value, 10);
+                    const nextSeconds = CROSSFADE_STOP_VALUES[idx] ?? 0;
+                    void librarySettings.setCrossfadeSeconds(nextSeconds);
+                  }}
+                />
+                <span className="settings-slider-value">
+                  {librarySettings.crossfadeSeconds === 0
+                    ? "Off"
+                    : `${librarySettings.crossfadeSeconds}s`}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div
+            className={`settings-row${!crossfadeActive ? " settings-row--subordinate-disabled" : ""}`}
+          >
+            <div className="settings-row-copy">
+              <div className="settings-row-title">Smart Intro/Outro Overlap</div>
+              <div className="settings-row-sub">
+                {isIosDevice
+                  ? "Automatically trims silent intros and outros during desktop Crossfade."
+                  : "Trim trailing silence and cue past silent intros when audio analysis is available."}
+              </div>
+            </div>
+            <div className="settings-row-control">
+              <label
+                className={`settings-switch${!crossfadeActive ? " settings-switch--disabled" : ""}`}
+              >
+                <input
+                  type="checkbox"
+                  aria-label="Smart Intro/Outro Overlap"
+                  checked={librarySettings.smartCrossfade}
+                  disabled={!crossfadeActive || !isOnline}
+                  onChange={(event) => void librarySettings.setSmartCrossfade(event.target.checked)}
+                />
+                <span>{librarySettings.smartCrossfade ? "On" : "Off"}</span>
               </label>
             </div>
           </div>

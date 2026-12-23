@@ -232,11 +232,19 @@ export function useAppShellController() {
     syncHomeTrackRef,
   });
 
+  const eqLoudnessStateRef = useRef({
+    eqEnabled: false,
+    loudnessNormalizationEnabled: false,
+  });
+
   const player = useAudioPlayer(defaultApiClient, {
     profileId: activeProfileId,
     isOnline: offline.isOnline,
     isAuthenticated,
     familyMode: familyMode.enabled,
+    crossfadeSeconds: librarySettings.crossfadeSeconds,
+    smartCrossfade: librarySettings.smartCrossfade,
+    getEqLoudnessState: () => eqLoudnessStateRef.current,
     onTrackPlayed: handleTrackPlayed,
     resolveOfflineAudioUrl: offline.resolveOfflineAudioBlobUrl,
     onQueueOfflinePlayEvent: offline.queuePlayEvent,
@@ -267,7 +275,12 @@ export function useAppShellController() {
     isOnline: offline.isOnline,
     currentTrackId: player.currentTrack?.id ?? null,
     getAudioElement: player.getAudioElement,
+    webAudioEngine: player.webAudioEngine,
   });
+  eqLoudnessStateRef.current = {
+    eqEnabled: eq.enabled,
+    loudnessNormalizationEnabled: eq.loudnessNormalizationEnabled,
+  };
 
   clearPlayerQueueRef.current = player.stopAndClearQueue;
 

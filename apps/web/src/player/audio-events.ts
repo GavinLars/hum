@@ -70,6 +70,9 @@ export interface AttachAudioListenersContext {
   readonly prewarmScheduler: QueuePrewarmScheduler;
   readonly startPlayback: (audio: AudioElementLike) => void;
   readonly consumeEndOfTrackSleepTimer?: (() => boolean) | undefined;
+  readonly onBeforeEnded?: (() => boolean) | undefined;
+  readonly onTimeProgress?: ((currentTime: number, duration: number) => void) | undefined;
+  readonly onAudioPaused?: (() => void) | undefined;
   readonly isOnline?: (() => boolean) | undefined;
   readonly isOfflineWithoutSwController?: (() => boolean) | undefined;
   readonly playbackLog?: PlaybackDebugLog | undefined;
@@ -343,6 +346,7 @@ export function attachAudioElementListeners(ctx: AttachAudioListenersContext): (
     ctx.setIsPlaying(false);
     ctx.getListeningTracker()?.onPause(audio.currentTime);
     updateMediaSessionPlaybackState(ctx.getLoadedTrackId() ? "paused" : "none");
+    ctx.onAudioPaused?.();
     logEvent("pause");
   };
 
@@ -355,6 +359,9 @@ export function attachAudioElementListeners(ctx: AttachAudioListenersContext): (
     ctx.setCurrentTime(audio.currentTime);
     if (Number.isFinite(audio.duration) && audio.duration > 0) {
       updateMediaSessionPosition(audio.duration, audio.currentTime, audio.playbackRate);
+    }
+    if (Number.isFinite(audio.currentTime)) {
+      ctx.onTimeProgress?.(audio.currentTime, audio.duration);
     }
   };
 
@@ -395,6 +402,9 @@ export function attachAudioElementListeners(ctx: AttachAudioListenersContext): (
   const handleEnded = (): void => {
     const loadedTrackId = ctx.getLoadedTrackId();
     if (loadedTrackId === null) {
+      return;
+    }
+    if (ctx.onBeforeEnded?.()) {
       return;
     }
 

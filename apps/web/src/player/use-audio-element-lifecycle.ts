@@ -45,6 +45,7 @@ export interface UseAudioElementLifecycleParams {
   readonly queue: PlaybackQueueState["queue"];
   readonly prewarmScheduler: QueuePrewarmScheduler;
   readonly getOrCreateAudio: () => HTMLAudioElement;
+  readonly getListenerAudio?: (() => AudioElementLike) | undefined;
   readonly setMediaSessionTrack: (track: Track | null) => void;
   readonly commitQueueState: (next: PlaybackQueueState) => void;
   readonly setIsPlaying: (playing: boolean) => void;
@@ -61,6 +62,9 @@ export interface UseAudioElementLifecycleParams {
   readonly playPrevious: () => void;
   readonly seekTo: (seconds: number) => void;
   readonly consumeEndOfTrackSleepTimer?: (() => boolean) | undefined;
+  readonly onBeforeEnded?: (() => boolean) | undefined;
+  readonly onTimeProgress?: ((currentTime: number, duration: number) => void) | undefined;
+  readonly onAudioPaused?: (() => void) | undefined;
 }
 
 /**
@@ -95,6 +99,7 @@ export function useAudioElementLifecycle(params: UseAudioElementLifecycleParams)
     queue,
     prewarmScheduler,
     getOrCreateAudio,
+    getListenerAudio,
     setMediaSessionTrack,
     commitQueueState,
     setIsPlaying,
@@ -111,11 +116,14 @@ export function useAudioElementLifecycle(params: UseAudioElementLifecycleParams)
     playPrevious,
     seekTo,
     consumeEndOfTrackSleepTimer,
+    onBeforeEnded,
+    onTimeProgress,
+    onAudioPaused,
   } = params;
 
-  // Attach persistent single <audio> event listeners once.
+  // Attach persistent <audio> event listeners once (swappable adapter on Desktop, raw <audio> on iOS).
   useEffect(() => {
-    const audio = getOrCreateAudio();
+    const audio = getListenerAudio ? getListenerAudio() : getOrCreateAudio();
     return attachAudioElementListeners({
       audio,
       getLoadedTrackId: () => loadedTrackIdRef.current,
@@ -188,6 +196,9 @@ export function useAudioElementLifecycle(params: UseAudioElementLifecycleParams)
       prewarmScheduler,
       startPlayback,
       consumeEndOfTrackSleepTimer,
+      onBeforeEnded,
+      onTimeProgress,
+      onAudioPaused,
       playbackLog: playbackLogRef.current,
     });
   }, [
@@ -199,6 +210,7 @@ export function useAudioElementLifecycle(params: UseAudioElementLifecycleParams)
     consumeEndOfTrackSleepTimer,
     emitPlayEvent,
     familyModeRef,
+    getListenerAudio,
     getOrCreateAudio,
     lastKnownTimeRef,
     listeningTrackerRef,
@@ -206,6 +218,9 @@ export function useAudioElementLifecycle(params: UseAudioElementLifecycleParams)
     loadedTrackIdRef,
     loadedVariantRef,
     offlineFallbackTriedTrackRef,
+    onAudioPaused,
+    onBeforeEnded,
+    onTimeProgress,
     playbackLogRef,
     prewarmScheduler,
     queueStateRef,
@@ -382,6 +397,7 @@ export function useAudioElementLifecycle(params: UseAudioElementLifecycleParams)
         }
       },
       pause: () => {
+        onAudioPaused?.();
         audioRef.current?.pause();
       },
       nexttrack: () => {
@@ -398,6 +414,7 @@ export function useAudioElementLifecycle(params: UseAudioElementLifecycleParams)
     audioRef,
     getOrCreateAudio,
     loadedTrackIdRef,
+    onAudioPaused,
     playNext,
     playPrevious,
     resumeCurrentAudio,

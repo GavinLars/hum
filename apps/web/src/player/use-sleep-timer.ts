@@ -33,6 +33,7 @@ export interface SleepTimerEngineOptions {
   readonly getUserVolume: () => number;
   readonly onStateChange?: ((state: SleepTimerState) => void) | undefined;
   readonly onExpired?: ((notice: string) => void) | undefined;
+  readonly onBeforeFadeOrExpire?: (() => void) | undefined;
   readonly isIos?: boolean | undefined;
   readonly now?: (() => number) | undefined;
 }
@@ -50,6 +51,7 @@ export interface UseSleepTimerParams {
   readonly audioRef: MutableRefObject<SleepTimerAudioTarget | null>;
   readonly getUserVolume: () => number;
   readonly onExpired?: ((notice: string) => void) | undefined;
+  readonly onBeforeFadeOrExpire?: (() => void) | undefined;
   readonly isIos?: boolean | undefined;
   readonly now?: (() => number) | undefined;
 }
@@ -146,6 +148,7 @@ export function createSleepTimerEngine(options: SleepTimerEngineOptions): SleepT
     const remainingMs = expiresAtMs - now();
     if (remainingMs <= 0) {
       clearTick();
+      options.onBeforeFadeOrExpire?.();
       const audio = options.getAudio();
       const restoreVol = fadeBaseVolume ?? options.getUserVolume();
       if (audio) {
@@ -164,6 +167,7 @@ export function createSleepTimerEngine(options: SleepTimerEngineOptions): SleepT
     const isFadingOut = !isIos && remainingMs <= SLEEP_TIMER_FADE_DURATION_MS;
     if (isFadingOut) {
       if (fadeBaseVolume === null) {
+        options.onBeforeFadeOrExpire?.();
         fadeBaseVolume = Math.max(0, Math.min(1, options.getUserVolume()));
       }
       const audio = options.getAudio();
@@ -226,6 +230,7 @@ export function createSleepTimerEngine(options: SleepTimerEngineOptions): SleepT
       return false;
     }
     clearTick();
+    options.onBeforeFadeOrExpire?.();
     fadeBaseVolume = null;
     expiresAtMs = null;
     emitState(OFF_SLEEP_TIMER_STATE);
@@ -255,11 +260,13 @@ export function createSleepTimerEngine(options: SleepTimerEngineOptions): SleepT
 }
 
 export function useSleepTimer(params: UseSleepTimerParams): UseSleepTimerResult {
-  const { audioRef, getUserVolume, onExpired, isIos, now } = params;
+  const { audioRef, getUserVolume, onExpired, onBeforeFadeOrExpire, isIos, now } = params;
   const getUserVolumeRef = useRef(getUserVolume);
   getUserVolumeRef.current = getUserVolume;
   const onExpiredRef = useRef(onExpired);
   onExpiredRef.current = onExpired;
+  const onBeforeFadeOrExpireRef = useRef(onBeforeFadeOrExpire);
+  onBeforeFadeOrExpireRef.current = onBeforeFadeOrExpire;
 
   const [state, setState] = useState<SleepTimerState>(OFF_SLEEP_TIMER_STATE);
 
@@ -270,6 +277,7 @@ export function useSleepTimer(params: UseSleepTimerParams): UseSleepTimerResult 
       getUserVolume: () => getUserVolumeRef.current(),
       onStateChange: setState,
       onExpired: (notice) => onExpiredRef.current?.(notice),
+      onBeforeFadeOrExpire: () => onBeforeFadeOrExpireRef.current?.(),
       isIos,
       now,
     });

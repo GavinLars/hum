@@ -1,4 +1,12 @@
-import type { EqSettings, ListeningProfile, TrackEqOverride } from "@hum/domain";
+import {
+  DEFAULT_LISTENING_PROFILE_ID,
+  type EqSettings,
+  FLAT_EQ_SETTINGS,
+  type ListeningProfile,
+  type TrackEqOverride,
+  canonicalBuiltInListeningProfileId,
+  getBuiltInListeningProfileSeed,
+} from "@hum/domain";
 import {
   type Dispatch,
   type MutableRefObject,
@@ -10,6 +18,14 @@ import {
 import type { HumApiClient } from "../api/client";
 
 const SAVE_DEBOUNCE_MS = 200;
+
+export function findFlatListeningProfile(
+  profiles: readonly ListeningProfile[],
+): ListeningProfile | undefined {
+  return profiles.find(
+    (profile) => canonicalBuiltInListeningProfileId(profile.id) === DEFAULT_LISTENING_PROFILE_ID,
+  );
+}
 
 interface PendingProfileSave {
   readonly profileId: string;
@@ -27,36 +43,43 @@ export interface UseEqualizerPersistenceOptions {
   readonly apiClient: HumApiClient;
   readonly canPersistRef: MutableRefObject<boolean>;
   readonly currentTrackIdRef: MutableRefObject<string | null>;
+  readonly activeProfileRef: MutableRefObject<ListeningProfile>;
+  readonly profilesRef: MutableRefObject<readonly ListeningProfile[]>;
   readonly trackOverrideCacheRef: MutableRefObject<Map<string, TrackEqOverride | null>>;
   readonly setProfiles: Dispatch<SetStateAction<readonly ListeningProfile[]>>;
+  readonly setActiveProfileId: Dispatch<SetStateAction<string>>;
   readonly setCurrentTrackOverride: Dispatch<SetStateAction<TrackEqOverride | null>>;
   readonly setErrorMessage: Dispatch<SetStateAction<string | null>>;
 }
 
 export interface EqualizerPersistenceController {
   readonly isSaving: boolean;
-  scheduleProfileSave(profileId: string, settings: EqSettings): void;
-  scheduleTrackSave(trackId: string, settings: EqSettings): void;
-  cancelPendingProfileSave(profileId: string): void;
-  cancelPendingTrackSave(trackId: string): void;
+  updateActiveProfileEq(settings: EqSettings): void;
+  resetActiveProfileToDefault(): Promise<void>;
+  createCustomProfile(name: string, settings: EqSettings): Promise<ListeningProfile>;
+  deleteCustomProfile(profileId: string): Promise<void>;
+  updateCurrentTrackOverride(settings: EqSettings): void;
+  resetCurrentTrackOverride(): Promise<void>;
   flushPendingProfileSave(): void;
   flushPendingTrackSave(): void;
   flushPendingSaves(): void;
   clearPendingTimers(): void;
-  beginSave(): void;
-  endSave(): void;
 }
 
 /**
- * Manages debounced persistence and explicit flush/cancel timers for ListeningProfile
- * and per-track EQ overrides so `useEqualizer` stays focused on audio state and lifecycle.
+ * Manages debounced persistence, CRUD mutations, and explicit flush/cancel timers
+ * for ListeningProfiles and per-track EQ overrides so `useEqualizer` stays focused
+ * on audio engine synchronization and lifecycle.
  */
 export function useEqualizerPersistence({
   apiClient,
   canPersistRef,
   currentTrackIdRef,
+  activeProfileRef,
+  profilesRef,
   trackOverrideCacheRef,
   setProfiles,
+  setActiveProfileId,
   setCurrentTrackOverride,
   setErrorMessage,
 }: UseEqualizerPersistenceOptions): EqualizerPersistenceController {
@@ -220,17 +243,219 @@ export function useEqualizerPersistence({
     }
   }, []);
 
+  const updateActiveProfileEq = useCallback(
+    (settings: EqSettings): void => {
+      const target = activeProfileRef.current;
+      const now = new Date().toISOString();
+      setErrorMessage(null);
+      setProfiles((prev) =>
+        prev.map((item) =>
+          item.id === target.id
+            ? {
+                ...item,
+                bands: settings.bands,
+                preampDb: settings.preampDb,
+                updatedAt: now,
+              }
+            : item,
+        ),
+      );
+      scheduleProfileSave(target.id, settings);
+    },
+    [activeProfileRef, scheduleProfileSave, setErrorMessage, setProfiles],
+  );
+
+  const resetActiveProfileToDefault = useCallback(async (): Promise<void> => {
+    const target = activeProfileRef.current;
+    cancelPendingProfileSave(target.id);
+
+    const builtInSeed = getBuiltInListeningProfileSeed(target.id);
+    const resetSettings: EqSettings = builtInSeed
+      ? { bands: builtInSeed.bands, preampDb: builtInSeed.preampDb }
+      : FLAT_EQ_SETTINGS;
+
+    const now = new Date().toISOString();
+    setErrorMessage(null);
+    setProfiles((prev) =>
+      prev.map((item) =>
+        item.id === target.id
+          ? {
+              ...item,
+              bands: resetSettings.bands,
+              preampDb: resetSettings.preampDb,
+              updatedAt: now,
+            }
+          : item,
+      ),
+    );
+
+    if (!canPersistRef.current) {
+      return;
+    }
+
+    beginSave();
+    try {
+      const saved = await apiClient.updateListeningProfile(target.id, {
+        bands: resetSettings.bands,
+        preampDb: resetSettings.preampDb,
+      });
+      setProfiles((prev) => prev.map((item) => (item.id === saved.id ? saved : item)));
+    } catch (err: unknown) {
+      setErrorMessage(err instanceof Error ? err.message : "Failed to reset ListeningProfile");
+    } finally {
+      endSave();
+    }
+  }, [
+    activeProfileRef,
+    apiClient,
+    beginSave,
+    canPersistRef,
+    cancelPendingProfileSave,
+    endSave,
+    setErrorMessage,
+    setProfiles,
+  ]);
+
+  const createCustomProfile = useCallback(
+    async (name: string, settings: EqSettings): Promise<ListeningProfile> => {
+      flushPendingProfileSave();
+      setErrorMessage(null);
+      beginSave();
+      try {
+        const created = await apiClient.createListeningProfile({
+          name: name.trim(),
+          bands: settings.bands,
+          preampDb: settings.preampDb,
+        });
+        setProfiles((prev) => [...prev, created]);
+        setActiveProfileId(created.id);
+        return created;
+      } catch (err: unknown) {
+        const message =
+          err instanceof Error ? err.message : "Failed to create custom ListeningProfile";
+        setErrorMessage(message);
+        throw err;
+      } finally {
+        endSave();
+      }
+    },
+    [
+      apiClient,
+      beginSave,
+      endSave,
+      flushPendingProfileSave,
+      setActiveProfileId,
+      setErrorMessage,
+      setProfiles,
+    ],
+  );
+
+  const deleteCustomProfile = useCallback(
+    async (listeningProfileId: string): Promise<void> => {
+      cancelPendingProfileSave(listeningProfileId);
+      setErrorMessage(null);
+      beginSave();
+      try {
+        await apiClient.deleteListeningProfile(listeningProfileId);
+        const remaining = profilesRef.current.filter((item) => item.id !== listeningProfileId);
+        const fallbackId =
+          findFlatListeningProfile(remaining)?.id ??
+          remaining[0]?.id ??
+          DEFAULT_LISTENING_PROFILE_ID;
+        setProfiles(remaining);
+        setActiveProfileId((prev) => (prev === listeningProfileId ? fallbackId : prev));
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : "Failed to delete ListeningProfile";
+        setErrorMessage(message);
+        throw err;
+      } finally {
+        endSave();
+      }
+    },
+    [
+      apiClient,
+      beginSave,
+      cancelPendingProfileSave,
+      endSave,
+      profilesRef,
+      setActiveProfileId,
+      setErrorMessage,
+      setProfiles,
+    ],
+  );
+
+  const updateCurrentTrackOverride = useCallback(
+    (settings: EqSettings): void => {
+      const trackId = currentTrackIdRef.current;
+      if (!trackId) {
+        return;
+      }
+      const optimistic: TrackEqOverride = {
+        trackId,
+        bands: settings.bands,
+        preampDb: settings.preampDb,
+        updatedAt: new Date().toISOString(),
+      };
+      setErrorMessage(null);
+      trackOverrideCacheRef.current.set(trackId, optimistic);
+      setCurrentTrackOverride(optimistic);
+      scheduleTrackSave(trackId, settings);
+    },
+    [
+      currentTrackIdRef,
+      scheduleTrackSave,
+      setCurrentTrackOverride,
+      setErrorMessage,
+      trackOverrideCacheRef,
+    ],
+  );
+
+  const resetCurrentTrackOverride = useCallback(async (): Promise<void> => {
+    const trackId = currentTrackIdRef.current;
+    if (!trackId) {
+      return;
+    }
+    cancelPendingTrackSave(trackId);
+
+    setErrorMessage(null);
+    trackOverrideCacheRef.current.set(trackId, null);
+    setCurrentTrackOverride(null);
+
+    if (!canPersistRef.current) {
+      return;
+    }
+
+    beginSave();
+    try {
+      await apiClient.resetTrackEqOverride(trackId);
+    } catch (err: unknown) {
+      setErrorMessage(err instanceof Error ? err.message : "Failed to reset Track EQ override");
+    } finally {
+      endSave();
+    }
+  }, [
+    apiClient,
+    beginSave,
+    canPersistRef,
+    cancelPendingTrackSave,
+    currentTrackIdRef,
+    endSave,
+    setCurrentTrackOverride,
+    setErrorMessage,
+    trackOverrideCacheRef,
+  ]);
+
   return {
     isSaving: pendingSaveCount > 0,
-    scheduleProfileSave,
-    scheduleTrackSave,
-    cancelPendingProfileSave,
-    cancelPendingTrackSave,
+    updateActiveProfileEq,
+    resetActiveProfileToDefault,
+    createCustomProfile,
+    deleteCustomProfile,
+    updateCurrentTrackOverride,
+    resetCurrentTrackOverride,
     flushPendingProfileSave,
     flushPendingTrackSave,
     flushPendingSaves,
     clearPendingTimers,
-    beginSave,
-    endSave,
   };
 }

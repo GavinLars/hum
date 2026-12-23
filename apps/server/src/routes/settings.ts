@@ -1,5 +1,5 @@
 import type { HumDatabase } from "@hum/db";
-import type { LibrarySettingsStatus } from "@hum/domain";
+import type { LibrarySettingsStatus, UpdateProfileSettingsInput } from "@hum/domain";
 import { Hono } from "hono";
 import { getActiveProfileId } from "../profile-session.js";
 import { PatchLibrarySettingsBodySchema, parseJsonBody } from "../schemas.js";
@@ -10,16 +10,18 @@ export interface SettingsRoutesDeps {
 
 function buildLibrarySettingsStatus(db: HumDatabase, profileId: string): LibrarySettingsStatus {
   const counts = db.tracks.getLiveRecordingCounts(profileId);
-  const familyMode = db.settings.getFamilyMode(profileId);
-  const familyStatus = db.cleanVariants.getStatus(familyMode);
+  const profileSettings = db.profileSettings.get(profileId);
+  const familyStatus = db.cleanVariants.getStatus(profileSettings.familyMode);
   return {
-    hideLiveRecordings: db.settings.getHideLiveRecordings(profileId),
+    hideLiveRecordings: profileSettings.hideLiveRecordings,
     hiddenLiveTrackCount: counts.hiddenLiveTrackCount,
     likedLiveTrackCount: counts.likedLiveTrackCount,
     familyMode: familyStatus.familyMode,
     explicitTrackCount: familyStatus.explicitTrackCount,
     cleanedTrackCount: familyStatus.cleanedTrackCount,
     uncleanedExplicitTrackCount: familyStatus.uncleanedExplicitTrackCount,
+    crossfadeSeconds: profileSettings.crossfadeSeconds,
+    smartCrossfade: profileSettings.smartCrossfade,
   };
 }
 
@@ -35,12 +37,26 @@ export function createSettingsRoutes({ db }: SettingsRoutesDeps): Hono {
   routes.patch("/settings", async (c) => {
     const profileId = getActiveProfileId(c);
     const patch = await parseJsonBody(c, PatchLibrarySettingsBodySchema);
+    const profilePatch: {
+      hideLiveRecordings?: boolean;
+      familyMode?: boolean;
+      crossfadeSeconds?: number;
+      smartCrossfade?: boolean;
+    } = {};
     if (patch.hideLiveRecordings !== undefined) {
-      db.settings.setHideLiveRecordings(patch.hideLiveRecordings, profileId);
+      profilePatch.hideLiveRecordings = patch.hideLiveRecordings;
     }
     if (patch.familyMode !== undefined) {
-      db.settings.setFamilyMode(patch.familyMode, profileId);
+      profilePatch.familyMode = patch.familyMode;
     }
+    if (patch.crossfadeSeconds !== undefined) {
+      profilePatch.crossfadeSeconds = patch.crossfadeSeconds;
+    }
+    if (patch.smartCrossfade !== undefined) {
+      profilePatch.smartCrossfade = patch.smartCrossfade;
+    }
+    const updateInput: UpdateProfileSettingsInput = profilePatch;
+    db.profileSettings.update(updateInput, profileId);
     c.header("Cache-Control", "no-store");
     return c.json(buildLibrarySettingsStatus(db, profileId));
   });

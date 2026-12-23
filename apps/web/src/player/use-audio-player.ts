@@ -2,6 +2,7 @@ import { DEFAULT_PROFILE_ID, type StreamAudioVariant, type Track } from "@hum/do
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type HumApiClient, defaultApiClient } from "../api/client";
 import type { AudioElementLike } from "./audio-events";
+import { type SwappableAudioAdapter, createSwappableAudioAdapter } from "./crossfade-engine";
 import { pruneQueueForFamilyMode, resolveStreamVariantForPlayer } from "./family-mode-queue";
 import {
   type FlushedPlayEvent,
@@ -9,25 +10,16 @@ import {
   createListeningTracker,
   dispatchPlayEvent,
 } from "./listening-tracker";
-import {
-  resumeAudioFromSuspension,
-  updateMediaSessionMetadata,
-  updateMediaSessionPlaybackState,
-  updateMediaSessionPosition,
-} from "./media-session";
+import { updateMediaSessionMetadata } from "./media-session";
 import { type PlaybackAudioSource, defaultPlaybackDebugLog } from "./playback-log";
-import {
-  type PlaybackQueueState,
-  advancePlaybackQueue,
-  createEmptyPlaybackQueueState,
-  getCurrentTrackId,
-  retreatPlaybackQueue,
-} from "./playback-queue";
+import { type PlaybackQueueState, getCurrentTrackId } from "./playback-queue";
 import type { AudioPlayerController, UseAudioPlayerOptions } from "./player-types";
 import { createQueuePrewarmScheduler } from "./prewarm-scheduler";
 import { useAudioElementLifecycle } from "./use-audio-element-lifecycle";
+import { useCrossfadeEngine } from "./use-crossfade-engine";
 import { useDerivedQueueTracks } from "./use-derived-queue-tracks";
 import { useFlowOrder } from "./use-flow-order";
+import { usePlayerTransport } from "./use-player-transport";
 import {
   type InitialProfilePlaybackSession,
   readInitialProfilePlaybackSession,
@@ -38,6 +30,7 @@ import { useQueueAutoplay } from "./use-queue-autoplay";
 import { useQueueUndo } from "./use-queue-undo";
 import { useSleepTimer } from "./use-sleep-timer";
 import { useTransientNotice } from "./use-transient-notice";
+import { type WebAudioEqEngine, createWebAudioEqEngine, isIosWebKit } from "./web-audio-eq";
 
 export type { AudioPlayerController, UseAudioPlayerOptions };
 
@@ -53,6 +46,10 @@ export function useAudioPlayer(
       : (onTrackPlayedOrOptions ?? {});
 
   const profileId = options.profileId ?? DEFAULT_PROFILE_ID;
+  const isOnline = options.isOnline ?? true;
+  const isAuthenticated = options.isAuthenticated ?? true;
+  const crossfadeSeconds = options.crossfadeSeconds ?? 0;
+  const smartCrossfade = options.smartCrossfade ?? true;
 
   const initialSessionRef = useRef<InitialProfilePlaybackSession | null>(null);
   if (initialSessionRef.current === null) {
@@ -61,12 +58,23 @@ export function useAudioPlayer(
   const initialSession = initialSessionRef.current;
   const pendingResumeTimeRef = useRef<number | null>(initialSession.pendingResumeTime);
 
+  const webAudioEngineRef = useRef<WebAudioEqEngine | null>(null);
+  if (webAudioEngineRef.current === null) {
+    webAudioEngineRef.current = createWebAudioEqEngine();
+  }
+  const webAudioEngine = webAudioEngineRef.current;
+
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const swappableAudioRef = useRef<SwappableAudioAdapter | null>(null);
   const loadedTrackIdRef = useRef<string | null>(null);
   const loadedVariantRef = useRef<StreamAudioVariant>("original");
   const familyMode = options.familyMode ?? false;
   const familyModeRef = useRef(familyMode);
   familyModeRef.current = familyMode;
+  const isOnlineRef = useRef(isOnline);
+  isOnlineRef.current = isOnline;
+  const isAuthenticatedRef = useRef(isAuthenticated);
+  isAuthenticatedRef.current = isAuthenticated;
   const autoPlayNextLoadRef = useRef<boolean>(false);
   const listeningTrackerRef = useRef<ListeningTracker | null>(null);
   if (!listeningTrackerRef.current) {
@@ -89,6 +97,10 @@ export function useAudioPlayer(
   resolveOfflineAudioUrlRef.current = options.resolveOfflineAudioUrl;
   const onQueueOfflinePlayEventRef = useRef(options.onQueueOfflinePlayEvent);
   onQueueOfflinePlayEventRef.current = options.onQueueOfflinePlayEvent;
+  const crossfadeCancelRef = useRef<() => void>(() => undefined);
+  const crossfadeSyncVolumeRef = useRef<(v: number, m: boolean) => void>(() => undefined);
+  const persistSessionNowRef = useRef<(seconds: number) => void>(() => undefined);
+  const clearCurrentProfileSessionRef = useRef<() => void>(() => undefined);
 
   const revokeActiveBlobUrl = useCallback((): void => {
     if (activeBlobUrlRef.current) {
@@ -109,6 +121,8 @@ export function useAudioPlayer(
   const volumeRef = useRef(volume);
   volumeRef.current = volume;
   const [muted, setMuted] = useState(false);
+  const mutedRef = useRef(muted);
+  mutedRef.current = muted;
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const { notice: statusNotice, setNotice: setStatusNotice } = useTransientNotice();
   const undo = useQueueUndo();
@@ -158,8 +172,9 @@ export function useAudioPlayer(
   useEffect(() => {
     return () => {
       prewarmScheduler.dispose();
+      webAudioEngine.dispose();
     };
-  }, [prewarmScheduler]);
+  }, [prewarmScheduler, webAudioEngine]);
 
   const getOrCreateAudio = useCallback((): HTMLAudioElement => {
     if (!audioRef.current) {
@@ -171,6 +186,17 @@ export function useAudioPlayer(
     }
     return audioRef.current;
   }, []);
+
+  const getListenerAudio = useCallback((): AudioElementLike => {
+    const audio = getOrCreateAudio();
+    if (isIosWebKit()) {
+      return audio;
+    }
+    if (!swappableAudioRef.current) {
+      swappableAudioRef.current = createSwappableAudioAdapter(audio);
+    }
+    return swappableAudioRef.current;
+  }, [getOrCreateAudio]);
 
   const getCurrentAudioTime = useCallback((): number => {
     const audio = audioRef.current;
@@ -241,6 +267,22 @@ export function useAudioPlayer(
     });
   }, []);
 
+  const cancelCrossfadeStable = useCallback((): void => {
+    crossfadeCancelRef.current();
+  }, []);
+
+  const syncCrossfadeVolumeStable = useCallback((v: number, m: boolean): void => {
+    crossfadeSyncVolumeRef.current(v, m);
+  }, []);
+
+  const persistSessionStable = useCallback((seconds: number): void => {
+    persistSessionNowRef.current(seconds);
+  }, []);
+
+  const clearProfileSessionStable = useCallback((): void => {
+    clearCurrentProfileSessionRef.current();
+  }, []);
+
   // Whenever FamilyMode is ON (including after Track rating/CleanVariant updates via syncTrack),
   // proactively prune un-cleaned explicit tracks out of the active queue so iOS synchronous
   // `ended` handoff never lands on a blocked track.
@@ -253,12 +295,13 @@ export function useAudioPlayer(
       return;
     }
     if (result.currentWasHidden) {
+      cancelCrossfadeStable();
       const nextCurrentId = getCurrentTrackId(result.state.queue);
       autoPlayNextLoadRef.current = isPlayingRef.current && nextCurrentId !== null;
       setStatusNotice("Family Mode active — skipped explicit tracks without a clean version");
     }
     commitQueueState(result.state);
-  }, [commitQueueState, familyMode, setStatusNotice, tracksById]);
+  }, [cancelCrossfadeStable, commitQueueState, familyMode, setStatusNotice, tracksById]);
 
   const queueActions = useQueueActions({
     queueStateRef,
@@ -280,77 +323,8 @@ export function useAudioPlayer(
     emitPlayEvent,
     setErrorMessage,
     setStatusNotice,
+    onBeforeManualTrackSwitch: cancelCrossfadeStable,
   });
-
-  const resumeCurrentAudio = useCallback(
-    (audio: HTMLAudioElement): void => {
-      setErrorMessage(null);
-      const expectedNonce = loadNonceRef.current;
-      resumeAudioFromSuspension(
-        audio,
-        lastKnownTimeRef.current,
-        () => loadNonceRef.current === expectedNonce,
-        () => startPlayback(audio),
-      );
-    },
-    [startPlayback],
-  );
-
-  const togglePlayPause = useCallback((): void => {
-    const audio = getOrCreateAudio();
-    if (!currentTrackId) {
-      return;
-    }
-    if (audio.paused) {
-      resumeCurrentAudio(audio);
-    } else {
-      audio.pause();
-    }
-  }, [currentTrackId, getOrCreateAudio, resumeCurrentAudio]);
-
-  const playNext = useCallback((): void => {
-    consecutiveOfflineSkipsRef.current = 0;
-    setStatusNotice(null);
-    const prev = queueStateRef.current;
-    const prevTrackId = getCurrentTrackId(prev.queue);
-    const next = advancePlaybackQueue(prev, "manual");
-    const nextTrackId = getCurrentTrackId(next.queue);
-    if (
-      nextTrackId === prevTrackId &&
-      next.queue.currentIndex === prev.queue.currentIndex &&
-      next.queue.trackIds.length > 0
-    ) {
-      emitPlayEvent(listeningTrackerRef.current?.flush({ completed: false }) ?? null);
-      const audio = getOrCreateAudio();
-      audio.currentTime = 0;
-      startPlayback(audio);
-      return;
-    }
-    autoPlayNextLoadRef.current = true;
-    commitQueueState(next);
-  }, [commitQueueState, emitPlayEvent, getOrCreateAudio, setStatusNotice, startPlayback]);
-
-  const playPrevious = useCallback((): void => {
-    consecutiveOfflineSkipsRef.current = 0;
-    setStatusNotice(null);
-    const audio = getOrCreateAudio();
-    if (audio.currentTime > 3) {
-      audio.currentTime = 0;
-      setCurrentTime(0);
-      return;
-    }
-    const prev = queueStateRef.current;
-    const prevTrackId = getCurrentTrackId(prev.queue);
-    const next = retreatPlaybackQueue(prev);
-    const nextTrackId = getCurrentTrackId(next.queue);
-    if (nextTrackId === prevTrackId && next.queue.currentIndex === prev.queue.currentIndex) {
-      audio.currentTime = 0;
-      setCurrentTime(0);
-      return;
-    }
-    autoPlayNextLoadRef.current = true;
-    commitQueueState(next);
-  }, [commitQueueState, getOrCreateAudio, setStatusNotice]);
 
   const {
     controller: sleepTimer,
@@ -360,41 +334,91 @@ export function useAudioPlayer(
     audioRef,
     getUserVolume: () => volumeRef.current,
     onExpired: setStatusNotice,
+    onBeforeFadeOrExpire: cancelCrossfadeStable,
   });
-  const cancelSleepTimer = sleepTimer.cancel;
+  const sleepTimerStateRef = useRef(sleepTimer.state);
+  sleepTimerStateRef.current = sleepTimer.state;
+
+  const crossfade = useCrossfadeEngine({
+    apiClientRef,
+    audioRef,
+    swappableAudioRef,
+    webAudioEngine,
+    queueStateRef,
+    tracksByIdRef,
+    loadedTrackIdRef,
+    loadedVariantRef,
+    activeBlobUrlRef,
+    activeSourceRef,
+    offlineFallbackTriedTrackRef,
+    loadNonceRef,
+    lastKnownTimeRef,
+    familyModeRef,
+    volumeRef,
+    mutedRef,
+    listeningTrackerRef,
+    resolveOfflineAudioUrlRef,
+    isAuthenticatedRef,
+    isOnlineRef,
+    sleepTimerStateRef,
+    crossfadeSeconds,
+    smartCrossfade,
+    getEqLoudnessState: options.getEqLoudnessState,
+    familyMode,
+    repeatMode: queueState.queue.repeatMode,
+    revokeActiveBlobUrl,
+    emitPlayEvent,
+    setMediaSessionTrack,
+    commitQueueState,
+    setCurrentTime,
+    setDuration,
+    setIsPlaying,
+    setIsBuffering,
+    setErrorMessage,
+  });
+  crossfadeCancelRef.current = crossfade.cancel;
+  crossfadeSyncVolumeRef.current = crossfade.syncVolumeAndMuted;
 
   const dismissUndo = undo.dismissUndo;
-  const stopAudioTransport = useCallback((): void => {
-    loadNonceRef.current += 1;
-    prewarmScheduler.cancel();
-    dismissUndo();
-    cancelSleepTimer();
-    const audio = audioRef.current;
-    if (audio) {
-      audio.pause();
-      audio.removeAttribute("src");
-      audio.load();
-    }
-    revokeActiveBlobUrl();
-    loadedTrackIdRef.current = null;
-    activeSourceRef.current = "sw-or-network";
-    offlineFallbackTriedTrackRef.current = null;
-    consecutiveOfflineSkipsRef.current = 0;
-    autoPlayNextLoadRef.current = false;
-    setIsPlaying(false);
-    setIsBuffering(false);
-    setErrorMessage(null);
-    setStatusNotice(null);
-    setMediaSessionTrack(null);
-    updateMediaSessionPlaybackState("none");
-  }, [
-    cancelSleepTimer,
-    dismissUndo,
+  const transport = usePlayerTransport({
+    audioRef,
+    loadedTrackIdRef,
+    activeSourceRef,
+    offlineFallbackTriedTrackRef,
+    consecutiveOfflineSkipsRef,
+    autoPlayNextLoadRef,
+    loadNonceRef,
+    lastKnownTimeRef,
+    pendingResumeTimeRef,
+    queueStateRef,
+    listeningTrackerRef,
+    volumeRef,
+    mutedRef,
+    currentTrackId,
+    duration,
     prewarmScheduler,
+    getOrCreateAudio,
+    startPlayback,
+    commitQueueState,
+    emitPlayEvent,
     revokeActiveBlobUrl,
+    dismissUndo,
+    cancelSleepTimer: sleepTimer.cancel,
+    notifyUserVolumeChanged,
+    cancelCrossfade: cancelCrossfadeStable,
+    syncCrossfadeVolumeAndMuted: syncCrossfadeVolumeStable,
+    persistSessionNow: persistSessionStable,
+    clearCurrentProfileSession: clearProfileSessionStable,
     setMediaSessionTrack,
+    setIsPlaying,
+    setIsBuffering,
+    setCurrentTime,
+    setDuration,
+    setVolumeState,
+    setMuted,
+    setErrorMessage,
     setStatusNotice,
-  ]);
+  });
 
   const { persistSessionNow, prepareForProfileSwitch, clearCurrentProfileSession } =
     useProfilePlaybackSession({
@@ -413,59 +437,11 @@ export function useAudioPlayer(
       setTracksById,
       setCurrentTime,
       setDuration,
-      stopAudioTransport,
+      stopAudioTransport: transport.stopAudioTransport,
       emitPlayEvent,
     });
-
-  const seekTo = useCallback(
-    (seconds: number): void => {
-      const audio = getOrCreateAudio();
-      const maxDuration =
-        Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : duration;
-      const clamped = Math.max(0, Math.min(seconds, maxDuration || 0));
-      audio.currentTime = clamped;
-      lastKnownTimeRef.current = clamped;
-      setCurrentTime(clamped);
-      persistSessionNow(clamped);
-      updateMediaSessionPosition(maxDuration, clamped, audio.playbackRate);
-    },
-    [duration, getOrCreateAudio, persistSessionNow],
-  );
-
-  const setVolume = useCallback(
-    (nextVolume: number): void => {
-      const clamped = Math.max(0, Math.min(1, nextVolume));
-      const audio = getOrCreateAudio();
-      audio.volume = clamped;
-      notifyUserVolumeChanged(clamped);
-      if (clamped > 0 && audio.muted) {
-        audio.muted = false;
-        setMuted(false);
-      }
-      setVolumeState(clamped);
-    },
-    [getOrCreateAudio, notifyUserVolumeChanged],
-  );
-
-  const toggleMute = useCallback((): void => {
-    const audio = getOrCreateAudio();
-    const nextMuted = !audio.muted;
-    audio.muted = nextMuted;
-    setMuted(nextMuted);
-  }, [getOrCreateAudio]);
-
-  const stopAndClearQueue = useCallback((): void => {
-    emitPlayEvent(
-      listeningTrackerRef.current?.flush({ completed: false, resetTrack: true }) ?? null,
-    );
-    stopAudioTransport();
-    lastKnownTimeRef.current = 0;
-    setCurrentTime(0);
-    setDuration(0);
-    pendingResumeTimeRef.current = null;
-    clearCurrentProfileSession();
-    commitQueueState(createEmptyPlaybackQueueState());
-  }, [clearCurrentProfileSession, commitQueueState, emitPlayEvent, stopAudioTransport]);
+  persistSessionNowRef.current = persistSessionNow;
+  clearCurrentProfileSessionRef.current = clearCurrentProfileSession;
 
   useAudioElementLifecycle({
     apiClient,
@@ -493,6 +469,7 @@ export function useAudioPlayer(
     queue: queueState.queue,
     prewarmScheduler,
     getOrCreateAudio,
+    getListenerAudio,
     setMediaSessionTrack,
     commitQueueState,
     setIsPlaying,
@@ -504,11 +481,14 @@ export function useAudioPlayer(
     emitPlayEvent,
     revokeActiveBlobUrl,
     startPlayback,
-    resumeCurrentAudio,
-    playNext,
-    playPrevious,
-    seekTo,
+    resumeCurrentAudio: transport.resumeCurrentAudio,
+    playNext: transport.playNext,
+    playPrevious: transport.playPrevious,
+    seekTo: transport.seekTo,
     consumeEndOfTrackSleepTimer: consumeEndOfTrackExpiry,
+    onBeforeEnded: crossfade.onBeforeEnded,
+    onTimeProgress: crossfade.onTimeProgress,
+    onAudioPaused: crossfade.cancel,
   });
 
   const {
@@ -529,8 +509,8 @@ export function useAudioPlayer(
   const { autoplayEnabled, isLoadingAutoplay, isStartingRadio, toggleAutoplay, startRadio } =
     useQueueAutoplay({
       apiClient,
-      isOnline: options.isOnline ?? true,
-      isAuthenticated: options.isAuthenticated ?? true,
+      isOnline,
+      isAuthenticated,
       currentTrack,
       queueState,
       queueStateRef,
@@ -544,7 +524,7 @@ export function useAudioPlayer(
 
   const { isFlowOrdering, flowOrderQueue, playTracksInFlowOrder } = useFlowOrder({
     apiClient,
-    isOnline: options.isOnline ?? true,
+    isOnline,
     familyModeRef,
     queueStateRef,
     isPlayingRef,
@@ -585,12 +565,12 @@ export function useAudioPlayer(
       shuffleTracksFromList,
       playTracksInFlowOrder,
       flowOrderQueue,
-      togglePlayPause,
-      playNext,
-      playPrevious,
-      seekTo,
-      setVolume,
-      toggleMute,
+      togglePlayPause: transport.togglePlayPause,
+      playNext: transport.playNext,
+      playPrevious: transport.playPrevious,
+      seekTo: transport.seekTo,
+      setVolume: transport.setVolume,
+      toggleMute: transport.toggleMute,
       toggleShuffle,
       toggleRepeat,
       toggleAutoplay,
@@ -604,11 +584,12 @@ export function useAudioPlayer(
       clearQueue,
       undoQueueChange,
       dismissUndoAction: dismissUndo,
-      stopAndClearQueue,
+      stopAndClearQueue: transport.stopAndClearQueue,
       prepareForProfileSwitch,
       syncTrack,
       getAudioElement: getOrCreateAudio,
       getCurrentAudioTime,
+      webAudioEngine,
     }),
     [
       autoplayEnabled,
@@ -633,8 +614,6 @@ export function useAudioPlayer(
       jumpToIndex,
       manualQueueTracks,
       muted,
-      playNext,
-      playPrevious,
       playTrackFromList,
       playTrackNext,
       playTracksInFlowOrder,
@@ -644,22 +623,25 @@ export function useAudioPlayer(
       queuedTracks,
       removeQueueIndex,
       reorderQueue,
-      seekTo,
-      setVolume,
       shuffleTracksFromList,
       sleepTimer,
       startRadio,
       statusNotice,
-      stopAndClearQueue,
       syncTrack,
       toggleAutoplay,
-      toggleMute,
-      togglePlayPause,
       toggleRepeat,
       toggleShuffle,
+      transport.playNext,
+      transport.playPrevious,
+      transport.seekTo,
+      transport.setVolume,
+      transport.stopAndClearQueue,
+      transport.toggleMute,
+      transport.togglePlayPause,
       undo.undoAction,
       undoQueueChange,
       volume,
+      webAudioEngine,
     ],
   );
 }

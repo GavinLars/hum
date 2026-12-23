@@ -6,6 +6,9 @@ import {
   type AudioParamLike,
   type BiquadFilterNodeLike,
   type GainNodeLike,
+  buildEqualPowerFadeInCurve,
+  buildEqualPowerFadeOutCurve,
+  computeEqualPowerGains,
   createWebAudioEqEngine,
   isIosWebKit,
 } from "./web-audio-eq.js";
@@ -15,13 +18,42 @@ interface MockNode extends AudioNodeLike {
   readonly connections: AudioNodeLike[];
 }
 
-function createMockParam(initial = 0): AudioParamLike & { lastTarget: number } {
-  const param = {
+interface MockParam extends AudioParamLike {
+  lastTarget: number;
+  lastCurve: Float32Array | number[] | null;
+  lastCurveDuration: number | null;
+  cancelCount: number;
+}
+
+function createMockParam(initial = 0): MockParam {
+  const param: MockParam = {
     value: initial,
     lastTarget: initial,
+    lastCurve: null,
+    lastCurveDuration: null,
+    cancelCount: 0,
+    setValueAtTime(value: number): void {
+      param.value = value;
+      param.lastTarget = value;
+    },
     setTargetAtTime(target: number): void {
       param.value = target;
       param.lastTarget = target;
+    },
+    setValueCurveAtTime(
+      values: Float32Array | number[],
+      _startTime: number,
+      duration: number,
+    ): void {
+      param.lastCurve = values;
+      param.lastCurveDuration = duration;
+      const last = values[values.length - 1];
+      if (last !== undefined) {
+        param.value = last;
+      }
+    },
+    cancelScheduledValues(): void {
+      param.cancelCount += 1;
     },
   };
   return param;
@@ -71,9 +103,11 @@ function createFakeAudioElement(): HTMLMediaElement & {
 
 function createFakeAudioContext() {
   const destination = createMockNode("destination");
-  const source = createMockNode("source");
+  const sources = new Map<HTMLMediaElement, MockNode>();
+  const source: MockNode = createMockNode("source-0");
+  const gainNodes: Array<GainNodeLike & MockNode & { readonly gain: MockParam }> = [];
   const preampGain = createMockParam(1);
-  const preamp: GainNodeLike & MockNode = {
+  const preamp: GainNodeLike & MockNode & { readonly gain: MockParam } = {
     ...createMockNode("preamp"),
     gain: preampGain,
   };
@@ -86,7 +120,15 @@ function createFakeAudioContext() {
   const closeSpy = vi.fn(async () => {
     state = "closed";
   });
-  const createSourceSpy = vi.fn(() => source);
+  const createSourceSpy = vi.fn((mediaElement: HTMLMediaElement) => {
+    const existing = sources.get(mediaElement);
+    if (existing) {
+      throw new Error("createMediaElementSource called twice on same mediaElement");
+    }
+    const created = sources.size === 0 ? source : createMockNode(`source-${sources.size}`);
+    sources.set(mediaElement, created);
+    return created;
+  });
 
   const context: AudioContextLike = {
     get state() {
@@ -95,7 +137,18 @@ function createFakeAudioContext() {
     currentTime: 10,
     destination,
     createMediaElementSource: createSourceSpy,
-    createGain: () => preamp,
+    createGain: () => {
+      if (gainNodes.length === 0) {
+        gainNodes.push(preamp);
+        return preamp;
+      }
+      const extra: GainNodeLike & MockNode & { readonly gain: MockParam } = {
+        ...createMockNode(`gain-${gainNodes.length}`),
+        gain: createMockParam(1),
+      };
+      gainNodes.push(extra);
+      return extra;
+    },
     createBiquadFilter: () => {
       const node: BiquadFilterNodeLike & MockNode = {
         ...createMockNode(`filter-${filters.length}`),
@@ -115,7 +168,9 @@ function createFakeAudioContext() {
     context,
     destination,
     source,
+    sources,
     preamp,
+    gainNodes,
     filters,
     resumeSpy,
     closeSpy,
@@ -275,5 +330,120 @@ describe("@hum/web WebAudioEqEngine", () => {
     ).toBe(false);
 
     expect(isIosWebKit(null)).toBe(false);
+  });
+
+  it("computes true equal-power cos/sin crossfade curves preserving constant power", () => {
+    expect(computeEqualPowerGains(0)).toEqual({ fadeOut: 1, fadeIn: 0 });
+    expect(computeEqualPowerGains(1)).toEqual({ fadeOut: 0, fadeIn: 1 });
+    const mid = computeEqualPowerGains(0.5);
+    expect(mid.fadeOut).toBeCloseTo(Math.SQRT1_2, 6);
+    expect(mid.fadeIn).toBeCloseTo(Math.SQRT1_2, 6);
+
+    const outCurve = buildEqualPowerFadeOutCurve(64, 1);
+    const inCurve = buildEqualPowerFadeInCurve(64, 1);
+    expect(outCurve[0]).toBe(1);
+    expect(outCurve[63]).toBe(0);
+    expect(inCurve[0]).toBe(0);
+    expect(inCurve[63]).toBe(1);
+
+    for (let i = 0; i < 64; i += 1) {
+      const power = (outCurve[i] ?? 0) ** 2 + (inCurve[i] ?? 0) ** 2;
+      expect(power).toBeCloseTo(1, 5);
+    }
+
+    const scaledIn = buildEqualPowerFadeInCurve(16, 1.5);
+    expect(scaledIn[0]).toBe(0);
+    expect(scaledIn[15]).toBeCloseTo(1.5, 5);
+  });
+
+  it("upgrades single-deck EQ graph into dual-deck equal-power crossfade graph without duplicate sources", () => {
+    const fake = createFakeAudioContext();
+    const factorySpy = vi.fn(() => fake.context);
+    const deckA = createFakeAudioElement();
+    const deckB = createFakeAudioElement();
+    const engine = createWebAudioEqEngine({
+      createAudioContext: factorySpy,
+      isIosWebKit: () => false,
+    });
+
+    // Enable EQ first on Deck A (single-deck mode)
+    engine.setEnabled(true, () => deckA);
+    expect(engine.isAttached()).toBe(true);
+    expect(engine.isDualDeckAttached()).toBe(false);
+    expect(fake.createSourceSpy).toHaveBeenCalledTimes(1);
+
+    // Attach dual decks -> reuses AudioContext & Deck A source, adds mixBus + per-deck GainNodes
+    expect(engine.attachDualDecks(deckA, deckB)).toBe(true);
+    expect(engine.isDualDeckAttached()).toBe(true);
+    expect(factorySpy).toHaveBeenCalledTimes(1);
+    expect(fake.createSourceSpy).toHaveBeenCalledTimes(2);
+
+    // Re-attaching with swapped order does NOT recreate media sources
+    expect(engine.attachDualDecks(deckB, deckA)).toBe(true);
+    expect(fake.createSourceSpy).toHaveBeenCalledTimes(2);
+
+    // Verify routing: sourceA -> gainA -> mixBus -> preamp -> filters -> destination
+    const mixBus = fake.gainNodes[1];
+    const gainA = fake.gainNodes[2];
+    const gainB = fake.gainNodes[3];
+    expect(mixBus).toBeDefined();
+    expect(gainA).toBeDefined();
+    expect(gainB).toBeDefined();
+    expect(fake.sources.get(deckA)?.connections).toEqual([gainA]);
+    expect(fake.sources.get(deckB)?.connections).toEqual([gainB]);
+    expect(gainA?.connections).toEqual([mixBus]);
+    expect(gainB?.connections).toEqual([mixBus]);
+    expect(mixBus?.connections).toEqual([fake.preamp]);
+    expect(fake.filters[4]?.connections).toEqual([fake.destination]);
+
+    // Schedule equal-power crossfade with loudness trim scale
+    expect(engine.scheduleCrossfade(deckA, deckB, 5, { toGainScale: 1.25 })).toBe(true);
+    expect(gainA?.gain.lastCurveDuration).toBe(5);
+    expect(gainB?.gain.lastCurveDuration).toBe(5);
+    expect(gainA?.gain.lastCurve?.[0]).toBeCloseTo(1, 5);
+    expect(gainA?.gain.lastCurve?.[63]).toBe(0);
+    expect(gainB?.gain.lastCurve?.[0]).toBe(0);
+    expect(gainB?.gain.lastCurve?.[63]).toBeCloseTo(1.25, 5);
+
+    // Cancel crossfade restores Deck A to 1 and silences Deck B to 0
+    engine.cancelCrossfade(deckA, deckB);
+    expect(gainA?.gain.value).toBe(1);
+    expect(gainB?.gain.value).toBe(0);
+    expect(gainA?.gain.cancelCount).toBeGreaterThanOrEqual(2);
+    expect(gainB?.gain.cancelCount).toBeGreaterThanOrEqual(2);
+
+    // Toggle EQ off while dual-deck is attached -> mixBus routes directly to destination
+    engine.setEnabled(false, () => deckA);
+    expect(mixBus?.connections).toEqual([fake.destination]);
+    expect(gainA?.connections).toEqual([mixBus]);
+    expect(gainB?.connections).toEqual([mixBus]);
+
+    // Complete crossfade swaps unity gain to Deck B and silences Deck A
+    expect(engine.scheduleCrossfade(deckA, deckB, 4)).toBe(true);
+    engine.completeCrossfade(deckB, deckA);
+    expect(gainB?.gain.value).toBe(1);
+    expect(gainA?.gain.value).toBe(0);
+
+    // Dispose detaches both decks' play listeners and closes context
+    engine.dispose();
+    expect(deckA.listenerCount()).toBe(0);
+    expect(deckB.listenerCount()).toBe(0);
+    expect(fake.closeSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("completely bypasses dual-deck attachment and crossfade scheduling on iOS WebKit", () => {
+    const factorySpy = vi.fn(() => createFakeAudioContext().context);
+    const deckA = createFakeAudioElement();
+    const deckB = createFakeAudioElement();
+    const engine = createWebAudioEqEngine({
+      createAudioContext: factorySpy,
+      isIosWebKit: () => true,
+    });
+
+    expect(engine.attachDualDecks(deckA, deckB)).toBe(false);
+    expect(engine.scheduleCrossfade(deckA, deckB, 6)).toBe(false);
+    expect(engine.isAttached()).toBe(false);
+    expect(engine.isDualDeckAttached()).toBe(false);
+    expect(factorySpy).not.toHaveBeenCalled();
   });
 });
