@@ -132,12 +132,10 @@ jobs:
         working-directory: apps/ios
         run: xcodegen generate
 
-      - name: Archive Release build (with Apple Cloud Signing & CarPlay entitlements)
+      - name: Archive Release build (unsigned for Cloud Distribution export)
         working-directory: apps/ios
         env:
           BUILD_NUMBER: ${{ inputs.build_number || github.run_number }}
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
         run: |
           xcodebuild archive \
             -project Hum.xcodeproj \
@@ -146,14 +144,14 @@ jobs:
             -destination 'generic/platform=iOS' \
             -archivePath "$RUNNER_TEMP/Hum.xcarchive" \
             CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8" \
-            -authenticationKeyID "$ASC_KEY_ID" \
-            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+            CODE_SIGNING_ALLOWED=NO
 
-      - name: Verify embedded CarPlay Audio entitlement in archive
+      - name: Embed CarPlay Audio entitlements in archive for Cloud Distribution re-signing
+        working-directory: apps/ios
         run: |
-          ENTITLEMENTS=$(codesign -d --entitlements :- "$RUNNER_TEMP/Hum.xcarchive/Products/Applications/Hum.app" 2>/dev/null || true)
+          APP_PATH="$RUNNER_TEMP/Hum.xcarchive/Products/Applications/Hum.app"
+          codesign --force --sign - --entitlements HumApp/CarPlay.entitlements "$APP_PATH"
+          ENTITLEMENTS=$(codesign -d --entitlements :- "$APP_PATH" 2>/dev/null || true)
           echo "$ENTITLEMENTS"
           if ! printf '%s' "$ENTITLEMENTS" | grep -q "com.apple.developer.carplay-audio"; then
             echo "ERROR: com.apple.developer.carplay-audio entitlement is missing from archived Hum.app!"
