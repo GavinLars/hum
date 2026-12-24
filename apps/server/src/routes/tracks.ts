@@ -392,6 +392,7 @@ export function createTrackRoutes({
       profileId,
     );
 
+    const isHeadRequest = c.req.method === "HEAD";
     const result = await mediaStreamer.openStream({
       track,
       cleanVariant,
@@ -404,11 +405,18 @@ export function createTrackRoutes({
       iosClient: query.ios,
       maxBitrateKbps: query.maxBitrateKbps,
       preferredTranscodeFormat: query.format,
+      mode: isHeadRequest ? "cached" : query.mode,
+      signal: isHeadRequest ? undefined : c.req.raw.signal,
     });
 
     const resolvedQuality = resolveAudioQualityTier(result.resolved);
-    const cacheStatus =
-      result.resolved.profile === "direct" ? "bypass" : result.cacheHit ? "hit" : "miss";
+    const cacheStatus = result.liveStream
+      ? "live-stream"
+      : result.resolved.profile === "direct"
+        ? "bypass"
+        : result.cacheHit
+          ? "hit"
+          : "miss";
 
     const headers = new Headers(Object.entries(result.headers));
     headers.set("X-Hum-Stream-Profile", result.resolved.profile);
@@ -422,15 +430,23 @@ export function createTrackRoutes({
       return new Response(null, { status: 416, headers });
     }
 
-    if (c.req.method === "HEAD") {
-      result.stream.destroy();
+    if (isHeadRequest) {
+      if (result.liveStream) {
+        result.abort();
+      } else {
+        result.stream.destroy();
+      }
       return new Response(null, { status: result.status, headers });
     }
 
     c.req.raw.signal.addEventListener(
       "abort",
       () => {
-        result.stream.destroy();
+        if (result.liveStream) {
+          result.abort();
+        } else {
+          result.stream.destroy();
+        }
       },
       { once: true },
     );

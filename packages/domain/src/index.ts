@@ -141,6 +141,8 @@ export {
   type ScanRunStatus,
   ScanRunSchema,
   ScanRunStatusSchema,
+  type StreamMode,
+  StreamModeSchema,
   type StreamProfile,
   StreamProfileSchema,
   type Tag,
@@ -629,6 +631,17 @@ export {
   type RadioSeed,
   RadioSeedSchema,
 } from "./radio.js";
+
+export {
+  type StartTranscodePrewarmInput,
+  StartTranscodePrewarmInputSchema,
+  type TranscodePrewarmQuality,
+  TranscodePrewarmQualitySchema,
+  type TranscodePrewarmState,
+  TranscodePrewarmStateSchema,
+  type TranscodePrewarmStatus,
+  TranscodePrewarmStatusSchema,
+} from "./transcode-cache.js";
 
 export {
   BUILT_IN_VIBES,

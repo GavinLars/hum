@@ -90,7 +90,7 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
     const uploadsDir = await makeTempDir("hum-contract-uploads-");
     const artworkCacheDir = await makeTempDir("hum-contract-artwork-");
     const artistMediaDir = await makeTempDir("hum-contract-artist-media-");
-    const { app, audioAnalysisRunner, metadataEnricher } = createServerApp({
+    const { app, audioAnalysisRunner, metadataEnricher, transcodePrewarmRunner } = createServerApp({
       db,
       artworkCacheDir,
       artistMediaDir,
@@ -397,9 +397,10 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
         profile: "transcoded",
         quality: "high",
         ios: true,
+        mode: "progressive",
       }),
     ).toBe(
-      `/api/tracks/${encodeURIComponent(uploaded.track.id)}/stream?profile=transcoded&quality=high&ios=1`,
+      `/api/tracks/${encodeURIComponent(uploaded.track.id)}/stream?profile=transcoded&quality=high&ios=1&mode=progressive`,
     );
     const sampleHash = "a".repeat(64);
     expect(client.getArtworkUrl(sampleHash, { square: true })).toBe(
@@ -1190,6 +1191,18 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
     await client.deleteAdminAccount(registeredMember.actor.id);
     const remainingAccounts = await client.listAdminAccounts();
     expect(remainingAccounts.some((acc) => acc.id === registeredMember.actor.id)).toBe(false);
+
+    // Admin Transcode Cache Pre-Warmer round-trip (Ticket 080)
+    const initialCacheStatus = await client.getTranscodeCacheStatus("high");
+    expect(initialCacheStatus.state).toBe("idle");
+    expect(initialCacheStatus.qualityTier).toBe("high");
+
+    const startedCachePrewarm = await client.startTranscodeCachePrewarm({ quality: "high" });
+    expect(["running", "completed"]).toContain(startedCachePrewarm.state);
+
+    const cancelledCachePrewarm = await client.cancelTranscodeCachePrewarm();
+    expect(["cancelled", "completed"]).toContain(cancelledCachePrewarm.state);
+    await transcodePrewarmRunner.waitForIdle();
 
     // Logout
     const loggedOut = await client.logout();

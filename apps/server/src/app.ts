@@ -53,6 +53,7 @@ import {
 import { type ProfileSessionService, createProfileSessionService } from "./profile-session.js";
 import type { SlidingWindowRateLimiterOptions } from "./rate-limit.js";
 import { createAdminAccountRoutes } from "./routes/admin-accounts.js";
+import { createAdminTranscodeCacheRoutes } from "./routes/admin-transcode-cache.js";
 import { createArtistMediaRoutes } from "./routes/artist-media.js";
 import { createArtworkRoutes } from "./routes/artwork.js";
 import { createAuthRoutes } from "./routes/auth.js";
@@ -77,6 +78,10 @@ import { createTagRoutes } from "./routes/tags.js";
 import { createTrackRoutes } from "./routes/tracks.js";
 import { createVibesRoutes } from "./routes/vibes.js";
 import { createStaticAssetsMiddleware } from "./static-assets.js";
+import {
+  type TranscodePrewarmRunner,
+  createTranscodePrewarmRunner,
+} from "./transcode-prewarm-runner.js";
 import { type WatcherManager, createWatcherManager } from "./watcher-manager.js";
 
 export const SERVER_VERSION = "0.1.0";
@@ -155,6 +160,8 @@ export interface CreateServerAppOptions {
   readonly cleanReleaseSleep?: CleanReleaseSleepFn | undefined;
   /** Optional max bytes retained in the default MediaStreamer transcode cache. */
   readonly transcodeCacheMaxBytes?: number | undefined;
+  /** Optional concurrency for background TranscodePrewarmRunner workers (defaults to 2). */
+  readonly transcodePrewarmConcurrency?: number | undefined;
   /** Optional FFmpeg path passed to default MediaStreamer. */
   readonly ffmpegPath?: string | undefined;
   /** Optional clock override for deterministic PIN rate-limiting tests. */
@@ -175,6 +182,7 @@ export interface HumServerApp {
   readonly indexer: LibraryIndexer;
   readonly playlistEngine: PlaylistEngine;
   readonly mediaStreamer: MediaStreamer;
+  readonly transcodePrewarmRunner: TranscodePrewarmRunner;
   readonly audioAnalysisRunner: AudioAnalysisRunner;
   readonly lyricsResolver: LyricsResolver;
   readonly metadataEnricher: MetadataEnricher;
@@ -235,6 +243,11 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
       maxCacheBytes: options.transcodeCacheMaxBytes,
       ffmpegPath: options.ffmpegPath,
     });
+  const transcodePrewarmRunner = createTranscodePrewarmRunner({
+    db,
+    mediaStreamer,
+    concurrency: options.transcodePrewarmConcurrency,
+  });
   const audioAnalysisRunner = createAudioAnalysisRunner({
     db,
     mediaStreamer,
@@ -306,6 +319,9 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
             `[hum vibes] Auto-tag after scan failed: ${err instanceof Error ? err.message : String(err)}`,
           );
         }
+        if (autoWatch) {
+          void transcodePrewarmRunner.prewarmNewlyAdded();
+        }
       }
     },
   });
@@ -320,6 +336,7 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
   const protectedApi = new Hono();
   protectedApi.use("*", auth.requireAuthMiddleware());
   protectedApi.route("/", createAdminAccountRoutes({ db, auth }));
+  protectedApi.route("/", createAdminTranscodeCacheRoutes({ transcodePrewarmRunner }));
   protectedApi.route("/", createProfileRoutes({ db, auth, profileSession }));
   protectedApi.route(
     "/",
@@ -388,6 +405,7 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
     indexer,
     playlistEngine,
     mediaStreamer,
+    transcodePrewarmRunner,
     audioAnalysisRunner,
     lyricsResolver,
     metadataEnricher,

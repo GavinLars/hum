@@ -10,6 +10,7 @@ import {
   type Preference,
   type SortDirection,
   type StreamAudioVariant,
+  type StreamMode,
   type StreamProfile,
   type Tag,
   TagSchema,
@@ -100,6 +101,10 @@ import {
   createSmartPlaylistApiMethods,
 } from "./smart-playlist-types.js";
 import { type StatsApiClientMethods, createStatsApiMethods } from "./stats-types.js";
+import {
+  type TranscodeCacheApiClientMethods,
+  createTranscodeCacheApiMethods,
+} from "./transcode-cache-types.js";
 import { type VibesApiClientMethods, createVibesApiMethods } from "./vibes-types.js";
 
 export type { ChangePasswordResponse, RevokeAccountSessionsResponse };
@@ -232,6 +237,7 @@ export interface StreamUrlOptions {
   readonly maxBitrateKbps?: number | undefined;
   readonly format?: TranscodeFormat | undefined;
   readonly variant?: StreamAudioVariant | undefined;
+  readonly mode?: StreamMode | undefined;
 }
 
 export interface ArtworkUrlOptions {
@@ -291,6 +297,7 @@ export interface HumApiClient
     SearchApiClientMethods,
     SmartPlaylistApiClientMethods,
     StatsApiClientMethods,
+    TranscodeCacheApiClientMethods,
     VibesApiClientMethods {
   getAuthStatus(signal?: AbortSignal): Promise<AuthStatusResponse>;
   login(input: LoginInput): Promise<AuthLoginResponse>;
@@ -427,6 +434,9 @@ function buildStreamOptionsQueryString(streamOptions: StreamUrlOptions = {}): st
   if (streamOptions.variant !== undefined) {
     params.set("variant", streamOptions.variant);
   }
+  if (streamOptions.mode !== undefined) {
+    params.set("mode", streamOptions.mode);
+  }
   const qs = params.toString();
   return qs.length > 0 ? `?${qs}` : "";
 }
@@ -481,6 +491,7 @@ export function createHumApiClient(
     ...createSearchApiMethods(requestJson),
     ...createSmartPlaylistApiMethods(requestJson, requestVoid),
     ...createStatsApiMethods(requestJson),
+    ...createTranscodeCacheApiMethods(requestJson),
     ...createVibesApiMethods(requestJson),
     getAuthStatus(signal?: AbortSignal): Promise<AuthStatusResponse> {
       return requestJson("/api/auth/status", AccountAuthStatusSchema, {

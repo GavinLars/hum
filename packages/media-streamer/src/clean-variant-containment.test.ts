@@ -104,16 +104,17 @@ describe("@hum/media-streamer CleanVariant canonical realpath containment", () =
 
     const originalStream = await streamer.openStream({ track: explicitTrack });
     expect(originalStream.status).toBe(200);
-    if (originalStream.status === 200) {
-      expect(await readAllBytes(originalStream.stream)).toEqual(originalBytes);
+    if (originalStream.status !== 200 || originalStream.liveStream) {
+      throw new Error("Expected direct 200 original stream");
     }
+    expect(await readAllBytes(originalStream.stream)).toEqual(originalBytes);
 
     const linkedStream = await streamer.openStream({
       track: explicitTrack,
       cleanVariant: { kind: "linked_track", track: linkedTrack },
     });
     expect(linkedStream.status).toBe(200);
-    if (linkedStream.status === 200) {
+    if (linkedStream.status === 200 && !linkedStream.liveStream) {
       expect(await readAllBytes(linkedStream.stream)).toEqual(linkedCleanBytes);
       expect(linkedStream.headers.ETag).not.toBe(originalStream.headers.ETag);
     }
@@ -123,7 +124,7 @@ describe("@hum/media-streamer CleanVariant canonical realpath containment", () =
       cleanVariant: { kind: "generated_audio", generatedAudioPath: "trk-exp.mp3" },
     });
     expect(generatedStream.status).toBe(200);
-    if (generatedStream.status === 200) {
+    if (generatedStream.status === 200 && !generatedStream.liveStream) {
       expect(await readAllBytes(generatedStream.stream)).toEqual(generatedCleanBytes);
       expect(generatedStream.headers.ETag).not.toBe(originalStream.headers.ETag);
     }

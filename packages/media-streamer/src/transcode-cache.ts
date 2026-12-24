@@ -1,75 +1,55 @@
-import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import type { Dirent } from "node:fs";
-import { mkdir, readdir, realpath, rename, stat, unlink, utimes } from "node:fs/promises";
+import { lstat, mkdir, realpath, rename, stat, utimes } from "node:fs/promises";
 import path from "node:path";
-import {
-  type AudioQualityTier,
-  AudioQualityTierSchema,
-  type StreamAudioVariant,
-  StreamAudioVariantSchema,
-} from "@hum/domain";
+import { AudioQualityTierSchema, StreamAudioVariantSchema } from "@hum/domain";
 import { MediaStreamerError } from "./errors.js";
+import { spawnFfmpegFileTranscode } from "./live-transcode-stream.js";
 import { assertPathContained } from "./path-containment.js";
+import { buildFfmpegTranscodeArgs, getTranscodeExtension } from "./profile.js";
 import {
-  type TranscodeFormat,
-  buildFfmpegTranscodeArgs,
-  getTranscodeExtension,
-} from "./profile.js";
+  type CachedArtifactHit,
+  type PrewarmArtifactResult,
+  type PrewarmCachedArtifactResult,
+  type PrewarmWarmingArtifactResult,
+  type TranscodeArtifactRequest,
+  type TranscodeArtifactResult,
+  type TranscodeCacheOptions,
+  type TranscodeCacheStats,
+  type TranscodeCacheUsage,
+  TranscodeLruIndex,
+  safeUnlinkCacheFile,
+} from "./transcode-lru-index.js";
+
+export type {
+  CachedArtifactHit,
+  PrewarmArtifactResult,
+  PrewarmCachedArtifactResult,
+  PrewarmWarmingArtifactResult,
+  TranscodeArtifactRequest,
+  TranscodeArtifactResult,
+  TranscodeCacheOptions,
+  TranscodeCacheStats,
+};
 
 export const DEFAULT_MAX_TRANSCODE_CACHE_BYTES = 25 * 1024 * 1024 * 1024; // 25 GiB
 export const DEFAULT_TRANSCODE_TIMEOUT_MS = 120_000;
 const DEFAULT_MAX_CONCURRENT_PREWARMS = 2;
 const DEFAULT_MAX_QUEUED_PREWARMS = 8;
-
+const UTIMES_DEBOUNCE_MS = 60_000;
 const CACHE_SCHEMA_VERSION = "v2";
-const MAX_STDERR_BYTES = 4096;
-const COMPLETED_CACHE_FILENAME = /^[0-9a-f]{64}\.(m4a|mp3)$/;
-const TEMP_CACHE_FILENAME = /^\.[0-9a-f]{64}\.[0-9a-f]{12}\.tmp\.(m4a|mp3)$/;
-
-export interface TranscodeCacheOptions {
-  readonly cacheDir: string;
-  readonly maxCacheBytes: number;
-  readonly ffmpegPath: string;
-  readonly transcodeTimeoutMs: number;
-}
-
-export interface TranscodeArtifactRequest {
-  readonly trackId: string;
-  readonly sourceFileRealPath: string;
-  readonly contentHash: string;
-  readonly variant: StreamAudioVariant;
-  readonly qualityTier: AudioQualityTier;
-  readonly sourceSizeBytes: number;
-  readonly sourceMtimeMs: number;
-  readonly format: TranscodeFormat;
-  readonly bitrateKbps: number;
-}
-
-export interface TranscodeArtifactResult {
-  readonly filePath: string;
-  readonly sizeBytes: number;
-  readonly cacheKey: string;
-  readonly cacheHit: boolean;
-}
-
-export interface PrewarmCachedArtifactResult {
-  readonly status: "cached";
-  readonly cacheKey: string;
-  readonly filePath: string;
-  readonly sizeBytes: number;
-}
-
-export interface PrewarmWarmingArtifactResult {
-  readonly status: "warming";
-  readonly cacheKey: string;
-}
-
-export type PrewarmArtifactResult = PrewarmCachedArtifactResult | PrewarmWarmingArtifactResult;
 
 interface CompletedJobResult {
   readonly filePath: string;
   readonly sizeBytes: number;
+}
+
+interface ResolvedArtifactTarget {
+  readonly cacheRootRealPath: string;
+  readonly cacheKey: string;
+  readonly ext: "m4a" | "mp3";
+  readonly finalFileName: string;
+  readonly finalPath: string;
+  readonly request: TranscodeArtifactRequest;
 }
 
 /**
@@ -116,181 +96,120 @@ export function computeTranscodeCacheKey(request: TranscodeArtifactRequest): str
   return createHash("sha256").update(payload).digest("hex");
 }
 
-function spawnFfmpegTranscode(
-  ffmpegPath: string,
-  args: readonly string[],
-  timeoutMs: number,
-): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
-    const child = spawn(ffmpegPath, [...args], {
-      shell: false,
-      windowsHide: true,
-      stdio: ["ignore", "ignore", "pipe"],
-    });
-
-    let stderrText = "";
-    let settled = false;
-
-    const finish = (err?: Error): void => {
-      if (settled) {
-        return;
-      }
-      settled = true;
-      clearTimeout(timer);
-      if (err) {
-        reject(err);
-      } else {
-        resolve();
-      }
-    };
-
-    const timer = setTimeout(() => {
-      child.kill("SIGKILL");
-      finish(
-        new MediaStreamerError(
-          "TRANSCODE_FAILED",
-          `FFmpeg transcode timed out after ${timeoutMs}ms`,
-        ),
-      );
-    }, timeoutMs);
-
-    child.stderr?.on("data", (chunk: Buffer | string) => {
-      if (stderrText.length >= MAX_STDERR_BYTES) {
-        return;
-      }
-      const piece = typeof chunk === "string" ? chunk : chunk.toString("utf8");
-      stderrText += piece.slice(0, MAX_STDERR_BYTES - stderrText.length);
-    });
-
-    child.once("error", (err) => {
-      finish(
-        new MediaStreamerError(
-          "TRANSCODE_FAILED",
-          `Failed to spawn FFmpeg ("${ffmpegPath}"): ${err.message}`,
-          { cause: err },
-        ),
-      );
-    });
-
-    child.once("close", (code, signal) => {
-      if (code === 0) {
-        finish();
-        return;
-      }
-      const detail = stderrText.trim();
-      const statusDetail = signal ? `signal ${signal}` : `exit code ${String(code)}`;
-      finish(
-        new MediaStreamerError(
-          "TRANSCODE_FAILED",
-          detail.length > 0
-            ? `FFmpeg transcode failed (${statusDetail}): ${detail}`
-            : `FFmpeg transcode failed (${statusDetail})`,
-        ),
-      );
-    });
-  });
-}
-
-async function safeUnlink(filePath: string): Promise<void> {
-  try {
-    await unlink(filePath);
-  } catch {
-    // Best-effort cleanup of temp/evicted cache files.
+function validateCacheOptions(options: TranscodeCacheOptions): void {
+  if (options.cacheDir.trim().length === 0 || options.cacheDir.includes("\0")) {
+    throw new MediaStreamerError("VALIDATION_ERROR", "cacheDir must be a non-empty valid path");
   }
-}
-
-export interface TranscodeCacheStats {
-  readonly totalTranscodeSpawns: number;
-  readonly inFlightCount: number;
+  if (!Number.isSafeInteger(options.maxCacheBytes) || options.maxCacheBytes <= 0) {
+    throw new MediaStreamerError(
+      "VALIDATION_ERROR",
+      "maxCacheBytes must be a positive safe integer",
+    );
+  }
+  if (options.ffmpegPath.trim().length === 0 || options.ffmpegPath.includes("\0")) {
+    throw new MediaStreamerError("VALIDATION_ERROR", "ffmpegPath must be a non-empty string");
+  }
+  if (!Number.isSafeInteger(options.transcodeTimeoutMs) || options.transcodeTimeoutMs <= 0) {
+    throw new MediaStreamerError(
+      "VALIDATION_ERROR",
+      "transcodeTimeoutMs must be a positive safe integer",
+    );
+  }
 }
 
 export class TranscodeCache {
   private readonly cacheDir: string;
-  private readonly maxCacheBytes: number;
   private readonly ffmpegPath: string;
   private readonly transcodeTimeoutMs: number;
+  private readonly lruIndex: TranscodeLruIndex;
   private readonly inFlight = new Map<string, Promise<CompletedJobResult>>();
   private readonly activePrewarms = new Set<Promise<void>>();
   private readonly activePrewarmKeys = new Set<string>();
-  private readonly pendingPrewarmQueue: Array<{
-    readonly cacheRootRealPath: string;
-    readonly cacheKey: string;
-    readonly finalFileName: string;
-    readonly finalPath: string;
-    readonly ext: "m4a" | "mp3";
-    readonly request: TranscodeArtifactRequest;
-  }> = [];
+  private readonly pendingPrewarmQueue: ResolvedArtifactTarget[] = [];
   private readonly pendingPrewarmKeys = new Set<string>();
-  private readonly accessOrderMs = new Map<string, number>();
-  private lastAccessClockMs = 0;
+  private readonly lastUtimesWriteMs = new Map<string, number>();
+  private cachedRootRealPath: string | null = null;
+  private rootInitPromise: Promise<string> | null = null;
   private totalTranscodeSpawnsCount = 0;
-  private evictionQueue: Promise<void> = Promise.resolve();
 
   constructor(options: TranscodeCacheOptions) {
-    if (options.cacheDir.trim().length === 0 || options.cacheDir.includes("\0")) {
-      throw new MediaStreamerError("VALIDATION_ERROR", "cacheDir must be a non-empty valid path");
-    }
-    if (!Number.isSafeInteger(options.maxCacheBytes) || options.maxCacheBytes <= 0) {
-      throw new MediaStreamerError(
-        "VALIDATION_ERROR",
-        "maxCacheBytes must be a positive safe integer",
-      );
-    }
-    if (options.ffmpegPath.trim().length === 0 || options.ffmpegPath.includes("\0")) {
-      throw new MediaStreamerError("VALIDATION_ERROR", "ffmpegPath must be a non-empty string");
-    }
-    if (!Number.isSafeInteger(options.transcodeTimeoutMs) || options.transcodeTimeoutMs <= 0) {
-      throw new MediaStreamerError(
-        "VALIDATION_ERROR",
-        "transcodeTimeoutMs must be a positive safe integer",
-      );
-    }
-
+    validateCacheOptions(options);
     this.cacheDir = options.cacheDir;
-    this.maxCacheBytes = options.maxCacheBytes;
     this.ffmpegPath = options.ffmpegPath;
     this.transcodeTimeoutMs = options.transcodeTimeoutMs;
+    this.lruIndex = new TranscodeLruIndex(options.maxCacheBytes);
   }
 
-  private nextAccessTimestampMs(): number {
-    const now = Date.now();
-    this.lastAccessClockMs = now > this.lastAccessClockMs ? now : this.lastAccessClockMs + 1;
-    return this.lastAccessClockMs;
-  }
+  private ensureCacheRoot(): Promise<string> {
+    if (this.cachedRootRealPath !== null) {
+      return Promise.resolve(this.cachedRootRealPath);
+    }
+    if (this.rootInitPromise !== null) {
+      return this.rootInitPromise;
+    }
 
-  private async ensureCacheRoot(): Promise<string> {
-    try {
-      await mkdir(this.cacheDir, { recursive: true });
-      const rootRealPath = await realpath(this.cacheDir);
-      const rootStat = await stat(rootRealPath);
-      if (!rootStat.isDirectory()) {
+    const init = (async (): Promise<string> => {
+      try {
+        await mkdir(this.cacheDir, { recursive: true });
+        const rootRealPath = await realpath(this.cacheDir);
+        const rootStat = await stat(rootRealPath);
+        if (!rootStat.isDirectory()) {
+          throw new MediaStreamerError(
+            "VALIDATION_ERROR",
+            `Transcode cacheDir is not a directory: "${rootRealPath}"`,
+          );
+        }
+        this.cachedRootRealPath = rootRealPath;
+        return rootRealPath;
+      } catch (err) {
+        if (err instanceof MediaStreamerError) {
+          throw err;
+        }
         throw new MediaStreamerError(
-          "VALIDATION_ERROR",
-          `Transcode cacheDir is not a directory: "${rootRealPath}"`,
+          "IO_ERROR",
+          `Failed to prepare transcode cache directory "${this.cacheDir}"`,
+          { cause: err },
         );
       }
-      return rootRealPath;
-    } catch (err) {
-      if (err instanceof MediaStreamerError) {
-        throw err;
+    })().finally(() => {
+      if (this.rootInitPromise === init) {
+        this.rootInitPromise = null;
       }
-      throw new MediaStreamerError(
-        "IO_ERROR",
-        `Failed to prepare transcode cache directory "${this.cacheDir}"`,
-        { cause: err },
-      );
-    }
+    });
+
+    this.rootInitPromise = init;
+    return init;
   }
 
-  private async touchCacheEntry(fileName: string, filePath: string): Promise<void> {
-    const accessMs = this.nextAccessTimestampMs();
-    this.accessOrderMs.set(fileName, accessMs);
-    const nowDate = new Date(accessMs);
-    try {
-      await utimes(filePath, nowDate, nowDate);
-    } catch {
-      // Best-effort mtime refresh for cross-restart LRU ordering.
+  private async resolveArtifactTarget(
+    request: TranscodeArtifactRequest,
+  ): Promise<ResolvedArtifactTarget> {
+    const cacheRootRealPath = await this.ensureCacheRoot();
+    const cacheKey = computeTranscodeCacheKey(request);
+    const ext = getTranscodeExtension(request.format);
+    const finalFileName = `${cacheKey}.${ext}`;
+    const finalPath = assertPathContained(
+      cacheRootRealPath,
+      path.join(cacheRootRealPath, finalFileName),
+      false,
+    );
+    return { cacheRootRealPath, cacheKey, ext, finalFileName, finalPath, request };
+  }
+
+  private touchCacheEntryFireAndForget(
+    fileName: string,
+    filePath: string,
+    sizeBytes: number,
+  ): void {
+    const accessMs = this.lruIndex.recordHit(fileName, sizeBytes);
+    const prevDiskTouchMs = this.lastUtimesWriteMs.get(fileName) ?? 0;
+    if (accessMs - prevDiskTouchMs < UTIMES_DEBOUNCE_MS) {
+      return;
     }
+    this.lastUtimesWriteMs.set(fileName, accessMs);
+    const nowDate = new Date(accessMs);
+    // Fire-and-forget mtime refresh for cross-restart LRU ordering; never block HTTP streaming.
+    void utimes(filePath, nowDate, nowDate).catch(() => undefined);
   }
 
   private async tryReadCachedFile(
@@ -299,175 +218,115 @@ export class TranscodeCache {
     finalPath: string,
   ): Promise<CompletedJobResult | null> {
     try {
-      const resolvedPath = await realpath(finalPath);
-      assertPathContained(cacheRootRealPath, resolvedPath, false);
-      const fileStat = await stat(resolvedPath);
+      const containedPath = assertPathContained(cacheRootRealPath, finalPath, false);
+      const fileStat = await lstat(containedPath);
+      if (fileStat.isSymbolicLink()) {
+        throw new MediaStreamerError(
+          "PATH_TRAVERSAL",
+          `Refusing symlink inside TranscodeCache: "${fileName}"`,
+        );
+      }
       if (!fileStat.isFile() || fileStat.size <= 0) {
         return null;
       }
-      await this.touchCacheEntry(fileName, resolvedPath);
-      return {
-        filePath: resolvedPath,
-        sizeBytes: fileStat.size,
-      };
+      this.touchCacheEntryFireAndForget(fileName, containedPath, fileStat.size);
+      return { filePath: containedPath, sizeBytes: fileStat.size };
     } catch (err) {
       if (err instanceof MediaStreamerError && err.code === "PATH_TRAVERSAL") {
         throw err;
       }
+      this.lruIndex.remove(fileName);
       return null;
     }
   }
 
-  private enqueueEviction(cacheRootRealPath: string, protectedFileName: string): Promise<void> {
-    const run = async (): Promise<void> => {
-      let entries: Dirent[];
-      try {
-        entries = await readdir(cacheRootRealPath, { withFileTypes: true });
-      } catch {
-        return;
-      }
-
-      const files: Array<{
-        readonly name: string;
-        readonly fullPath: string;
-        readonly sizeBytes: number;
-        readonly effectiveAccessMs: number;
-        readonly protectedEntry: boolean;
-      }> = [];
-
-      let totalBytes = 0;
-
-      const nowMs = Date.now();
-      for (const entry of entries) {
-        if (!entry.isFile()) {
-          continue;
-        }
-        if (TEMP_CACHE_FILENAME.test(entry.name)) {
-          const tempKeyPrefix = entry.name.slice(1, 65);
-          if (this.inFlight.has(tempKeyPrefix)) {
-            continue;
-          }
-          const tempFullPath = assertPathContained(
-            cacheRootRealPath,
-            path.join(cacheRootRealPath, entry.name),
-            false,
-          );
-          try {
-            const tempStat = await stat(tempFullPath);
-            if (tempStat.isFile() && nowMs - tempStat.mtimeMs > this.transcodeTimeoutMs) {
-              await safeUnlink(tempFullPath);
-            }
-          } catch {
-            // File may have been renamed or removed concurrently.
-          }
-          continue;
-        }
-        if (!COMPLETED_CACHE_FILENAME.test(entry.name)) {
-          continue;
-        }
-        const fullPath = assertPathContained(
-          cacheRootRealPath,
-          path.join(cacheRootRealPath, entry.name),
-          false,
-        );
-        let fileStat: Awaited<ReturnType<typeof stat>>;
-        try {
-          fileStat = await stat(fullPath);
-        } catch {
-          continue;
-        }
-        if (!fileStat.isFile()) {
-          continue;
-        }
-
-        const keyPrefix = entry.name.slice(0, 64);
-        const isProtected = entry.name === protectedFileName || this.inFlight.has(keyPrefix);
-        totalBytes += fileStat.size;
-        files.push({
-          name: entry.name,
-          fullPath,
-          sizeBytes: fileStat.size,
-          effectiveAccessMs: this.accessOrderMs.get(entry.name) ?? fileStat.mtimeMs,
-          protectedEntry: isProtected,
-        });
-      }
-
-      if (totalBytes <= this.maxCacheBytes) {
-        return;
-      }
-
-      const evictable = files
-        .filter((file) => !file.protectedEntry)
-        .sort((a, b) => a.effectiveAccessMs - b.effectiveAccessMs);
-
-      for (const candidate of evictable) {
-        if (totalBytes <= this.maxCacheBytes) {
-          break;
-        }
-        try {
-          await unlink(candidate.fullPath);
-          totalBytes -= candidate.sizeBytes;
-          this.accessOrderMs.delete(candidate.name);
-        } catch {
-          // File may be open for reading (e.g., on Windows) or already deleted; skip cleanly.
-        }
-      }
-    };
-
-    const next = this.evictionQueue.then(run, run);
-    this.evictionQueue = next;
-    return next;
+  private scheduleAsyncEviction(cacheRootRealPath: string, protectedFileName: string): void {
+    this.lruIndex.scheduleEviction(
+      cacheRootRealPath,
+      protectedFileName,
+      this.transcodeTimeoutMs,
+      (key) => this.inFlight.has(key),
+    );
   }
 
   getStats(): TranscodeCacheStats {
+    const usage = this.lruIndex.getUsage();
     return {
       totalTranscodeSpawns: this.totalTranscodeSpawnsCount,
       inFlightCount: this.inFlight.size,
+      readdirScanCount: this.lruIndex.getReaddirScanCount(),
+      entryCount: usage.entryCount,
+      totalCachedBytes: usage.totalBytes,
+      maxCacheBytes: usage.maxCacheBytes,
     };
   }
 
-  private startOrJoinTranscodeJob(
-    cacheRootRealPath: string,
-    cacheKey: string,
-    finalFileName: string,
-    finalPath: string,
-    ext: "m4a" | "mp3",
-    request: TranscodeArtifactRequest,
-  ): { readonly promise: Promise<CompletedJobResult>; readonly joinedExisting: boolean } {
-    const existingJob = this.inFlight.get(cacheKey);
+  private async ensureHydratedIndex(): Promise<void> {
+    const cacheRootRealPath = await this.ensureCacheRoot();
+    await this.lruIndex.ensureHydrated(cacheRootRealPath, this.transcodeTimeoutMs, (key) =>
+      this.inFlight.has(key),
+    );
+  }
+
+  async getUsage(): Promise<TranscodeCacheUsage> {
+    await this.ensureHydratedIndex();
+    return this.lruIndex.getUsage();
+  }
+
+  async hasCachedEntry(request: TranscodeArtifactRequest): Promise<boolean> {
+    await this.ensureHydratedIndex();
+    const cacheKey = computeTranscodeCacheKey(request);
+    return this.lruIndex.has(`${cacheKey}.${getTranscodeExtension(request.format)}`);
+  }
+
+  async tryGetCached(request: TranscodeArtifactRequest): Promise<CachedArtifactHit | null> {
+    const target = await this.resolveArtifactTarget(request);
+    const cached = await this.tryReadCachedFile(
+      target.cacheRootRealPath,
+      target.finalFileName,
+      target.finalPath,
+    );
+    if (cached === null) {
+      return null;
+    }
+    return { filePath: cached.filePath, sizeBytes: cached.sizeBytes, cacheKey: target.cacheKey };
+  }
+
+  private startOrJoinTranscodeJob(target: ResolvedArtifactTarget): {
+    readonly promise: Promise<CompletedJobResult>;
+    readonly joinedExisting: boolean;
+  } {
+    const existingJob = this.inFlight.get(target.cacheKey);
     if (existingJob !== undefined) {
       return { promise: existingJob, joinedExisting: true };
     }
 
     const jobPromise = (async (): Promise<CompletedJobResult> => {
-      const tempFileName = `.${cacheKey}.${randomBytes(6).toString("hex")}.tmp.${ext}`;
+      const tempFileName = `.${target.cacheKey}.${randomBytes(6).toString("hex")}.tmp.${target.ext}`;
       const tempPath = assertPathContained(
-        cacheRootRealPath,
-        path.join(cacheRootRealPath, tempFileName),
+        target.cacheRootRealPath,
+        path.join(target.cacheRootRealPath, tempFileName),
         false,
       );
-
       const args = buildFfmpegTranscodeArgs(
-        request.sourceFileRealPath,
+        target.request.sourceFileRealPath,
         tempPath,
-        request.format,
-        request.bitrateKbps,
+        target.request.format,
+        target.request.bitrateKbps,
       );
 
       try {
-        // Re-check disk cache right before spawning FFmpeg so queued prewarm jobs never
-        // re-transcode an artifact that was already materialized while waiting in line.
         const alreadyCached = await this.tryReadCachedFile(
-          cacheRootRealPath,
-          finalFileName,
-          finalPath,
+          target.cacheRootRealPath,
+          target.finalFileName,
+          target.finalPath,
         );
         if (alreadyCached !== null) {
           return alreadyCached;
         }
 
         this.totalTranscodeSpawnsCount += 1;
-        await spawnFfmpegTranscode(this.ffmpegPath, args, this.transcodeTimeoutMs);
+        await spawnFfmpegFileTranscode(this.ffmpegPath, args, this.transcodeTimeoutMs);
 
         const tempStat = await stat(tempPath);
         if (!tempStat.isFile() || tempStat.size <= 0) {
@@ -478,34 +337,40 @@ export class TranscodeCache {
         }
 
         try {
-          await rename(tempPath, finalPath);
+          await rename(tempPath, target.finalPath);
         } catch (renameErr) {
-          // Another process may have concurrently written the same deterministic cache artifact.
           const concurrentHit = await this.tryReadCachedFile(
-            cacheRootRealPath,
-            finalFileName,
-            finalPath,
+            target.cacheRootRealPath,
+            target.finalFileName,
+            target.finalPath,
           );
           if (concurrentHit !== null) {
-            await safeUnlink(tempPath);
+            await safeUnlinkCacheFile(tempPath);
             return concurrentHit;
           }
           throw renameErr;
         }
 
-        const verifiedRealPath = await realpath(finalPath);
-        assertPathContained(cacheRootRealPath, verifiedRealPath, false);
-        const finalStat = await stat(verifiedRealPath);
+        const containedFinal = assertPathContained(
+          target.cacheRootRealPath,
+          target.finalPath,
+          false,
+        );
+        const finalStat = await lstat(containedFinal);
+        if (finalStat.isSymbolicLink() || !finalStat.isFile() || finalStat.size <= 0) {
+          throw new MediaStreamerError(
+            "PATH_TRAVERSAL",
+            `Invalid finalized TranscodeCache artifact: "${target.finalFileName}"`,
+          );
+        }
 
-        await this.touchCacheEntry(finalFileName, verifiedRealPath);
-        await this.enqueueEviction(cacheRootRealPath, finalFileName);
+        this.lruIndex.recordWrite(target.finalFileName, finalStat.size);
+        this.lastUtimesWriteMs.set(target.finalFileName, Date.now());
+        this.scheduleAsyncEviction(target.cacheRootRealPath, target.finalFileName);
 
-        return {
-          filePath: verifiedRealPath,
-          sizeBytes: finalStat.size,
-        };
+        return { filePath: containedFinal, sizeBytes: finalStat.size };
       } catch (err) {
-        await safeUnlink(tempPath);
+        await safeUnlinkCacheFile(tempPath);
         if (err instanceof MediaStreamerError) {
           throw err;
         }
@@ -518,81 +383,59 @@ export class TranscodeCache {
     })();
 
     const trackedPromise = jobPromise.finally(() => {
-      if (this.inFlight.get(cacheKey) === trackedPromise) {
-        this.inFlight.delete(cacheKey);
+      if (this.inFlight.get(target.cacheKey) === trackedPromise) {
+        this.inFlight.delete(target.cacheKey);
       }
     });
     // Guard against unhandledRejection when a background prewarm triggers a failing transcode.
     trackedPromise.catch(() => undefined);
-    this.inFlight.set(cacheKey, trackedPromise);
+    this.inFlight.set(target.cacheKey, trackedPromise);
     return { promise: trackedPromise, joinedExisting: false };
   }
 
   async getOrTranscode(request: TranscodeArtifactRequest): Promise<TranscodeArtifactResult> {
-    const cacheRootRealPath = await this.ensureCacheRoot();
-    const cacheKey = computeTranscodeCacheKey(request);
-    const ext = getTranscodeExtension(request.format);
-    const finalFileName = `${cacheKey}.${ext}`;
-    const finalPath = assertPathContained(
-      cacheRootRealPath,
-      path.join(cacheRootRealPath, finalFileName),
-      false,
+    const target = await this.resolveArtifactTarget(request);
+    const cached = await this.tryReadCachedFile(
+      target.cacheRootRealPath,
+      target.finalFileName,
+      target.finalPath,
     );
-
-    const cached = await this.tryReadCachedFile(cacheRootRealPath, finalFileName, finalPath);
     if (cached !== null) {
       return {
         filePath: cached.filePath,
         sizeBytes: cached.sizeBytes,
-        cacheKey,
+        cacheKey: target.cacheKey,
         cacheHit: true,
       };
     }
 
-    const { promise, joinedExisting } = this.startOrJoinTranscodeJob(
-      cacheRootRealPath,
-      cacheKey,
-      finalFileName,
-      finalPath,
-      ext,
-      request,
-    );
+    const { promise, joinedExisting } = this.startOrJoinTranscodeJob(target);
     const produced = await promise;
     if (joinedExisting) {
-      await this.touchCacheEntry(finalFileName, produced.filePath);
+      this.touchCacheEntryFireAndForget(
+        target.finalFileName,
+        produced.filePath,
+        produced.sizeBytes,
+      );
     }
     return {
       filePath: produced.filePath,
       sizeBytes: produced.sizeBytes,
-      cacheKey,
+      cacheKey: target.cacheKey,
       cacheHit: false,
     };
   }
 
-  private launchBackgroundPrewarm(
-    cacheRootRealPath: string,
-    cacheKey: string,
-    finalFileName: string,
-    finalPath: string,
-    ext: "m4a" | "mp3",
-    request: TranscodeArtifactRequest,
-  ): void {
-    this.activePrewarmKeys.add(cacheKey);
-    const { promise } = this.startOrJoinTranscodeJob(
-      cacheRootRealPath,
-      cacheKey,
-      finalFileName,
-      finalPath,
-      ext,
-      request,
-    );
+  private launchBackgroundPrewarm(target: ResolvedArtifactTarget): void {
+    this.activePrewarmKeys.add(target.cacheKey);
+    const { promise } = this.startOrJoinTranscodeJob(target);
     const task = promise
       .then(
         () => undefined,
         () => undefined,
       )
       .finally(() => {
-        this.activePrewarmKeys.delete(cacheKey);
+        this.activePrewarmKeys.delete(target.cacheKey);
         this.activePrewarms.delete(task);
         this.pumpPrewarmQueue();
       });
@@ -612,58 +455,36 @@ export class TranscodeCache {
       if (this.inFlight.has(next.cacheKey) || this.activePrewarmKeys.has(next.cacheKey)) {
         continue;
       }
-      this.launchBackgroundPrewarm(
-        next.cacheRootRealPath,
-        next.cacheKey,
-        next.finalFileName,
-        next.finalPath,
-        next.ext,
-        next.request,
-      );
+      this.launchBackgroundPrewarm(next);
     }
   }
 
   async prewarm(request: TranscodeArtifactRequest): Promise<PrewarmArtifactResult> {
-    const cacheRootRealPath = await this.ensureCacheRoot();
-    const cacheKey = computeTranscodeCacheKey(request);
-    const ext = getTranscodeExtension(request.format);
-    const finalFileName = `${cacheKey}.${ext}`;
-    const finalPath = assertPathContained(
-      cacheRootRealPath,
-      path.join(cacheRootRealPath, finalFileName),
-      false,
+    const target = await this.resolveArtifactTarget(request);
+    const cached = await this.tryReadCachedFile(
+      target.cacheRootRealPath,
+      target.finalFileName,
+      target.finalPath,
     );
-
-    const cached = await this.tryReadCachedFile(cacheRootRealPath, finalFileName, finalPath);
     if (cached !== null) {
       return {
         status: "cached",
-        cacheKey,
+        cacheKey: target.cacheKey,
         filePath: cached.filePath,
         sizeBytes: cached.sizeBytes,
       };
     }
 
     if (
-      this.inFlight.has(cacheKey) ||
-      this.activePrewarmKeys.has(cacheKey) ||
-      this.pendingPrewarmKeys.has(cacheKey)
+      this.inFlight.has(target.cacheKey) ||
+      this.activePrewarmKeys.has(target.cacheKey) ||
+      this.pendingPrewarmKeys.has(target.cacheKey)
     ) {
-      return {
-        status: "warming",
-        cacheKey,
-      };
+      return { status: "warming", cacheKey: target.cacheKey };
     }
 
     if (this.activePrewarms.size < DEFAULT_MAX_CONCURRENT_PREWARMS) {
-      this.launchBackgroundPrewarm(
-        cacheRootRealPath,
-        cacheKey,
-        finalFileName,
-        finalPath,
-        ext,
-        request,
-      );
+      this.launchBackgroundPrewarm(target);
     } else {
       if (this.pendingPrewarmQueue.length >= DEFAULT_MAX_QUEUED_PREWARMS) {
         const dropped = this.pendingPrewarmQueue.shift();
@@ -671,26 +492,21 @@ export class TranscodeCache {
           this.pendingPrewarmKeys.delete(dropped.cacheKey);
         }
       }
-      this.pendingPrewarmKeys.add(cacheKey);
-      this.pendingPrewarmQueue.push({
-        cacheRootRealPath,
-        cacheKey,
-        finalFileName,
-        finalPath,
-        ext,
-        request,
-      });
+      this.pendingPrewarmKeys.add(target.cacheKey);
+      this.pendingPrewarmQueue.push(target);
     }
 
-    return {
-      status: "warming",
-      cacheKey,
-    };
+    return { status: "warming", cacheKey: target.cacheKey };
+  }
+
+  waitForEviction(): Promise<void> {
+    return this.lruIndex.waitForEviction();
   }
 
   async waitForPrewarms(): Promise<void> {
     while (this.activePrewarms.size > 0) {
       await Promise.allSettled([...this.activePrewarms]);
     }
+    await this.lruIndex.waitForEviction();
   }
 }

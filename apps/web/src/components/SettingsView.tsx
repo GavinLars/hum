@@ -50,6 +50,10 @@ const LazyAdminArtistMediaPanel = lazy(() =>
   import("./AdminArtistMediaPanel").then((m) => ({ default: m.AdminArtistMediaPanel })),
 );
 
+const LazyAdminTranscodeCachePanel = lazy(() =>
+  import("./AdminTranscodeCachePanel").then((m) => ({ default: m.AdminTranscodeCachePanel })),
+);
+
 export interface SettingsViewProps {
   readonly auth: AuthBootstrapController;
   readonly eq: EqualizerController;
@@ -529,6 +533,13 @@ export function SettingsView({
       {isAdmin ? (
         <LazyViewBoundary resetKey="admin-artist-media" label="Artist Media">
           <LazyAdminArtistMediaPanel isOnline={isOnline} onMediaUpdated={onLibraryChanged} />
+        </LazyViewBoundary>
+      ) : null}
+
+      {/* 2.75. Admin Transcode Cache Pre-Warmer (strictly React.lazy, admin-only) */}
+      {isAdmin ? (
+        <LazyViewBoundary resetKey="admin-transcode-cache" label="Transcode Cache">
+          <LazyAdminTranscodeCachePanel isOnline={isOnline} />
         </LazyViewBoundary>
       ) : null}
 

@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { type HumDatabase, openHumDatabase } from "@hum/db";
-import { AudioQualityTierSchema } from "@hum/domain";
+import { AudioQualityTierSchema, TranscodePrewarmStatusSchema } from "@hum/domain";
 import { afterEach, describe, expect, it } from "vitest";
 import { createAuthenticatedServerApp } from "./test-auth-helpers.js";
 
@@ -391,5 +391,377 @@ describe("GET /api/tracks/:id/stream AudioQualityTier & FamilyMode enforcement",
       method: "POST",
     });
     expect(recovered.status).toBe(200);
+  });
+
+  it("streams live progressive ADTS AAC on cold miss (?mode=progressive), populates cache asynchronously, and enforces FamilyMode fail-closed", async () => {
+    const db = openTestDb();
+    const musicDir = await makeTempDir("hum-prog-music-");
+    const cacheDir = await makeTempDir("hum-prog-cache-");
+
+    const opusBytes = createToneWavBuffer(440, 400);
+    const cleanBytes = createToneWavBuffer(880, 400);
+    await writeFile(path.join(musicDir, "progressive.opus"), opusBytes);
+    await writeFile(path.join(musicDir, "explicit.opus"), opusBytes);
+    await writeFile(path.join(musicDir, "clean.opus"), cleanBytes);
+
+    const root = db.libraryRoots.create({
+      name: "Progressive Music",
+      path: musicDir,
+      kind: "watched",
+    });
+
+    const track = db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "progressive.opus",
+      contentHash: "sha256:prog-opus-1",
+      codec: "Opus",
+      bitrateKbps: 128,
+      durationSeconds: 0.4,
+      sizeBytes: opusBytes.byteLength,
+      mtimeMs: 1_700_000_000_000,
+      metadata: {
+        title: "Progressive Track",
+        artist: "Stream Artist",
+        album: "Stream Album",
+        albumArtist: "Stream Artist",
+        trackNumber: 1,
+        year: 2026,
+        genres: ["electronic"],
+      },
+    });
+
+    const explicitTrack = db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "explicit.opus",
+      contentHash: "sha256:prog-explicit-1",
+      codec: "Opus",
+      bitrateKbps: 128,
+      durationSeconds: 0.4,
+      sizeBytes: opusBytes.byteLength,
+      mtimeMs: 1_700_000_000_000,
+      metadata: {
+        title: "Explicit Progressive",
+        artist: "Stream Artist",
+        album: "Stream Album",
+        albumArtist: "Stream Artist",
+        trackNumber: 2,
+        year: 2026,
+        genres: ["hip-hop"],
+      },
+    });
+    db.tracks.setContentRating(explicitTrack.id, "explicit", "manual");
+
+    const cleanTrack = db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "clean.opus",
+      contentHash: "sha256:prog-clean-1",
+      codec: "Opus",
+      bitrateKbps: 128,
+      durationSeconds: 0.4,
+      sizeBytes: cleanBytes.byteLength,
+      mtimeMs: 1_700_000_000_000,
+      metadata: {
+        title: "Explicit Progressive (Clean)",
+        artist: "Stream Artist",
+        album: "Stream Album",
+        albumArtist: "Stream Artist",
+        trackNumber: 3,
+        year: 2026,
+        genres: ["hip-hop"],
+      },
+    });
+    db.tracks.setContentRating(cleanTrack.id, "clean", "manual");
+
+    const { app, mediaStreamer } = await createAuthenticatedServerApp({
+      db,
+      transcodeCacheDir: cacheDir,
+    });
+
+    // 1. Cold miss with ?mode=progressive returns live ADTS AAC immediately.
+    const liveRes = await app.request(
+      `/api/tracks/${track.id}/stream?quality=high&mode=progressive`,
+    );
+    expect(liveRes.status).toBe(200);
+    expect(liveRes.headers.get("Content-Type")).toBe("audio/aac");
+    expect(liveRes.headers.get("X-Hum-Stream-Profile")).toBe("transcoded");
+    expect(liveRes.headers.get("X-Hum-Audio-Quality")).toBe("high");
+    expect(liveRes.headers.get("X-Hum-Audio-Variant")).toBe("original");
+    expect(liveRes.headers.get("X-Hum-Transcode-Cache")).toBe("live-stream");
+    expect(liveRes.headers.get("Accept-Ranges")).toBe("none");
+    const liveBuf = Buffer.from(await liveRes.arrayBuffer());
+    expect(liveBuf.byteLength).toBeGreaterThan(500);
+    expect(liveBuf[0]).toBe(0xff);
+    expect((liveBuf[1] ?? 0) & 0xf0).toBe(0xf0);
+
+    // 2. Background +faststart M4A cache populates; next ?mode=progressive request is an instant cached hit!
+    await mediaStreamer.waitForPrewarms();
+    const hitRes = await app.request(
+      `/api/tracks/${track.id}/stream?quality=high&mode=progressive`,
+    );
+    expect(hitRes.status).toBe(200);
+    expect(hitRes.headers.get("Content-Type")).toBe("audio/mp4");
+    expect(hitRes.headers.get("X-Hum-Transcode-Cache")).toBe("hit");
+    expect(hitRes.headers.get("Accept-Ranges")).toBe("bytes");
+    const hitBuf = Buffer.from(await hitRes.arrayBuffer());
+    expect(hitBuf.subarray(4, 8).toString("ascii")).toBe("ftyp");
+
+    // 3. Invalid mode parameter fails closed with 400.
+    const badMode = await app.request(`/api/tracks/${track.id}/stream?mode=invalid`);
+    expect(badMode.status).toBe(400);
+
+    // 4. FamilyMode fails closed on ?mode=progressive for un-cleaned explicit tracks.
+    await app.request("/api/settings", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ familyMode: true }),
+    });
+
+    const blockedFamily = await app.request(
+      `/api/tracks/${explicitTrack.id}/stream?quality=high&mode=progressive`,
+    );
+    expect(blockedFamily.status).toBe(403);
+
+    const missingClean = await app.request(
+      `/api/tracks/${explicitTrack.id}/stream?quality=high&variant=clean&mode=progressive`,
+    );
+    expect(missingClean.status).toBe(404);
+
+    // Link clean variant -> progressive stream serves clean variant with strict variant isolation.
+    db.cleanVariants.setVariant(explicitTrack.id, {
+      kind: "linked_track",
+      linkedTrackId: cleanTrack.id,
+    });
+    const cleanLive = await app.request(
+      `/api/tracks/${explicitTrack.id}/stream?quality=high&mode=progressive`,
+    );
+    expect(cleanLive.status).toBe(200);
+    expect(cleanLive.headers.get("X-Hum-Audio-Variant")).toBe("clean");
+    expect(cleanLive.headers.get("X-Hum-Transcode-Cache")).toBe("live-stream");
+    expect(cleanLive.headers.get("Content-Type")).toBe("audio/aac");
+    await cleanLive.arrayBuffer();
+    await mediaStreamer.waitForPrewarms();
+
+    // Original explicit stream must still miss its own variant cache (zero clean/original collision).
+    const origLive = await app.request(
+      `/api/tracks/${explicitTrack.id}/stream?quality=high&variant=original&mode=progressive`,
+    );
+    expect(origLive.status).toBe(200);
+    expect(origLive.headers.get("X-Hum-Audio-Variant")).toBe("original");
+    expect(origLive.headers.get("X-Hum-Transcode-Cache")).toBe("live-stream");
+    await origLive.arrayBuffer();
+    await mediaStreamer.waitForPrewarms();
+  });
+
+  it("pre-warms transcode-eligible library tracks via TranscodePrewarmRunner admin endpoints, reports accurate progress, and cancels cleanly", async () => {
+    const db = openTestDb();
+    const musicDir = await makeTempDir("hum-batch-prewarm-music-");
+    const cacheDir = await makeTempDir("hum-batch-prewarm-cache-");
+
+    const wavBytes = createToneWavBuffer(440, 250);
+    await writeFile(path.join(musicDir, "native.wav"), wavBytes);
+    await writeFile(path.join(musicDir, "one.opus"), wavBytes);
+    await writeFile(path.join(musicDir, "two.opus"), wavBytes);
+    await writeFile(path.join(musicDir, "three.opus"), wavBytes);
+
+    const root = db.libraryRoots.create({
+      name: "Batch Prewarm Music",
+      path: musicDir,
+      kind: "watched",
+    });
+
+    db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "native.wav",
+      contentHash: "sha256:batch-native-wav",
+      codec: "PCM",
+      bitrateKbps: 352,
+      durationSeconds: 0.25,
+      sizeBytes: wavBytes.byteLength,
+      mtimeMs: 1_700_000_000_000,
+      metadata: {
+        title: "Native WAV",
+        artist: "Prewarm Artist",
+        album: "Prewarm Album",
+        albumArtist: "Prewarm Artist",
+        trackNumber: 1,
+        year: 2026,
+        genres: ["ambient"],
+      },
+    });
+
+    for (const [idx, name] of ["one.opus", "two.opus", "three.opus"].entries()) {
+      db.tracks.upsertTrack({
+        libraryRootId: root.id,
+        relativePath: name,
+        contentHash: `sha256:batch-opus-${idx + 1}`,
+        codec: "Opus",
+        bitrateKbps: 128,
+        durationSeconds: 0.25,
+        sizeBytes: wavBytes.byteLength,
+        mtimeMs: 1_700_000_000_000,
+        metadata: {
+          title: `Opus ${idx + 1}`,
+          artist: "Prewarm Artist",
+          album: "Prewarm Album",
+          albumArtist: "Prewarm Artist",
+          trackNumber: idx + 2,
+          year: 2026,
+          genres: ["electronic"],
+        },
+      });
+    }
+
+    const { app, transcodePrewarmRunner } = await createAuthenticatedServerApp({
+      db,
+      transcodeCacheDir: cacheDir,
+      transcodePrewarmConcurrency: 1,
+    });
+
+    // 1. Initial idle status reports only the 3 .opus tracks (skipping iOS-native WAV).
+    const initialRes = await app.request("/api/admin/transcode-cache/status");
+    expect(initialRes.status).toBe(200);
+    expect(initialRes.headers.get("Cache-Control")).toBe("no-store");
+    const initialJson = (await initialRes.json()) as { status: unknown };
+    const initialStatus = TranscodePrewarmStatusSchema.parse(initialJson.status);
+    expect(initialStatus.state).toBe("idle");
+    expect(initialStatus.qualityTier).toBe("high");
+    expect(initialStatus.totalTracks).toBe(3);
+    expect(initialStatus.cachedTracks).toBe(0);
+    expect(initialStatus.remainingTracks).toBe(3);
+    expect(initialStatus.cacheSizeBytes).toBe(0);
+
+    // 2. Start batch pre-warm -> 202 running, then cancel cleanly.
+    const startRes = await app.request("/api/admin/transcode-cache/prewarm", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ quality: "high" }),
+    });
+    expect([200, 202]).toContain(startRes.status);
+    expect(startRes.headers.get("Cache-Control")).toBe("no-store");
+
+    const cancelRes = await app.request("/api/admin/transcode-cache/cancel", {
+      method: "POST",
+    });
+    expect(cancelRes.status).toBe(200);
+    expect(cancelRes.headers.get("Cache-Control")).toBe("no-store");
+    const cancelJson = (await cancelRes.json()) as { status: unknown };
+    const cancelStatus = TranscodePrewarmStatusSchema.parse(cancelJson.status);
+    expect(["cancelled", "completed"]).toContain(cancelStatus.state);
+    await transcodePrewarmRunner.waitForIdle();
+
+    // 3. Resume pre-warm to completion -> all 3 .opus tracks cached with non-zero bytes.
+    const resumeRes = await app.request("/api/admin/transcode-cache/prewarm", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ quality: "high" }),
+    });
+    expect([200, 202]).toContain(resumeRes.status);
+    await transcodePrewarmRunner.waitForIdle();
+
+    const finalRes = await app.request("/api/admin/transcode-cache/status");
+    expect(finalRes.status).toBe(200);
+    const finalJson = (await finalRes.json()) as { status: unknown };
+    const finalStatus = TranscodePrewarmStatusSchema.parse(finalJson.status);
+    expect(finalStatus.state).toBe("completed");
+    expect(finalStatus.totalTracks).toBe(3);
+    expect(finalStatus.cachedTracks).toBe(3);
+    expect(finalStatus.remainingTracks).toBe(0);
+    expect(finalStatus.failedInBatch).toBe(0);
+    expect(finalStatus.cacheSizeBytes).toBeGreaterThan(1500);
+    expect(finalStatus.maxCacheBytes).toBeGreaterThan(finalStatus.cacheSizeBytes);
+  });
+
+  it("yields background TranscodePrewarmRunner workers while an interactive live stream is active and resumes once idle", async () => {
+    const db = openTestDb();
+    const musicDir = await makeTempDir("hum-yield-music-");
+    const cacheDir = await makeTempDir("hum-yield-cache-");
+
+    const longWav = createToneWavBuffer(440, 3000);
+    const shortWav = createToneWavBuffer(660, 250);
+    await writeFile(path.join(musicDir, "interactive.opus"), longWav);
+    await writeFile(path.join(musicDir, "queued.opus"), shortWav);
+
+    const root = db.libraryRoots.create({
+      name: "Yield Music",
+      path: musicDir,
+      kind: "watched",
+    });
+
+    const interactiveTrack = db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "interactive.opus",
+      contentHash: "sha256:yield-interactive",
+      codec: "Opus",
+      bitrateKbps: 128,
+      durationSeconds: 3.0,
+      sizeBytes: longWav.byteLength,
+      mtimeMs: 1_700_000_000_000,
+      metadata: {
+        title: "Interactive Live",
+        artist: "Yield Artist",
+        album: "Yield Album",
+        albumArtist: "Yield Artist",
+        trackNumber: 1,
+        year: 2026,
+        genres: ["electronic"],
+      },
+    });
+
+    db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "queued.opus",
+      contentHash: "sha256:yield-queued",
+      codec: "Opus",
+      bitrateKbps: 128,
+      durationSeconds: 0.25,
+      sizeBytes: shortWav.byteLength,
+      mtimeMs: 1_700_000_000_000,
+      metadata: {
+        title: "Queued Prewarm",
+        artist: "Yield Artist",
+        album: "Yield Album",
+        albumArtist: "Yield Artist",
+        trackNumber: 2,
+        year: 2026,
+        genres: ["electronic"],
+      },
+    });
+
+    const { mediaStreamer, transcodePrewarmRunner } = await createAuthenticatedServerApp({
+      db,
+      transcodeCacheDir: cacheDir,
+      transcodePrewarmConcurrency: 1,
+    });
+
+    // Open an interactive live stream and hold it open so hasActiveInteractiveWork() is true.
+    const abortController = new AbortController();
+    const liveStream = await mediaStreamer.openStream({
+      track: interactiveTrack,
+      requestedQuality: "high",
+      mode: "progressive",
+      signal: abortController.signal,
+    });
+    expect(liveStream.liveStream).toBe(true);
+    expect(mediaStreamer.hasActiveInteractiveWork()).toBe(true);
+
+    // Start background pre-warmer: workers must yield while interactive stream is active.
+    const started = await transcodePrewarmRunner.start({ quality: "high" });
+    expect(started.state).toBe("running");
+
+    // Briefly pause and confirm the batch is still waiting (not starving interactive playback).
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    const whileActive = await transcodePrewarmRunner.getStatus("high");
+    expect(whileActive.state).toBe("running");
+
+    // End the interactive live stream -> pre-warmer resumes and finishes all remaining tracks.
+    abortController.abort();
+    await mediaStreamer.waitForInteractiveIdle();
+    await transcodePrewarmRunner.waitForIdle();
+
+    const completed = await transcodePrewarmRunner.getStatus("high");
+    expect(completed.state).toBe("completed");
+    expect(completed.totalTracks).toBe(2);
+    expect(completed.cachedTracks).toBe(2);
+    expect(completed.remainingTracks).toBe(0);
   });
 });

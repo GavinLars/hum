@@ -138,6 +138,13 @@ export {
   verifyProfilePin,
 } from "./profile-session.js";
 export {
+  DEFAULT_TRANSCODE_PREWARM_CONCURRENCY,
+  type StartTranscodePrewarmOptions,
+  type TranscodePrewarmRunner,
+  type TranscodePrewarmRunnerOptions,
+  createTranscodePrewarmRunner,
+} from "./transcode-prewarm-runner.js";
+export {
   type WatcherManager,
   type WatcherManagerOptions,
   createWatcherManager,
@@ -324,6 +331,8 @@ export function startServer(
     config,
     async close(): Promise<void> {
       await humApp.watcherManager.close();
+      await humApp.transcodePrewarmRunner.cancel();
+      await humApp.transcodePrewarmRunner.waitForIdle();
       humApp.metadataEnricher.stop();
       await humApp.metadataEnricher.waitForIdle();
       await humApp.audioAnalysisRunner.waitForIdle();

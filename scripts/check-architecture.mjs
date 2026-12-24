@@ -991,6 +991,7 @@ async function checkCrossRuntimeCleanAudioContracts(errors) {
 
   const adminProtectedRouteFiles = [
     "apps/server/src/routes/admin-accounts.ts",
+    "apps/server/src/routes/admin-transcode-cache.ts",
     "apps/server/src/routes/artist-media.ts",
     "apps/server/src/routes/profiles.ts",
     "apps/server/src/routes/library.ts",
@@ -1049,6 +1050,15 @@ async function checkCrossRuntimeCleanAudioContracts(errors) {
     if (!adminRoutesSrc.includes("no-store")) {
       errors.push("apps/server/src/routes/admin-accounts.ts: must enforce Cache-Control: no-store");
     }
+    const adminTranscodeRoutesSrc = await readFile(
+      "apps/server/src/routes/admin-transcode-cache.ts",
+      "utf8",
+    );
+    if (!adminTranscodeRoutesSrc.includes("no-store")) {
+      errors.push(
+        "apps/server/src/routes/admin-transcode-cache.ts: must enforce Cache-Control: no-store",
+      );
+    }
   } catch (err) {
     errors.push(
       `Server route secret-hygiene check failed: ${err instanceof Error ? err.message : String(err)}`,
@@ -1080,6 +1090,19 @@ async function checkCrossRuntimeCleanAudioContracts(errors) {
     ) {
       errors.push(
         "packages/media-streamer/src/transcode-cache.ts: TranscodeCache keys must isolate StreamAudioVariant & AudioQualityTier and enforce assertPathContained",
+      );
+    }
+    const liveTranscodeSrc = await readFile(
+      "packages/media-streamer/src/live-transcode-stream.ts",
+      "utf8",
+    );
+    if (
+      !liveTranscodeSrc.includes('"-protocol_whitelist"') ||
+      !liveTranscodeSrc.includes('"-format_whitelist"') ||
+      !liveTranscodeSrc.includes("shell: false")
+    ) {
+      errors.push(
+        "packages/media-streamer/src/live-transcode-stream.ts: live progressive FFmpeg streaming must enforce -protocol_whitelist, -format_whitelist, and shell: false",
       );
     }
     const serverSchemasSrc = await readFile("apps/server/src/schemas.ts", "utf8");

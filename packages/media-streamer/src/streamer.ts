@@ -1,12 +1,11 @@
-import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { Readable } from "node:stream";
 import type {
   AudioQualityTier,
-  LibraryRoot,
   StreamAudioVariant,
+  StreamMode,
   StreamProfile,
   Track,
 } from "@hum/domain";
@@ -16,6 +15,7 @@ import {
   analyzeTrackAudio as analyzeAudioFile,
 } from "./audio-analyzer.js";
 import { MediaStreamerError } from "./errors.js";
+import { openLiveTranscodeStream } from "./live-transcode-stream.js";
 import {
   type ContainedTrackFile,
   resolveContainedCleanVariantFile,
@@ -29,7 +29,6 @@ import {
   type StreamProfileContext,
   type StreamableTrack,
   type TranscodeFormat,
-  resolveAudioQualityTier,
   resolveStreamProfile as resolveProfile,
   validateBitrateKbps,
 } from "./profile.js";
@@ -41,14 +40,23 @@ import {
   SquareArtworkCache,
 } from "./square-artwork.js";
 import {
+  type CleanVariantStreamSource,
+  type LibraryRootLookup,
+  type StreamTrackDescriptor,
+  buildDirectEtag,
+  buildTranscodeArtifactRequest,
+  buildTranscodedEtag,
+  createRootResolver,
+  resolveStreamTargetFile,
+} from "./stream-helpers.js";
+import {
   DEFAULT_MAX_TRANSCODE_CACHE_BYTES,
   DEFAULT_TRANSCODE_TIMEOUT_MS,
   TranscodeCache,
 } from "./transcode-cache.js";
+import type { TranscodeCacheUsage } from "./transcode-lru-index.js";
 
-export type LibraryRootLookup =
-  | readonly LibraryRoot[]
-  | ((libraryRootId: string) => LibraryRoot | null | Promise<LibraryRoot | null>);
+export type { CleanVariantStreamSource, LibraryRootLookup, StreamTrackDescriptor };
 
 export interface MediaStreamerOptions {
   /**
@@ -70,28 +78,6 @@ export interface MediaStreamerOptions {
   readonly defaultTranscodeBitrateKbps?: number | undefined;
 }
 
-export type CleanVariantStreamSource =
-  | {
-      readonly kind: "linked_track";
-      readonly track: StreamTrackDescriptor;
-    }
-  | {
-      readonly kind: "generated_audio";
-      readonly generatedAudioPath: string;
-    };
-
-export type StreamTrackDescriptor = Pick<
-  Track,
-  | "id"
-  | "libraryRootId"
-  | "relativePath"
-  | "contentHash"
-  | "codec"
-  | "bitrateKbps"
-  | "sizeBytes"
-  | "mtimeMs"
->;
-
 export interface OpenStreamInput {
   readonly track: StreamTrackDescriptor;
   readonly cleanVariant?: CleanVariantStreamSource | null | undefined;
@@ -104,6 +90,8 @@ export interface OpenStreamInput {
   readonly iosClient?: boolean | undefined;
   readonly maxBitrateKbps?: number | undefined;
   readonly preferredTranscodeFormat?: TranscodeFormat | undefined;
+  readonly mode?: StreamMode | undefined;
+  readonly signal?: AbortSignal | undefined;
 }
 
 export interface StreamByteRange {
@@ -134,8 +122,14 @@ export interface UnsatisfiableRangeHeaders {
   readonly ETag: string;
 }
 
+export interface LiveStreamHeaders {
+  readonly "Content-Type": string;
+  readonly "Accept-Ranges": "none";
+}
+
 export interface OpenStreamFullResult {
   readonly status: 200;
+  readonly liveStream: false;
   readonly resolved: ResolvedStream;
   readonly headers: FullStreamHeaders;
   readonly totalSizeBytes: number;
@@ -145,8 +139,22 @@ export interface OpenStreamFullResult {
   readonly stream: Readable;
 }
 
+export interface OpenStreamLiveResult {
+  readonly status: 200;
+  readonly liveStream: true;
+  readonly resolved: ResolvedTranscodedStream;
+  readonly headers: LiveStreamHeaders;
+  readonly totalSizeBytes: null;
+  readonly contentLength: null;
+  readonly byteRange: null;
+  readonly cacheHit: false;
+  readonly stream: Readable;
+  readonly abort: () => void;
+}
+
 export interface OpenStreamPartialResult {
   readonly status: 206;
+  readonly liveStream: false;
   readonly resolved: ResolvedStream;
   readonly headers: PartialStreamHeaders;
   readonly totalSizeBytes: number;
@@ -158,6 +166,7 @@ export interface OpenStreamPartialResult {
 
 export interface OpenStreamRangeNotSatisfiableResult {
   readonly status: 416;
+  readonly liveStream: false;
   readonly resolved: ResolvedStream;
   readonly headers: UnsatisfiableRangeHeaders;
   readonly totalSizeBytes: number;
@@ -169,10 +178,11 @@ export interface OpenStreamRangeNotSatisfiableResult {
 
 export type OpenStreamResult =
   | OpenStreamFullResult
+  | OpenStreamLiveResult
   | OpenStreamPartialResult
   | OpenStreamRangeNotSatisfiableResult;
 
-export type PrewarmTrackInput = Omit<OpenStreamInput, "rangeHeader">;
+export type PrewarmTrackInput = Omit<OpenStreamInput, "rangeHeader" | "mode" | "signal">;
 
 export interface PrewarmNotNeededResult {
   readonly status: "not_needed";
@@ -195,83 +205,35 @@ export type PrewarmTrackResult =
   | PrewarmCachedResult
   | PrewarmWarmingResult;
 
+export interface TrackCacheCheckResult {
+  readonly needsTranscode: boolean;
+  readonly cached: boolean;
+  readonly resolved: ResolvedStream;
+}
+
 export type AnalyzeTrackInput = Pick<Track, "id" | "libraryRootId" | "relativePath">;
 
 export interface MediaStreamer {
   resolveStreamProfile(track: StreamableTrack, context?: StreamProfileContext): ResolvedStream;
   openStream(input: OpenStreamInput): Promise<OpenStreamResult>;
   prewarmTrack(input: PrewarmTrackInput): Promise<PrewarmTrackResult>;
+  ensureTrackTranscoded(
+    input: PrewarmTrackInput,
+  ): Promise<PrewarmNotNeededResult | PrewarmCachedResult>;
+  checkTrackTranscodeCached(input: PrewarmTrackInput): Promise<TrackCacheCheckResult>;
+  getTranscodeCacheUsage(): Promise<TranscodeCacheUsage>;
+  hasActiveInteractiveWork(): boolean;
+  waitForInteractiveIdle(signal?: AbortSignal): Promise<void>;
   waitForPrewarms(): Promise<void>;
   openSquareArtwork(input: OpenSquareArtworkInput): Promise<OpenSquareArtworkResult>;
   analyzeTrackAudio(track: AnalyzeTrackInput): Promise<TrackAudioAnalysisMeasurement>;
   validateCleanVariantFile(generatedAudioPath: string): Promise<ContainedTrackFile>;
 }
 
-function buildDirectEtag(contentHash: string, sizeBytes: number, mtimeMs: number): string {
-  const digest = createHash("sha256")
-    .update(`${contentHash}:${sizeBytes}:${Math.trunc(mtimeMs)}`)
-    .digest("hex")
-    .slice(0, 24);
-  return `"direct-${digest}"`;
-}
-
-function buildTranscodedEtag(cacheKey: string): string {
-  return `"transcoded-${cacheKey.slice(0, 24)}"`;
-}
-
-function createRootResolver(
-  lookup: LibraryRootLookup,
-): (libraryRootId: string) => Promise<LibraryRoot | null> {
-  if (typeof lookup === "function") {
-    return async (libraryRootId: string): Promise<LibraryRoot | null> => {
-      return await lookup(libraryRootId);
-    };
-  }
-  const byId = new Map<string, LibraryRoot>();
-  for (const root of lookup) {
-    byId.set(root.id, root);
-  }
-  return async (libraryRootId: string): Promise<LibraryRoot | null> => {
-    return byId.get(libraryRootId) ?? null;
-  };
-}
-
-function inferCodecFromRelativePath(relativePath: string): string {
-  const ext = path.posix.extname(relativePath.replaceAll("\\", "/")).toLowerCase();
-  switch (ext) {
-    case ".opus":
-      return "opus";
-    case ".mp3":
-      return "mp3";
-    case ".m4a":
-    case ".aac":
-      return "aac";
-    case ".flac":
-      return "flac";
-    case ".ogg":
-      return "ogg";
-    case ".wav":
-      return "wav";
-    default:
-      return "opus";
-  }
-}
-
-function buildGeneratedVariantHash(
-  generatedAudioPath: string,
-  sizeBytes: number,
-  mtimeMs: number,
-): string {
-  return `clean-gen-${createHash("sha256")
-    .update(`${generatedAudioPath}:${sizeBytes}:${Math.trunc(mtimeMs)}`)
-    .digest("hex")
-    .slice(0, 32)}`;
-}
-
 /**
  * Creates a MediaStreamer deep module enforcing canonicalized LibraryRoot path containment,
- * HTTP Range byte-slicing (`200`/`206`/`416`), client StreamProfile negotiation, and
- * shell-free FFmpeg transcoding through a bounded local cache.
+ * HTTP Range byte-slicing (`200`/`206`/`416`), client StreamProfile negotiation, live progressive
+ * ADTS AAC cold-miss streaming, and shell-free FFmpeg transcoding through a bounded local cache.
  */
 export function createMediaStreamer(options: MediaStreamerOptions): MediaStreamer {
   const resolveRoot = createRootResolver(options.libraryRoots);
@@ -281,20 +243,61 @@ export function createMediaStreamer(options: MediaStreamerOptions): MediaStreame
       ? validateBitrateKbps(options.defaultTranscodeBitrateKbps, "defaultTranscodeBitrateKbps")
       : DEFAULT_TRANSCODE_BITRATE_KBPS;
 
+  const ffmpegPath = options.ffmpegPath ?? "ffmpeg";
+  const transcodeTimeoutMs = options.transcodeTimeoutMs ?? DEFAULT_TRANSCODE_TIMEOUT_MS;
   const transcodeCache = new TranscodeCache({
     cacheDir: options.cacheDir ?? path.join(os.tmpdir(), "hum-transcode-cache"),
     maxCacheBytes: options.maxCacheBytes ?? DEFAULT_MAX_TRANSCODE_CACHE_BYTES,
-    ffmpegPath: options.ffmpegPath ?? "ffmpeg",
-    transcodeTimeoutMs: options.transcodeTimeoutMs ?? DEFAULT_TRANSCODE_TIMEOUT_MS,
+    ffmpegPath,
+    transcodeTimeoutMs,
   });
 
   const squareArtworkCache = new SquareArtworkCache({
-    ffmpegPath: options.ffmpegPath ?? "ffmpeg",
-    timeoutMs: Math.min(
-      options.transcodeTimeoutMs ?? DEFAULT_SQUARE_ARTWORK_TIMEOUT_MS,
-      DEFAULT_SQUARE_ARTWORK_TIMEOUT_MS,
-    ),
+    ffmpegPath,
+    timeoutMs: Math.min(transcodeTimeoutMs, DEFAULT_SQUARE_ARTWORK_TIMEOUT_MS),
   });
+
+  let activeInteractiveCount = 0;
+  let activeLiveStreamsCount = 0;
+  const MAX_CONCURRENT_LIVE_STREAMS = 4;
+  const interactiveIdleWaiters = new Set<() => void>();
+
+  function beginInteractiveWork(): () => void {
+    activeInteractiveCount += 1;
+    let released = false;
+    return () => {
+      if (released) {
+        return;
+      }
+      released = true;
+      activeInteractiveCount = Math.max(0, activeInteractiveCount - 1);
+      if (activeInteractiveCount === 0) {
+        for (const resolve of interactiveIdleWaiters) {
+          resolve();
+        }
+        interactiveIdleWaiters.clear();
+      }
+    };
+  }
+
+  function hasActiveInteractiveWork(): boolean {
+    return activeInteractiveCount > 0;
+  }
+
+  function waitForInteractiveIdle(signal?: AbortSignal): Promise<void> {
+    if (activeInteractiveCount === 0 || signal?.aborted) {
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => {
+      const done = (): void => {
+        interactiveIdleWaiters.delete(done);
+        signal?.removeEventListener("abort", done);
+        resolve();
+      };
+      interactiveIdleWaiters.add(done);
+      signal?.addEventListener("abort", done, { once: true });
+    });
+  }
 
   async function validateCleanVariantFile(generatedAudioPath: string): Promise<ContainedTrackFile> {
     if (!cleanVariantsDir) {
@@ -304,68 +307,6 @@ export function createMediaStreamer(options: MediaStreamerOptions): MediaStreame
       );
     }
     return resolveContainedCleanVariantFile(cleanVariantsDir, generatedAudioPath);
-  }
-
-  async function resolveStreamTarget(
-    track: StreamTrackDescriptor,
-    cleanVariant?: CleanVariantStreamSource | null,
-    explicitAudioVariant?: StreamAudioVariant,
-  ): Promise<{
-    readonly containedFile: ContainedTrackFile;
-    readonly streamableTrack: StreamableTrack;
-    readonly contentHash: string;
-    readonly variant: StreamAudioVariant;
-  }> {
-    if (explicitAudioVariant === "clean" && !cleanVariant) {
-      throw new MediaStreamerError(
-        "VALIDATION_ERROR",
-        `Clean variant requested for Track "${track.id}" without a CleanVariant stream source`,
-      );
-    }
-    if (explicitAudioVariant === "original" && cleanVariant) {
-      throw new MediaStreamerError(
-        "VALIDATION_ERROR",
-        `Conflicting audioVariant "original" with CleanVariant source for Track "${track.id}"`,
-      );
-    }
-
-    if (cleanVariant?.kind === "generated_audio") {
-      const containedFile = await validateCleanVariantFile(cleanVariant.generatedAudioPath);
-      const codec = inferCodecFromRelativePath(cleanVariant.generatedAudioPath);
-      return {
-        containedFile,
-        streamableTrack: {
-          codec,
-          bitrateKbps: track.bitrateKbps,
-          relativePath: cleanVariant.generatedAudioPath,
-        },
-        contentHash: buildGeneratedVariantHash(
-          cleanVariant.generatedAudioPath,
-          containedFile.sizeBytes,
-          containedFile.mtimeMs,
-        ),
-        variant: "clean",
-      };
-    }
-
-    const effectiveTrack = cleanVariant?.kind === "linked_track" ? cleanVariant.track : track;
-    const root = await resolveRoot(effectiveTrack.libraryRootId);
-    if (root === null) {
-      throw new MediaStreamerError(
-        "ROOT_NOT_FOUND",
-        `LibraryRoot "${effectiveTrack.libraryRootId}" is not registered with MediaStreamer`,
-      );
-    }
-    const containedFile = await resolveContainedTrackFile(root, effectiveTrack.relativePath);
-    return {
-      containedFile,
-      streamableTrack: effectiveTrack,
-      contentHash:
-        cleanVariant?.kind === "linked_track"
-          ? `clean-linked-${effectiveTrack.contentHash}`
-          : effectiveTrack.contentHash,
-      variant: cleanVariant?.kind === "linked_track" ? "clean" : "original",
-    };
   }
 
   function resolveStreamProfile(
@@ -378,15 +319,8 @@ export function createMediaStreamer(options: MediaStreamerOptions): MediaStreame
     });
   }
 
-  async function openStream(input: OpenStreamInput): Promise<OpenStreamResult> {
-    // Always validate canonicalized path containment before profile execution or file reads.
-    const { containedFile, streamableTrack, contentHash, variant } = await resolveStreamTarget(
-      input.track,
-      input.cleanVariant,
-      input.audioVariant,
-    );
-
-    const resolved = resolveStreamProfile(streamableTrack, {
+  function buildProfileContext(input: PrewarmTrackInput): StreamProfileContext {
+    return {
       userAgent: input.userAgent,
       accept: input.accept,
       requestedProfile: input.requestedProfile,
@@ -394,7 +328,22 @@ export function createMediaStreamer(options: MediaStreamerOptions): MediaStreame
       iosClient: input.iosClient,
       maxBitrateKbps: input.maxBitrateKbps,
       preferredTranscodeFormat: input.preferredTranscodeFormat,
-    });
+    };
+  }
+
+  async function openStream(input: OpenStreamInput): Promise<OpenStreamResult> {
+    // Always validate canonicalized path containment before profile execution or file reads.
+    const { containedFile, streamableTrack, contentHash, variant } = await resolveStreamTargetFile(
+      resolveRoot,
+      cleanVariantsDir,
+      input.track,
+      input.cleanVariant,
+      input.audioVariant,
+    );
+
+    const resolved = resolveStreamProfile(streamableTrack, buildProfileContext(input));
+    const rawRangeHeader = input.rangeHeader?.trim();
+    const hasRangeHeader = rawRangeHeader !== undefined && rawRangeHeader.length > 0;
 
     let targetFilePath: string;
     let totalSizeBytes: number;
@@ -407,29 +356,80 @@ export function createMediaStreamer(options: MediaStreamerOptions): MediaStreame
       etag = buildDirectEtag(contentHash, containedFile.sizeBytes, containedFile.mtimeMs);
       cacheHit = false;
     } else {
-      const artifact = await transcodeCache.getOrTranscode({
-        trackId: input.track.id,
-        sourceFileRealPath: containedFile.fileRealPath,
+      const artifactRequest = buildTranscodeArtifactRequest(
+        input.track.id,
+        containedFile,
         contentHash,
         variant,
-        qualityTier: resolveAudioQualityTier(resolved),
-        sourceSizeBytes: containedFile.sizeBytes,
-        sourceMtimeMs: containedFile.mtimeMs,
-        format: resolved.transcodeFormat,
-        bitrateKbps: resolved.targetBitrateKbps,
-      });
-      targetFilePath = artifact.filePath;
-      totalSizeBytes = artifact.sizeBytes;
-      etag = buildTranscodedEtag(artifact.cacheKey);
-      cacheHit = artifact.cacheHit;
+        resolved,
+      );
+      const cachedHit = await transcodeCache.tryGetCached(artifactRequest);
+      if (cachedHit !== null) {
+        targetFilePath = cachedHit.filePath;
+        totalSizeBytes = cachedHit.sizeBytes;
+        etag = buildTranscodedEtag(cachedHit.cacheKey);
+        cacheHit = true;
+      } else if (
+        input.mode === "progressive" &&
+        !hasRangeHeader &&
+        activeLiveStreamsCount < MAX_CONCURRENT_LIVE_STREAMS
+      ) {
+        const releaseInteractive = beginInteractiveWork();
+        activeLiveStreamsCount += 1;
+        let releasedLive = false;
+        const onLiveClose = (): void => {
+          if (!releasedLive) {
+            releasedLive = true;
+            activeLiveStreamsCount = Math.max(0, activeLiveStreamsCount - 1);
+          }
+          releaseInteractive();
+        };
+        const liveHandle = await openLiveTranscodeStream({
+          ffmpegPath,
+          sourceFileRealPath: containedFile.fileRealPath,
+          format: resolved.transcodeFormat,
+          bitrateKbps: resolved.targetBitrateKbps,
+          timeoutMs: transcodeTimeoutMs,
+          signal: input.signal,
+          onClose: onLiveClose,
+        });
+        // Kick off deduplicated background +faststart M4A cache population once live streaming starts.
+        void transcodeCache.prewarm(artifactRequest).catch(() => undefined);
+        return {
+          status: 200,
+          liveStream: true,
+          resolved,
+          headers: {
+            "Content-Type": liveHandle.contentType,
+            "Accept-Ranges": "none",
+          },
+          totalSizeBytes: null,
+          contentLength: null,
+          byteRange: null,
+          cacheHit: false,
+          stream: liveHandle.stream,
+          abort: liveHandle.abort,
+        };
+      } else {
+        const releaseInteractive = beginInteractiveWork();
+        try {
+          const artifact = await transcodeCache.getOrTranscode(artifactRequest);
+          targetFilePath = artifact.filePath;
+          totalSizeBytes = artifact.sizeBytes;
+          etag = buildTranscodedEtag(artifact.cacheKey);
+          cacheHit = artifact.cacheHit;
+        } finally {
+          releaseInteractive();
+        }
+      }
     }
 
-    const rawRangeHeader = input.rangeHeader?.trim();
-    if (rawRangeHeader && rawRangeHeader.length > 0) {
+    if (hasRangeHeader) {
       const parsed = parseByteRangeHeader(rawRangeHeader, totalSizeBytes);
       if (parsed.kind === "unsatisfiable") {
         return {
           status: 416,
+          liveStream: false,
           resolved,
           headers: {
             "Accept-Ranges": "bytes",
@@ -445,13 +445,9 @@ export function createMediaStreamer(options: MediaStreamerOptions): MediaStreame
         };
       }
 
-      const stream = createReadStream(targetFilePath, {
-        start: parsed.start,
-        end: parsed.end,
-      });
-
       return {
         status: 206,
+        liveStream: false,
         resolved,
         headers: {
           "Content-Type": resolved.contentType,
@@ -468,13 +464,13 @@ export function createMediaStreamer(options: MediaStreamerOptions): MediaStreame
           totalSize: totalSizeBytes,
         },
         cacheHit,
-        stream,
+        stream: createReadStream(targetFilePath, { start: parsed.start, end: parsed.end }),
       };
     }
 
-    const stream = createReadStream(targetFilePath);
     return {
       status: 200,
+      liveStream: false,
       resolved,
       headers: {
         "Content-Type": resolved.contentType,
@@ -486,59 +482,73 @@ export function createMediaStreamer(options: MediaStreamerOptions): MediaStreame
       contentLength: totalSizeBytes,
       byteRange: null,
       cacheHit,
-      stream,
+      stream: createReadStream(targetFilePath),
     };
   }
 
   async function prewarmTrack(input: PrewarmTrackInput): Promise<PrewarmTrackResult> {
-    // Always validate canonicalized path containment before profile execution or background FFmpeg work.
-    const { containedFile, streamableTrack, contentHash, variant } = await resolveStreamTarget(
+    const { containedFile, streamableTrack, contentHash, variant } = await resolveStreamTargetFile(
+      resolveRoot,
+      cleanVariantsDir,
       input.track,
       input.cleanVariant,
       input.audioVariant,
     );
-
-    const resolved = resolveStreamProfile(streamableTrack, {
-      userAgent: input.userAgent,
-      accept: input.accept,
-      requestedProfile: input.requestedProfile,
-      requestedQuality: input.requestedQuality,
-      iosClient: input.iosClient,
-      maxBitrateKbps: input.maxBitrateKbps,
-      preferredTranscodeFormat: input.preferredTranscodeFormat,
-    });
-
+    const resolved = resolveStreamProfile(streamableTrack, buildProfileContext(input));
     if (resolved.profile === "direct") {
-      return {
-        status: "not_needed",
-        resolved,
-      };
+      return { status: "not_needed", resolved };
     }
-
-    const result = await transcodeCache.prewarm({
-      trackId: input.track.id,
-      sourceFileRealPath: containedFile.fileRealPath,
-      contentHash,
-      variant,
-      qualityTier: resolveAudioQualityTier(resolved),
-      sourceSizeBytes: containedFile.sizeBytes,
-      sourceMtimeMs: containedFile.mtimeMs,
-      format: resolved.transcodeFormat,
-      bitrateKbps: resolved.targetBitrateKbps,
-    });
-
+    const result = await transcodeCache.prewarm(
+      buildTranscodeArtifactRequest(input.track.id, containedFile, contentHash, variant, resolved),
+    );
     if (result.status === "cached") {
-      return {
-        status: "cached",
-        resolved,
-        sizeBytes: result.sizeBytes,
-      };
+      return { status: "cached", resolved, sizeBytes: result.sizeBytes };
     }
+    return { status: "warming", resolved };
+  }
 
-    return {
-      status: "warming",
-      resolved,
-    };
+  async function ensureTrackTranscoded(
+    input: PrewarmTrackInput,
+  ): Promise<PrewarmNotNeededResult | PrewarmCachedResult> {
+    const { containedFile, streamableTrack, contentHash, variant } = await resolveStreamTargetFile(
+      resolveRoot,
+      cleanVariantsDir,
+      input.track,
+      input.cleanVariant,
+      input.audioVariant,
+    );
+    const resolved = resolveStreamProfile(streamableTrack, buildProfileContext(input));
+    if (resolved.profile === "direct") {
+      return { status: "not_needed", resolved };
+    }
+    const artifact = await transcodeCache.getOrTranscode(
+      buildTranscodeArtifactRequest(input.track.id, containedFile, contentHash, variant, resolved),
+    );
+    return { status: "cached", resolved, sizeBytes: artifact.sizeBytes };
+  }
+
+  async function checkTrackTranscodeCached(
+    input: PrewarmTrackInput,
+  ): Promise<TrackCacheCheckResult> {
+    const { containedFile, streamableTrack, contentHash, variant } = await resolveStreamTargetFile(
+      resolveRoot,
+      cleanVariantsDir,
+      input.track,
+      input.cleanVariant,
+      input.audioVariant,
+    );
+    const resolved = resolveStreamProfile(streamableTrack, buildProfileContext(input));
+    if (resolved.profile === "direct") {
+      return { needsTranscode: false, cached: false, resolved };
+    }
+    const cached = await transcodeCache.hasCachedEntry(
+      buildTranscodeArtifactRequest(input.track.id, containedFile, contentHash, variant, resolved),
+    );
+    return { needsTranscode: true, cached, resolved };
+  }
+
+  async function getTranscodeCacheUsage(): Promise<TranscodeCacheUsage> {
+    return transcodeCache.getUsage();
   }
 
   async function waitForPrewarms(): Promise<void> {
@@ -561,15 +571,10 @@ export function createMediaStreamer(options: MediaStreamerOptions): MediaStreame
         `LibraryRoot "${track.libraryRootId}" is not registered with MediaStreamer`,
       );
     }
-
-    // Always validate canonicalized path containment before invoking read-only FFmpeg analysis.
     const containedFile = await resolveContainedTrackFile(root, track.relativePath);
     return analyzeAudioFile(containedFile.fileRealPath, {
-      ffmpegPath: options.ffmpegPath ?? "ffmpeg",
-      timeoutMs: Math.min(
-        options.transcodeTimeoutMs ?? DEFAULT_AUDIO_ANALYSIS_TIMEOUT_MS,
-        DEFAULT_AUDIO_ANALYSIS_TIMEOUT_MS,
-      ),
+      ffmpegPath,
+      timeoutMs: Math.min(transcodeTimeoutMs, DEFAULT_AUDIO_ANALYSIS_TIMEOUT_MS),
     });
   }
 
@@ -577,6 +582,11 @@ export function createMediaStreamer(options: MediaStreamerOptions): MediaStreame
     resolveStreamProfile,
     openStream,
     prewarmTrack,
+    ensureTrackTranscoded,
+    checkTrackTranscodeCached,
+    getTranscodeCacheUsage,
+    hasActiveInteractiveWork,
+    waitForInteractiveIdle,
     waitForPrewarms,
     openSquareArtwork,
     analyzeTrackAudio,

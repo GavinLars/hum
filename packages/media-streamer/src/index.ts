@@ -11,6 +11,13 @@ export {
 } from "./audio-analyzer.js";
 export { MediaStreamerError, type MediaStreamerErrorCode } from "./errors.js";
 export {
+  type LiveTranscodeStreamHandle,
+  type OpenLiveTranscodeStreamOptions,
+  buildFfmpegLiveTranscodeArgs,
+  getLiveTranscodeContentType,
+  openLiveTranscodeStream,
+} from "./live-transcode-stream.js";
+export {
   type ContainedTrackFile,
   resolveContainedCleanVariantFile,
   resolveContainedTrackFile,
@@ -41,10 +48,12 @@ export {
   type CleanVariantStreamSource,
   type FullStreamHeaders,
   type LibraryRootLookup,
+  type LiveStreamHeaders,
   type MediaStreamer,
   type MediaStreamerOptions,
   type OpenStreamFullResult,
   type OpenStreamInput,
+  type OpenStreamLiveResult,
   type OpenStreamPartialResult,
   type OpenStreamRangeNotSatisfiableResult,
   type OpenStreamResult,
@@ -56,6 +65,7 @@ export {
   type PrewarmWarmingResult,
   type StreamByteRange,
   type StreamTrackDescriptor,
+  type TrackCacheCheckResult,
   type UnsatisfiableRangeHeaders,
   createMediaStreamer,
 } from "./streamer.js";
@@ -67,6 +77,7 @@ export {
   SQUARE_ARTWORK_SIZE_PX,
 } from "./square-artwork.js";
 export {
+  type CachedArtifactHit,
   DEFAULT_MAX_TRANSCODE_CACHE_BYTES,
   DEFAULT_TRANSCODE_TIMEOUT_MS,
   type PrewarmArtifactResult,
@@ -79,3 +90,8 @@ export {
   type TranscodeCacheStats,
   computeTranscodeCacheKey,
 } from "./transcode-cache.js";
+export {
+  type TranscodeCacheUsage,
+  type TranscodeLruEntry,
+  TranscodeLruIndex,
+} from "./transcode-lru-index.js";

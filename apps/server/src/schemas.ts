@@ -33,11 +33,14 @@ import {
   SaveTrackLyricsInputSchema,
   SortDirectionSchema,
   SortOrderSchema,
+  StartTranscodePrewarmInputSchema,
   StreamAudioVariantSchema,
+  StreamModeSchema,
   StreamProfileSchema,
   TagNameSchema,
   TrackListSortFieldSchema,
   TranscodeFormatSchema,
+  TranscodePrewarmQualitySchema,
   UpdateLibrarySettingsInputSchema,
   UpdatePlaylistInputSchema,
   UpdateProfileInputSchema,
@@ -267,6 +270,13 @@ export const StreamTrackQuerySchema = z.strictObject({
   ).optional(),
   format: TranscodeFormatSchema.optional(),
   variant: StreamAudioVariantSchema.optional(),
+  mode: StreamModeSchema.optional(),
+});
+
+export const StartTranscodePrewarmBodySchema = StartTranscodePrewarmInputSchema;
+
+export const GetTranscodePrewarmStatusQuerySchema = z.strictObject({
+  quality: TranscodePrewarmQualitySchema.optional(),
 });
 
 export const CreateListeningProfileBodySchema = z.strictObject({

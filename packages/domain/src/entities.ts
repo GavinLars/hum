@@ -36,6 +36,14 @@ export const TranscodeFormatSchema = z.enum(["aac", "mp3"]);
 export type TranscodeFormat = z.infer<typeof TranscodeFormatSchema>;
 
 /**
+ * HTTP delivery mode for transcoded streams:
+ * - 'cached': atomic +faststart disk cache (deterministic byte-range seeking and offline downloads)
+ * - 'progressive': live progressive ADTS AAC on non-Range cold misses with background cache population
+ */
+export const StreamModeSchema = z.enum(["cached", "progressive"]);
+export type StreamMode = z.infer<typeof StreamModeSchema>;
+
+/**
  * Client playback and offline download stream quality tier:
  * - 'direct': original file passthrough for lossless/iOS-native formats
  * - 'high': 256 kbps AAC-LC transparent transcode

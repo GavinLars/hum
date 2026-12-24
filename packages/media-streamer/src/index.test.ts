@@ -21,12 +21,14 @@ import {
   COMPACT_QUALITY_TRANSCODE_BITRATE_KBPS,
   DEFAULT_MAX_TRANSCODE_CACHE_BYTES,
   FFMPEG_ALLOWED_IMAGE_INPUT_FORMATS,
+  FFMPEG_ALLOWED_INPUT_FORMATS,
   HIGH_QUALITY_TRANSCODE_BITRATE_KBPS,
   LOSSY_TRANSCODE_FLOOR_BITRATE_KBPS,
   MediaStreamerError,
   SQUARE_ARTWORK_SIZE_PX,
   type StreamTrackDescriptor,
   TranscodeCache,
+  buildFfmpegLiveTranscodeArgs,
   computeTranscodeCacheKey,
   createMediaStreamer,
   resolveStreamProfile,
@@ -382,7 +384,7 @@ describe("@hum/media-streamer", () => {
         userAgent: DESKTOP_CHROME_UA,
       });
       expect(fullResult.status).toBe(200);
-      if (fullResult.status !== 200) {
+      if (fullResult.status !== 200 || fullResult.liveStream) {
         throw new Error("Expected 200 result");
       }
       expect(fullResult.resolved.profile).toBe("direct");
@@ -787,9 +789,11 @@ describe("@hum/media-streamer", () => {
         requestedProfile: "transcoded",
         maxBitrateKbps: 128,
       });
+      expect(r3.status).toBe(200);
       if (r3.status === 200) {
         await readStreamToBuffer(r3.stream);
       }
+      await boundedStreamer.waitForPrewarms();
 
       const cachedFiles = await readdir(boundedCacheDir);
       let totalCachedBytes = 0;
@@ -1393,7 +1397,7 @@ describe("@hum/media-streamer", () => {
       expect(high.status).toBe(200);
       expect(high.resolved.profile).toBe("transcoded");
       expect(high.resolved.targetBitrateKbps).toBe(256);
-      if (high.status !== 200) {
+      if (high.status !== 200 || high.liveStream) {
         throw new Error(`Expected 200 for high quality stream, got ${high.status}`);
       }
       expect(high.headers["Content-Type"]).toBe("audio/mp4");
@@ -1408,7 +1412,7 @@ describe("@hum/media-streamer", () => {
       expect(compact.status).toBe(200);
       expect(compact.resolved.profile).toBe("transcoded");
       expect(compact.resolved.targetBitrateKbps).toBe(128);
-      if (compact.status !== 200) {
+      if (compact.status !== 200 || compact.liveStream) {
         throw new Error(`Expected 200 for compact quality stream, got ${compact.status}`);
       }
       expect(compact.headers["Content-Type"]).toBe("audio/mp4");
@@ -1501,13 +1505,17 @@ describe("@hum/media-streamer", () => {
       });
       expect(origStream.status).toBe(200);
       expect(cleanStream.status).toBe(200);
+      if (
+        origStream.status !== 200 ||
+        origStream.liveStream ||
+        cleanStream.status !== 200 ||
+        cleanStream.liveStream
+      ) {
+        throw new Error("Expected cached 200 streams for original and clean");
+      }
       expect(origStream.headers.ETag).not.toBe(cleanStream.headers.ETag);
-      if (origStream.status === 200) {
-        await readStreamToBuffer(origStream.stream);
-      }
-      if (cleanStream.status === 200) {
-        await readStreamToBuffer(cleanStream.stream);
-      }
+      await readStreamToBuffer(origStream.stream);
+      await readStreamToBuffer(cleanStream.stream);
     });
 
     it("coalesces concurrent getOrTranscode and prewarm requests onto a single FFmpeg spawn and preserves recently touched LRU entries", async () => {
@@ -1599,11 +1607,245 @@ describe("@hum/media-streamer", () => {
       // Adding lru-3 exceeds budget and must evict lru-2 while keeping lru-1 and lru-3!
       const e3 = await lruCache.getOrTranscode(lruReq3);
       expect(e3.cacheHit).toBe(false);
+      await lruCache.waitForEviction();
 
       const remainingLruFiles = await readdir(lruCacheDir);
       expect(remainingLruFiles).toContain(`${e1.cacheKey}.m4a`);
       expect(remainingLruFiles).toContain(`${e3.cacheKey}.m4a`);
       expect(remainingLruFiles).not.toContain(`${e2.cacheKey}.m4a`);
+    });
+  });
+
+  describe("Non-blocking LRU index & live progressive ADTS AAC streaming (Ticket 080)", () => {
+    it("serves cache hits with zero readdir eviction scans and rejects symlinks inside TranscodeCache", async () => {
+      const wav = createToneWavFixture({ frequencyHz: 440, durationMs: 300 });
+      const wavPath = path.join(musicDir, "hot-hit.wav");
+      await writeFile(wavPath, wav);
+
+      const hotCacheDir = path.join(tempRootDir, "hot-hit-cache");
+      const firstCache = new TranscodeCache({
+        cacheDir: hotCacheDir,
+        maxCacheBytes: 50 * 1024 * 1024,
+        ffmpegPath: "ffmpeg",
+        transcodeTimeoutMs: 60_000,
+      });
+
+      const req = {
+        trackId: "hot-1",
+        sourceFileRealPath: wavPath,
+        contentHash: `sha256:${sha256Buffer(wav)}`,
+        variant: "original" as const,
+        qualityTier: "high" as const,
+        sourceSizeBytes: wav.byteLength,
+        sourceMtimeMs: 1_700_000_000_000,
+        format: "aac" as const,
+        bitrateKbps: 256,
+      };
+
+      const populated = await firstCache.getOrTranscode(req);
+      expect(populated.cacheHit).toBe(false);
+      await firstCache.waitForEviction();
+
+      // Fresh TranscodeCache instance over the already-populated cache directory:
+      // cache hits must NEVER trigger readdir scans!
+      const readerCache = new TranscodeCache({
+        cacheDir: hotCacheDir,
+        maxCacheBytes: 50 * 1024 * 1024,
+        ffmpegPath: "ffmpeg",
+        transcodeTimeoutMs: 60_000,
+      });
+
+      const hit1 = await readerCache.getOrTranscode(req);
+      const hit2 = await readerCache.getOrTranscode(req);
+      const hit3 = await readerCache.tryGetCached(req);
+      expect(hit1.cacheHit).toBe(true);
+      expect(hit2.cacheHit).toBe(true);
+      expect(hit3).not.toBeNull();
+      expect(readerCache.getStats().readdirScanCount).toBe(0);
+      expect(readerCache.getStats().totalTranscodeSpawns).toBe(0);
+
+      // Symlink planted at a cache key path must fail closed with PATH_TRAVERSAL.
+      const symlinkReq = { ...req, trackId: "symlink-attack" };
+      const symlinkKey = computeTranscodeCacheKey(symlinkReq);
+      const outsideTarget = path.join(outsideDir, "outside-cache-target.m4a");
+      await writeFile(outsideTarget, Buffer.from("outside-secret-bytes"));
+      const symlinkPath = path.join(hotCacheDir, `${symlinkKey}.m4a`);
+      try {
+        await symlink(outsideTarget, symlinkPath, "file");
+        await expect(readerCache.tryGetCached(symlinkReq)).rejects.toSatisfy(
+          (err: unknown) => err instanceof MediaStreamerError && err.code === "PATH_TRAVERSAL",
+        );
+      } catch (err) {
+        // Unprivileged Windows environments without Developer Mode may return EPERM on file symlinks.
+        const code = (err as NodeJS.ErrnoException).code;
+        if (code !== "EPERM") {
+          throw err;
+        }
+      }
+    });
+
+    it("builds sandboxed live FFmpeg args with -protocol_whitelist file and -format_whitelist before -i", () => {
+      const inputPath = path.join(musicDir, "progressive.opus");
+      const aacArgs = buildFfmpegLiveTranscodeArgs(inputPath, "aac", 256);
+      expect(aacArgs).toContain("-protocol_whitelist");
+      expect(aacArgs[aacArgs.indexOf("-protocol_whitelist") + 1]).toBe("file");
+      expect(aacArgs).toContain("-format_whitelist");
+      expect(aacArgs[aacArgs.indexOf("-format_whitelist") + 1]).toBe(
+        FFMPEG_ALLOWED_INPUT_FORMATS.join(","),
+      );
+      expect(aacArgs.indexOf("-format_whitelist")).toBeLessThan(aacArgs.indexOf("-i"));
+      expect(aacArgs).toContain("-vn");
+      expect(aacArgs).toContain("-sn");
+      expect(aacArgs).toContain("-dn");
+      expect(aacArgs).toContain("adts");
+      expect(aacArgs[aacArgs.length - 1]).toBe("pipe:1");
+
+      const mp3Args = buildFfmpegLiveTranscodeArgs(inputPath, "mp3", 128);
+      expect(mp3Args).toContain("libmp3lame");
+      expect(mp3Args).toContain("mp3");
+      expect(mp3Args[mp3Args.length - 1]).toBe("pipe:1");
+    });
+
+    it("streams live progressive ADTS AAC on cold miss, populates +faststart M4A cache in background, kills FFmpeg on abort, and rejects polyglots", async () => {
+      const wav = createToneWavFixture({ frequencyHz: 440, durationMs: 600 });
+      const opusRel = "live-progressive.opus";
+      const opusPath = path.join(musicDir, opusRel);
+      await writeFile(opusPath, wav);
+
+      const liveCacheDir = path.join(tempRootDir, "live-progressive-cache");
+      const streamer = createMediaStreamer({
+        libraryRoots: [musicRoot],
+        cacheDir: liveCacheDir,
+      });
+
+      const track = makeTrackDescriptor(musicRoot.id, opusRel, wav, {
+        id: "trk-live-1",
+        codec: "Opus",
+        bitrateKbps: 128,
+      });
+
+      // 1. Cold miss with mode="progressive" returns live ADTS AAC immediately.
+      const liveRes = await streamer.openStream({
+        track,
+        requestedQuality: "high",
+        mode: "progressive",
+      });
+      expect(liveRes.status).toBe(200);
+      expect(liveRes.liveStream).toBe(true);
+      expect(liveRes.cacheHit).toBe(false);
+      if (!liveRes.liveStream) {
+        throw new Error("Expected liveStream=true on cold progressive miss");
+      }
+      expect(liveRes.headers["Content-Type"]).toBe("audio/aac");
+      expect(liveRes.headers["Accept-Ranges"]).toBe("none");
+
+      const adtsBytes = await readStreamToBuffer(liveRes.stream);
+      expect(adtsBytes.byteLength).toBeGreaterThan(500);
+      // ADTS frames begin with 12-bit syncword 0xFFF.
+      expect(adtsBytes[0]).toBe(0xff);
+      expect((adtsBytes[1] ?? 0) & 0xf0).toBe(0xf0);
+      expect(streamer.hasActiveInteractiveWork()).toBe(false);
+
+      // 2. Background +faststart M4A cache population completes -> subsequent progressive call gets cached M4A hit!
+      await streamer.waitForPrewarms();
+      const hitRes = await streamer.openStream({
+        track,
+        requestedQuality: "high",
+        mode: "progressive",
+      });
+      expect(hitRes.status).toBe(200);
+      expect(hitRes.liveStream).toBe(false);
+      expect(hitRes.cacheHit).toBe(true);
+      if (hitRes.status !== 200 || hitRes.liveStream) {
+        throw new Error("Expected cached M4A hit after background prewarm");
+      }
+      expect(hitRes.headers["Content-Type"]).toBe("audio/mp4");
+      expect(hitRes.headers["Accept-Ranges"]).toBe("bytes");
+      const m4aBytes = await readStreamToBuffer(hitRes.stream);
+      expect(m4aBytes.subarray(4, 8).toString("ascii")).toBe("ftyp");
+
+      // 3. Cold progressive miss with Range header stays on deterministic cached 206 byte range.
+      const rangeTrack = makeTrackDescriptor(musicRoot.id, opusRel, wav, {
+        id: "trk-live-range",
+        codec: "Opus",
+        bitrateKbps: 128,
+      });
+      const rangeRes = await streamer.openStream({
+        track: rangeTrack,
+        requestedQuality: "high",
+        mode: "progressive",
+        rangeHeader: "bytes=0-127",
+      });
+      expect(rangeRes.status).toBe(206);
+      expect(rangeRes.liveStream).toBe(false);
+      if (rangeRes.status === 206) {
+        const chunk = await readStreamToBuffer(rangeRes.stream);
+        expect(chunk.byteLength).toBe(128);
+      }
+
+      // 4. Aborting a live progressive stream kills FFmpeg promptly and clears active interactive work.
+      const longWav = createToneWavFixture({ frequencyHz: 440, durationMs: 4000 });
+      const longPath = path.join(musicDir, "abort-target.opus");
+      await writeFile(longPath, longWav);
+      const abortTrack = makeTrackDescriptor(musicRoot.id, "abort-target.opus", longWav, {
+        id: "trk-live-abort",
+        codec: "Opus",
+        bitrateKbps: 128,
+      });
+      const controller = new AbortController();
+      const abortRes = await streamer.openStream({
+        track: abortTrack,
+        requestedQuality: "high",
+        mode: "progressive",
+        signal: controller.signal,
+      });
+      expect(abortRes.liveStream).toBe(true);
+      expect(streamer.hasActiveInteractiveWork()).toBe(true);
+      controller.abort();
+      await streamer.waitForInteractiveIdle();
+      expect(streamer.hasActiveInteractiveWork()).toBe(false);
+      await streamer.waitForPrewarms();
+
+      // 5. Polyglot ffconcat / #EXTM3U disguised as .opus must fail closed before returning HTTP 200.
+      const ffconcatPayload = Buffer.from(`ffconcat version 1.0\nfile '${opusPath}'\n`, "utf8");
+      await writeFile(path.join(musicDir, "polyglot-live.opus"), ffconcatPayload);
+      const polyglotTrack = makeTrackDescriptor(
+        musicRoot.id,
+        "polyglot-live.opus",
+        ffconcatPayload,
+        {
+          id: "trk-live-polyglot",
+          codec: "Opus",
+          bitrateKbps: 128,
+        },
+      );
+      await expect(
+        streamer.openStream({
+          track: polyglotTrack,
+          requestedQuality: "high",
+          mode: "progressive",
+        }),
+      ).rejects.toSatisfy(
+        (err: unknown) => err instanceof MediaStreamerError && err.code === "TRANSCODE_FAILED",
+      );
+      expect(streamer.hasActiveInteractiveWork()).toBe(false);
+
+      const m3uPayload = Buffer.from(`#EXTM3U\n#EXTINF:1,evil\n${opusPath}\n`, "utf8");
+      await writeFile(path.join(musicDir, "playlist-live.opus"), m3uPayload);
+      const m3uTrack = makeTrackDescriptor(musicRoot.id, "playlist-live.opus", m3uPayload, {
+        id: "trk-live-m3u",
+        codec: "Opus",
+        bitrateKbps: 128,
+      });
+      await expect(
+        streamer.openStream({
+          track: m3uTrack,
+          requestedQuality: "high",
+          mode: "progressive",
+        }),
+      ).rejects.toSatisfy(
+        (err: unknown) => err instanceof MediaStreamerError && err.code === "TRANSCODE_FAILED",
+      );
     });
   });
 });
