@@ -276,6 +276,7 @@ public final class OfflineDownloadManager {
     public private(set) var bundles: [StoredOfflineBundle] = []
     public private(set) var progressByBundleId: [String: OfflineBundleProgress] = [:]
     public private(set) var storageSummary: OfflineStorageSummary = OfflineStorageSummary()
+    public private(set) var cachedAudioSlotKeys: Set<String> = []
     public private(set) var storeRevision: UInt64 = 0
     public private(set) var lastErrorMessage: String?
 
@@ -521,6 +522,7 @@ public final class OfflineDownloadManager {
         let currentBundles = store.allBundles()
         bundles = currentBundles
         storageSummary = store.storageSummary()
+        cachedAudioSlotKeys = store.cachedAudioSlotKeys()
         storeRevision &+= 1
 
         var nextProgress: [String: OfflineBundleProgress] = [:]

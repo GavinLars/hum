@@ -1,4 +1,5 @@
 import type {
+  ArtistMediaSource,
   ArtistTopTrackCacheSource,
   AudioFeaturesSource,
   CamelotKey,
@@ -12,6 +13,7 @@ import type {
   Preference,
   ProfileAvatarColor,
   ProfileRole,
+  SimilarArtistSource,
   SortDirection,
   SortField,
   VibeId,
@@ -526,5 +528,54 @@ export const feedbackNotesTable = sqliteTable(
     ),
     check("chk_feedback_notes_category", sql`${table.category} IN ('bug', 'idea', 'thought')`),
     check("chk_feedback_notes_status", sql`${table.status} IN ('open', 'done')`),
+  ],
+);
+
+export const artistMediaTable = sqliteTable(
+  "artist_media",
+  {
+    artistKey: text("artist_key").primaryKey(),
+    displayName: text("display_name").notNull(),
+    bio: text("bio"),
+    portraitPath: text("portrait_path"),
+    heroImagePath: text("hero_image_path"),
+    wordmarkPath: text("wordmark_path"),
+    heroVideoPath: text("hero_video_path"),
+    accentHex: text("accent_hex"),
+    source: text("source").$type<ArtistMediaSource>().notNull().default("none"),
+    manualOverride: integer("manual_override", { mode: "boolean" }).notNull().default(false),
+    enrichedAt: text("enriched_at"),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    index("idx_artist_media_enriched_at").on(table.enrichedAt),
+    check(
+      "chk_artist_media_source",
+      sql`${table.source} IN ('none', 'deezer', 'wikipedia', 'theaudiodb', 'mixed', 'manual')`,
+    ),
+    check("chk_artist_media_manual_override", sql`${table.manualOverride} IN (0, 1)`),
+  ],
+);
+
+export const artistSimilarArtistsTable = sqliteTable(
+  "artist_similar_artists",
+  {
+    artistKey: text("artist_key").notNull(),
+    similarArtistKey: text("similar_artist_key").notNull(),
+    score: real("score").notNull(),
+    source: text("source").$type<SimilarArtistSource>().notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.artistKey, table.similarArtistKey] }),
+    index("idx_artist_similar_artists_score").on(table.artistKey, sql`${table.score} DESC`),
+    check("chk_artist_similar_artists_score", sql`${table.score} >= 0 AND ${table.score} <= 1`),
+    check(
+      "chk_artist_similar_artists_source",
+      sql`${table.source} IN ('deezer', 'local_features', 'hybrid')`,
+    ),
+    check(
+      "chk_artist_similar_artists_not_self",
+      sql`${table.artistKey} != ${table.similarArtistKey}`,
+    ),
   ],
 );

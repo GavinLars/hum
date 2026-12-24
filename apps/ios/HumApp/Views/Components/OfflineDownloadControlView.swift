@@ -55,34 +55,43 @@ struct OfflineDownloadControlView: View {
     private func notDownloadedView(manager: OfflineDownloadManager) -> some View {
         HStack(spacing: 8) {
             Button {
+                HumHaptics.lightTick()
                 startDownload(manager: manager, quality: defaultQuality)
             } label: {
                 Label("Download for Offline", systemImage: "arrow.down.circle")
                     .font(.subheadline.weight(.semibold))
-                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 12)
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(HumGlassPillButtonStyle(emphasis: .glass))
             .disabled(tracks.isEmpty)
 
             Menu {
                 Button {
+                    HumHaptics.lightTick()
                     startDownload(manager: manager, quality: .high)
                 } label: {
                     Label("Download High (256k AAC)", systemImage: "hifispeaker")
                 }
 
                 Button {
+                    HumHaptics.lightTick()
                     startDownload(manager: manager, quality: .compact)
                 } label: {
                     Label("Download Compact (128k AAC)", systemImage: "internaldrive")
                 }
             } label: {
-                Image(systemName: "ellipsis.circle")
-                    .font(.title3)
+                Image(systemName: "ellipsis")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
                     .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+                    .background(.ultraThinMaterial, in: Circle())
+                    .overlay {
+                        Circle()
+                            .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.75)
+                    }
+                    .contentShape(Circle())
             }
-            .buttonStyle(.bordered)
             .disabled(tracks.isEmpty)
             .accessibilityLabel("Choose offline download quality")
         }
@@ -251,12 +260,9 @@ struct OfflineDownloadControlView: View {
                 }
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .background(
-            Color(.secondarySystemGroupedBackground),
-            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-        )
+        .humGlassCard(cornerRadius: 16, shadowRadius: 8)
     }
 
     // MARK: - Helpers

@@ -16,6 +16,7 @@ public protocol HumBrowseAPIServicing: Sendable {
         hideLiveRecordings: Bool?,
         familyMode: Bool?
     ) async throws -> ArtistTopTracksResponse
+    func getArtistMedia(name: String) async throws -> ArtistMedia
 
     func listPlaylists() async throws -> [Playlist]
     func getPlaylist(id: String) async throws -> PlaylistDetailResponse

@@ -16,6 +16,8 @@ coverage/
 # Local data & caches
 data/
 data/clean-variants/
+data/transcode-cache/
+data/artist-media/
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm

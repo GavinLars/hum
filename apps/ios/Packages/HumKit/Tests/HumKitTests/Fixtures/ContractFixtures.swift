@@ -478,4 +478,67 @@ enum ContractFixtures {
       "targetBitrateKbps": null
     }
     """
+
+    static let artistMediaEnrichedJSON = """
+    {
+      "artistKey": "daft punk",
+      "displayName": "Daft Punk",
+      "bio": "Daft Punk were a French electronic music duo formed in Paris in 1993 by Thomas Bangalter and Guy-Manuel de Homem-Christo.",
+      "accentHex": "#4f46e5",
+      "source": "mixed",
+      "manualOverride": false,
+      "hasPortrait": true,
+      "portraitUrl": "/api/artists/Daft%20Punk/portrait?v=a1b2c3d4e5f6",
+      "hasHeroImage": true,
+      "heroImageUrl": "/api/artists/Daft%20Punk/hero-image?v=f6e5d4c3b2a1",
+      "hasWordmark": true,
+      "wordmarkUrl": "/api/artists/Daft%20Punk/wordmark?v=112233445566",
+      "hasHeroVideo": true,
+      "heroVideoUrl": "/api/artists/Daft%20Punk/hero-video?v=998877665544",
+      "enrichedAt": "2026-12-23T14:00:00.000Z",
+      "updatedAt": "2026-12-23T14:05:00.000Z",
+      "similarArtists": [
+        {
+          "artistKey": "justice",
+          "displayName": "Justice",
+          "score": 0.9125,
+          "source": "hybrid",
+          "hasPortrait": true,
+          "portraitUrl": "/api/artists/Justice/portrait?v=abcd1234ef56",
+          "fallbackArtworkHash": "\(sampleArtworkHash)"
+        },
+        {
+          "artistKey": "kavinsky",
+          "displayName": "Kavinsky",
+          "score": 0.74,
+          "source": "local_features",
+          "hasPortrait": false,
+          "portraitUrl": null,
+          "fallbackArtworkHash": "\(sampleArtworkHash)"
+        }
+      ]
+    }
+    """
+
+    static let artistMediaFallbackJSON = """
+    {
+      "artistKey": "local bedroom project",
+      "displayName": "Local Bedroom Project",
+      "bio": null,
+      "accentHex": "#0d9488",
+      "source": "none",
+      "manualOverride": false,
+      "hasPortrait": false,
+      "portraitUrl": null,
+      "hasHeroImage": false,
+      "heroImageUrl": null,
+      "hasWordmark": false,
+      "wordmarkUrl": null,
+      "hasHeroVideo": false,
+      "heroVideoUrl": null,
+      "enrichedAt": null,
+      "updatedAt": "2026-12-23T14:10:00.000Z",
+      "similarArtists": []
+    }
+    """
 }

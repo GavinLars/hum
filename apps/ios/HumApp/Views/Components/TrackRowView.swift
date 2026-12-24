@@ -13,9 +13,13 @@ struct TrackRowActions {
     var onRemoveFromPlaylist: (() -> Void)?
 }
 
-/// Tap-anywhere-to-play `Track` row with `>= 44pt` touch targets, clean `E` badge,
-/// and a `44x44pt` `•••` overflow menu.
+/// Compact Apple Music-grade `Track` row:
+/// - Tap-anywhere-to-play with `>= 44pt` touch targets
+/// - Downsampled 120fps `ArtworkImageView`, crisp `↓` offline indicator, clean `E` badge,
+///   liked heart indicator, and a single `44x44pt` `•••` overflow menu.
 struct TrackRowView: View {
+    @Environment(\.offlineAvailability) private var offlineAvailability
+
     let track: Track
     let artworkCache: ArtworkCache
     let fetcher: ArtworkDataFetching?
@@ -23,13 +27,19 @@ struct TrackRowView: View {
     let isPlaying: Bool
     var trackNumberOverride: Int? = nil
     var showArtwork: Bool = true
+    var subtitleOverride: String? = nil
+    var isDownloadedOffline: Bool? = nil
     let onTap: () -> Void
     let actions: TrackRowActions
 
+    private var resolvedIsDownloaded: Bool {
+        isDownloadedOffline ?? offlineAvailability.isDownloaded(track)
+    }
+
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             Button(action: onTap) {
-                HStack(spacing: 12) {
+                HStack(spacing: 11) {
                     if let number = trackNumberOverride {
                         ZStack {
                             if isCurrentTrack {
@@ -42,31 +52,31 @@ struct TrackRowView: View {
                                     .foregroundStyle(.secondary)
                             }
                         }
-                        .frame(width: 28, alignment: .center)
+                        .frame(width: 26, alignment: .center)
                     } else if showArtwork {
                         ZStack {
                             ArtworkImageView(
                                 artworkHash: track.artworkHash,
                                 cache: artworkCache,
                                 fetcher: fetcher,
-                                size: 48,
+                                size: 46,
                                 cornerRadius: 8
                             )
                             if isCurrentTrack {
                                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(.black.opacity(0.45))
+                                    .fill(.black.opacity(0.46))
                                 Image(systemName: isPlaying ? "waveform" : "pause.fill")
-                                    .font(.subheadline.weight(.bold))
+                                    .font(.caption.weight(.bold))
                                     .foregroundStyle(.white)
                             }
                         }
-                        .frame(width: 48, height: 48)
+                        .frame(width: 46, height: 46)
                     }
 
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 6) {
+                    VStack(alignment: .leading, spacing: 2.5) {
+                        HStack(spacing: 5) {
                             Text(track.metadata.title)
-                                .font(.body.weight(isCurrentTrack ? .semibold : .regular))
+                                .font(.subheadline.weight(isCurrentTrack ? .semibold : .medium))
                                 .foregroundStyle(isCurrentTrack ? Color.accentColor : Color.primary)
                                 .lineLimit(1)
 
@@ -74,9 +84,16 @@ struct TrackRowView: View {
                                 ContentRatingBadgeView()
                             }
 
+                            if resolvedIsDownloaded {
+                                Image(systemName: "arrow.down.circle.fill")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                                    .accessibilityLabel("Downloaded for offline playback")
+                            }
+
                             if track.preference == .liked {
                                 Image(systemName: "heart.fill")
-                                    .font(.caption2)
+                                    .font(.system(size: 10, weight: .semibold))
                                     .foregroundStyle(.pink)
                                     .accessibilityLabel("Liked")
                             }
@@ -84,14 +101,14 @@ struct TrackRowView: View {
 
                         HStack(spacing: 6) {
                             Text(subtitleText)
-                                .font(.footnote)
+                                .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
 
                             Spacer(minLength: 4)
 
                             Text(HumFormatting.duration(track.durationSeconds))
-                                .font(.caption.monospacedDigit())
+                                .font(.caption2.monospacedDigit())
                                 .foregroundStyle(.tertiary)
                         }
                     }
@@ -182,17 +199,20 @@ struct TrackRowView: View {
                 }
             } label: {
                 Image(systemName: "ellipsis")
-                    .font(.body.weight(.semibold))
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.secondary)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
             .accessibilityLabel("More options for \(track.metadata.title)")
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 2)
     }
 
     private var subtitleText: String {
+        if let subtitleOverride, !subtitleOverride.isEmpty {
+            return subtitleOverride
+        }
         let artist = HumFormatting.artistDisplay(for: track)
         if trackNumberOverride != nil {
             return artist

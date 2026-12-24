@@ -26,6 +26,8 @@ extension HumAPIClient: HumAudioAPIServicing {}
 @Observable
 public final class HumAudioEngine {
     public static let restartTrackThresholdSeconds: Double = 3.0
+    public static let anchorDriftResyncThresholdSeconds: Double = 0.04
+    public static let anchorMaxRefreshIntervalSeconds: TimeInterval = 0.5
 
     public let queue: ObservablePlaybackQueue
     public let sleepTimer: SleepTimer
@@ -35,6 +37,7 @@ public final class HumAudioEngine {
     public private(set) var isPlaying = false
     public private(set) var currentTimeSeconds: Double = 0
     public private(set) var durationSeconds: Double = 0
+    public private(set) var playbackAnchor: PlaybackTimeAnchor = .zero
     public private(set) var audioQualityTier: AudioQualityTier = .high
     public private(set) var familyMode = false
     public private(set) var activeStreamVariant: StreamAudioVariant = .original
@@ -55,6 +58,7 @@ public final class HumAudioEngine {
     private let remoteCommandController: RemoteCommandControlling?
     private let artworkCache: NowPlayingArtworkCache
     private let playEventTracker: PlayEventTracker
+    private let monotonicNow: @Sendable () -> TimeInterval
 
     private var apiService: HumAudioAPIServicing?
     private var cachedBearerToken: String?
@@ -81,12 +85,14 @@ public final class HumAudioEngine {
         nowPlayingPublisher: NowPlayingPublishing? = nil,
         remoteCommandController: RemoteCommandControlling? = nil,
         artworkCache: NowPlayingArtworkCache = NowPlayingArtworkCache(),
-        playEventTracker: PlayEventTracker = PlayEventTracker()
+        playEventTracker: PlayEventTracker = PlayEventTracker(),
+        monotonicNow: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) {
         self.queue = queue ?? ObservablePlaybackQueue()
         self.sleepTimer = sleepTimer ?? SleepTimer()
         self.dj = dj ?? DjPlaybackCoordinator()
-        self.backend = backend ?? AVQueuePlayerBackend()
+        self.monotonicNow = monotonicNow
+        self.backend = backend ?? AVQueuePlayerBackend(monotonicNow: monotonicNow)
         if let audioSession {
             self.audioSession = audioSession
         } else {
@@ -338,6 +344,13 @@ public final class HumAudioEngine {
         loadCurrentTrack(startAtSeconds: nil, autoPlay: true, preservePlaySession: false)
     }
 
+    /// Returns the monotonically interpolated playback position (in seconds) at `uptimeSeconds`
+    /// (defaults to `monotonicNow()`), advancing smoothly at 60–120Hz while playing and freezing
+    /// immediately while paused, loading, or buffering.
+    public func interpolatedPlaybackSeconds(atUptime uptimeSeconds: TimeInterval? = nil) -> Double {
+        playbackAnchor.interpolatedSeconds(atUptime: uptimeSeconds ?? monotonicNow())
+    }
+
     public func play() {
         errorMessage = nil
         guard currentTrack != nil else {
@@ -354,6 +367,13 @@ public final class HumAudioEngine {
         backend.play()
         isPlaying = true
         playbackState = .playing
+        updatePlaybackAnchor(
+            mediaSeconds: currentTimeSeconds,
+            isPlaying: true,
+            playbackRate: 1.0,
+            durationSeconds: durationSeconds,
+            force: true
+        )
         playEventTracker.onPlaying(mediaCurrentTimeSeconds: currentTimeSeconds)
         publishNowPlaying(force: true)
         updateRemoteCommands()
@@ -361,12 +381,21 @@ public final class HumAudioEngine {
 
     public func pause() {
         wasPlayingBeforeInterruption = false
+        let frozenTime = playbackState == .playing ? interpolatedPlaybackSeconds() : currentTimeSeconds
         backend.pause()
         isPlaying = false
+        currentTimeSeconds = frozenTime
         if currentTrack != nil {
             playbackState = .paused
         }
-        playEventTracker.onPause(mediaCurrentTimeSeconds: currentTimeSeconds)
+        updatePlaybackAnchor(
+            mediaSeconds: frozenTime,
+            isPlaying: false,
+            playbackRate: 0,
+            durationSeconds: durationSeconds,
+            force: true
+        )
+        playEventTracker.onPause(mediaCurrentTimeSeconds: frozenTime)
         publishNowPlaying(force: true)
         updateRemoteCommands()
     }
@@ -414,6 +443,14 @@ public final class HumAudioEngine {
         let maxSeconds = durationSeconds > 0 ? durationSeconds : max(seconds, 0)
         let clamped = min(max(0, seconds), maxSeconds)
         currentTimeSeconds = clamped
+        let activelyPlaying = playbackState == .playing
+        updatePlaybackAnchor(
+            mediaSeconds: clamped,
+            isPlaying: activelyPlaying,
+            playbackRate: activelyPlaying ? 1.0 : 0,
+            durationSeconds: durationSeconds,
+            force: true
+        )
         playEventTracker.onSeek(toMediaTimeSeconds: clamped)
         backend.seek(toSeconds: clamped)
         publishNowPlaying(force: true)
@@ -683,6 +720,7 @@ public final class HumAudioEngine {
         isPlaying = false
         currentTimeSeconds = 0
         durationSeconds = 0
+        playbackAnchor = .zero
         activeStreamVariant = .original
         activeSourceIsOffline = false
         statusNotice = nil
@@ -783,6 +821,13 @@ public final class HumAudioEngine {
                 currentTimeSeconds = max(0, startAtSeconds ?? 0)
                 durationSeconds = track.durationSeconds
                 errorMessage = nil
+                updatePlaybackAnchor(
+                    mediaSeconds: currentTimeSeconds,
+                    isPlaying: false,
+                    playbackRate: 0,
+                    durationSeconds: durationSeconds,
+                    force: true
+                )
 
                 if !preservePlaySession {
                     _ = playEventTracker.beginTrack(
@@ -893,11 +938,22 @@ public final class HumAudioEngine {
         )
         backend.setPauseAtItemEnd(false)
         backend.setPrebufferedNext(descriptor)
-        prewarmRemoteTrackIfNeeded(track: nextTrack, source: nextSource)
+        if nextTrack.id != currentTrack?.id {
+            prewarmRemoteTrackIfNeeded(track: nextTrack, source: nextSource)
+        } else if let manualNextId = queue.state.nextTrackId(reason: .manual),
+                  manualNextId != currentTrack?.id,
+                  let manualNextTrack = queue.track(forId: manualNextId)
+        {
+            let manualNextSource = resolvePlaybackSource(for: manualNextTrack)
+            if manualNextSource.isPlayable {
+                prewarmRemoteTrackIfNeeded(track: manualNextTrack, source: manualNextSource)
+            }
+        }
     }
 
     private func prewarmRemoteTrackIfNeeded(track: Track, source: ResolvedPlaybackSource) {
         guard case let .remoteStream(_, _, effectiveQuality, variant) = source,
+              effectiveQuality != .direct,
               let apiService
         else {
             return
@@ -945,30 +1001,75 @@ public final class HumAudioEngine {
     private func handleBackendEvent(_ event: QueuePlayerEvent) {
         switch event {
         case let .statusChanged(status):
+            let wasActivelyPlaying = playbackState == .playing
             playbackState = status
             switch status {
             case .playing:
                 isPlaying = true
+                updatePlaybackAnchor(
+                    mediaSeconds: currentTimeSeconds,
+                    isPlaying: true,
+                    playbackRate: 1.0,
+                    durationSeconds: durationSeconds,
+                    force: true
+                )
                 playEventTracker.onPlaying(mediaCurrentTimeSeconds: currentTimeSeconds)
             case .buffering, .loading:
-                playEventTracker.onBuffering(mediaCurrentTimeSeconds: currentTimeSeconds)
+                let frozen = wasActivelyPlaying ? interpolatedPlaybackSeconds() : currentTimeSeconds
+                updatePlaybackAnchor(
+                    mediaSeconds: frozen,
+                    isPlaying: false,
+                    playbackRate: 0,
+                    durationSeconds: durationSeconds,
+                    force: true
+                )
+                playEventTracker.onBuffering(mediaCurrentTimeSeconds: frozen)
             case .paused:
+                let frozen = wasActivelyPlaying ? interpolatedPlaybackSeconds() : currentTimeSeconds
                 isPlaying = false
+                currentTimeSeconds = frozen
+                updatePlaybackAnchor(
+                    mediaSeconds: frozen,
+                    isPlaying: false,
+                    playbackRate: 0,
+                    durationSeconds: durationSeconds,
+                    force: true
+                )
                 if !isInAudioInterruption {
-                    playEventTracker.onPause(mediaCurrentTimeSeconds: currentTimeSeconds)
+                    playEventTracker.onPause(mediaCurrentTimeSeconds: frozen)
                 }
-            case .idle, .failed:
+            case .idle:
                 isPlaying = false
+                playbackAnchor = .zero
+            case .failed:
+                isPlaying = false
+                updatePlaybackAnchor(
+                    mediaSeconds: currentTimeSeconds,
+                    isPlaying: false,
+                    playbackRate: 0,
+                    durationSeconds: durationSeconds,
+                    force: true
+                )
             }
             publishNowPlaying(force: true)
             updateRemoteCommands()
 
-        case let .timeUpdated(currentTime, duration, playbackRate):
+        case let .timeUpdated(currentTime, duration, playbackRate, anchor):
             currentTimeSeconds = currentTime
             if duration.isFinite && duration > 0 {
                 durationSeconds = duration
                 playEventTracker.setTrackDuration(duration)
             }
+            let activelyPlaying = playbackState == .playing && (anchor.isPlaying || playbackRate > 0)
+            let effectiveRate = activelyPlaying ? (playbackRate > 0 ? playbackRate : 1.0) : 0.0
+            updatePlaybackAnchor(
+                mediaSeconds: currentTime,
+                isPlaying: activelyPlaying,
+                playbackRate: effectiveRate,
+                durationSeconds: durationSeconds,
+                uptimeSeconds: anchor.anchorUptimeSeconds,
+                force: false
+            )
             playEventTracker.onTimeUpdate(
                 mediaCurrentTimeSeconds: currentTime,
                 isPaused: !isPlaying,
@@ -994,6 +1095,13 @@ public final class HumAudioEngine {
             playbackState = .failed
             isPlaying = false
             errorMessage = message
+            updatePlaybackAnchor(
+                mediaSeconds: currentTimeSeconds,
+                isPlaying: false,
+                playbackRate: 0,
+                durationSeconds: durationSeconds,
+                force: true
+            )
             playEventTracker.onPause(mediaCurrentTimeSeconds: currentTimeSeconds)
             publishNowPlaying(force: true)
             updateRemoteCommands()
@@ -1044,6 +1152,13 @@ public final class HumAudioEngine {
                 currentTimeSeconds = 0
                 playbackState = .paused
                 isPlaying = false
+                updatePlaybackAnchor(
+                    mediaSeconds: 0,
+                    isPlaying: false,
+                    playbackRate: 0,
+                    durationSeconds: durationSeconds,
+                    force: true
+                )
                 publishNowPlaying(force: true)
                 updateRemoteCommands()
             }
@@ -1075,6 +1190,13 @@ public final class HumAudioEngine {
                 backend.play()
                 isPlaying = true
                 playbackState = .playing
+                updatePlaybackAnchor(
+                    mediaSeconds: 0,
+                    isPlaying: true,
+                    playbackRate: 1.0,
+                    durationSeconds: durationSeconds,
+                    force: true
+                )
                 playEventTracker.onPlaying(mediaCurrentTimeSeconds: 0)
                 syncPrebufferedNextItem()
                 publishNowPlaying(force: true)
@@ -1097,6 +1219,13 @@ public final class HumAudioEngine {
             backend.setPrebufferedNext(nil)
             isPlaying = false
             playbackState = .paused
+            updatePlaybackAnchor(
+                mediaSeconds: endTimeSeconds,
+                isPlaying: false,
+                playbackRate: 0,
+                durationSeconds: durationSeconds,
+                force: true
+            )
             publishNowPlaying(force: true)
             updateRemoteCommands()
             return
@@ -1144,6 +1273,13 @@ public final class HumAudioEngine {
         durationSeconds = track.durationSeconds
         isPlaying = true
         playbackState = .playing
+        updatePlaybackAnchor(
+            mediaSeconds: 0,
+            isPlaying: true,
+            playbackRate: 1.0,
+            durationSeconds: durationSeconds,
+            force: true
+        )
         _ = playEventTracker.beginTrack(
             trackId: track.id,
             durationSeconds: track.durationSeconds
@@ -1169,9 +1305,18 @@ public final class HumAudioEngine {
             isInAudioInterruption = true
             playEventTracker.onInterruptionBegan(mediaCurrentTimeSeconds: currentTimeSeconds)
             if isPlaying {
+                let frozenTime = playbackState == .playing ? interpolatedPlaybackSeconds() : currentTimeSeconds
                 backend.pause()
                 isPlaying = false
+                currentTimeSeconds = frozenTime
                 playbackState = .paused
+                updatePlaybackAnchor(
+                    mediaSeconds: frozenTime,
+                    isPlaying: false,
+                    playbackRate: 0,
+                    durationSeconds: durationSeconds,
+                    force: true
+                )
                 publishNowPlaying(force: true)
                 updateRemoteCommands()
             }
@@ -1189,6 +1334,13 @@ public final class HumAudioEngine {
                 backend.play()
                 isPlaying = true
                 playbackState = .playing
+                updatePlaybackAnchor(
+                    mediaSeconds: currentTimeSeconds,
+                    isPlaying: true,
+                    playbackRate: 1.0,
+                    durationSeconds: durationSeconds,
+                    force: true
+                )
                 playEventTracker.onPlaying(mediaCurrentTimeSeconds: currentTimeSeconds)
                 publishNowPlaying(force: true)
                 updateRemoteCommands()
@@ -1230,13 +1382,22 @@ public final class HumAudioEngine {
 
     private func handleSleepTimerExpired(_ reason: SleepTimerExpirationReason) {
         wasPlayingBeforeInterruption = false
+        let frozenTime = playbackState == .playing ? interpolatedPlaybackSeconds() : currentTimeSeconds
         backend.pause()
         backend.setPrebufferedNext(nil)
         isPlaying = false
+        currentTimeSeconds = frozenTime
         if currentTrack != nil {
             playbackState = .paused
         }
-        playEventTracker.onPause(mediaCurrentTimeSeconds: currentTimeSeconds)
+        updatePlaybackAnchor(
+            mediaSeconds: frozenTime,
+            isPlaying: false,
+            playbackRate: 0,
+            durationSeconds: durationSeconds,
+            force: true
+        )
+        playEventTracker.onPause(mediaCurrentTimeSeconds: frozenTime)
         statusNotice = reason.noticeMessage
         publishNowPlaying(force: true)
         updateRemoteCommands()
@@ -1413,10 +1574,45 @@ public final class HumAudioEngine {
         isPlaying = false
         currentTimeSeconds = 0
         durationSeconds = 0
+        playbackAnchor = .zero
         activeStreamVariant = .original
         activeSourceIsOffline = false
         nowPlayingPublisher?.clear()
         remoteCommandController?.update(configuration: .disabled)
+    }
+
+    private func updatePlaybackAnchor(
+        mediaSeconds: Double,
+        isPlaying: Bool,
+        playbackRate: Double,
+        durationSeconds: Double,
+        uptimeSeconds: TimeInterval? = nil,
+        force: Bool
+    ) {
+        let nowUptime = uptimeSeconds ?? monotonicNow()
+        let next = PlaybackTimeAnchor(
+            anchorMediaSeconds: mediaSeconds,
+            anchorUptimeSeconds: nowUptime,
+            isPlaying: isPlaying,
+            playbackRate: isPlaying ? (playbackRate > 0 ? playbackRate : 1.0) : 0,
+            durationSeconds: durationSeconds
+        )
+        if !force {
+            let projected = playbackAnchor.interpolatedSeconds(atUptime: nowUptime)
+            let drift = abs(next.anchorMediaSeconds - projected)
+            let elapsedSinceAnchor = nowUptime - playbackAnchor.anchorUptimeSeconds
+            let samePlayState = playbackAnchor.isPlaying == next.isPlaying
+                && abs(playbackAnchor.playbackRate - next.playbackRate) <= 0.001
+                && abs(playbackAnchor.durationSeconds - next.durationSeconds) <= 0.1
+            if samePlayState
+                && drift < Self.anchorDriftResyncThresholdSeconds
+                && elapsedSinceAnchor >= 0
+                && elapsedSinceAnchor < Self.anchorMaxRefreshIntervalSeconds
+            {
+                return
+            }
+        }
+        playbackAnchor = next
     }
 
     private func recordHandledEndedDescriptor(_ id: UUID) {

@@ -16,6 +16,20 @@ export const LyricsSourceSchema = z.enum(["embedded", "sidecar", "lrclib", "manu
 export type LyricsSource = z.infer<typeof LyricsSourceSchema>;
 
 export const MAX_LYRICS_TEXT_BYTES = 512 * 1024;
+export const LYRICS_SYNC_OFFSET_STEP_MS = 250;
+export const MIN_LYRICS_SYNC_OFFSET_MS = -5000;
+export const MAX_LYRICS_SYNC_OFFSET_MS = 5000;
+
+export const LyricsSyncOffsetMsSchema = z
+  .int()
+  .min(MIN_LYRICS_SYNC_OFFSET_MS)
+  .max(MAX_LYRICS_SYNC_OFFSET_MS);
+
+export const PatchTrackLyricsOffsetInputSchema = z.strictObject({
+  syncOffsetMs: LyricsSyncOffsetMsSchema,
+});
+
+export type PatchTrackLyricsOffsetInput = z.infer<typeof PatchTrackLyricsOffsetInputSchema>;
 
 export const SaveTrackLyricsSourceSchema = z.enum(["manual", "lrclib"]);
 export type SaveTrackLyricsSource = z.infer<typeof SaveTrackLyricsSourceSchema>;
@@ -80,6 +94,7 @@ export type Lyrics =
       readonly syncedLrc: string | null;
       readonly syncedLines: readonly SyncedLyricLine[];
       readonly hasWordTimings: boolean;
+      readonly syncOffsetMs?: number | undefined;
       readonly fetchedAt: string;
     }
   | {
@@ -103,6 +118,7 @@ export const LyricsSchema: z.ZodType<Lyrics> = z
       syncedLrc: z.string().nullable(),
       syncedLines: z.array(SyncedLyricLineSchema),
       hasWordTimings: z.boolean(),
+      syncOffsetMs: LyricsSyncOffsetMsSchema.optional(),
       fetchedAt: IsoDateTimeSchema,
     }),
     z.strictObject({

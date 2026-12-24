@@ -69,4 +69,13 @@ export {
 export {
   DEFAULT_MAX_TRANSCODE_CACHE_BYTES,
   DEFAULT_TRANSCODE_TIMEOUT_MS,
+  type PrewarmArtifactResult,
+  type PrewarmCachedArtifactResult,
+  type PrewarmWarmingArtifactResult,
+  type TranscodeArtifactRequest,
+  type TranscodeArtifactResult,
+  TranscodeCache,
+  type TranscodeCacheOptions,
+  type TranscodeCacheStats,
+  computeTranscodeCacheKey,
 } from "./transcode-cache.js";

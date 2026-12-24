@@ -1,5 +1,7 @@
 import {
   accountSessionsTable,
+  artistMediaTable,
+  artistSimilarArtistsTable,
   artistTopTracksTable,
   cleanVariantsTable,
   djFeedbackTable,
@@ -32,6 +34,8 @@ import {
 
 export {
   accountSessionsTable,
+  artistMediaTable,
+  artistSimilarArtistsTable,
   artistTopTracksTable,
   artworkTable,
   cleanVariantsTable,
@@ -83,6 +87,8 @@ export const humSchema = {
   trackEqOverridesTable,
   trackAudioAnalysisTable,
   playEventsTable,
+  artistMediaTable,
+  artistSimilarArtistsTable,
   artistTopTracksTable,
   cleanVariantsTable,
   metadataCleanupBatchesTable,

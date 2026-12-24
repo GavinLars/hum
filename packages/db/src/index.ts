@@ -29,6 +29,16 @@ export type {
   SetProfileCredentialsInput,
 } from "./repositories/account-repository.js";
 export type {
+  ApplyArtistMediaOverridePatch,
+  ArtistMediaRecord,
+  ArtistMediaRepository,
+  OwnedArtistMediaProfile,
+  OwnedSimilarArtistRecord,
+  ReplaceSimilarArtistsInput,
+  UpsertArtistMediaInput,
+  UpsertEnrichedArtistMediaResult,
+} from "./repositories/artist-media-repository.js";
+export type {
   ArtistTopTracksCacheRecord,
   ArtistTopTracksRepository,
   ReplaceArtistTopTracksInput,

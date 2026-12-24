@@ -51,10 +51,11 @@ struct AlbumsListView: View {
                                         cache: artworkCache,
                                         fetcher: fetcher,
                                         size: proxy.size.width,
-                                        cornerRadius: 12
+                                        cornerRadius: 14
                                     )
                                 }
                                 .aspectRatio(1, contentMode: .fit)
+                                .shadow(color: .black.opacity(0.28), radius: 10, x: 0, y: 5)
 
                                 Text(album.album)
                                     .font(.subheadline.weight(.semibold))

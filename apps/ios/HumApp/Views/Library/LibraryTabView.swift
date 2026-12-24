@@ -2,9 +2,10 @@ import HumKit
 import SwiftUI
 
 /// Tab 2 — Library & Universal Search:
-/// - Native `.searchable` Universal Search (`GET /api/search`) returning Tracks, Artists, Albums, and Playlists.
-/// - Browse links for Liked Tracks, Artists, and Albums.
-/// - Cursor-paginated All Tracks (`LazyVStack` infinite scroll — never loading the entire library at once).
+/// - Native `.searchable` Universal Search (`GET /api/search`) returning Tracks, Artists (with circular
+///   real portraits), Albums, Playlists, Smart Playlists, and Vibes.
+/// - Liquid Glass browse links for Liked Tracks, Artists, and Albums.
+/// - Cursor-paginated All Tracks (`LazyVStack` infinite scroll) with tight Apple Music-grade row density.
 struct LibraryTabView: View {
     let viewModel: LibraryViewModel
     let audioEngine: HumAudioEngine
@@ -51,7 +52,7 @@ struct LibraryTabView: View {
     // MARK: - Default Library Browse
 
     private var libraryBrowseContent: some View {
-        LazyVStack(alignment: .leading, spacing: 20) {
+        LazyVStack(alignment: .leading, spacing: 22) {
             VStack(spacing: 0) {
                 browseRow(
                     title: "Liked Tracks",
@@ -59,14 +60,18 @@ struct LibraryTabView: View {
                     tint: .pink,
                     route: .likedTracks
                 )
-                Divider().padding(.leading, 56)
+                Divider()
+                    .overlay(HumTheme.subtleDivider)
+                    .padding(.leading, 58)
                 browseRow(
                     title: "Artists",
                     systemImage: "music.mic",
                     tint: .purple,
                     route: .artistsList
                 )
-                Divider().padding(.leading, 56)
+                Divider()
+                    .overlay(HumTheme.subtleDivider)
+                    .padding(.leading, 58)
                 browseRow(
                     title: "Albums",
                     systemImage: "square.stack.fill",
@@ -74,41 +79,46 @@ struct LibraryTabView: View {
                     route: .albumsList
                 )
             }
-            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .padding(.horizontal, 16)
+            .humGlassCard(cornerRadius: HumTheme.cardRadius)
+            .padding(.horizontal, HumTheme.horizontalPadding)
 
-            // All Tracks Header & Sort Picker
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("All Tracks")
-                        .font(.title3.weight(.bold))
-                    if viewModel.tracksTotalCount > 0 {
-                        Text(HumFormatting.trackCountLabel(viewModel.tracksTotalCount))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                Spacer()
-
+            // All Tracks Header & Glass Sort Pill
+            HumSectionHeader(
+                title: "All Tracks",
+                subtitle: viewModel.tracksTotalCount > 0
+                    ? HumFormatting.trackCountLabel(viewModel.tracksTotalCount)
+                    : nil
+            ) {
                 Menu {
                     sortOptionButton("Recently Added", sortBy: .addedAt, direction: .desc)
                     sortOptionButton("Title (A–Z)", sortBy: .title, direction: .asc)
                     sortOptionButton("Artist (A–Z)", sortBy: .artist, direction: .asc)
                     sortOptionButton("Most Played", sortBy: .playCount, direction: .desc)
                 } label: {
-                    Label(currentSortLabel, systemImage: "arrow.up.arrow.down")
-                        .font(.subheadline.weight(.medium))
-                        .frame(minHeight: 44)
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.up.arrow.down")
+                            .font(.caption.weight(.semibold))
+                        Text(currentSortLabel)
+                            .font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 36)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay {
+                        Capsule()
+                            .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
             }
-            .padding(.horizontal, 16)
 
             if let error = viewModel.tracksError {
                 Text(error)
                     .font(.footnote)
                     .foregroundStyle(.orange)
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, HumTheme.horizontalPadding)
             }
 
             if viewModel.tracks.isEmpty && viewModel.isLoadingTracks {
@@ -140,7 +150,7 @@ struct LibraryTabView: View {
                             },
                             actions: makeTrackActions(track)
                         )
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, HumTheme.horizontalPadding)
                         .onAppear {
                             Task {
                                 await viewModel.loadNextTracksPageIfNeeded(currentTrackId: track.id)
@@ -148,7 +158,8 @@ struct LibraryTabView: View {
                         }
 
                         Divider()
-                            .padding(.leading, 76)
+                            .overlay(HumTheme.subtleDivider)
+                            .padding(.leading, 73)
                     }
 
                     if viewModel.isLoadingMoreTracks {
@@ -159,18 +170,30 @@ struct LibraryTabView: View {
                 }
             }
         }
-        .padding(.vertical, 12)
+        .padding(.top, 8)
+        .padding(.bottom, 20)
     }
 
     // MARK: - Universal Search Results
 
     private var searchResultsContent: some View {
-        LazyVStack(alignment: .leading, spacing: 20) {
+        LazyVStack(alignment: .leading, spacing: 22) {
             if let error = viewModel.searchError {
                 Text(error)
                     .font(.footnote)
                     .foregroundStyle(.orange)
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, HumTheme.horizontalPadding)
+            }
+
+            if viewModel.isSearching && viewModel.searchResult != nil {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("Updating results…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, HumTheme.horizontalPadding)
             }
 
             if viewModel.isSearching && viewModel.searchResult == nil {
@@ -191,9 +214,7 @@ struct LibraryTabView: View {
                 } else {
                     if !result.tracks.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("Tracks")
-                                .font(.headline)
-                                .padding(.horizontal, 16)
+                            HumSectionHeader(title: "Tracks")
 
                             LazyVStack(spacing: 0) {
                                 ForEach(result.tracks) { track in
@@ -212,8 +233,13 @@ struct LibraryTabView: View {
                                         },
                                         actions: makeTrackActions(track)
                                     )
-                                    .padding(.horizontal, 16)
-                                    Divider().padding(.leading, 76)
+                                    .padding(.horizontal, HumTheme.horizontalPadding)
+
+                                    if track.id != result.tracks.last?.id {
+                                        Divider()
+                                            .overlay(HumTheme.subtleDivider)
+                                            .padding(.leading, 73)
+                                    }
                                 }
                             }
                         }
@@ -221,51 +247,54 @@ struct LibraryTabView: View {
 
                     if !result.artists.isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
-                            Text("Artists")
-                                .font(.headline)
-                                .padding(.horizontal, 16)
+                            HumSectionHeader(title: "Artists")
 
-                            ForEach(result.artists, id: \.artist) { artist in
-                                Button {
-                                    onNavigate(.artist(name: artist.artist))
-                                } label: {
-                                    HStack(spacing: 12) {
-                                        ArtworkImageView(
-                                            artworkHash: artist.artworkHash,
-                                            cache: artworkCache,
-                                            fetcher: fetcher,
-                                            size: 46,
-                                            cornerRadius: 23,
-                                            fallbackSystemImage: "music.mic"
-                                        )
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(artist.artist)
-                                                .font(.body.weight(.medium))
-                                                .foregroundStyle(.primary)
-                                                .lineLimit(1)
-                                            Text("\(HumFormatting.albumCountLabel(artist.albumCount)) · \(HumFormatting.trackCountLabel(artist.trackCount))")
-                                                .font(.caption)
-                                                .foregroundStyle(.secondary)
+                            VStack(spacing: 0) {
+                                ForEach(result.artists, id: \.artist) { artist in
+                                    Button {
+                                        onNavigate(.artist(name: artist.artist))
+                                    } label: {
+                                        HStack(spacing: 12) {
+                                            ArtistPortraitView(
+                                                artistName: artist.artist,
+                                                fallbackArtworkHash: artist.artworkHash,
+                                                cache: artworkCache,
+                                                fetcher: fetcher,
+                                                size: 48
+                                            )
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(artist.artist)
+                                                    .font(.subheadline.weight(.semibold))
+                                                    .foregroundStyle(.primary)
+                                                    .lineLimit(1)
+                                                Text("\(HumFormatting.albumCountLabel(artist.albumCount)) · \(HumFormatting.trackCountLabel(artist.trackCount))")
+                                                    .font(.caption)
+                                                    .foregroundStyle(.secondary)
+                                            }
+                                            Spacer()
+                                            Image(systemName: "chevron.right")
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundStyle(.tertiary)
                                         }
-                                        Spacer()
-                                        Image(systemName: "chevron.right")
-                                            .font(.caption.weight(.semibold))
-                                            .foregroundStyle(.tertiary)
+                                        .frame(minHeight: 56)
+                                        .padding(.horizontal, HumTheme.horizontalPadding)
+                                        .contentShape(Rectangle())
                                     }
-                                    .frame(minHeight: 52)
-                                    .padding(.horizontal, 16)
-                                    .contentShape(Rectangle())
+                                    .buttonStyle(.plain)
+
+                                    if artist.artist != result.artists.last?.artist {
+                                        Divider()
+                                            .overlay(HumTheme.subtleDivider)
+                                            .padding(.leading, 76)
+                                    }
                                 }
-                                .buttonStyle(.plain)
                             }
                         }
                     }
 
                     if !result.albums.isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
-                            Text("Albums")
-                                .font(.headline)
-                                .padding(.horizontal, 16)
+                            HumSectionHeader(title: "Albums")
 
                             ScrollView(.horizontal, showsIndicators: false) {
                                 LazyHStack(spacing: 14) {
@@ -283,9 +312,10 @@ struct LibraryTabView: View {
                                                     artworkHash: album.artworkHash,
                                                     cache: artworkCache,
                                                     fetcher: fetcher,
-                                                    size: 132,
-                                                    cornerRadius: 10
+                                                    size: 136,
+                                                    cornerRadius: 12
                                                 )
+                                                .shadow(color: .black.opacity(0.26), radius: 8, x: 0, y: 4)
                                                 Text(album.album)
                                                     .font(.subheadline.weight(.semibold))
                                                     .foregroundStyle(.primary)
@@ -295,21 +325,19 @@ struct LibraryTabView: View {
                                                     .foregroundStyle(.secondary)
                                                     .lineLimit(1)
                                             }
-                                            .frame(width: 132, alignment: .leading)
+                                            .frame(width: 136, alignment: .leading)
                                         }
                                         .buttonStyle(.plain)
                                     }
                                 }
-                                .padding(.horizontal, 16)
+                                .padding(.horizontal, HumTheme.horizontalPadding)
                             }
                         }
                     }
 
                     if !result.playlists.isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
-                            Text("Playlists")
-                                .font(.headline)
-                                .padding(.horizontal, 16)
+                            HumSectionHeader(title: "Playlists")
 
                             ForEach(result.playlists) { playlist in
                                 Button {
@@ -321,11 +349,11 @@ struct LibraryTabView: View {
                                             cache: artworkCache,
                                             fetcher: fetcher,
                                             size: 46,
-                                            cornerRadius: 8
+                                            cornerRadius: 10
                                         )
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(playlist.name)
-                                                .font(.body.weight(.medium))
+                                                .font(.subheadline.weight(.semibold))
                                                 .foregroundStyle(.primary)
                                                 .lineLimit(1)
                                             Text(HumFormatting.trackCountLabel(playlist.trackCount))
@@ -337,8 +365,8 @@ struct LibraryTabView: View {
                                             .font(.caption.weight(.semibold))
                                             .foregroundStyle(.tertiary)
                                     }
-                                    .frame(minHeight: 52)
-                                    .padding(.horizontal, 16)
+                                    .frame(minHeight: 54)
+                                    .padding(.horizontal, HumTheme.horizontalPadding)
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
@@ -348,9 +376,7 @@ struct LibraryTabView: View {
 
                     if !result.smartPlaylists.isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
-                            Text("Smart Playlists")
-                                .font(.headline)
-                                .padding(.horizontal, 16)
+                            HumSectionHeader(title: "Smart Playlists")
 
                             ForEach(result.smartPlaylists) { smart in
                                 Button {
@@ -358,12 +384,12 @@ struct LibraryTabView: View {
                                 } label: {
                                     HStack(spacing: 12) {
                                         Image(systemName: "wand.and.stars")
-                                            .font(.title3)
+                                            .font(.body.weight(.semibold))
                                             .foregroundStyle(.tint)
-                                            .frame(width: 40, height: 40)
-                                            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 8))
+                                            .frame(width: 42, height: 42)
+                                            .background(HumTheme.elevatedSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                                         Text(smart.name)
-                                            .font(.body.weight(.medium))
+                                            .font(.subheadline.weight(.semibold))
                                             .foregroundStyle(.primary)
                                         Spacer()
                                         Image(systemName: "chevron.right")
@@ -371,7 +397,7 @@ struct LibraryTabView: View {
                                             .foregroundStyle(.tertiary)
                                     }
                                     .frame(minHeight: 50)
-                                    .padding(.horizontal, 16)
+                                    .padding(.horizontal, HumTheme.horizontalPadding)
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
@@ -381,9 +407,7 @@ struct LibraryTabView: View {
 
                     if !result.vibes.isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
-                            Text("Vibes")
-                                .font(.headline)
-                                .padding(.horizontal, 16)
+                            HumSectionHeader(title: "Vibes")
 
                             ForEach(result.vibes) { vibe in
                                 Button {
@@ -393,18 +417,18 @@ struct LibraryTabView: View {
                                         Image(systemName: vibe.icon.systemImageName)
                                             .font(.body.weight(.semibold))
                                             .foregroundStyle(.white)
-                                            .frame(width: 40, height: 40)
+                                            .frame(width: 42, height: 42)
                                             .background(
                                                 LinearGradient(
                                                     colors: vibe.coverPreset.gradientColors,
                                                     startPoint: .topLeading,
                                                     endPoint: .bottomTrailing
                                                 ),
-                                                in: RoundedRectangle(cornerRadius: 8)
+                                                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                                             )
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(vibe.label)
-                                                .font(.body.weight(.medium))
+                                                .font(.subheadline.weight(.semibold))
                                                 .foregroundStyle(.primary)
                                             Text(vibe.subtitle)
                                                 .font(.caption)
@@ -417,7 +441,7 @@ struct LibraryTabView: View {
                                             .foregroundStyle(.tertiary)
                                     }
                                     .frame(minHeight: 50)
-                                    .padding(.horizontal, 16)
+                                    .padding(.horizontal, HumTheme.horizontalPadding)
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
@@ -427,7 +451,8 @@ struct LibraryTabView: View {
                 }
             }
         }
-        .padding(.vertical, 12)
+        .padding(.top, 8)
+        .padding(.bottom, 20)
     }
 
     // MARK: - Helpers
@@ -441,11 +466,12 @@ struct LibraryTabView: View {
         Button {
             onNavigate(route)
         } label: {
-            HStack(spacing: 14) {
+            HStack(spacing: 13) {
                 Image(systemName: systemImage)
-                    .font(.body.weight(.semibold))
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(tint)
-                    .frame(width: 28)
+                    .frame(width: 30, height: 30)
+                    .background(tint.opacity(0.16), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
 
                 Text(title)
                     .font(.body.weight(.medium))
@@ -454,10 +480,10 @@ struct LibraryTabView: View {
                 Spacer()
 
                 Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
+                    .font(.caption.weight(.bold))
                     .foregroundStyle(.tertiary)
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 14)
             .frame(minHeight: 52)
             .contentShape(Rectangle())
         }

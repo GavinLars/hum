@@ -3,6 +3,7 @@ import {
   LyricsSchema,
   type LyricsSource,
   LyricsSourceSchema,
+  LyricsSyncOffsetMsSchema,
   parseLrc,
 } from "@hum/domain";
 import { eq } from "drizzle-orm";
@@ -62,6 +63,7 @@ const UpsertTrackLyricsInputSchema: z.ZodType<UpsertTrackLyricsInput> = z
 export interface LyricsRepository {
   getByTrackId(trackId: string): Lyrics | null;
   upsert(input: UpsertTrackLyricsInput): Lyrics;
+  setSyncOffsetMs(trackId: string, syncOffsetMs: number): Lyrics | null;
   deleteByTrackId(trackId: string): boolean;
 }
 
@@ -115,6 +117,7 @@ function rowToLyrics(row: typeof trackLyricsTable.$inferSelect): Lyrics {
     syncedLrc: row.syncedLrc,
     syncedLines,
     hasWordTimings,
+    syncOffsetMs: row.syncOffsetMs,
     fetchedAt: row.fetchedAt,
   });
 }
@@ -147,6 +150,7 @@ export function createLyricsRepository(db: NodeSQLiteDatabase<HumSchema>): Lyric
               syncedLrc: null,
               status: "not_found",
               fetchedAt,
+              syncOffsetMs: 0,
             }
           : {
               trackId: parsed.trackId,
@@ -155,6 +159,7 @@ export function createLyricsRepository(db: NodeSQLiteDatabase<HumSchema>): Lyric
               syncedLrc: normalizeOptionalText(parsed.syncedLrc),
               status: "found",
               fetchedAt,
+              syncOffsetMs: 0,
             };
 
       try {
@@ -168,6 +173,7 @@ export function createLyricsRepository(db: NodeSQLiteDatabase<HumSchema>): Lyric
               syncedLrc: record.syncedLrc,
               status: record.status,
               fetchedAt: record.fetchedAt,
+              syncOffsetMs: record.syncOffsetMs,
             },
           })
           .run();
@@ -197,6 +203,33 @@ export function createLyricsRepository(db: NodeSQLiteDatabase<HumSchema>): Lyric
         );
       }
       return rowToLyrics(persisted);
+    },
+
+    setSyncOffsetMs(trackId: string, syncOffsetMs: number): Lyrics | null {
+      const validTrackId = parseOrThrow(NonEmptyIdSchema, trackId, "Invalid Track id");
+      const validOffsetMs = parseOrThrow(
+        LyricsSyncOffsetMsSchema,
+        syncOffsetMs,
+        "Invalid Lyrics syncOffsetMs",
+      );
+      const existing = db
+        .select()
+        .from(trackLyricsTable)
+        .where(eq(trackLyricsTable.trackId, validTrackId))
+        .get();
+      if (!existing || existing.status !== "found") {
+        return null;
+      }
+      db.update(trackLyricsTable)
+        .set({ syncOffsetMs: validOffsetMs })
+        .where(eq(trackLyricsTable.trackId, validTrackId))
+        .run();
+      const updated = db
+        .select()
+        .from(trackLyricsTable)
+        .where(eq(trackLyricsTable.trackId, validTrackId))
+        .get();
+      return updated ? rowToLyrics(updated) : null;
     },
 
     deleteByTrackId(trackId: string): boolean {

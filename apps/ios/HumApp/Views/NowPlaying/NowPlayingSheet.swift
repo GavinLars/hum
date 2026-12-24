@@ -8,6 +8,8 @@ import UIKit
 /// route switching, live time-synced Lyrics, interactive Queue (`FlowOrder`), and `SleepTimer`.
 struct NowPlayingSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let audioEngine: HumAudioEngine
     let artworkCache: ArtworkCache
@@ -22,7 +24,8 @@ struct NowPlayingSheet: View {
     @State private var isShowingLyrics = false
     @State private var isQueuePresented = false
     @State private var isSleepTimerPresented = false
-    @State private var ambientColor: Color = ArtworkAmbientColor.defaultAccent
+    @State private var ambientPalette: ArtworkAmbientPalette = .default
+    @State private var ambientDriftPhase = false
 
     var body: some View {
         ZStack {
@@ -56,7 +59,22 @@ struct NowPlayingSheet: View {
         .preferredColorScheme(.dark)
         .presentationDragIndicator(.visible)
         .task(id: audioEngine.currentTrack?.artworkHash) {
-            await updateAmbientColor(forHash: audioEngine.currentTrack?.artworkHash)
+            await updateAmbientPalette(forHash: audioEngine.currentTrack?.artworkHash)
+        }
+        .onAppear {
+            updateAmbientDrift(isPlaying: audioEngine.isPlaying)
+        }
+        .onDisappear {
+            ambientDriftPhase = false
+        }
+        .onChange(of: audioEngine.isPlaying) { _, playing in
+            updateAmbientDrift(isPlaying: playing)
+        }
+        .onChange(of: scenePhase) { _, _ in
+            updateAmbientDrift(isPlaying: audioEngine.isPlaying)
+        }
+        .onChange(of: reduceMotion) { _, _ in
+            updateAmbientDrift(isPlaying: audioEngine.isPlaying)
         }
         .task(id: audioEngine.currentTrack?.id) {
             if isShowingLyrics, let trackId = audioEngine.currentTrack?.id {
@@ -85,17 +103,41 @@ struct NowPlayingSheet: View {
     // MARK: - Ambient Backdrop
 
     private var ambientBackdrop: some View {
-        LinearGradient(
-            colors: [
-                ambientColor,
-                ambientColor.opacity(0.65),
-                Color(red: 0.06, green: 0.07, blue: 0.10),
-            ],
-            startPoint: .top,
-            endPoint: .bottom
-        )
+        ZStack {
+            LinearGradient(
+                colors: [
+                    ambientPalette.primary,
+                    ambientPalette.deep,
+                    Color(red: 0.04, green: 0.045, blue: 0.07),
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+
+            RadialGradient(
+                colors: [
+                    ambientPalette.primary.opacity(0.68),
+                    ambientPalette.primary.opacity(0.18),
+                    .clear,
+                ],
+                center: ambientDriftPhase ? UnitPoint(x: 0.22, y: 0.14) : UnitPoint(x: 0.34, y: 0.22),
+                startRadius: 20,
+                endRadius: 380
+            )
+
+            RadialGradient(
+                colors: [
+                    ambientPalette.secondary.opacity(0.62),
+                    ambientPalette.secondary.opacity(0.14),
+                    .clear,
+                ],
+                center: ambientDriftPhase ? UnitPoint(x: 0.84, y: 0.62) : UnitPoint(x: 0.70, y: 0.50),
+                startRadius: 24,
+                endRadius: 340
+            )
+        }
         .ignoresSafeArea()
-        .animation(.easeInOut(duration: 0.45), value: ambientColor)
+        .animation(.easeInOut(duration: 0.55), value: ambientPalette)
     }
 
     // MARK: - Header Bar
@@ -198,9 +240,20 @@ struct NowPlayingSheet: View {
                     size: max(180, artSize),
                     cornerRadius: 18
                 )
-                .scaleEffect(audioEngine.isPlaying ? 1.0 : 0.92)
-                .shadow(color: .black.opacity(0.45), radius: 22, x: 0, y: 12)
-                .animation(.spring(response: 0.35, dampingFraction: 0.78), value: audioEngine.isPlaying)
+                .scaleEffect(audioEngine.isPlaying ? 1.0 : 0.86)
+                .shadow(
+                    color: ambientPalette.primary.opacity(audioEngine.isPlaying ? 0.42 : 0.16),
+                    radius: audioEngine.isPlaying ? 26 : 10,
+                    x: 0,
+                    y: audioEngine.isPlaying ? 10 : 4
+                )
+                .shadow(
+                    color: .black.opacity(audioEngine.isPlaying ? 0.54 : 0.32),
+                    radius: audioEngine.isPlaying ? 28 : 12,
+                    x: 0,
+                    y: audioEngine.isPlaying ? 16 : 6
+                )
+                .animation(.spring(response: 0.42, dampingFraction: 0.72), value: audioEngine.isPlaying)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .frame(minHeight: 200, maxHeight: 340)
@@ -238,6 +291,7 @@ struct NowPlayingSheet: View {
             Spacer(minLength: 6)
 
             Button {
+                HumHaptics.mediumTick()
                 Task { await onPivotDj() }
             } label: {
                 HStack(spacing: 5) {
@@ -287,6 +341,7 @@ struct NowPlayingSheet: View {
 
             HStack(spacing: 4) {
                 Button {
+                    HumHaptics.lightTick()
                     let next: Preference = track.preference == .disliked ? .neutral : .disliked
                     Task { await onSetPreference(track, next) }
                 } label: {
@@ -300,6 +355,7 @@ struct NowPlayingSheet: View {
                 .accessibilityLabel(track.preference == .disliked ? "Remove Dislike" : "Dislike Track")
 
                 Button {
+                    HumHaptics.lightTick()
                     let next: Preference = track.preference == .liked ? .neutral : .liked
                     Task { await onSetPreference(track, next) }
                 } label: {
@@ -401,6 +457,7 @@ struct NowPlayingSheet: View {
                 Spacer()
 
                 Button {
+                    HumHaptics.lightTick()
                     let next: Preference = track.preference == .liked ? .neutral : .liked
                     Task { await onSetPreference(track, next) }
                 } label: {
@@ -432,39 +489,80 @@ struct NowPlayingSheet: View {
     private var scrubberSection: some View {
         let displayTime = isScrubbing ? scrubTimeSeconds : audioEngine.currentTimeSeconds
         let totalDuration = max(1, audioEngine.durationSeconds)
+        let progress = min(max(0, displayTime / totalDuration), 1)
         let remaining = max(0, audioEngine.durationSeconds - displayTime)
 
-        return VStack(spacing: 6) {
-            Slider(
-                value: Binding(
-                    get: { min(max(0, displayTime), totalDuration) },
-                    set: { scrubTimeSeconds = $0 }
-                ),
-                in: 0 ... totalDuration,
-                onEditingChanged: { editing in
-                    isScrubbing = editing
-                    if editing {
-                        scrubTimeSeconds = audioEngine.currentTimeSeconds
-                    } else {
-                        audioEngine.seek(to: scrubTimeSeconds)
-                    }
+        return VStack(spacing: 4) {
+            GeometryReader { proxy in
+                let width = max(1, proxy.size.width)
+                let trackHeight: CGFloat = isScrubbing ? 11 : 6
+
+                ZStack(alignment: .leading) {
+                    Capsule(style: .continuous)
+                        .fill(Color.white.opacity(isScrubbing ? 0.28 : 0.20))
+                        .frame(height: trackHeight)
+
+                    Capsule(style: .continuous)
+                        .fill(Color.white.opacity(isScrubbing ? 0.98 : 0.86))
+                        .frame(width: max(trackHeight, width * progress), height: trackHeight)
+                        .shadow(
+                            color: .white.opacity(isScrubbing ? 0.35 : 0),
+                            radius: isScrubbing ? 6 : 0
+                        )
                 }
-            )
-            .tint(.white)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                .contentShape(Rectangle())
+                .animation(.spring(response: 0.26, dampingFraction: 0.72), value: isScrubbing)
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            if !isScrubbing {
+                                isScrubbing = true
+                                HumHaptics.selectionTick()
+                            }
+                            let clampedRatio = min(max(0, value.location.x / width), 1)
+                            scrubTimeSeconds = clampedRatio * totalDuration
+                        }
+                        .onEnded { value in
+                            let clampedRatio = min(max(0, value.location.x / width), 1)
+                            let targetSeconds = clampedRatio * totalDuration
+                            scrubTimeSeconds = targetSeconds
+                            isScrubbing = false
+                            audioEngine.seek(to: targetSeconds)
+                        }
+                )
+            }
+            .frame(height: 44)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Playback Position")
+            .accessibilityValue("\(HumFormatting.duration(displayTime)) of \(HumFormatting.duration(totalDuration))")
+            .accessibilityAdjustableAction { direction in
+                let step = 10.0
+                switch direction {
+                case .increment:
+                    audioEngine.seek(to: min(totalDuration, audioEngine.currentTimeSeconds + step))
+                case .decrement:
+                    audioEngine.seek(to: max(0, audioEngine.currentTimeSeconds - step))
+                @unknown default:
+                    break
+                }
+            }
 
             HStack {
                 Text(HumFormatting.duration(displayTime))
                 Spacer()
                 Text("-\(HumFormatting.duration(remaining))")
             }
-            .font(.caption.monospacedDigit())
-            .foregroundStyle(.white.opacity(0.68))
+            .font(.caption.weight(isScrubbing ? .semibold : .regular).monospacedDigit())
+            .foregroundStyle(isScrubbing ? .white.opacity(0.95) : .white.opacity(0.68))
+            .animation(.easeInOut(duration: 0.18), value: isScrubbing)
         }
     }
 
     private var transportControls: some View {
         HStack(spacing: 0) {
             Button {
+                HumHaptics.selectionTick()
                 audioEngine.toggleShuffle()
             } label: {
                 Image(systemName: "shuffle")
@@ -479,6 +577,7 @@ struct NowPlayingSheet: View {
             Spacer()
 
             Button {
+                HumHaptics.selectionTick()
                 audioEngine.previousTrack()
             } label: {
                 Image(systemName: "backward.fill")
@@ -493,11 +592,13 @@ struct NowPlayingSheet: View {
             Spacer()
 
             Button {
+                HumHaptics.mediumTick()
                 audioEngine.togglePlayPause()
             } label: {
                 Image(systemName: audioEngine.isPlaying ? "pause.circle.fill" : "play.circle.fill")
                     .font(.system(size: 64))
                     .foregroundStyle(.white)
+                    .contentTransition(.symbolEffect(.replace))
                     .frame(width: 72, height: 72)
             }
             .buttonStyle(.plain)
@@ -506,6 +607,7 @@ struct NowPlayingSheet: View {
             Spacer()
 
             Button {
+                HumHaptics.selectionTick()
                 audioEngine.nextTrack()
             } label: {
                 Image(systemName: "forward.fill")
@@ -521,6 +623,7 @@ struct NowPlayingSheet: View {
             Spacer()
 
             Button {
+                HumHaptics.selectionTick()
                 audioEngine.cycleRepeatMode()
             } label: {
                 Image(systemName: repeatSymbol)
@@ -540,6 +643,7 @@ struct NowPlayingSheet: View {
         HStack {
             // Lyrics Toggle
             Button {
+                HumHaptics.selectionTick()
                 withAnimation(.easeInOut(duration: 0.22)) {
                     isShowingLyrics.toggle()
                 }
@@ -689,17 +793,29 @@ struct NowPlayingSheet: View {
         return "Sleep Timer"
     }
 
-    private func updateAmbientColor(forHash hash: String?) async {
-        guard let hash, !hash.isEmpty else {
-            ambientColor = ArtworkAmbientColor.defaultAccent
+    private func updateAmbientDrift(isPlaying: Bool) {
+        if isPlaying && scenePhase == .active && !reduceMotion {
+            withAnimation(.easeInOut(duration: 6.5).repeatForever(autoreverses: true)) {
+                ambientDriftPhase = true
+            }
+        } else {
+            withAnimation(.easeInOut(duration: 0.55)) {
+                ambientDriftPhase = false
+            }
+        }
+    }
+
+    private func updateAmbientPalette(forHash hash: String?) async {
+        if let cached = ArtworkAmbientColor.cachedPalette(forHash: hash) {
+            ambientPalette = cached
             return
         }
-        let data = await artworkCache.artworkData(forHash: hash, fetcher: fetcher, square: true)
+        let resolved = await ArtworkAmbientColor.resolvePalette(
+            forHash: hash,
+            cache: artworkCache,
+            fetcher: fetcher
+        )
         guard !Task.isCancelled else { return }
-        if let data, let image = UIImage(data: data) {
-            ambientColor = ArtworkAmbientColor.extractAccentColor(from: image)
-        } else {
-            ambientColor = ArtworkAmbientColor.defaultAccent
-        }
+        ambientPalette = resolved
     }
 }

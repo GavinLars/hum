@@ -4,6 +4,7 @@ import type { HumDatabase } from "@hum/db";
 import {
   type AudioMetadataReader,
   type LibraryIndexer,
+  createArtistMediaStore,
   createArtworkCache,
   createLibraryIndexer,
 } from "@hum/library-indexer";
@@ -15,6 +16,12 @@ import {
   type AccountAuthService,
   createAccountAuthService,
 } from "./account-auth.js";
+import type {
+  ArtistMediaFetchLike,
+  ArtistMediaFetcher,
+  ArtistMediaSleepFn,
+} from "./artist-media-fetcher.js";
+import { type ArtistMediaService, createArtistMediaService } from "./artist-media-service.js";
 import type {
   ArtistPopularityFetcher,
   PopularityFetchLike,
@@ -44,7 +51,9 @@ import {
   createMetadataEnricher,
 } from "./metadata-enricher.js";
 import { type ProfileSessionService, createProfileSessionService } from "./profile-session.js";
+import type { SlidingWindowRateLimiterOptions } from "./rate-limit.js";
 import { createAdminAccountRoutes } from "./routes/admin-accounts.js";
+import { createArtistMediaRoutes } from "./routes/artist-media.js";
 import { createArtworkRoutes } from "./routes/artwork.js";
 import { createAuthRoutes } from "./routes/auth.js";
 import { createBrowseRoutes } from "./routes/browse.js";
@@ -94,6 +103,24 @@ export interface CreateServerAppOptions {
   readonly musicBrainzSleep?: MetadataEnricherSleepFn | undefined;
   readonly artistTopTracksService?: ArtistTopTracksService | undefined;
   readonly artistPopularityFetcher?: ArtistPopularityFetcher | undefined;
+  readonly artistMediaService?: ArtistMediaService | undefined;
+  readonly artistMediaFetcher?: ArtistMediaFetcher | undefined;
+  /** Optional directory for cached ArtistMedia assets (`data/artist-media/`). */
+  readonly artistMediaDir?: string | undefined;
+  /** Optional max image size in bytes for ArtistMedia downloads/uploads. */
+  readonly maxArtistImageBytes?: number | undefined;
+  /** Optional max hero video size in bytes for ArtistMedia uploads. */
+  readonly maxArtistVideoBytes?: number | undefined;
+  /** Optional fetch implementation override for ArtistMedia enrichment (used in tests). */
+  readonly artistMediaFetch?: ArtistMediaFetchLike | undefined;
+  /** Optional per-request timeout in ms for ArtistMedia enrichment. */
+  readonly artistMediaTimeoutMs?: number | undefined;
+  /** Optional minimum interval between ArtistMedia requests in ms (used in tests). */
+  readonly artistMediaMinIntervalMs?: number | undefined;
+  /** Optional retry cap for ArtistMedia requests (used in tests). */
+  readonly artistMediaMaxRetries?: number | undefined;
+  /** Optional sleep override for ArtistMedia rate-limiting/backoff (used in tests). */
+  readonly artistMediaSleep?: ArtistMediaSleepFn | undefined;
   /** Optional fetch implementation override for Deezer/ListenBrainz popularity lookups (used in tests). */
   readonly popularityFetch?: PopularityFetchLike | undefined;
   /** Optional minimum interval between popularity API requests in ms (used in tests). */
@@ -132,6 +159,8 @@ export interface CreateServerAppOptions {
   readonly ffmpegPath?: string | undefined;
   /** Optional clock override for deterministic PIN rate-limiting tests. */
   readonly profileSessionNow?: (() => number) | undefined;
+  /** Optional rate-limit override for `POST /api/tracks/:id/prewarm` (used in tests). */
+  readonly prewarmRateLimit?: SlidingWindowRateLimiterOptions | undefined;
   /** Optional directory containing built `apps/web` static PWA assets. */
   readonly staticAssetsDir?: string | undefined;
   /** Automatically watch & scan `watched` LibraryRoots when created. Defaults to false in unit app instances, true in `startServer`. */
@@ -149,6 +178,7 @@ export interface HumServerApp {
   readonly audioAnalysisRunner: AudioAnalysisRunner;
   readonly lyricsResolver: LyricsResolver;
   readonly metadataEnricher: MetadataEnricher;
+  readonly artistMediaService: ArtistMediaService;
   readonly artistTopTracksService: ArtistTopTracksService;
   readonly cleanReleaseFinder: CleanReleaseFinder;
   readonly watcherManager: WatcherManager;
@@ -169,6 +199,12 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
   const artworkCache = createArtworkCache({
     cacheDir: artworkCacheDir,
     maxArtworkBytes: options.maxArtworkBytes,
+  });
+  const artistMediaDir = options.artistMediaDir ?? path.join(os.tmpdir(), "hum-artist-media");
+  const artistMediaStore = createArtistMediaStore({
+    mediaDir: artistMediaDir,
+    maxImageBytes: options.maxArtistImageBytes,
+    maxVideoBytes: options.maxArtistVideoBytes,
   });
   const indexer =
     options.indexer ??
@@ -220,6 +256,19 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
       minRequestIntervalMs: options.musicBrainzMinIntervalMs,
       timeoutMs: options.musicBrainzTimeoutMs,
       sleep: options.musicBrainzSleep,
+    });
+  const artistMediaService =
+    options.artistMediaService ??
+    createArtistMediaService({
+      db,
+      store: artistMediaStore,
+      serverVersion: SERVER_VERSION,
+      fetcher: options.artistMediaFetcher,
+      fetchImpl: options.artistMediaFetch,
+      timeoutMs: options.artistMediaTimeoutMs,
+      minIntervalMs: options.artistMediaMinIntervalMs,
+      maxRetries: options.artistMediaMaxRetries,
+      sleep: options.artistMediaSleep,
     });
   const artistTopTracksService =
     options.artistTopTracksService ??
@@ -284,6 +333,7 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
   );
   protectedApi.route("/", createArtworkRoutes({ db, indexer, mediaStreamer }));
   protectedApi.route("/", createBrowseRoutes({ db, artistTopTracksService }));
+  protectedApi.route("/", createArtistMediaRoutes({ artistMediaService }));
   protectedApi.route("/", createEqRoutes({ db, audioAnalysisRunner }));
   protectedApi.route("/", createFamilyModeRoutes({ db, mediaStreamer, cleanReleaseFinder }));
   protectedApi.route("/", createFeedbackNotesRoutes({ db }));
@@ -291,7 +341,15 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
   protectedApi.route("/", createMetadataCleanupRoutes({ db }));
   protectedApi.route("/", createMetadataRoutes({ metadataEnricher }));
   protectedApi.route("/", createStatsRoutes({ db }));
-  protectedApi.route("/", createTrackRoutes({ db, mediaStreamer, lyricsResolver }));
+  protectedApi.route(
+    "/",
+    createTrackRoutes({
+      db,
+      mediaStreamer,
+      lyricsResolver,
+      prewarmRateLimit: options.prewarmRateLimit,
+    }),
+  );
   protectedApi.route("/", createTagRoutes({ db }));
   protectedApi.route("/", createPlaylistRoutes({ db, artworkCache }));
   protectedApi.route("/", createQueueRoutes({ playlistEngine }));
@@ -333,6 +391,7 @@ export function createServerApp(options: CreateServerAppOptions): HumServerApp {
     audioAnalysisRunner,
     lyricsResolver,
     metadataEnricher,
+    artistMediaService,
     artistTopTracksService,
     cleanReleaseFinder,
     watcherManager,

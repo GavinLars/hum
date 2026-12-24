@@ -3,7 +3,13 @@ import { createReadStream } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { Readable } from "node:stream";
-import type { AudioQualityTier, LibraryRoot, StreamProfile, Track } from "@hum/domain";
+import type {
+  AudioQualityTier,
+  LibraryRoot,
+  StreamAudioVariant,
+  StreamProfile,
+  Track,
+} from "@hum/domain";
 import {
   DEFAULT_AUDIO_ANALYSIS_TIMEOUT_MS,
   type TrackAudioAnalysisMeasurement,
@@ -23,6 +29,7 @@ import {
   type StreamProfileContext,
   type StreamableTrack,
   type TranscodeFormat,
+  resolveAudioQualityTier,
   resolveStreamProfile as resolveProfile,
   validateBitrateKbps,
 } from "./profile.js";
@@ -34,9 +41,9 @@ import {
   SquareArtworkCache,
 } from "./square-artwork.js";
 import {
-  BoundedTranscodeCache,
   DEFAULT_MAX_TRANSCODE_CACHE_BYTES,
   DEFAULT_TRANSCODE_TIMEOUT_MS,
+  TranscodeCache,
 } from "./transcode-cache.js";
 
 export type LibraryRootLookup =
@@ -51,7 +58,7 @@ export interface MediaStreamerOptions {
   readonly libraryRoots: LibraryRootLookup;
   /** Local directory for bounded FFmpeg transcode cache. Defaults to OS temp dir. */
   readonly cacheDir?: string | undefined;
-  /** Maximum retained bytes in the local transcode cache. Defaults to 2 GiB. */
+  /** Maximum retained bytes in the local transcode cache. Defaults to 25 GiB. */
   readonly maxCacheBytes?: number | undefined;
   /** FFmpeg executable name or path. Defaults to `"ffmpeg"`. */
   readonly ffmpegPath?: string | undefined;
@@ -88,6 +95,7 @@ export type StreamTrackDescriptor = Pick<
 export interface OpenStreamInput {
   readonly track: StreamTrackDescriptor;
   readonly cleanVariant?: CleanVariantStreamSource | null | undefined;
+  readonly audioVariant?: StreamAudioVariant | undefined;
   readonly rangeHeader?: string | null | undefined;
   readonly userAgent?: string | undefined;
   readonly accept?: string | undefined;
@@ -273,7 +281,7 @@ export function createMediaStreamer(options: MediaStreamerOptions): MediaStreame
       ? validateBitrateKbps(options.defaultTranscodeBitrateKbps, "defaultTranscodeBitrateKbps")
       : DEFAULT_TRANSCODE_BITRATE_KBPS;
 
-  const transcodeCache = new BoundedTranscodeCache({
+  const transcodeCache = new TranscodeCache({
     cacheDir: options.cacheDir ?? path.join(os.tmpdir(), "hum-transcode-cache"),
     maxCacheBytes: options.maxCacheBytes ?? DEFAULT_MAX_TRANSCODE_CACHE_BYTES,
     ffmpegPath: options.ffmpegPath ?? "ffmpeg",
@@ -301,11 +309,26 @@ export function createMediaStreamer(options: MediaStreamerOptions): MediaStreame
   async function resolveStreamTarget(
     track: StreamTrackDescriptor,
     cleanVariant?: CleanVariantStreamSource | null,
+    explicitAudioVariant?: StreamAudioVariant,
   ): Promise<{
     readonly containedFile: ContainedTrackFile;
     readonly streamableTrack: StreamableTrack;
     readonly contentHash: string;
+    readonly variant: StreamAudioVariant;
   }> {
+    if (explicitAudioVariant === "clean" && !cleanVariant) {
+      throw new MediaStreamerError(
+        "VALIDATION_ERROR",
+        `Clean variant requested for Track "${track.id}" without a CleanVariant stream source`,
+      );
+    }
+    if (explicitAudioVariant === "original" && cleanVariant) {
+      throw new MediaStreamerError(
+        "VALIDATION_ERROR",
+        `Conflicting audioVariant "original" with CleanVariant source for Track "${track.id}"`,
+      );
+    }
+
     if (cleanVariant?.kind === "generated_audio") {
       const containedFile = await validateCleanVariantFile(cleanVariant.generatedAudioPath);
       const codec = inferCodecFromRelativePath(cleanVariant.generatedAudioPath);
@@ -321,6 +344,7 @@ export function createMediaStreamer(options: MediaStreamerOptions): MediaStreame
           containedFile.sizeBytes,
           containedFile.mtimeMs,
         ),
+        variant: "clean",
       };
     }
 
@@ -340,6 +364,7 @@ export function createMediaStreamer(options: MediaStreamerOptions): MediaStreame
         cleanVariant?.kind === "linked_track"
           ? `clean-linked-${effectiveTrack.contentHash}`
           : effectiveTrack.contentHash,
+      variant: cleanVariant?.kind === "linked_track" ? "clean" : "original",
     };
   }
 
@@ -355,9 +380,10 @@ export function createMediaStreamer(options: MediaStreamerOptions): MediaStreame
 
   async function openStream(input: OpenStreamInput): Promise<OpenStreamResult> {
     // Always validate canonicalized path containment before profile execution or file reads.
-    const { containedFile, streamableTrack, contentHash } = await resolveStreamTarget(
+    const { containedFile, streamableTrack, contentHash, variant } = await resolveStreamTarget(
       input.track,
       input.cleanVariant,
+      input.audioVariant,
     );
 
     const resolved = resolveStreamProfile(streamableTrack, {
@@ -382,8 +408,11 @@ export function createMediaStreamer(options: MediaStreamerOptions): MediaStreame
       cacheHit = false;
     } else {
       const artifact = await transcodeCache.getOrTranscode({
+        trackId: input.track.id,
         sourceFileRealPath: containedFile.fileRealPath,
         contentHash,
+        variant,
+        qualityTier: resolveAudioQualityTier(resolved),
         sourceSizeBytes: containedFile.sizeBytes,
         sourceMtimeMs: containedFile.mtimeMs,
         format: resolved.transcodeFormat,
@@ -463,9 +492,10 @@ export function createMediaStreamer(options: MediaStreamerOptions): MediaStreame
 
   async function prewarmTrack(input: PrewarmTrackInput): Promise<PrewarmTrackResult> {
     // Always validate canonicalized path containment before profile execution or background FFmpeg work.
-    const { containedFile, streamableTrack, contentHash } = await resolveStreamTarget(
+    const { containedFile, streamableTrack, contentHash, variant } = await resolveStreamTarget(
       input.track,
       input.cleanVariant,
+      input.audioVariant,
     );
 
     const resolved = resolveStreamProfile(streamableTrack, {
@@ -486,8 +516,11 @@ export function createMediaStreamer(options: MediaStreamerOptions): MediaStreame
     }
 
     const result = await transcodeCache.prewarm({
+      trackId: input.track.id,
       sourceFileRealPath: containedFile.fileRealPath,
       contentHash,
+      variant,
+      qualityTier: resolveAudioQualityTier(resolved),
       sourceSizeBytes: containedFile.sizeBytes,
       sourceMtimeMs: containedFile.mtimeMs,
       format: resolved.transcodeFormat,

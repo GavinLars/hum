@@ -1,19 +1,34 @@
-import type {
-  AlbumSummary,
-  ArtistSummary,
-  PlaybackContextSource,
-  Preference,
-  RadioSeed,
-  Track,
-  VibeId,
+import {
+  type AlbumSummary,
+  type ArtistSummary,
+  type PlaybackContextSource,
+  type Preference,
+  type RadioSeed,
+  type Track,
+  type VibeId,
+  deriveEditorialAccentHex,
 } from "@hum/domain";
-import { ArrowLeft, ChevronDown, ChevronUp, Play, Radio, RefreshCw, Shuffle } from "lucide-react";
-import { useMemo, useState } from "react";
+import {
+  ArrowLeft,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  Info,
+  Play,
+  Radio,
+  RefreshCw,
+  Shuffle,
+} from "lucide-react";
+import { type CSSProperties, useMemo, useState } from "react";
+import { useArtistMedia } from "../hooks/use-artist-media";
 import { useArtistTopTracks } from "../hooks/use-artist-top-tracks";
 import type { StartRadioOptions } from "../player/use-queue-autoplay";
+import { ArtistBioModal } from "./ArtistBioModal";
+import { ArtistPortrait } from "./ArtistPortrait";
 import { AlbumCard, formatBrowseTotalDuration } from "./BrowseCards";
 import { BrowseDetailTrackList } from "./BrowseDetailTrackList";
 import { TrackArtwork } from "./TrackArtwork";
+import { classifyArtistRelease, splitArtistDiscography } from "./artist-discography";
 
 const TOP_TRACKS_COLLAPSED_COUNT = 5;
 
@@ -74,12 +89,23 @@ export function ArtistDetailView({
   onAddToPlaylist,
 }: ArtistDetailViewProps): React.JSX.Element {
   const [expandedArtistName, setExpandedArtistName] = useState<string | null>(null);
+  const [bioModalArtist, setBioModalArtist] = useState<string | null>(null);
+  const [failedVideoUrl, setFailedVideoUrl] = useState<string | null>(null);
+  const [failedHeroImageUrl, setFailedHeroImageUrl] = useState<string | null>(null);
+  const [failedWordmarkUrl, setFailedWordmarkUrl] = useState<string | null>(null);
+
   const topTracksExpanded = expandedArtistName === artistSummary.artist;
+  const bioModalOpen = bioModalArtist === artistSummary.artist;
 
   const topTracks = useArtistTopTracks({
     artistName: artistSummary.artist,
     enabled: isOnline,
     limit: 20,
+  });
+
+  const artistMedia = useArtistMedia({
+    artistName: artistSummary.artist,
+    enabled: isOnline,
   });
 
   // Keep Top Tracks synchronized with any preference/metadata updates applied to `tracks`.
@@ -103,6 +129,8 @@ export function ArtistDetailView({
         : resolvedTopTracks.slice(0, TOP_TRACKS_COLLAPSED_COUNT),
     [resolvedTopTracks, topTracksExpanded],
   );
+
+  const discography = useMemo(() => splitArtistDiscography(albums), [albums]);
 
   const artistContextSource: PlaybackContextSource = {
     kind: "artist",
@@ -137,71 +165,166 @@ export function ArtistDetailView({
   const primaryPlayContext =
     resolvedTopTracks.length > 0 ? topTracksContextSource : artistContextSource;
 
+  const media = artistMedia.media;
+  const accentHex = media?.accentHex ?? deriveEditorialAccentHex(artistSummary.artist);
+  const heroVideoUrl = media?.hasHeroVideo ? media.heroVideoUrl : null;
+  const showHeroVideo = heroVideoUrl !== null && failedVideoUrl !== heroVideoUrl;
+
+  const heroBackdropCandidate = media?.hasHeroImage
+    ? media.heroImageUrl
+    : media?.hasPortrait
+      ? media.portraitUrl
+      : null;
+  const showHeroBackdrop =
+    !showHeroVideo &&
+    heroBackdropCandidate !== null &&
+    failedHeroImageUrl !== heroBackdropCandidate;
+  const hasFullBleedMedia = showHeroVideo || showHeroBackdrop;
+
+  const wordmarkUrl = media?.hasWordmark ? media.wordmarkUrl : null;
+  const showWordmark = wordmarkUrl !== null && failedWordmarkUrl !== wordmarkUrl;
+
+  const artistBio = media?.bio?.trim() ? media.bio.trim() : null;
+  const similarArtists = media?.similarArtists ?? [];
+
+  const heroStyle = { "--artist-accent": accentHex } as CSSProperties;
+
   return (
     <section className="browse-scroll" aria-label={`Artist: ${artistSummary.artist}`}>
-      <div className="browse-detail">
-        <button type="button" className="browse-back-btn" onClick={onCloseDetail}>
-          <ArrowLeft size={15} />
-          <span>Back to Artists</span>
-        </button>
-
-        <header className="browse-hero browse-hero--artist">
-          <div className="browse-hero-art browse-hero-art--round">
-            <TrackArtwork artworkHash={heroArtwork} title={artistSummary.artist} variant="hero" />
+      <div className="browse-detail artist-detail-page">
+        <header
+          className={`artist-editorial-hero${hasFullBleedMedia ? " artist-editorial-hero--media" : ""}`}
+          style={heroStyle}
+        >
+          <div className="artist-editorial-hero-backdrop" aria-hidden="true">
+            {showHeroVideo ? (
+              <video
+                className="artist-editorial-hero-video"
+                src={heroVideoUrl}
+                poster={media?.heroImageUrl ?? media?.portraitUrl ?? undefined}
+                autoPlay
+                loop
+                muted
+                playsInline
+                onError={() => setFailedVideoUrl(heroVideoUrl)}
+              />
+            ) : showHeroBackdrop ? (
+              <img
+                className="artist-editorial-hero-image"
+                src={heroBackdropCandidate}
+                alt=""
+                decoding="async"
+                onError={() => setFailedHeroImageUrl(heroBackdropCandidate)}
+              />
+            ) : null}
+            <div className="artist-editorial-hero-wash" />
           </div>
-          <div className="browse-hero-info">
-            <span className="browse-hero-eyebrow">Artist</span>
-            <h2 className="browse-hero-title">{artistSummary.artist}</h2>
-            <div className="browse-hero-meta">
-              <span>
-                {albumCount} {albumCount === 1 ? "album" : "albums"}
-              </span>
-              <span>
-                · {trackCount} {trackCount === 1 ? "track" : "tracks"}
-              </span>
-              {totalDuration > 0 ? <span>· {formatBrowseTotalDuration(totalDuration)}</span> : null}
-            </div>
 
-            <div className="browse-hero-actions">
-              <button
-                type="button"
-                className="btn-primary"
-                disabled={tracks.length === 0}
-                onClick={() => onShuffleTracks(tracks, artistContextSource)}
-              >
-                <Shuffle size={15} />
-                <span>Shuffle Artist</span>
-              </button>
-              <button
-                type="button"
-                className="btn-secondary"
-                disabled={primaryPlayTracks.length === 0}
-                onClick={() => {
-                  const first = primaryPlayTracks[0];
-                  if (first) {
-                    onPlayTrack(first, primaryPlayTracks, primaryPlayContext);
-                  }
-                }}
-              >
-                <Play size={15} fill="currentColor" />
-                <span>{resolvedTopTracks.length > 0 ? "Play Top Tracks" : "Play All"}</span>
-              </button>
-              {onStartRadio ? (
+          <div className="artist-editorial-hero-top">
+            <button
+              type="button"
+              className="browse-back-btn artist-editorial-back-btn"
+              onClick={onCloseDetail}
+            >
+              <ArrowLeft size={15} />
+              <span>Back to Artists</span>
+            </button>
+          </div>
+
+          <div className="artist-editorial-hero-body">
+            {!hasFullBleedMedia ? (
+              <div className="browse-hero-art browse-hero-art--round artist-editorial-avatar">
+                <ArtistPortrait
+                  artistName={artistSummary.artist}
+                  portraitUrl={media?.hasPortrait ? media.portraitUrl : null}
+                  fallbackArtworkHash={heroArtwork}
+                  isOnline={isOnline}
+                />
+              </div>
+            ) : null}
+
+            <div className="browse-hero-info artist-editorial-info">
+              <span className="browse-hero-eyebrow">Artist</span>
+              {showWordmark ? (
+                <>
+                  <img
+                    src={wordmarkUrl}
+                    alt={artistSummary.artist}
+                    className="artist-editorial-wordmark"
+                    onError={() => setFailedWordmarkUrl(wordmarkUrl)}
+                  />
+                  <h2 className="sr-only">{artistSummary.artist}</h2>
+                </>
+              ) : (
+                <h2 className="artist-editorial-title">{artistSummary.artist}</h2>
+              )}
+
+              <div className="browse-hero-meta artist-editorial-meta">
+                <span>
+                  {albumCount} {albumCount === 1 ? "album" : "albums"}
+                </span>
+                <span>
+                  · {trackCount} {trackCount === 1 ? "track" : "tracks"}
+                </span>
+                {totalDuration > 0 ? (
+                  <span>· {formatBrowseTotalDuration(totalDuration)}</span>
+                ) : null}
+              </div>
+
+              {artistBio ? <p className="artist-editorial-bio-preview">{artistBio}</p> : null}
+
+              <div className="browse-hero-actions">
+                <button
+                  type="button"
+                  className="btn-primary"
+                  disabled={primaryPlayTracks.length === 0}
+                  onClick={() => {
+                    const first = primaryPlayTracks[0];
+                    if (first) {
+                      onPlayTrack(first, primaryPlayTracks, primaryPlayContext);
+                    }
+                  }}
+                >
+                  <Play size={15} fill="currentColor" />
+                  <span>{resolvedTopTracks.length > 0 ? "Play Top Tracks" : "Play All"}</span>
+                </button>
                 <button
                   type="button"
                   className="btn-secondary"
-                  disabled={!isOnline || tracks.length === 0}
-                  onClick={() =>
-                    onStartRadio(
-                      { kind: "artist", artist: artistSummary.artist },
-                      { label: `${artistSummary.artist} Radio` },
-                    )
-                  }
+                  disabled={tracks.length === 0}
+                  onClick={() => onShuffleTracks(tracks, artistContextSource)}
                 >
-                  <Radio size={15} />
-                  <span>Start Radio</span>
+                  <Shuffle size={15} />
+                  <span>Shuffle</span>
                 </button>
-              ) : null}
+                {onStartRadio ? (
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    disabled={!isOnline || tracks.length === 0}
+                    onClick={() =>
+                      onStartRadio(
+                        { kind: "artist", artist: artistSummary.artist },
+                        { label: `${artistSummary.artist} Radio` },
+                      )
+                    }
+                  >
+                    <Radio size={15} />
+                    <span>Start Radio</span>
+                  </button>
+                ) : null}
+                {artistBio ? (
+                  <button
+                    type="button"
+                    className="btn-secondary artist-editorial-info-btn"
+                    onClick={() => setBioModalArtist(artistSummary.artist)}
+                    aria-label={`Read biography for ${artistSummary.artist}`}
+                  >
+                    <Info size={15} />
+                    <span>About</span>
+                  </button>
+                ) : null}
+              </div>
             </div>
           </div>
         </header>
@@ -217,6 +340,49 @@ export function ArtistDetailView({
           </div>
         ) : (
           <>
+            {discography.latestRelease !== null ? (
+              <section className="browse-section" aria-label="Latest Release">
+                <h3 className="browse-section-title">Latest Release</h3>
+                <button
+                  type="button"
+                  className="artist-latest-release-card"
+                  style={heroStyle}
+                  onClick={() => {
+                    if (discography.latestRelease) {
+                      onOpenAlbum(discography.latestRelease, artistSummary);
+                    }
+                  }}
+                >
+                  <div className="artist-latest-release-art">
+                    <TrackArtwork
+                      artworkHash={discography.latestRelease.artworkHash}
+                      title={discography.latestRelease.album}
+                      variant="card"
+                    />
+                  </div>
+                  <div className="artist-latest-release-copy">
+                    <span className="artist-latest-release-eyebrow">
+                      {discography.latestRelease.year !== null
+                        ? `${discography.latestRelease.year} · `
+                        : ""}
+                      {classifyArtistRelease(discography.latestRelease)}
+                    </span>
+                    <span className="artist-latest-release-title">
+                      {discography.latestRelease.album}
+                    </span>
+                    <span className="artist-latest-release-meta">
+                      {discography.latestRelease.trackCount}{" "}
+                      {discography.latestRelease.trackCount === 1 ? "track" : "tracks"}
+                      {discography.latestRelease.totalDurationSeconds > 0
+                        ? ` · ${formatBrowseTotalDuration(discography.latestRelease.totalDurationSeconds)}`
+                        : ""}
+                    </span>
+                  </div>
+                  <ChevronRight size={18} className="artist-latest-release-chevron" />
+                </button>
+              </section>
+            ) : null}
+
             {topTracks.isLoading && resolvedTopTracks.length === 0 ? (
               <section className="browse-section" aria-label="Top Tracks">
                 <div className="browse-section-bar">
@@ -311,14 +477,29 @@ export function ArtistDetailView({
               </section>
             ) : null}
 
-            {albums.length > 0 ? (
+            {discography.albums.length > 0 ? (
               <section className="browse-section" aria-label="Albums">
-                <h3 className="browse-section-title">Discography</h3>
+                <h3 className="browse-section-title">Albums</h3>
                 <div className="browse-albums-row">
-                  {albums.map((album) => (
+                  {discography.albums.map((album) => (
                     <AlbumCard
                       key={album.album}
                       album={album}
+                      onSelect={(selected) => onOpenAlbum(selected, artistSummary)}
+                    />
+                  ))}
+                </div>
+              </section>
+            ) : null}
+
+            {discography.singlesAndEps.length > 0 ? (
+              <section className="browse-section" aria-label="Singles and EPs">
+                <h3 className="browse-section-title">Singles &amp; EPs</h3>
+                <div className="browse-albums-row">
+                  {discography.singlesAndEps.map((release) => (
+                    <AlbumCard
+                      key={`single-${release.album}`}
+                      album={release}
                       onSelect={(selected) => onOpenAlbum(selected, artistSummary)}
                     />
                   ))}
@@ -336,6 +517,35 @@ export function ArtistDetailView({
                       album={album}
                       onSelect={(selected) => onOpenAlbum(selected, artistSummary)}
                     />
+                  ))}
+                </div>
+              </section>
+            ) : null}
+
+            {similarArtists.length > 0 ? (
+              <section className="browse-section" aria-label="Similar Artists">
+                <h3 className="browse-section-title">Similar Artists</h3>
+                <div className="similar-artists-carousel">
+                  {similarArtists.map((similar) => (
+                    <button
+                      key={similar.artistKey}
+                      type="button"
+                      className="similar-artist-card"
+                      disabled={!onNavigateToArtist}
+                      onClick={() => onNavigateToArtist?.(similar.displayName)}
+                    >
+                      <div className="similar-artist-avatar">
+                        <ArtistPortrait
+                          artistName={similar.displayName}
+                          portraitUrl={similar.hasPortrait ? similar.portraitUrl : null}
+                          fallbackArtworkHash={similar.fallbackArtworkHash}
+                          isOnline={isOnline}
+                        />
+                      </div>
+                      <span className="similar-artist-name" title={similar.displayName}>
+                        {similar.displayName}
+                      </span>
+                    </button>
                   ))}
                 </div>
               </section>
@@ -380,6 +590,17 @@ export function ArtistDetailView({
           </>
         )}
       </div>
+
+      {artistBio ? (
+        <ArtistBioModal
+          open={bioModalOpen}
+          artistName={artistSummary.artist}
+          bio={artistBio}
+          portraitUrl={media?.hasPortrait ? media.portraitUrl : null}
+          fallbackArtworkHash={heroArtwork}
+          onClose={() => setBioModalArtist(null)}
+        />
+      ) : null}
     </section>
   );
 }

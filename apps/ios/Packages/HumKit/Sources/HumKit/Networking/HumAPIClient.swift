@@ -38,6 +38,10 @@ private struct SetPreferenceBody: Encodable {
     let preference: Preference
 }
 
+private struct PatchLyricsOffsetBody: Encodable {
+    let syncOffsetMs: Int
+}
+
 private struct TrackIdsBody: Encodable {
     let trackIds: [String]
 }
@@ -249,6 +253,11 @@ public actor HumAPIClient {
         return try await send(url: url, method: "GET", requiresAuth: true)
     }
 
+    public func getArtistMedia(name: String) async throws -> ArtistMedia {
+        let url = try urlBuilder.artistMediaURL(artist: name)
+        return try await send(url: url, method: "GET", requiresAuth: true)
+    }
+
     public func listGenres(
         includeMissing: Bool? = nil,
         hideLiveRecordings: Bool? = nil,
@@ -411,6 +420,18 @@ public actor HumAPIClient {
         return envelope.lyrics
     }
 
+    public func updateTrackLyricsOffset(trackId: String, syncOffsetMs: Int) async throws -> Lyrics {
+        let url = try urlBuilder.trackLyricsOffsetURL(trackId: trackId)
+        let clamped = LyricsViewModel.clampSyncOffsetMs(syncOffsetMs)
+        let envelope: LyricsEnvelope = try await send(
+            url: url,
+            method: "PATCH",
+            body: PatchLyricsOffsetBody(syncOffsetMs: clamped),
+            requiresAuth: true
+        )
+        return envelope.lyrics
+    }
+
     // MARK: - hum DJ, Radio & FlowOrder
 
     public func fetchNextDjSet(
@@ -499,6 +520,51 @@ public actor HumAPIClient {
         try urlBuilder.artworkURL(hash: hash, square: square)
     }
 
+    public func artistPortraitURL(forArtist artist: String, versionTag: String? = nil) throws -> URL {
+        try urlBuilder.artistPortraitURL(artist: artist, versionTag: versionTag)
+    }
+
+    public func artistHeroImageURL(forArtist artist: String, versionTag: String? = nil) throws -> URL {
+        try urlBuilder.artistHeroImageURL(artist: artist, versionTag: versionTag)
+    }
+
+    public func artistWordmarkURL(forArtist artist: String, versionTag: String? = nil) throws -> URL {
+        try urlBuilder.artistWordmarkURL(artist: artist, versionTag: versionTag)
+    }
+
+    public func artistHeroVideoURL(forArtist artist: String, versionTag: String? = nil) throws -> URL {
+        try urlBuilder.artistHeroVideoURL(artist: artist, versionTag: versionTag)
+    }
+
+    /// Resolves a server-returned relative `ArtistMedia` path (e.g. `media.heroImageUrl`,
+    /// `media.wordmarkUrl`, `media.portraitUrl`, `media.heroVideoUrl`) strictly onto `baseURL`.
+    public func resolveArtistMediaAssetURL(_ serverRelativePath: String) throws -> URL {
+        try urlBuilder.resolveArtistMediaURL(serverRelativePath)
+    }
+
+    /// Builds an authenticated `AuthenticatedMediaAsset` (`URL` + `Authorization: Bearer` headers)
+    /// for an artist's cached looping hero video (`GET /api/artists/:name/hero-video`), returning `nil`
+    /// when no hero video is available or no active Bearer session token exists.
+    public func authenticatedHeroVideoAsset(
+        forArtist artist: String,
+        media: ArtistMedia?
+    ) throws -> AuthenticatedMediaAsset? {
+        guard let media, media.hasHeroVideo else {
+            return nil
+        }
+        let headers = authorizedHTTPHeaders()
+        guard !headers.isEmpty else {
+            return nil
+        }
+        let url: URL
+        if let relativePath = media.heroVideoUrl {
+            url = try urlBuilder.resolveArtistMediaURL(relativePath)
+        } else {
+            url = try urlBuilder.artistHeroVideoURL(artist: artist)
+        }
+        return AuthenticatedMediaAsset(url: url, headers: headers)
+    }
+
     /// Fetches authenticated binary Artwork bytes (`GET /api/artwork/:hash` or `?square=1` for
     /// 512x512 Lock Screen & CarPlay covers) using `Authorization: Bearer` without cookies.
     public func fetchArtworkData(forHash hash: String, square: Bool = true) async throws -> Data {
@@ -512,6 +578,54 @@ public actor HumAPIClient {
         )
         request.setValue("image/*", forHTTPHeaderField: "Accept")
         return try await execute(request: request, isCredentialSubmission: false)
+    }
+
+    /// Fetches authenticated `ArtistMedia` portrait bytes (`GET /api/artists/:name/portrait`)
+    /// using `Authorization: Bearer` without cookies.
+    public func fetchArtistPortraitData(forArtist artist: String) async throws -> Data {
+        let url = try urlBuilder.artistPortraitURL(artist: artist)
+        var request = try buildRequest(
+            url: url,
+            method: "GET",
+            bodyData: nil,
+            requiresAuth: true,
+            attachTokenIfAvailable: false
+        )
+        request.setValue("image/*", forHTTPHeaderField: "Accept")
+        return try await execute(request: request, isCredentialSubmission: false)
+    }
+
+    /// Fetches authenticated image bytes from a same-origin `hum` server URL using `Authorization: Bearer`.
+    /// Refuses cross-origin URLs so Bearer tokens are never sent to external hosts.
+    public func fetchImageData(from url: URL) async throws -> Data {
+        guard isSameOriginAsBaseURL(url) else {
+            throw HumAPIError.invalidServerURL("Refused authenticated image fetch for non-matching server origin.")
+        }
+        var request = try buildRequest(
+            url: url,
+            method: "GET",
+            bodyData: nil,
+            requiresAuth: true,
+            attachTokenIfAvailable: false
+        )
+        request.setValue("image/*", forHTTPHeaderField: "Accept")
+        return try await execute(request: request, isCredentialSubmission: false)
+    }
+
+    private func isSameOriginAsBaseURL(_ url: URL) -> Bool {
+        guard let baseScheme = urlBuilder.baseURL.scheme?.lowercased(),
+              let targetScheme = url.scheme?.lowercased(),
+              baseScheme == targetScheme,
+              let baseHost = urlBuilder.baseURL.host?.lowercased(),
+              let targetHost = url.host?.lowercased(),
+              baseHost == targetHost
+        else {
+            return false
+        }
+        let defaultPort = baseScheme == "https" ? 443 : 80
+        let basePort = urlBuilder.baseURL.port ?? defaultPort
+        let targetPort = url.port ?? defaultPort
+        return basePort == targetPort
     }
 
     // MARK: - Transport Execution

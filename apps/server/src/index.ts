@@ -45,6 +45,27 @@ export {
   createServerApp,
 } from "./app.js";
 export {
+  type ArtistMediaFetchLike,
+  type ArtistMediaFetcher,
+  type ArtistMediaFetcherOptions,
+  type ArtistMediaSleepFn,
+  DEFAULT_ARTIST_MEDIA_MIN_INTERVAL_MS,
+  DEFAULT_ARTIST_MEDIA_TIMEOUT_MS,
+  DEFAULT_MEDIA_DEEZER_BASE_URL,
+  DEFAULT_MEDIA_THEAUDIODB_BASE_URL,
+  DEFAULT_MEDIA_WIKIPEDIA_BASE_URL,
+  type DownloadedArtistImage,
+  type FetchedArtistMediaPayload,
+  createArtistMediaFetcher,
+  isSafeRemoteImageUrl,
+} from "./artist-media-fetcher.js";
+export {
+  type ArtistMediaService,
+  type ArtistMediaServiceOptions,
+  type ArtistMediaUploadedAssets,
+  createArtistMediaService,
+} from "./artist-media-service.js";
+export {
   type ArtistPopularityFetcher,
   type ArtistPopularityFetcherOptions,
   DEFAULT_DEEZER_BASE_URL,
@@ -130,6 +151,7 @@ export interface ServerConfig {
   readonly sessionSecret?: string | undefined;
   readonly secureCookies: boolean;
   readonly artworkCacheDir?: string | undefined;
+  readonly artistMediaDir?: string | undefined;
   readonly transcodeCacheDir?: string | undefined;
   readonly cleanVariantsDir?: string | undefined;
   readonly transcodeCacheMaxBytes: number;
@@ -163,6 +185,11 @@ function resolveDefaultCleanVariantsDir(): string {
   return path.resolve(currentDir, "../../../data/clean-variants");
 }
 
+function resolveDefaultArtistMediaDir(): string {
+  const currentDir = path.dirname(fileURLToPath(import.meta.url));
+  return path.resolve(currentDir, "../../../data/artist-media");
+}
+
 export function loadServerConfig(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): ServerConfig {
@@ -189,6 +216,9 @@ export function loadServerConfig(
   const cleanVariantsDir =
     env.HUM_CLEAN_VARIANTS_DIR?.trim() ||
     (dbPath !== ":memory:" ? resolveDefaultCleanVariantsDir() : undefined);
+  const artistMediaDir =
+    env.HUM_ARTIST_MEDIA_DIR?.trim() ||
+    (dbPath !== ":memory:" ? resolveDefaultArtistMediaDir() : undefined);
   const rawMaxCacheBytes = env.HUM_TRANSCODE_CACHE_MAX_BYTES?.trim();
   const parsedMaxCacheBytes =
     rawMaxCacheBytes && /^\d+$/.test(rawMaxCacheBytes)
@@ -212,6 +242,7 @@ export function loadServerConfig(
     sessionSecret,
     secureCookies,
     artworkCacheDir,
+    artistMediaDir,
     transcodeCacheDir,
     cleanVariantsDir,
     transcodeCacheMaxBytes,
@@ -244,6 +275,16 @@ export function startServer(
     musicBrainzSleep: overrides.musicBrainzSleep,
     artistTopTracksService: overrides.artistTopTracksService,
     artistPopularityFetcher: overrides.artistPopularityFetcher,
+    artistMediaService: overrides.artistMediaService,
+    artistMediaFetcher: overrides.artistMediaFetcher,
+    artistMediaDir: overrides.artistMediaDir ?? config.artistMediaDir,
+    maxArtistImageBytes: overrides.maxArtistImageBytes,
+    maxArtistVideoBytes: overrides.maxArtistVideoBytes,
+    artistMediaFetch: overrides.artistMediaFetch,
+    artistMediaTimeoutMs: overrides.artistMediaTimeoutMs,
+    artistMediaMinIntervalMs: overrides.artistMediaMinIntervalMs,
+    artistMediaMaxRetries: overrides.artistMediaMaxRetries,
+    artistMediaSleep: overrides.artistMediaSleep,
     popularityFetch: overrides.popularityFetch,
     popularityMinIntervalMs: overrides.popularityMinIntervalMs,
     popularityTimeoutMs: overrides.popularityTimeoutMs,

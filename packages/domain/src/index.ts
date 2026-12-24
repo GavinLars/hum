@@ -9,6 +9,8 @@ export * from "./accounts.js";
 
 export { extractPrimaryArtist } from "./artist.js";
 
+export * from "./artist-media.js";
+
 export {
   ARTIST_TOP_TRACKS_CACHE_TTL_MS,
   ARTIST_TOP_TRACKS_NOT_FOUND_TTL_MS,
@@ -317,14 +319,20 @@ export {
 } from "./live-recording.js";
 
 export {
+  LYRICS_SYNC_OFFSET_STEP_MS,
   type Lyrics,
   LyricsSchema,
   type LyricsSource,
   LyricsSourceSchema,
   type LyricsStatus,
   LyricsStatusSchema,
+  LyricsSyncOffsetMsSchema,
+  MAX_LYRICS_SYNC_OFFSET_MS,
   MAX_LYRICS_TEXT_BYTES,
+  MIN_LYRICS_SYNC_OFFSET_MS,
   type ParsedLrcResult,
+  type PatchTrackLyricsOffsetInput,
+  PatchTrackLyricsOffsetInputSchema,
   type SaveTrackLyricsInput,
   SaveTrackLyricsInputSchema,
   type SaveTrackLyricsSource,

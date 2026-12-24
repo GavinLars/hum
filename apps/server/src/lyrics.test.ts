@@ -588,4 +588,97 @@ describe("GET /api/tracks/:id/lyrics & LyricsResolver", () => {
       expect(refreshBody.lyrics.syncedLines[0]?.text).toBe("Now here you go again");
     }
   });
+
+  it("persists per-track lyrics syncOffsetMs via PATCH /api/tracks/:id/lyrics/offset and rejects out-of-range values", async () => {
+    const db = openTestDb();
+    const musicDir = await makeTempDir("hum-lyrics-offset-");
+    await writeFile(path.join(musicDir, "timed.opus"), new Uint8Array([1, 2, 3, 4]));
+    const root = db.libraryRoots.create({
+      name: "Music",
+      path: musicDir,
+      kind: "watched",
+    });
+    const track = db.tracks.upsertTrack({
+      id: "trk-lyrics-offset-1",
+      libraryRootId: root.id,
+      relativePath: "timed.opus",
+      contentHash: "hash-lyrics-offset-1",
+      codec: "opus",
+      bitrateKbps: 128,
+      durationSeconds: 180,
+      sizeBytes: 4,
+      mtimeMs: 1_700_000_000_000,
+      metadata: {
+        title: "Timed Track",
+        artist: "Sync Artist",
+        album: "Sync Album",
+        albumArtist: "Sync Artist",
+        trackNumber: 1,
+        year: 2026,
+        genres: ["electronic"],
+      },
+    });
+
+    const { app } = await createAuthenticatedServerApp({ db });
+
+    // Before lyrics exist, PATCH returns 404
+    const missingLyricsRes = await app.request(`/api/tracks/${track.id}/lyrics/offset`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ syncOffsetMs: 250 }),
+    });
+    expect(missingLyricsRes.status).toBe(404);
+
+    // Seed found lyrics
+    db.lyrics.upsert({
+      trackId: track.id,
+      status: "found",
+      source: "lrclib",
+      plainLyrics: "First line\nSecond line",
+      syncedLrc: "[00:05.00]First line\n[00:10.00]Second line",
+    });
+
+    // Valid PATCH persists syncOffsetMs and returns Cache-Control: no-store
+    const patchRes = await app.request(`/api/tracks/${track.id}/lyrics/offset`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ syncOffsetMs: -500 }),
+    });
+    expect(patchRes.status).toBe(200);
+    expect(patchRes.headers.get("cache-control")).toBe("no-store");
+    const patchBody = LyricsEnvelopeSchema.parse(await patchRes.json());
+    expect(patchBody.lyrics.status).toBe("found");
+    if (patchBody.lyrics.status === "found") {
+      expect(patchBody.lyrics.syncOffsetMs).toBe(-500);
+    }
+
+    // Subsequent GET returns the persisted offset
+    const getRes = await app.request(`/api/tracks/${track.id}/lyrics`);
+    expect(getRes.status).toBe(200);
+    const getBody = LyricsEnvelopeSchema.parse(await getRes.json());
+    expect(getBody.lyrics.status === "found" ? getBody.lyrics.syncOffsetMs : undefined).toBe(-500);
+
+    // Out-of-range offsets are rejected with 400
+    const tooHighRes = await app.request(`/api/tracks/${track.id}/lyrics/offset`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ syncOffsetMs: 5250 }),
+    });
+    expect(tooHighRes.status).toBe(400);
+
+    const tooLowRes = await app.request(`/api/tracks/${track.id}/lyrics/offset`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ syncOffsetMs: -5250 }),
+    });
+    expect(tooLowRes.status).toBe(400);
+
+    // Unknown track returns 404
+    const unknownTrackRes = await app.request("/api/tracks/does-not-exist/lyrics/offset", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ syncOffsetMs: 250 }),
+    });
+    expect(unknownTrackRes.status).toBe(404);
+  });
 });

@@ -70,6 +70,12 @@ final class URLBuilderTests: XCTestCase {
             squareURL.absoluteString,
             "https://gavins-pc.tail892ada.ts.net:4173/api/artwork/\(hash)?square=1"
         )
+
+        let portraitURL = try builder.artistPortraitURL(artist: "Sum 41 / Live?")
+        XCTAssertEqual(
+            portraitURL.absoluteString,
+            "https://gavins-pc.tail892ada.ts.net:4173/api/artists/Sum%2041%20%2F%20Live%3F/portrait"
+        )
     }
 
     func testListTracksQueryParameters() throws {
@@ -99,5 +105,99 @@ final class URLBuilderTests: XCTestCase {
         XCTAssertEqual(queryMap["preference"], "liked")
         XCTAssertEqual(queryMap["hideLiveRecordings"], "true")
         XCTAssertEqual(queryMap["familyMode"], "false")
+    }
+
+    func testArtistMediaEndpointsAndAuthenticatedHeroVideoAsset() async throws {
+        let baseURL = try ServerURLValidator.normalize("https://gavins-pc.tail892ada.ts.net:4173")
+        let builder = HumURLBuilder(baseURL: baseURL)
+
+        let mediaURL = try builder.artistMediaURL(artist: "AC/DC?")
+        XCTAssertEqual(
+            mediaURL.absoluteString,
+            "https://gavins-pc.tail892ada.ts.net:4173/api/artists/AC%2FDC%3F/media"
+        )
+
+        let heroImageURL = try builder.artistHeroImageURL(artist: "Daft Punk", versionTag: "v123")
+        XCTAssertEqual(
+            heroImageURL.absoluteString,
+            "https://gavins-pc.tail892ada.ts.net:4173/api/artists/Daft%20Punk/hero-image?v=v123"
+        )
+
+        let wordmarkURL = try builder.artistWordmarkURL(artist: "Daft Punk")
+        XCTAssertEqual(
+            wordmarkURL.absoluteString,
+            "https://gavins-pc.tail892ada.ts.net:4173/api/artists/Daft%20Punk/wordmark"
+        )
+
+        let heroVideoURL = try builder.artistHeroVideoURL(artist: "Daft Punk", versionTag: "998877")
+        XCTAssertEqual(
+            heroVideoURL.absoluteString,
+            "https://gavins-pc.tail892ada.ts.net:4173/api/artists/Daft%20Punk/hero-video?v=998877"
+        )
+        XCTAssertFalse(heroVideoURL.absoluteString.contains("token"))
+
+        // Relative server path preserves version query and binds strictly to baseURL.
+        let resolvedVideo = try builder.resolveArtistMediaURL("/api/artists/Daft%20Punk/hero-video?v=998877665544")
+        XCTAssertEqual(
+            resolvedVideo.absoluteString,
+            "https://gavins-pc.tail892ada.ts.net:4173/api/artists/Daft%20Punk/hero-video?v=998877665544"
+        )
+
+        // Reject cross-origin, protocol-relative, and traversal paths.
+        for badPath in [
+            "https://evil.example.com/api/artists/Daft%20Punk/hero-video",
+            "//evil.example.com/api/artists/Daft%20Punk/hero-video",
+            "/api/artists/../admin/secret",
+            "/api/artists/%2e%2e/admin/secret",
+            "/other/path",
+            "",
+        ] {
+            XCTAssertThrowsError(try builder.resolveArtistMediaURL(badPath)) { error in
+                guard case .invalidServerURL = error as? HumAPIError else {
+                    return XCTFail("Expected invalidServerURL for \(badPath)")
+                }
+            }
+        }
+
+        // Verify HumAPIClient attaches Authorization: Bearer header and never puts token in URL.
+        let enriched = try JSONDecoder().decode(
+            ArtistMedia.self,
+            from: Data(ContractFixtures.artistMediaEnrichedJSON.utf8)
+        )
+        let client = HumAPIClient(baseURL: baseURL, bearerToken: "hum_secret_token_test")
+        let videoAsset = try XCTUnwrap(
+            await client.authenticatedHeroVideoAsset(forArtist: "Daft Punk", media: enriched)
+        )
+        XCTAssertEqual(
+            videoAsset.url.absoluteString,
+            "https://gavins-pc.tail892ada.ts.net:4173/api/artists/Daft%20Punk/hero-video?v=998877665544"
+        )
+        XCTAssertEqual(videoAsset.headers["Authorization"], "Bearer hum_secret_token_test")
+        XCTAssertFalse(videoAsset.url.absoluteString.contains("hum_secret_token_test"))
+
+        // Fallback artist without heroVideo returns nil cleanly.
+        let fallback = try JSONDecoder().decode(
+            ArtistMedia.self,
+            from: Data(ContractFixtures.artistMediaFallbackJSON.utf8)
+        )
+        let missingAsset = try await client.authenticatedHeroVideoAsset(
+            forArtist: "Local Bedroom Project",
+            media: fallback
+        )
+        XCTAssertNil(missingAsset)
+
+        // Unauthenticated client fails closed and returns nil.
+        let unauthedClient = HumAPIClient(baseURL: baseURL, bearerToken: nil)
+        let unauthedAsset = try await unauthedClient.authenticatedHeroVideoAsset(
+            forArtist: "Daft Punk",
+            media: enriched
+        )
+        XCTAssertNil(unauthedAsset)
+
+        let lyricsOffsetURL = try builder.trackLyricsOffsetURL(trackId: "trk/001?x=1")
+        XCTAssertEqual(
+            lyricsOffsetURL.absoluteString,
+            "https://gavins-pc.tail892ada.ts.net:4173/api/tracks/trk%2F001%3Fx%3D1/lyrics/offset"
+        )
     }
 }

@@ -22,6 +22,7 @@ import {
   MAX_SMART_PLAYLIST_LIMIT,
   MAX_UNIVERSAL_SEARCH_LIMIT,
   MAX_UNIVERSAL_SEARCH_QUERY_LENGTH,
+  PatchTrackLyricsOffsetInputSchema,
   PreferenceSchema,
   ProfilePinSchema,
   RecapHistoryDateSchema,
@@ -202,6 +203,7 @@ export const GetTrackLyricsCandidatesQuerySchema = z.strictObject({
 });
 
 export const PutTrackLyricsBodySchema = SaveTrackLyricsInputSchema;
+export const PatchTrackLyricsOffsetBodySchema = PatchTrackLyricsOffsetInputSchema;
 
 export const CreateSmartPlaylistBodySchema = z.strictObject({
   name: NonEmptyStringSchema.max(200),

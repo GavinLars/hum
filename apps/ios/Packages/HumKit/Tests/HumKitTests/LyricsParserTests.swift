@@ -2,16 +2,20 @@ import Foundation
 import XCTest
 @testable import HumKit
 
-private actor MockTrackLyricsFetcher: TrackLyricsFetching {
+private actor MockTrackLyricsFetcher: TrackLyricsFetching, TrackLyricsOffsetUpdating {
     private var responses: [String: Result<Lyrics, Error>]
     private(set) var requestedTrackIds: [String] = []
+    private(set) var updatedOffsets: [(trackId: String, syncOffsetMs: Int)] = []
+    private var updateOffsetError: Error?
     private var delayNanoseconds: UInt64
 
     init(
         responses: [String: Result<Lyrics, Error>] = [:],
+        updateOffsetError: Error? = nil,
         delayNanoseconds: UInt64 = 0
     ) {
         self.responses = responses
+        self.updateOffsetError = updateOffsetError
         self.delayNanoseconds = delayNanoseconds
     }
 
@@ -28,6 +32,28 @@ private actor MockTrackLyricsFetcher: TrackLyricsFetching {
             return .notFound(trackId: trackId, fetchedAt: "2026-12-23T00:00:00.000Z")
         }
         return try result.get()
+    }
+
+    func updateTrackLyricsOffset(trackId: String, syncOffsetMs: Int) async throws -> Lyrics {
+        updatedOffsets.append((trackId: trackId, syncOffsetMs: syncOffsetMs))
+        if let updateOffsetError {
+            throw updateOffsetError
+        }
+        if case let .success(existing) = responses[trackId] {
+            let updated = existing.withSyncOffsetMs(syncOffsetMs)
+            responses[trackId] = .success(updated)
+            return updated
+        }
+        return .found(
+            trackId: trackId,
+            source: .lrclib,
+            plainLyrics: nil,
+            syncedLrc: "[00:05.00] Line one",
+            syncedLines: [],
+            hasWordTimings: false,
+            fetchedAt: "2026-12-23T00:00:00.000Z",
+            syncOffsetMs: syncOffsetMs
+        )
     }
 }
 
@@ -239,5 +265,160 @@ final class LyricsParserTests: XCTestCase {
         vm.clearCache()
         XCTAssertEqual(vm.state, .idle)
         XCTAssertNil(vm.activeTrackId)
+    }
+
+    @MainActor
+    func testPlaybackAnchorInterpolationAndPositiveNegativeSyncOffsetMs() async {
+        let syncedLyrics = Lyrics.found(
+            trackId: "trk-sync",
+            source: .lrclib,
+            plainLyrics: "Line one\nLine two",
+            syncedLrc: "[00:05.00] Line one\n[00:10.00] Line two",
+            syncedLines: [],
+            hasWordTimings: false,
+            fetchedAt: "2026-12-23T00:00:00.000Z"
+        )
+        let fetcher = MockTrackLyricsFetcher(responses: ["trk-sync": .success(syncedLyrics)])
+        let vm = LyricsViewModel(fetcher: fetcher, offlineResolver: nil, userDefaults: nil)
+        await vm.loadLyrics(forTrackId: "trk-sync")
+
+        let playingAnchor = PlaybackTimeAnchor(
+            anchorMediaSeconds: 4.5,
+            anchorUptimeSeconds: 100.0,
+            isPlaying: true,
+            playbackRate: 1.0,
+            durationSeconds: 120.0
+        )
+
+        // At uptime 100.25 -> interpolated playback = 4.75s (4750ms) -> before Line one (5000ms).
+        XCTAssertEqual(vm.effectiveTimeMs(for: playingAnchor, atUptime: 100.25), 4750)
+        XCTAssertNil(vm.activeLineIndex(for: playingAnchor, atUptime: 100.25))
+
+        // Positive +500ms offset shifts effective time to 5250ms -> Line one is active early.
+        vm.setSyncOffsetMs(500)
+        XCTAssertEqual(vm.syncOffsetMs, 500)
+        XCTAssertEqual(vm.effectiveTimeMs(for: playingAnchor, atUptime: 100.25), 5250)
+        XCTAssertEqual(vm.activeLineIndex(for: playingAnchor, atUptime: 100.25), 0)
+
+        // Negative -500ms offset delays effective time: at 105.75s uptime -> 10.25s media -> 9750ms effective -> still Line one.
+        vm.setSyncOffsetMs(-500)
+        XCTAssertEqual(vm.effectiveTimeMs(for: playingAnchor, atUptime: 105.75), 9750)
+        XCTAssertEqual(vm.activeLineIndex(for: playingAnchor, atUptime: 105.75), 0)
+        // Advancing 0.30s -> 10.55s media -> 10050ms effective -> Line two activates.
+        XCTAssertEqual(vm.activeLineIndex(for: playingAnchor, atUptime: 106.05), 1)
+
+        // Negative offset near 0s clamps cleanly to 0ms (never negative).
+        let earlyAnchor = PlaybackTimeAnchor(
+            anchorMediaSeconds: 0.1,
+            anchorUptimeSeconds: 50.0,
+            isPlaying: false,
+            playbackRate: 0,
+            durationSeconds: 120.0
+        )
+        XCTAssertEqual(vm.effectiveTimeMs(for: earlyAnchor, atUptime: 60.0), 0)
+
+        // Offset bounds clamp strictly to [-5000, +5000] and nudge/reset work cleanly.
+        vm.setSyncOffsetMs(99_999)
+        XCTAssertEqual(vm.syncOffsetMs, LyricsViewModel.maxSyncOffsetMs)
+        vm.setSyncOffsetMs(-99_999)
+        XCTAssertEqual(vm.syncOffsetMs, LyricsViewModel.minSyncOffsetMs)
+        vm.resetSyncOffset()
+        XCTAssertEqual(vm.syncOffsetMs, 0)
+        vm.nudgeSyncOffset(by: LyricsViewModel.syncOffsetStepMs)
+        XCTAssertEqual(vm.syncOffsetMs, 250)
+    }
+
+    @MainActor
+    func testSyncOffsetFormattingCoalescesRapidNudgesAndPersistsToServer() async {
+        XCTAssertEqual(LyricsViewModel.formatSyncOffset(0), "0.0s")
+        XCTAssertEqual(LyricsViewModel.formatSyncOffset(250), "+0.25s")
+        XCTAssertEqual(LyricsViewModel.formatSyncOffset(-500), "-0.5s")
+        XCTAssertEqual(LyricsViewModel.formatSyncOffset(1250), "+1.25s")
+        XCTAssertEqual(LyricsViewModel.formatSyncOffset(99_999), "+5.0s")
+        XCTAssertEqual(LyricsViewModel.formatSyncOffset(-99_999), "-5.0s")
+
+        let serverLyrics = Lyrics.found(
+            trackId: "trk-server-offset",
+            source: .lrclib,
+            plainLyrics: "Line one\nLine two",
+            syncedLrc: "[00:05.00] Line one\n[00:10.00] Line two",
+            syncedLines: [],
+            hasWordTimings: false,
+            fetchedAt: "2026-12-23T00:00:00.000Z",
+            syncOffsetMs: -500
+        )
+        let fetcher = MockTrackLyricsFetcher(responses: ["trk-server-offset": .success(serverLyrics)])
+        let vm = LyricsViewModel(
+            fetcher: fetcher,
+            offlineResolver: nil,
+            userDefaults: nil,
+            offsetSaveDebounceNanoseconds: 0
+        )
+
+        // Loading from server adopts server-persisted syncOffsetMs (-500ms).
+        await vm.loadLyrics(forTrackId: "trk-server-offset")
+        XCTAssertEqual(vm.syncOffsetMs, -500)
+
+        // Rapid nudges update active-line timing immediately and coalesce into server persistence.
+        vm.nudgeSyncOffset(by: LyricsViewModel.syncOffsetStepMs) // -250ms
+        vm.nudgeSyncOffset(by: LyricsViewModel.syncOffsetStepMs) // 0ms
+        vm.nudgeSyncOffset(by: LyricsViewModel.syncOffsetStepMs) // +250ms
+        XCTAssertEqual(vm.syncOffsetMs, 250)
+
+        await vm.flushPendingSyncOffsetSave()
+        let persistedCalls = await fetcher.updatedOffsets
+        XCTAssertEqual(persistedCalls.last?.trackId, "trk-server-offset")
+        XCTAssertEqual(persistedCalls.last?.syncOffsetMs, 250)
+        XCTAssertFalse(vm.isSavingSyncOffset)
+        XCTAssertNil(vm.syncOffsetSaveError)
+
+        // Reset persists 0ms to server.
+        vm.resetSyncOffset()
+        XCTAssertEqual(vm.syncOffsetMs, 0)
+        await vm.flushPendingSyncOffsetSave()
+        let afterReset = await fetcher.updatedOffsets
+        XCTAssertEqual(afterReset.last?.syncOffsetMs, 0)
+    }
+
+    func testNonIsolatedSyncOffsetHelpersAreCallableOffMainActor() async {
+        // Swift 6 strict concurrency guard: HumAPIClient (actor) calls clampSyncOffsetMs synchronously.
+        let result = await Task.detached {
+            let clamped = LyricsViewModel.clampSyncOffsetMs(12_000)
+            let formatted = LyricsViewModel.formatSyncOffset(-250)
+            return (clamped, formatted)
+        }.value
+        XCTAssertEqual(result.0, LyricsViewModel.maxSyncOffsetMs)
+        XCTAssertEqual(result.1, "-0.25s")
+    }
+
+    @MainActor
+    func testForbiddenMemberLyricsOffsetKeepsLocalDeviceOffsetCleanly() async {
+        let serverLyrics = Lyrics.found(
+            trackId: "trk-member-offset",
+            source: .lrclib,
+            plainLyrics: "Line one",
+            syncedLrc: "[00:05.00] Line one",
+            syncedLines: [],
+            hasWordTimings: false,
+            fetchedAt: "2026-12-23T00:00:00.000Z",
+            syncOffsetMs: 0
+        )
+        let fetcher = MockTrackLyricsFetcher(
+            responses: ["trk-member-offset": .success(serverLyrics)],
+            updateOffsetError: HumAPIError.forbidden(code: "FORBIDDEN", message: "Admin access required")
+        )
+        let vm = LyricsViewModel(
+            fetcher: fetcher,
+            offlineResolver: nil,
+            userDefaults: nil,
+            offsetSaveDebounceNanoseconds: 0
+        )
+
+        await vm.loadLyrics(forTrackId: "trk-member-offset")
+        vm.nudgeSyncOffset(by: LyricsViewModel.syncOffsetStepMs)
+        await vm.flushPendingSyncOffsetSave()
+
+        XCTAssertEqual(vm.syncOffsetMs, 250)
+        XCTAssertEqual(vm.syncOffsetSaveError, "Saved on this device.")
     }
 }

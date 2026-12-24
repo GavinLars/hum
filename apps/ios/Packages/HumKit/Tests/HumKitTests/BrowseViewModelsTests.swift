@@ -78,6 +78,7 @@ private actor MockBrowseAPIService: HumBrowseAPIServicing, HumAudioAPIServicing 
     var listAlbumsHandler: (@Sendable (ListAlbumsParams) async throws -> AlbumPage)?
     var listArtistsHandler: (@Sendable (ListArtistsParams) async throws -> ArtistPage)?
     var artistTopTracksHandler: (@Sendable (String) async throws -> ArtistTopTracksResponse)?
+    var artistMediaHandler: (@Sendable (String) async throws -> ArtistMedia)?
     var playlistsList: [Playlist] = []
     var smartPlaylistsList: [SmartPlaylist] = []
     var djResponses: [DjNextSetResponse] = []
@@ -127,6 +128,10 @@ private actor MockBrowseAPIService: HumBrowseAPIServicing, HumAudioAPIServicing 
 
     func setFlowOrderHandler(_ handler: @escaping @Sendable (FlowOrderRequest) async throws -> FlowOrderResponse) {
         flowOrderHandler = handler
+    }
+
+    func setArtistMediaHandler(_ handler: @escaping @Sendable (String) async throws -> ArtistMedia) {
+        artistMediaHandler = handler
     }
 
     func setUpdateSettingsError(_ error: Error?) {
@@ -210,6 +215,31 @@ private actor MockBrowseAPIService: HumBrowseAPIServicing, HumAudioAPIServicing 
             items: [],
             totalMatched: 0,
             appearsOn: []
+        )
+    }
+
+    func getArtistMedia(name: String) async throws -> ArtistMedia {
+        if let artistMediaHandler {
+            return try await artistMediaHandler(name)
+        }
+        return ArtistMedia(
+            artistKey: name.lowercased(),
+            displayName: name,
+            bio: nil,
+            accentHex: "#4f46e5",
+            source: .none,
+            manualOverride: false,
+            hasPortrait: false,
+            portraitUrl: nil,
+            hasHeroImage: false,
+            heroImageUrl: nil,
+            hasWordmark: false,
+            wordmarkUrl: nil,
+            hasHeroVideo: false,
+            heroVideoUrl: nil,
+            enrichedAt: nil,
+            updatedAt: "2026-12-23T00:00:00.000Z",
+            similarArtists: []
         )
     }
 
@@ -825,5 +855,36 @@ final class BrowseViewModelsTests: XCTestCase {
         XCTAssertEqual(third, first)
         let fetchCountAfterThird = await api.artworkFetchCount
         XCTAssertEqual(fetchCountAfterThird, 1)
+    }
+
+    // MARK: - 7. Artist Detail Media Loading & Graceful Degradation
+
+    func testLoadArtistDetailIncludesArtistMediaAndDegradesGracefully() async throws {
+        let api = MockBrowseAPIService()
+        let enriched = try JSONDecoder().decode(
+            ArtistMedia.self,
+            from: Data(ContractFixtures.artistMediaEnrichedJSON.utf8)
+        )
+        let sampleTrack = Self.makeTrack(id: "dp-1", title: "One More Time", artist: "Daft Punk", album: "Discovery")
+        await api.setListTracksHandler { _ in
+            TrackPage(items: [sampleTrack], nextCursor: nil, totalCount: 1)
+        }
+        await api.setArtistMediaHandler { _ in enriched }
+
+        let engine = makeEngine(api: api)
+        let libraryVM = LibraryViewModel(api: api, audioEngine: engine)
+
+        let detail = try await libraryVM.loadArtistDetail(artist: "Daft Punk")
+        XCTAssertEqual(detail.media?.displayName, "Daft Punk")
+        XCTAssertEqual(detail.media?.similarArtists.count, 2)
+        XCTAssertEqual(detail.tracks.map(\.id), ["dp-1"])
+
+        // When ArtistMedia endpoint fails, ArtistDetail still loads cleanly with media == nil.
+        await api.setArtistMediaHandler { _ in
+            throw HumAPIError.serverError(statusCode: 503, code: "UNAVAILABLE", message: "Temporary failure")
+        }
+        let degraded = try await libraryVM.loadArtistDetail(artist: "Daft Punk")
+        XCTAssertNil(degraded.media)
+        XCTAssertEqual(degraded.tracks.map(\.id), ["dp-1"])
     }
 }

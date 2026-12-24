@@ -46,6 +46,10 @@ const LazyAdminAccountsPanel = lazy(() =>
   import("./AdminAccountsPanel").then((m) => ({ default: m.AdminAccountsPanel })),
 );
 
+const LazyAdminArtistMediaPanel = lazy(() =>
+  import("./AdminArtistMediaPanel").then((m) => ({ default: m.AdminArtistMediaPanel })),
+);
+
 export interface SettingsViewProps {
   readonly auth: AuthBootstrapController;
   readonly eq: EqualizerController;
@@ -520,6 +524,13 @@ export function SettingsView({
           />
         ) : null}
       </section>
+
+      {/* 2.5. Admin Artist Media Manager (strictly React.lazy, admin-only) */}
+      {isAdmin ? (
+        <LazyViewBoundary resetKey="admin-artist-media" label="Artist Media">
+          <LazyAdminArtistMediaPanel isOnline={isOnline} onMediaUpdated={onLibraryChanged} />
+        </LazyViewBoundary>
+      ) : null}
 
       {/* 3. Offline & Storage */}
       <section className="settings-group" aria-label="Offline and Storage">

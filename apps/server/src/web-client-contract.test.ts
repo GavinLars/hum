@@ -89,9 +89,53 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
     const db = openTestDb();
     const uploadsDir = await makeTempDir("hum-contract-uploads-");
     const artworkCacheDir = await makeTempDir("hum-contract-artwork-");
+    const artistMediaDir = await makeTempDir("hum-contract-artist-media-");
     const { app, audioAnalysisRunner, metadataEnricher } = createServerApp({
       db,
       artworkCacheDir,
+      artistMediaDir,
+      artistMediaMinIntervalMs: 0,
+      artistMediaFetch: async (url) => {
+        if (url.includes("/search/artist")) {
+          return new Response(
+            JSON.stringify({
+              data: [
+                {
+                  id: 4242,
+                  name: "Contract Artist",
+                  picture_xl:
+                    "https://e-cdns-images.dzcdn.net/images/artist/contract/1000x1000.jpg",
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (url.includes("/related")) {
+          return new Response(JSON.stringify({ data: [] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (url.includes("wikipedia.org")) {
+          return new Response(
+            JSON.stringify({
+              extract: "Contract Artist is an electronic ambient project.",
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (url.includes("theaudiodb.com")) {
+          return new Response(JSON.stringify({ artists: null }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response(
+          new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]),
+          { status: 200, headers: { "Content-Type": "image/jpeg" } },
+        );
+      },
       readMetadata: createStubMetadataReader(),
       lrclibFetch: async (input) => {
         const parsed = new URL(input);
@@ -804,6 +848,44 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
     });
     expect(artistTopTracksCached.cached).toBe(true);
     expect(artistTopTracksCached.origin).toBe("deezer");
+
+    // ArtistMedia enrichment, retrieval, and manual override round-trip (Tickets 074-075)
+    const initialArtistMedia = await client.getArtistMedia("Contract Artist");
+    expect(initialArtistMedia.displayName).toBe("Contract Artist");
+    expect(initialArtistMedia.source).toBe("none");
+
+    const enrichedArtistMedia = await client.enrichArtistMedia({
+      artist: "Contract Artist",
+      force: true,
+    });
+    expect(enrichedArtistMedia.processedCount).toBe(1);
+    expect(enrichedArtistMedia.enrichedCount).toBe(1);
+
+    const fetchedArtistMedia = await client.getArtistMedia("Contract Artist");
+    expect(fetchedArtistMedia.hasPortrait).toBe(true);
+    expect(fetchedArtistMedia.portraitUrl).toContain("/api/artists/Contract%20Artist/portrait");
+    expect(fetchedArtistMedia.bio).toContain("electronic ambient project");
+
+    const overriddenArtistMedia = await client.updateArtistMediaOverride("Contract Artist", {
+      bio: "Custom editorial bio from contract test.",
+      accentHex: "#2563eb",
+      manualOverride: true,
+      files: {
+        heroImage: new File([tinyPng], "hero.png", { type: "image/png" }),
+      },
+    });
+    expect(overriddenArtistMedia.manualOverride).toBe(true);
+    expect(overriddenArtistMedia.bio).toBe("Custom editorial bio from contract test.");
+    expect(overriddenArtistMedia.accentHex).toBe("#2563eb");
+    expect(overriddenArtistMedia.hasHeroImage).toBe(true);
+    expect(overriddenArtistMedia.heroImageUrl).toContain(
+      "/api/artists/Contract%20Artist/hero-image",
+    );
+
+    const unlockedArtistMedia = await client.updateArtistMediaOverride("Contract Artist", {
+      manualOverride: false,
+    });
+    expect(unlockedArtistMedia.manualOverride).toBe(false);
 
     // Family Mode, ContentRating & CleanVariant endpoints (Ticket 049)
     const markedExplicit = await client.setTrackContentRating(uploaded.track.id, "explicit");

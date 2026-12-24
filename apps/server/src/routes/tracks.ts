@@ -18,10 +18,15 @@ import { ApiError } from "../errors.js";
 import type { LyricsResolver } from "../lyrics-resolver.js";
 import { getActiveProfileId } from "../profile-session.js";
 import {
+  type SlidingWindowRateLimiterOptions,
+  createSlidingWindowRateLimiter,
+} from "../rate-limit.js";
+import {
   GetTrackLyricsCandidatesQuerySchema,
   GetTrackLyricsQuerySchema,
   IdParamSchema,
   ListTracksQuerySchema,
+  PatchTrackLyricsOffsetBodySchema,
   PatchTrackMetadataBodySchema,
   PutTrackLyricsBodySchema,
   SearchTracksQuerySchema,
@@ -34,10 +39,14 @@ import {
 } from "../schemas.js";
 import { nodeReadableToWebStream } from "../static-assets.js";
 
+const DEFAULT_PREWARM_RATE_LIMIT_MAX_ATTEMPTS = 60;
+const DEFAULT_PREWARM_RATE_LIMIT_WINDOW_MS = 60_000;
+
 export interface TrackRoutesDeps {
   readonly db: HumDatabase;
   readonly mediaStreamer: MediaStreamer;
   readonly lyricsResolver: LyricsResolver;
+  readonly prewarmRateLimit?: SlidingWindowRateLimiterOptions | undefined;
 }
 
 function resolveCleanVariantSourceForStream(
@@ -121,9 +130,20 @@ function maybeClassifyTrackFromLyrics(
   }
 }
 
-export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRoutesDeps): Hono {
+export function createTrackRoutes({
+  db,
+  mediaStreamer,
+  lyricsResolver,
+  prewarmRateLimit,
+}: TrackRoutesDeps): Hono {
   const routes = new Hono();
   const requireAdmin = requireAdminMiddleware();
+  const prewarmLimiter = createSlidingWindowRateLimiter({
+    maxAttempts: prewarmRateLimit?.maxAttempts ?? DEFAULT_PREWARM_RATE_LIMIT_MAX_ATTEMPTS,
+    windowMs: prewarmRateLimit?.windowMs ?? DEFAULT_PREWARM_RATE_LIMIT_WINDOW_MS,
+    now: prewarmRateLimit?.now,
+    maxKeys: prewarmRateLimit?.maxKeys,
+  });
 
   routes.get("/tracks", (c) => {
     const profileId = getActiveProfileId(c);
@@ -286,6 +306,22 @@ export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRo
     return c.json({ lyrics });
   });
 
+  routes.patch("/tracks/:id/lyrics/offset", requireAdmin, async (c) => {
+    const profileId = getActiveProfileId(c);
+    const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Track id");
+    const track = db.tracks.getById(id, profileId);
+    if (!track) {
+      throw new ApiError(404, "NOT_FOUND", `Track "${id}" not found`);
+    }
+    const body = await parseJsonBody(c, PatchTrackLyricsOffsetBodySchema);
+    const lyrics = db.lyrics.setSyncOffsetMs(track.id, body.syncOffsetMs);
+    if (!lyrics) {
+      throw new ApiError(404, "NOT_FOUND", `No Lyrics found for Track "${id}"`);
+    }
+    c.header("Cache-Control", "no-store");
+    return c.json({ lyrics });
+  });
+
   routes.patch("/tracks/:id/metadata", requireAdmin, async (c) => {
     const profileId = getActiveProfileId(c);
     const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Track id");
@@ -359,6 +395,7 @@ export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRo
     const result = await mediaStreamer.openStream({
       track,
       cleanVariant,
+      audioVariant,
       rangeHeader: c.req.header("range"),
       userAgent: c.req.header("user-agent"),
       accept: c.req.header("accept"),
@@ -370,11 +407,14 @@ export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRo
     });
 
     const resolvedQuality = resolveAudioQualityTier(result.resolved);
+    const cacheStatus =
+      result.resolved.profile === "direct" ? "bypass" : result.cacheHit ? "hit" : "miss";
 
     const headers = new Headers(Object.entries(result.headers));
     headers.set("X-Hum-Stream-Profile", result.resolved.profile);
     headers.set("X-Hum-Audio-Quality", resolvedQuality);
     headers.set("X-Hum-Audio-Variant", audioVariant);
+    headers.set("X-Hum-Transcode-Cache", cacheStatus);
     headers.set("Cache-Control", "private, max-age=0, must-revalidate");
     headers.set("Vary", "Cookie, Authorization");
 
@@ -403,6 +443,18 @@ export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRo
 
   routes.post("/tracks/:id/prewarm", async (c) => {
     const profileId = getActiveProfileId(c);
+    const rateStatus = prewarmLimiter.check(profileId);
+    if (!rateStatus.allowed) {
+      c.header("Retry-After", String(rateStatus.retryAfterSeconds));
+      c.header("Cache-Control", "no-store");
+      throw new ApiError(
+        429,
+        "RATE_LIMITED",
+        `Too many prewarm requests. Try again in ${rateStatus.retryAfterSeconds}s.`,
+      );
+    }
+    prewarmLimiter.record(profileId);
+
     const id = parseValue(IdParamSchema, c.req.param("id"), "Invalid Track id");
     const query = parseQuery(c, StreamTrackQuerySchema);
     const track = db.tracks.getById(id, profileId);
@@ -420,6 +472,7 @@ export function createTrackRoutes({ db, mediaStreamer, lyricsResolver }: TrackRo
     const result = await mediaStreamer.prewarmTrack({
       track,
       cleanVariant,
+      audioVariant,
       userAgent: c.req.header("user-agent"),
       accept: c.req.header("accept"),
       requestedProfile: query.profile,

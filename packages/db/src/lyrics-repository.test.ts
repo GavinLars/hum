@@ -177,4 +177,61 @@ describe("@hum/db LyricsRepository & track_lyrics migration", () => {
     db.libraryRoots.delete(root.id);
     expect(db.lyrics.getByTrackId(track.id)).toBeNull();
   });
+
+  it("persists bounded syncOffsetMs via setSyncOffsetMs and rejects out-of-range offsets", () => {
+    const db = createTestDb();
+    const root = db.libraryRoots.create({
+      name: "Music",
+      path: "/music",
+      kind: "watched",
+    });
+    const track = db.tracks.upsertTrack({
+      id: "trk-offset-1",
+      libraryRootId: root.id,
+      relativePath: "album/offset.opus",
+      contentHash: "hash-offset-1",
+      codec: "opus",
+      bitrateKbps: 128,
+      durationSeconds: 180,
+      sizeBytes: 1_500_000,
+      mtimeMs: 1_700_000_000_000,
+      metadata: {
+        title: "Timing Test",
+        artist: "Offset Artist",
+        album: null,
+        albumArtist: null,
+        trackNumber: null,
+        year: null,
+        genres: [],
+      },
+    });
+
+    // Missing or not_found lyrics return null
+    expect(db.lyrics.setSyncOffsetMs(track.id, 250)).toBeNull();
+    db.lyrics.upsert({ trackId: track.id, status: "not_found" });
+    expect(db.lyrics.setSyncOffsetMs(track.id, 250)).toBeNull();
+
+    // Found lyrics default to syncOffsetMs = 0 and update cleanly
+    const initial = db.lyrics.upsert({
+      trackId: track.id,
+      status: "found",
+      source: "lrclib",
+      plainLyrics: "Line one",
+      syncedLrc: "[00:05.00]Line one",
+    });
+    expect(initial.status === "found" ? initial.syncOffsetMs : undefined).toBe(0);
+
+    const nudged = db.lyrics.setSyncOffsetMs(track.id, -750);
+    expect(nudged?.status).toBe("found");
+    if (nudged?.status === "found") {
+      expect(nudged.syncOffsetMs).toBe(-750);
+    }
+    const reread = db.lyrics.getByTrackId(track.id);
+    expect(reread?.status === "found" ? reread.syncOffsetMs : undefined).toBe(-750);
+
+    // Out-of-bounds or non-integer offsets are rejected
+    expect(() => db.lyrics.setSyncOffsetMs(track.id, 5001)).toThrow(HumDatabaseError);
+    expect(() => db.lyrics.setSyncOffsetMs(track.id, -5001)).toThrow(HumDatabaseError);
+    expect(() => db.lyrics.setSyncOffsetMs(track.id, 125.5)).toThrow(HumDatabaseError);
+  });
 });

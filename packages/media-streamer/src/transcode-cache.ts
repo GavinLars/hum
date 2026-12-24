@@ -3,6 +3,12 @@ import { createHash, randomBytes } from "node:crypto";
 import type { Dirent } from "node:fs";
 import { mkdir, readdir, realpath, rename, stat, unlink, utimes } from "node:fs/promises";
 import path from "node:path";
+import {
+  type AudioQualityTier,
+  AudioQualityTierSchema,
+  type StreamAudioVariant,
+  StreamAudioVariantSchema,
+} from "@hum/domain";
 import { MediaStreamerError } from "./errors.js";
 import { assertPathContained } from "./path-containment.js";
 import {
@@ -11,12 +17,12 @@ import {
   getTranscodeExtension,
 } from "./profile.js";
 
-export const DEFAULT_MAX_TRANSCODE_CACHE_BYTES = 2 * 1024 * 1024 * 1024; // 2 GiB
+export const DEFAULT_MAX_TRANSCODE_CACHE_BYTES = 25 * 1024 * 1024 * 1024; // 25 GiB
 export const DEFAULT_TRANSCODE_TIMEOUT_MS = 120_000;
 const DEFAULT_MAX_CONCURRENT_PREWARMS = 2;
 const DEFAULT_MAX_QUEUED_PREWARMS = 8;
 
-const CACHE_SCHEMA_VERSION = "v1";
+const CACHE_SCHEMA_VERSION = "v2";
 const MAX_STDERR_BYTES = 4096;
 const COMPLETED_CACHE_FILENAME = /^[0-9a-f]{64}\.(m4a|mp3)$/;
 const TEMP_CACHE_FILENAME = /^\.[0-9a-f]{64}\.[0-9a-f]{12}\.tmp\.(m4a|mp3)$/;
@@ -29,8 +35,11 @@ export interface TranscodeCacheOptions {
 }
 
 export interface TranscodeArtifactRequest {
+  readonly trackId: string;
   readonly sourceFileRealPath: string;
   readonly contentHash: string;
+  readonly variant: StreamAudioVariant;
+  readonly qualityTier: AudioQualityTier;
   readonly sourceSizeBytes: number;
   readonly sourceMtimeMs: number;
   readonly format: TranscodeFormat;
@@ -63,10 +72,42 @@ interface CompletedJobResult {
   readonly sizeBytes: number;
 }
 
-function computeCacheKey(request: TranscodeArtifactRequest): string {
+/**
+ * Computes a deterministic SHA-256 cache key scoped by `(trackId, contentHash, variant, qualityTier)`
+ * plus source file dimensions and FFmpeg target parameters so `FamilyMode` variants (`original` vs
+ * `clean`) and `AudioQualityTier`s (`high` vs `compact`) can never collide on disk.
+ */
+export function computeTranscodeCacheKey(request: TranscodeArtifactRequest): string {
+  if (request.trackId.trim().length === 0 || request.trackId.includes("\0")) {
+    throw new MediaStreamerError("VALIDATION_ERROR", "trackId must be a non-empty valid string");
+  }
+  if (request.contentHash.trim().length === 0 || request.contentHash.includes("\0")) {
+    throw new MediaStreamerError(
+      "VALIDATION_ERROR",
+      "contentHash must be a non-empty valid string",
+    );
+  }
+  const parsedVariant = StreamAudioVariantSchema.safeParse(request.variant);
+  if (!parsedVariant.success) {
+    throw new MediaStreamerError(
+      "VALIDATION_ERROR",
+      `Unsupported TranscodeCache variant: "${String(request.variant)}"`,
+    );
+  }
+  const parsedQuality = AudioQualityTierSchema.safeParse(request.qualityTier);
+  if (!parsedQuality.success) {
+    throw new MediaStreamerError(
+      "VALIDATION_ERROR",
+      `Unsupported TranscodeCache qualityTier: "${String(request.qualityTier)}"`,
+    );
+  }
+
   const payload = JSON.stringify([
     CACHE_SCHEMA_VERSION,
+    request.trackId,
     request.contentHash,
+    parsedVariant.data,
+    parsedQuality.data,
     request.sourceSizeBytes,
     Math.trunc(request.sourceMtimeMs),
     request.format,
@@ -158,7 +199,12 @@ async function safeUnlink(filePath: string): Promise<void> {
   }
 }
 
-export class BoundedTranscodeCache {
+export interface TranscodeCacheStats {
+  readonly totalTranscodeSpawns: number;
+  readonly inFlightCount: number;
+}
+
+export class TranscodeCache {
   private readonly cacheDir: string;
   private readonly maxCacheBytes: number;
   private readonly ffmpegPath: string;
@@ -167,12 +213,17 @@ export class BoundedTranscodeCache {
   private readonly activePrewarms = new Set<Promise<void>>();
   private readonly activePrewarmKeys = new Set<string>();
   private readonly pendingPrewarmQueue: Array<{
+    readonly cacheRootRealPath: string;
     readonly cacheKey: string;
+    readonly finalFileName: string;
+    readonly finalPath: string;
+    readonly ext: "m4a" | "mp3";
     readonly request: TranscodeArtifactRequest;
   }> = [];
   private readonly pendingPrewarmKeys = new Set<string>();
   private readonly accessOrderMs = new Map<string, number>();
   private lastAccessClockMs = 0;
+  private totalTranscodeSpawnsCount = 0;
   private evictionQueue: Promise<void> = Promise.resolve();
 
   constructor(options: TranscodeCacheOptions) {
@@ -368,37 +419,24 @@ export class BoundedTranscodeCache {
     return next;
   }
 
-  async getOrTranscode(request: TranscodeArtifactRequest): Promise<TranscodeArtifactResult> {
-    const cacheRootRealPath = await this.ensureCacheRoot();
-    const cacheKey = computeCacheKey(request);
-    const ext = getTranscodeExtension(request.format);
-    const finalFileName = `${cacheKey}.${ext}`;
-    const finalPath = assertPathContained(
-      cacheRootRealPath,
-      path.join(cacheRootRealPath, finalFileName),
-      false,
-    );
+  getStats(): TranscodeCacheStats {
+    return {
+      totalTranscodeSpawns: this.totalTranscodeSpawnsCount,
+      inFlightCount: this.inFlight.size,
+    };
+  }
 
-    const cached = await this.tryReadCachedFile(cacheRootRealPath, finalFileName, finalPath);
-    if (cached !== null) {
-      return {
-        filePath: cached.filePath,
-        sizeBytes: cached.sizeBytes,
-        cacheKey,
-        cacheHit: true,
-      };
-    }
-
+  private startOrJoinTranscodeJob(
+    cacheRootRealPath: string,
+    cacheKey: string,
+    finalFileName: string,
+    finalPath: string,
+    ext: "m4a" | "mp3",
+    request: TranscodeArtifactRequest,
+  ): { readonly promise: Promise<CompletedJobResult>; readonly joinedExisting: boolean } {
     const existingJob = this.inFlight.get(cacheKey);
     if (existingJob !== undefined) {
-      const joined = await existingJob;
-      await this.touchCacheEntry(finalFileName, joined.filePath);
-      return {
-        filePath: joined.filePath,
-        sizeBytes: joined.sizeBytes,
-        cacheKey,
-        cacheHit: false,
-      };
+      return { promise: existingJob, joinedExisting: true };
     }
 
     const jobPromise = (async (): Promise<CompletedJobResult> => {
@@ -417,6 +455,18 @@ export class BoundedTranscodeCache {
       );
 
       try {
+        // Re-check disk cache right before spawning FFmpeg so queued prewarm jobs never
+        // re-transcode an artifact that was already materialized while waiting in line.
+        const alreadyCached = await this.tryReadCachedFile(
+          cacheRootRealPath,
+          finalFileName,
+          finalPath,
+        );
+        if (alreadyCached !== null) {
+          return alreadyCached;
+        }
+
+        this.totalTranscodeSpawnsCount += 1;
         await spawnFfmpegTranscode(this.ffmpegPath, args, this.transcodeTimeoutMs);
 
         const tempStat = await stat(tempPath);
@@ -467,23 +517,76 @@ export class BoundedTranscodeCache {
       }
     })();
 
-    this.inFlight.set(cacheKey, jobPromise);
-    try {
-      const produced = await jobPromise;
-      return {
-        filePath: produced.filePath,
-        sizeBytes: produced.sizeBytes,
-        cacheKey,
-        cacheHit: false,
-      };
-    } finally {
-      this.inFlight.delete(cacheKey);
-    }
+    const trackedPromise = jobPromise.finally(() => {
+      if (this.inFlight.get(cacheKey) === trackedPromise) {
+        this.inFlight.delete(cacheKey);
+      }
+    });
+    // Guard against unhandledRejection when a background prewarm triggers a failing transcode.
+    trackedPromise.catch(() => undefined);
+    this.inFlight.set(cacheKey, trackedPromise);
+    return { promise: trackedPromise, joinedExisting: false };
   }
 
-  private launchBackgroundPrewarm(cacheKey: string, request: TranscodeArtifactRequest): void {
+  async getOrTranscode(request: TranscodeArtifactRequest): Promise<TranscodeArtifactResult> {
+    const cacheRootRealPath = await this.ensureCacheRoot();
+    const cacheKey = computeTranscodeCacheKey(request);
+    const ext = getTranscodeExtension(request.format);
+    const finalFileName = `${cacheKey}.${ext}`;
+    const finalPath = assertPathContained(
+      cacheRootRealPath,
+      path.join(cacheRootRealPath, finalFileName),
+      false,
+    );
+
+    const cached = await this.tryReadCachedFile(cacheRootRealPath, finalFileName, finalPath);
+    if (cached !== null) {
+      return {
+        filePath: cached.filePath,
+        sizeBytes: cached.sizeBytes,
+        cacheKey,
+        cacheHit: true,
+      };
+    }
+
+    const { promise, joinedExisting } = this.startOrJoinTranscodeJob(
+      cacheRootRealPath,
+      cacheKey,
+      finalFileName,
+      finalPath,
+      ext,
+      request,
+    );
+    const produced = await promise;
+    if (joinedExisting) {
+      await this.touchCacheEntry(finalFileName, produced.filePath);
+    }
+    return {
+      filePath: produced.filePath,
+      sizeBytes: produced.sizeBytes,
+      cacheKey,
+      cacheHit: false,
+    };
+  }
+
+  private launchBackgroundPrewarm(
+    cacheRootRealPath: string,
+    cacheKey: string,
+    finalFileName: string,
+    finalPath: string,
+    ext: "m4a" | "mp3",
+    request: TranscodeArtifactRequest,
+  ): void {
     this.activePrewarmKeys.add(cacheKey);
-    const task = this.getOrTranscode(request)
+    const { promise } = this.startOrJoinTranscodeJob(
+      cacheRootRealPath,
+      cacheKey,
+      finalFileName,
+      finalPath,
+      ext,
+      request,
+    );
+    const task = promise
       .then(
         () => undefined,
         () => undefined,
@@ -509,13 +612,20 @@ export class BoundedTranscodeCache {
       if (this.inFlight.has(next.cacheKey) || this.activePrewarmKeys.has(next.cacheKey)) {
         continue;
       }
-      this.launchBackgroundPrewarm(next.cacheKey, next.request);
+      this.launchBackgroundPrewarm(
+        next.cacheRootRealPath,
+        next.cacheKey,
+        next.finalFileName,
+        next.finalPath,
+        next.ext,
+        next.request,
+      );
     }
   }
 
   async prewarm(request: TranscodeArtifactRequest): Promise<PrewarmArtifactResult> {
     const cacheRootRealPath = await this.ensureCacheRoot();
-    const cacheKey = computeCacheKey(request);
+    const cacheKey = computeTranscodeCacheKey(request);
     const ext = getTranscodeExtension(request.format);
     const finalFileName = `${cacheKey}.${ext}`;
     const finalPath = assertPathContained(
@@ -546,7 +656,14 @@ export class BoundedTranscodeCache {
     }
 
     if (this.activePrewarms.size < DEFAULT_MAX_CONCURRENT_PREWARMS) {
-      this.launchBackgroundPrewarm(cacheKey, request);
+      this.launchBackgroundPrewarm(
+        cacheRootRealPath,
+        cacheKey,
+        finalFileName,
+        finalPath,
+        ext,
+        request,
+      );
     } else {
       if (this.pendingPrewarmQueue.length >= DEFAULT_MAX_QUEUED_PREWARMS) {
         const dropped = this.pendingPrewarmQueue.shift();
@@ -555,7 +672,14 @@ export class BoundedTranscodeCache {
         }
       }
       this.pendingPrewarmKeys.add(cacheKey);
-      this.pendingPrewarmQueue.push({ cacheKey, request });
+      this.pendingPrewarmQueue.push({
+        cacheRootRealPath,
+        cacheKey,
+        finalFileName,
+        finalPath,
+        ext,
+        request,
+      });
     }
 
     return {

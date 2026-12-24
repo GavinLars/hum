@@ -8,19 +8,22 @@ public struct ArtistDetailData: Equatable, Sendable {
     public let albums: [AlbumSummary]
     public let appearsOn: [AlbumSummary]
     public let tracks: [Track]
+    public let media: ArtistMedia?
 
     public init(
         artist: String,
         topTracks: [ArtistTopTrackItem],
         albums: [AlbumSummary],
         appearsOn: [AlbumSummary],
-        tracks: [Track]
+        tracks: [Track],
+        media: ArtistMedia? = nil
     ) {
         self.artist = artist
         self.topTracks = topTracks
         self.albums = albums
         self.appearsOn = appearsOn
         self.tracks = tracks
+        self.media = media
     }
 }
 
@@ -515,15 +518,17 @@ public final class LibraryViewModel {
 
     // MARK: - Detail Loaders (Artist & Album)
 
-    /// Loads an Artist's Top Tracks (`GET /api/artists/top-tracks`), Albums, and Tracks.
+    /// Loads an Artist's Top Tracks (`GET /api/artists/top-tracks`), `ArtistMedia`
+    /// (`GET /api/artists/:name/media`), Albums, and Tracks in parallel.
     public func loadArtistDetail(artist: String) async throws -> ArtistDetailData {
         async let topTracksTask = api.getArtistTopTracks(
             artist: artist,
-            limit: 10,
+            limit: 20,
             refresh: false,
             hideLiveRecordings: hideLiveRecordings,
             familyMode: familyMode
         )
+        async let mediaTask = api.getArtistMedia(name: artist)
         async let albumsTask = api.listAlbums(
             params: ListAlbumsParams(
                 artist: artist,
@@ -548,6 +553,7 @@ public final class LibraryViewModel {
         )
 
         let topTracksResponse = try? await topTracksTask
+        let artistMedia = try? await mediaTask
         let albumsPage = try await albumsTask
         let tracksPage = try await tracksTask
 
@@ -564,7 +570,8 @@ public final class LibraryViewModel {
             topTracks: safeTopTracks,
             albums: albumsPage.items,
             appearsOn: topTracksResponse?.appearsOn ?? [],
-            tracks: safeTracks
+            tracks: safeTracks,
+            media: artistMedia
         )
     }
 

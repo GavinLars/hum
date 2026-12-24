@@ -129,15 +129,43 @@ public enum Lyrics: Equatable, Sendable {
         syncedLrc: String?,
         syncedLines: [SyncedLyricLine],
         hasWordTimings: Bool,
-        fetchedAt: String
+        fetchedAt: String,
+        syncOffsetMs: Int = 0
     )
     case notFound(trackId: String, fetchedAt: String)
 
     public var trackId: String {
         switch self {
-        case let .found(trackId, _, _, _, _, _, _),
+        case let .found(trackId, _, _, _, _, _, _, _),
              let .notFound(trackId, _):
             return trackId
+        }
+    }
+
+    public var syncOffsetMs: Int {
+        switch self {
+        case let .found(_, _, _, _, _, _, _, syncOffsetMs):
+            return syncOffsetMs
+        case .notFound:
+            return 0
+        }
+    }
+
+    public func withSyncOffsetMs(_ offsetMs: Int) -> Lyrics {
+        switch self {
+        case let .found(trackId, source, plainLyrics, syncedLrc, syncedLines, hasWordTimings, fetchedAt, _):
+            return .found(
+                trackId: trackId,
+                source: source,
+                plainLyrics: plainLyrics,
+                syncedLrc: syncedLrc,
+                syncedLines: syncedLines,
+                hasWordTimings: hasWordTimings,
+                fetchedAt: fetchedAt,
+                syncOffsetMs: min(max(offsetMs, -5000), 5000)
+            )
+        case .notFound:
+            return self
         }
     }
 }
@@ -151,6 +179,7 @@ extension Lyrics: Codable {
         case syncedLrc
         case syncedLines
         case hasWordTimings
+        case syncOffsetMs
         case fetchedAt
     }
 
@@ -166,6 +195,8 @@ extension Lyrics: Codable {
             let syncedLrc = try container.decodeIfPresent(String.self, forKey: .syncedLrc)
             let syncedLines = try container.decode([SyncedLyricLine].self, forKey: .syncedLines)
             let hasWordTimings = try container.decode(Bool.self, forKey: .hasWordTimings)
+            let rawSyncOffsetMs = try container.decodeIfPresent(Int.self, forKey: .syncOffsetMs) ?? 0
+            let syncOffsetMs = min(max(rawSyncOffsetMs, -5000), 5000)
             self = .found(
                 trackId: trackId,
                 source: source,
@@ -173,7 +204,8 @@ extension Lyrics: Codable {
                 syncedLrc: syncedLrc,
                 syncedLines: syncedLines,
                 hasWordTimings: hasWordTimings,
-                fetchedAt: fetchedAt
+                fetchedAt: fetchedAt,
+                syncOffsetMs: syncOffsetMs
             )
         case "not_found":
             self = .notFound(trackId: trackId, fetchedAt: fetchedAt)
@@ -189,7 +221,7 @@ extension Lyrics: Codable {
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         switch self {
-        case let .found(trackId, source, plainLyrics, syncedLrc, syncedLines, hasWordTimings, fetchedAt):
+        case let .found(trackId, source, plainLyrics, syncedLrc, syncedLines, hasWordTimings, fetchedAt, syncOffsetMs):
             try container.encode(trackId, forKey: .trackId)
             try container.encode("found", forKey: .status)
             try container.encode(source, forKey: .source)
@@ -197,6 +229,7 @@ extension Lyrics: Codable {
             try container.encode(syncedLrc, forKey: .syncedLrc)
             try container.encode(syncedLines, forKey: .syncedLines)
             try container.encode(hasWordTimings, forKey: .hasWordTimings)
+            try container.encode(syncOffsetMs, forKey: .syncOffsetMs)
             try container.encode(fetchedAt, forKey: .fetchedAt)
         case let .notFound(trackId, fetchedAt):
             try container.encode(trackId, forKey: .trackId)

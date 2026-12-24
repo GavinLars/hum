@@ -157,9 +157,10 @@ final class CodableContractTests: XCTestCase {
             Envelope.self,
             from: Data(ContractFixtures.lyricsFoundEnvelopeJSON.utf8)
         )
-        guard case let .found(trackId, source, plainLyrics, _, syncedLines, hasWordTimings, _) = foundEnvelope.lyrics else {
+        guard case let .found(trackId, source, plainLyrics, _, syncedLines, hasWordTimings, _, syncOffsetMs) = foundEnvelope.lyrics else {
             return XCTFail("Expected .found Lyrics")
         }
+        XCTAssertEqual(syncOffsetMs, 0)
         XCTAssertEqual(trackId, "trk-001")
         XCTAssertEqual(source, .lrclib)
         XCTAssertNotNil(plainLyrics)
@@ -231,5 +232,46 @@ final class CodableContractTests: XCTestCase {
         )
         XCTAssertEqual(notNeeded.status, .notNeeded)
         XCTAssertNil(notNeeded.transcodeFormat)
+    }
+
+    func testDecodeArtistMediaEnrichedAndFallback() throws {
+        let enriched = try decoder.decode(
+            ArtistMedia.self,
+            from: Data(ContractFixtures.artistMediaEnrichedJSON.utf8)
+        )
+        XCTAssertEqual(enriched.artistKey, "daft punk")
+        XCTAssertEqual(enriched.displayName, "Daft Punk")
+        XCTAssertEqual(enriched.accentHex, "#4f46e5")
+        XCTAssertEqual(enriched.source, .mixed)
+        XCTAssertFalse(enriched.manualOverride)
+        XCTAssertTrue(enriched.hasPortrait)
+        XCTAssertEqual(enriched.portraitUrl, "/api/artists/Daft%20Punk/portrait?v=a1b2c3d4e5f6")
+        XCTAssertTrue(enriched.hasHeroImage)
+        XCTAssertEqual(enriched.heroImageUrl, "/api/artists/Daft%20Punk/hero-image?v=f6e5d4c3b2a1")
+        XCTAssertTrue(enriched.hasWordmark)
+        XCTAssertEqual(enriched.wordmarkUrl, "/api/artists/Daft%20Punk/wordmark?v=112233445566")
+        XCTAssertTrue(enriched.hasHeroVideo)
+        XCTAssertEqual(enriched.heroVideoUrl, "/api/artists/Daft%20Punk/hero-video?v=998877665544")
+        XCTAssertNotNil(enriched.trimmedBio)
+        XCTAssertEqual(enriched.similarArtists.count, 2)
+        XCTAssertEqual(enriched.similarArtists[0].displayName, "Justice")
+        XCTAssertEqual(enriched.similarArtists[0].source, .hybrid)
+        XCTAssertTrue(enriched.similarArtists[0].hasPortrait)
+        XCTAssertEqual(enriched.similarArtists[1].displayName, "Kavinsky")
+        XCTAssertEqual(enriched.similarArtists[1].source, .localFeatures)
+        XCTAssertFalse(enriched.similarArtists[1].hasPortrait)
+        XCTAssertNil(enriched.similarArtists[1].portraitUrl)
+
+        let fallback = try decoder.decode(
+            ArtistMedia.self,
+            from: Data(ContractFixtures.artistMediaFallbackJSON.utf8)
+        )
+        XCTAssertEqual(fallback.source, .none)
+        XCTAssertNil(fallback.trimmedBio)
+        XCTAssertFalse(fallback.hasPortrait)
+        XCTAssertFalse(fallback.hasHeroImage)
+        XCTAssertFalse(fallback.hasWordmark)
+        XCTAssertFalse(fallback.hasHeroVideo)
+        XCTAssertTrue(fallback.similarArtists.isEmpty)
     }
 }

@@ -31,12 +31,19 @@ const WEB_MAIN_TSX_PATH = "apps/web/src/main.tsx";
 const GITIGNORE_PATH = ".gitignore";
 const DOMAIN_FAMILY_MODE_PATH = "packages/domain/src/family-mode.ts";
 const CLEAN_AUDIO_WORDLIST_PATH = "scripts/clean-audio/explicit_words.txt";
-const PYTHON_HELPER_DIRS = ["scripts/audio-features", "scripts/clean-audio", "scripts/lyrics"];
+const PYTHON_HELPER_DIRS = [
+  "scripts/artist-media",
+  "scripts/audio-features",
+  "scripts/clean-audio",
+  "scripts/lyrics",
+];
 const REQUIRED_GITIGNORE_ENTRIES = [
   ".venv-audio-features/",
   ".venv-clean-audio/",
   ".venv-lyrics/",
+  "data/artist-media/",
   "data/clean-variants/",
+  "data/transcode-cache/",
   "apps/ios/Hum.xcodeproj/",
   "apps/ios/Config/Signing.local.xcconfig",
   "apps/ios/Config/ExportOptions.plist",
@@ -790,13 +797,38 @@ async function checkCrossRuntimeCleanAudioContracts(errors) {
       if (/\bos\.(?:system|popen)\s*\(/.test(pySource)) {
         errors.push(`${relPosixPath}: forbidden os.system()/os.popen() in Python helper`);
       }
-      if (entry.name === "clean_audio.py" || entry.name === "analyze_features.py") {
+      if (
+        entry.name === "clean_audio.py" ||
+        entry.name === "analyze_features.py" ||
+        entry.name === "prepare-hero-video.py"
+      ) {
         if (
           !pySource.includes('"-protocol_whitelist"') ||
           !pySource.includes('"-format_whitelist"')
         ) {
           errors.push(
-            `${relPosixPath}: FFmpeg audio decode must pass -protocol_whitelist and -format_whitelist`,
+            `${relPosixPath}: FFmpeg decode must pass -protocol_whitelist and -format_whitelist`,
+          );
+        }
+      }
+      if (entry.name === "prepare-hero-video.py") {
+        if (
+          !pySource.includes('"-an"') ||
+          !pySource.includes('"-movflags"') ||
+          !pySource.includes('"+faststart"') ||
+          !pySource.includes("shell=False")
+        ) {
+          errors.push(
+            `${relPosixPath}: hero video preparation must enforce -an, -movflags +faststart, and shell=False`,
+          );
+        }
+        if (
+          !pySource.includes("PRAGMA journal_mode = WAL") ||
+          !pySource.includes("PRAGMA busy_timeout") ||
+          !pySource.includes("PRAGMA foreign_keys = ON")
+        ) {
+          errors.push(
+            `${relPosixPath}: SQLite connection must enable WAL, foreign_keys=ON, and busy_timeout`,
           );
         }
       }
@@ -959,6 +991,7 @@ async function checkCrossRuntimeCleanAudioContracts(errors) {
 
   const adminProtectedRouteFiles = [
     "apps/server/src/routes/admin-accounts.ts",
+    "apps/server/src/routes/artist-media.ts",
     "apps/server/src/routes/profiles.ts",
     "apps/server/src/routes/library.ts",
     "apps/server/src/routes/metadata-cleanup.ts",
@@ -1028,10 +1061,25 @@ async function checkCrossRuntimeCleanAudioContracts(errors) {
     if (
       !mediaProfileSrc.includes("AudioQualityTierSchema") ||
       !mediaProfileSrc.includes('"-protocol_whitelist"') ||
-      !mediaProfileSrc.includes('"-format_whitelist"')
+      !mediaProfileSrc.includes('"-format_whitelist"') ||
+      !mediaProfileSrc.includes('"-movflags"') ||
+      !mediaProfileSrc.includes('"+faststart"')
     ) {
       errors.push(
-        "packages/media-streamer/src/profile.ts: must use canonical AudioQualityTierSchema from @hum/domain and enforce FFmpeg -protocol_whitelist/-format_whitelist",
+        "packages/media-streamer/src/profile.ts: must use canonical AudioQualityTierSchema from @hum/domain and enforce FFmpeg -protocol_whitelist/-format_whitelist and -movflags +faststart",
+      );
+    }
+    const transcodeCacheSrc = await readFile(
+      "packages/media-streamer/src/transcode-cache.ts",
+      "utf8",
+    );
+    if (
+      !transcodeCacheSrc.includes("StreamAudioVariantSchema") ||
+      !transcodeCacheSrc.includes("AudioQualityTierSchema") ||
+      !transcodeCacheSrc.includes("assertPathContained")
+    ) {
+      errors.push(
+        "packages/media-streamer/src/transcode-cache.ts: TranscodeCache keys must isolate StreamAudioVariant & AudioQualityTier and enforce assertPathContained",
       );
     }
     const serverSchemasSrc = await readFile("apps/server/src/schemas.ts", "utf8");
@@ -1046,9 +1094,42 @@ async function checkCrossRuntimeCleanAudioContracts(errors) {
         "apps/server/src/routes/tracks.ts: must derive X-Hum-Audio-Quality via @hum/media-streamer resolveAudioQualityTier",
       );
     }
+    if (
+      !/routes\.patch\(\s*"\/tracks\/:id\/lyrics\/offset"\s*,\s*requireAdmin\b/.test(trackRoutesSrc)
+    ) {
+      errors.push(
+        "apps/server/src/routes/tracks.ts: PATCH /tracks/:id/lyrics/offset mutates library-wide track_lyrics and must enforce requireAdmin",
+      );
+    }
+
+    // Verify ArtistMedia store magic-byte / path-containment and HTTP route RBAC/nosniff/range invariants (Spec 009 / Retro 010).
+    const artistMediaStoreSrc = await readFile(
+      "packages/library-indexer/src/artist-media-store.ts",
+      "utf8",
+    );
+    if (
+      !artistMediaStoreSrc.includes("validateArtistImageBytes") ||
+      !artistMediaStoreSrc.includes("validateArtistHeroVideoBytes") ||
+      !artistMediaStoreSrc.includes("detectMp4VideoMagicBytes") ||
+      !artistMediaStoreSrc.includes("assertPathContained")
+    ) {
+      errors.push(
+        "packages/library-indexer/src/artist-media-store.ts: must enforce image/MP4 magic-byte validation and assertPathContained",
+      );
+    }
+    const artistMediaRoutesSrc = await readFile("apps/server/src/routes/artist-media.ts", "utf8");
+    if (
+      !artistMediaRoutesSrc.includes("nosniff") ||
+      !artistMediaRoutesSrc.includes("parseByteRangeHeader") ||
+      !artistMediaRoutesSrc.includes("maxMultipartBytes")
+    ) {
+      errors.push(
+        "apps/server/src/routes/artist-media.ts: must enforce X-Content-Type-Options: nosniff, RFC 7233 parseByteRangeHeader, and multipart Content-Length cap",
+      );
+    }
   } catch (err) {
     errors.push(
-      `AudioQualityTier guardrail check failed: ${err instanceof Error ? err.message : String(err)}`,
+      `AudioQualityTier / TranscodeCache / ArtistMedia guardrail check failed: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
 }
@@ -1233,6 +1314,76 @@ async function checkIosNativeInvariants(errors) {
       if (!infoPlistSrc.includes(required)) {
         errors.push(`apps/ios/HumApp/Info.plist: missing required iOS/CarPlay entry "${required}"`);
       }
+    }
+
+    // 5. Spec 009 / Retro 010 native iOS speed, silent hero video, ArtworkCache & 120Hz lyrics invariants.
+    const heroVideoSrc = await readFile(
+      "apps/ios/HumApp/Views/Library/ArtistHeroVideoView.swift",
+      "utf8",
+    );
+    const heroVideoCodeOnly = heroVideoSrc
+      .split(/\r?\n/)
+      .filter((line) => !line.trim().startsWith("//"))
+      .join("\n");
+    if (/\bAVAudioSession\b/.test(heroVideoCodeOnly)) {
+      errors.push(
+        "apps/ios/HumApp/Views/Library/ArtistHeroVideoView.swift: muted hero video MUST NEVER touch or configure AVAudioSession",
+      );
+    }
+    for (const required of [
+      "isMuted = true",
+      "volume = 0",
+      "allowsExternalPlayback = false",
+      "audiovisualBackgroundPlaybackPolicy = .pauses",
+      "disableAllAudioTracks",
+    ]) {
+      if (!heroVideoCodeOnly.includes(required)) {
+        errors.push(
+          `apps/ios/HumApp/Views/Library/ArtistHeroVideoView.swift: missing silent-video isolation guard "${required}"`,
+        );
+      }
+    }
+
+    const lyricsViewSrc = await readFile(
+      "apps/ios/HumApp/Views/NowPlaying/NowPlayingLyricsView.swift",
+      "utf8",
+    );
+    if (
+      !lyricsViewSrc.includes("scenePhase != .active") ||
+      !lyricsViewSrc.includes("!audioEngine.isPlaying") ||
+      !lyricsViewSrc.includes("!isVisible")
+    ) {
+      errors.push(
+        "apps/ios/HumApp/Views/NowPlaying/NowPlayingLyricsView.swift: TimelineView must pause when !audioEngine.isPlaying, !isVisible, or scenePhase != .active",
+      );
+    }
+    if (/\bLazyVStack\b/.test(lyricsViewSrc)) {
+      errors.push(
+        "apps/ios/HumApp/Views/NowPlaying/NowPlayingLyricsView.swift: synced lyrics must use eager VStack (not LazyVStack) so ScrollViewReader centering never jumps",
+      );
+    }
+
+    const artworkCacheSrc = await readFile(
+      "apps/ios/Packages/HumKit/Sources/HumKit/Cache/ArtworkCache.swift",
+      "utf8",
+    );
+    if (
+      !artworkCacheSrc.includes("CGImageSourceCreateThumbnailAtIndex") ||
+      !artworkCacheSrc.includes("totalCostLimit")
+    ) {
+      errors.push(
+        "apps/ios/Packages/HumKit/Sources/HumKit/Cache/ArtworkCache.swift: must use ImageIO CGImageSourceCreateThumbnailAtIndex downsampling and bounded NSCache totalCostLimit",
+      );
+    }
+
+    const lyricsVmSrc = await readFile(
+      "apps/ios/Packages/HumKit/Sources/HumKit/Lyrics/LyricsViewModel.swift",
+      "utf8",
+    );
+    if (!/nonisolated\s+static\s+func\s+clampSyncOffsetMs\b/.test(lyricsVmSrc)) {
+      errors.push(
+        "apps/ios/Packages/HumKit/Sources/HumKit/Lyrics/LyricsViewModel.swift: clampSyncOffsetMs must be nonisolated for Swift 6 strict concurrency actor callers",
+      );
     }
   } catch (err) {
     errors.push(

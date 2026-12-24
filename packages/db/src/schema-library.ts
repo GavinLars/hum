@@ -245,6 +245,7 @@ export const trackLyricsTable = sqliteTable(
     syncedLrc: text("synced_lrc"),
     status: text("status").$type<LyricsStatus>().notNull(),
     fetchedAt: text("fetched_at").notNull(),
+    syncOffsetMs: integer("sync_offset_ms").notNull().default(0),
   },
   (table) => [
     check(
@@ -255,6 +256,10 @@ export const trackLyricsTable = sqliteTable(
     check(
       "chk_track_lyrics_state",
       sql`(${table.status} = 'not_found' AND ${table.source} IS NULL AND ${table.plainLyrics} IS NULL AND ${table.syncedLrc} IS NULL) OR (${table.status} = 'found' AND ${table.source} IS NOT NULL AND (${table.plainLyrics} IS NOT NULL OR ${table.syncedLrc} IS NOT NULL))`,
+    ),
+    check(
+      "chk_track_lyrics_sync_offset_ms",
+      sql`${table.syncOffsetMs} >= -5000 AND ${table.syncOffsetMs} <= 5000`,
     ),
   ],
 );

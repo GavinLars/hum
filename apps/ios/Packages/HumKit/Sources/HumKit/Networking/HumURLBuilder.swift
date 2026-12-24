@@ -241,6 +241,12 @@ public struct HumURLBuilder: Equatable, Sendable {
         )
     }
 
+    public func trackLyricsOffsetURL(trackId: String) throws -> URL {
+        try endpointURL(
+            path: "/api/tracks/\(Self.encodePathSegment(trackId))/lyrics/offset"
+        )
+    }
+
     public func smartPlaylistTracksURL(
         id: String,
         includeMissing: Bool? = nil,
@@ -294,6 +300,103 @@ public struct HumURLBuilder: Equatable, Sendable {
             path: "/api/artwork/\(Self.encodePathSegment(hash))",
             queryItems: items
         )
+    }
+
+    /// Builds `GET /api/artists/:name/media` URLs for cached editorial `ArtistMedia`.
+    public func artistMediaURL(artist: String) throws -> URL {
+        let trimmed = artist.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw HumAPIError.invalidServerURL("Artist name must not be empty.")
+        }
+        return try endpointURL(
+            path: "/api/artists/\(Self.encodePathSegment(trimmed))/media"
+        )
+    }
+
+    /// Builds authenticated `ArtistMedia` asset URLs (`/portrait`, `/hero-image`, `/wordmark`,
+    /// `/hero-video`) with optional immutable `?v=<versionTag>` cache-busting query.
+    /// Never embeds authentication tokens in URLs; callers attach `Authorization: Bearer`.
+    public func artistMediaAssetURL(
+        artist: String,
+        kind: ArtistMediaAssetKind,
+        versionTag: String? = nil
+    ) throws -> URL {
+        let trimmed = artist.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw HumAPIError.invalidServerURL("Artist name must not be empty.")
+        }
+        var items: [URLQueryItem] = []
+        if let trimmedVersion = versionTag?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !trimmedVersion.isEmpty
+        {
+            items.append(URLQueryItem(name: "v", value: trimmedVersion))
+        }
+        return try endpointURL(
+            path: "/api/artists/\(Self.encodePathSegment(trimmed))/\(kind.pathSegment)",
+            queryItems: items
+        )
+    }
+
+    /// Builds `GET /api/artists/:name/portrait` URLs for cached real `ArtistMedia` portraits.
+    public func artistPortraitURL(artist: String, versionTag: String? = nil) throws -> URL {
+        try artistMediaAssetURL(artist: artist, kind: .portrait, versionTag: versionTag)
+    }
+
+    /// Builds `GET /api/artists/:name/hero-image` URLs for cached wide editorial artist backdrops.
+    public func artistHeroImageURL(artist: String, versionTag: String? = nil) throws -> URL {
+        try artistMediaAssetURL(artist: artist, kind: .heroImage, versionTag: versionTag)
+    }
+
+    /// Builds `GET /api/artists/:name/wordmark` URLs for cached transparent artist wordmarks.
+    public func artistWordmarkURL(artist: String, versionTag: String? = nil) throws -> URL {
+        try artistMediaAssetURL(artist: artist, kind: .wordmark, versionTag: versionTag)
+    }
+
+    /// Builds `GET /api/artists/:name/hero-video` URLs for cached byte-range looping muted hero videos.
+    public func artistHeroVideoURL(artist: String, versionTag: String? = nil) throws -> URL {
+        try artistMediaAssetURL(artist: artist, kind: .heroVideo, versionTag: versionTag)
+    }
+
+    /// Resolves a server-returned relative `/api/artists/...` asset path (preserving `?v=...`)
+    /// strictly against `baseURL`. Rejects scheme/host overrides, protocol-relative URLs, and
+    /// path traversal so Bearer tokens are never sent outside the configured `hum` origin.
+    public func resolveArtistMediaURL(_ serverRelativePath: String) throws -> URL {
+        let trimmed = serverRelativePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("/api/artists/"),
+              !trimmed.hasPrefix("//"),
+              !trimmed.contains("\\"),
+              !trimmed.contains("\r"),
+              !trimmed.contains("\n"),
+              let relativeComponents = URLComponents(string: trimmed),
+              relativeComponents.scheme == nil,
+              relativeComponents.host == nil,
+              relativeComponents.user == nil,
+              relativeComponents.password == nil,
+              !relativeComponents.path.contains("\0")
+        else {
+            throw HumAPIError.invalidServerURL("Invalid ArtistMedia asset path.")
+        }
+
+        let decodedSegments = relativeComponents.path.split(separator: "/")
+        if decodedSegments.contains("..") || decodedSegments.contains(".") {
+            throw HumAPIError.invalidServerURL("ArtistMedia asset path contains forbidden traversal segments.")
+        }
+
+        guard var baseComponents = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else {
+            throw HumAPIError.invalidServerURL("Could not compose ArtistMedia URL from base server URL.")
+        }
+
+        let normalizedBasePath = baseComponents.percentEncodedPath.hasSuffix("/")
+            ? String(baseComponents.percentEncodedPath.dropLast())
+            : baseComponents.percentEncodedPath
+        baseComponents.percentEncodedPath = normalizedBasePath + relativeComponents.percentEncodedPath
+        baseComponents.percentEncodedQuery = relativeComponents.percentEncodedQuery
+        baseComponents.fragment = nil
+
+        guard let url = baseComponents.url else {
+            throw HumAPIError.invalidServerURL("Could not build valid ArtistMedia asset URL.")
+        }
+        return url
     }
 
     private func streamQueryItems(options: StreamURLOptions) -> [URLQueryItem] {

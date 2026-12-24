@@ -78,6 +78,7 @@ struct AuthenticatedShellView: View {
                     offlineNotice: offlineNotice,
                     onReconnect: { await controller.retryConnection() },
                     onNavigate: { route in homePath.append(route) },
+                    onOpenVibes: { selectedTab = .playlists },
                     makeTrackActions: { track in makeTrackActions(for: track, onTab: .home) }
                 )
                 .navigationDestination(for: HumNavigationRoute.self) { route in
@@ -165,6 +166,13 @@ struct AuthenticatedShellView: View {
             }
             .tag(Tab.settings)
         }
+        .environment(
+            \.offlineAvailability,
+            OfflineAvailabilitySnapshot(
+                slotKeys: controller.offlineDownloadManager?.cachedAudioSlotKeys ?? [],
+                familyMode: engine.familyMode
+            )
+        )
         .sheet(isPresented: $isNowPlayingPresented) {
             NowPlayingSheet(
                 audioEngine: engine,
@@ -197,7 +205,9 @@ struct AuthenticatedShellView: View {
             wireListeningFilterSyncIfNeeded()
             await wireOfflineResolvers()
             if offlineNotice == nil {
-                await settingsViewModel.load()
+                async let settingsLoad: Void = settingsViewModel.load()
+                async let homeLoad: Void = loadHomeFeedIfNeeded()
+                _ = await (settingsLoad, homeLoad)
             }
         }
         .task(id: controller.offlineStore?.profileId) {
@@ -213,16 +223,20 @@ struct AuthenticatedShellView: View {
 
     @ViewBuilder
     private var dockedMiniPlayer: some View {
-        if engine.currentTrack != nil {
-            MiniPlayerBar(
-                audioEngine: engine,
-                artworkCache: artworkCache,
-                fetcher: client,
-                onExpandNowPlaying: {
-                    isNowPlayingPresented = true
-                }
-            )
+        Group {
+            if engine.currentTrack != nil {
+                MiniPlayerBar(
+                    audioEngine: engine,
+                    artworkCache: artworkCache,
+                    fetcher: client,
+                    onExpandNowPlaying: {
+                        isNowPlayingPresented = true
+                    }
+                )
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
+        .animation(.spring(response: 0.36, dampingFraction: 0.84), value: engine.currentTrack != nil)
     }
 
     @ViewBuilder
@@ -254,6 +268,7 @@ struct AuthenticatedShellView: View {
         case let .artist(name):
             ArtistDetailView(
                 artistName: name,
+                apiClient: client,
                 libraryViewModel: libraryViewModel,
                 playlistsViewModel: playlistsViewModel,
                 audioEngine: engine,
@@ -438,6 +453,12 @@ struct AuthenticatedShellView: View {
                     )
                 }
             }
+        }
+    }
+
+    private func loadHomeFeedIfNeeded() async {
+        if homeViewModel.feed == nil && !homeViewModel.isLoading {
+            await homeViewModel.load()
         }
     }
 

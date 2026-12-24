@@ -9,6 +9,8 @@ import { applyDjFeedbackMigration } from "./migrations/0020-dj-feedback.js";
 import { applyPlayEventDedupMigration } from "./migrations/0020a-play-event-dedup.js";
 import { applyFeedbackNotesMigration } from "./migrations/0020b-feedback-notes.js";
 import { applyAccountAuthSessionsAndInvitesMigration } from "./migrations/0021-account-auth-sessions-and-invites.js";
+import { applyArtistMediaMigration } from "./migrations/0022-artist-media.js";
+import { applyLyricsSyncOffsetMigration } from "./migrations/0023-lyrics-sync-offset.js";
 
 export interface MigrationDefinition {
   readonly id: string;
@@ -604,6 +606,20 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_smart_playlists_name_nocase
       "Extend profiles with username, password_hash, role, and disabled_at; promote default profile to admin; create account_sessions and invite_codes",
     sql: "",
     apply: applyAccountAuthSessionsAndInvitesMigration,
+  },
+  {
+    id: "0022_artist_media",
+    description:
+      "Create artist_media and artist_similar_artists tables for editorial artist visuals, bios, looping hero videos, and owned SimilarArtist links",
+    sql: "",
+    apply: applyArtistMediaMigration,
+  },
+  {
+    id: "0023_lyrics_sync_offset",
+    description:
+      "Add sync_offset_ms (-5000..5000) column to track_lyrics for server-persisted synced lyrics timing adjustments",
+    sql: "",
+    apply: applyLyricsSyncOffsetMigration,
   },
 ];
 

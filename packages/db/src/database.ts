@@ -1,6 +1,11 @@
 import { createRequire } from "node:module";
 import type { DatabaseSync, DatabaseSyncOptions, SQLInputValue } from "node:sqlite";
-import { extractPrimaryArtist, isLiveRecordingTrack, normalizeSearchText } from "@hum/domain";
+import {
+  extractPrimaryArtist,
+  isLiveRecordingTrack,
+  normalizeArtistKey,
+  normalizeSearchText,
+} from "@hum/domain";
 import { z } from "zod";
 import { HumDatabaseError } from "./errors.js";
 import { type MigrationResult, runMigrations } from "./migrations.js";
@@ -9,6 +14,10 @@ import {
   type AccountRepository,
   createAccountRepository,
 } from "./repositories/account-repository.js";
+import {
+  type ArtistMediaRepository,
+  createArtistMediaRepository,
+} from "./repositories/artist-media-repository.js";
 import {
   type ArtistTopTracksRepository,
   createArtistTopTracksRepository,
@@ -116,6 +125,7 @@ export interface HumDatabase {
   readonly home: HomeRepository;
   readonly metadataCleanup: MetadataCleanupRepository;
   readonly metadataEnrichment: MetadataEnrichmentRepository;
+  readonly artistMedia: ArtistMediaRepository;
   readonly artistTopTracks: ArtistTopTracksRepository;
   readonly cleanVariants: CleanVariantRepository;
   readonly vibes: VibeAutoTagRepository;
@@ -226,6 +236,19 @@ export function openHumDatabase(options: OpenDatabaseOptions): HumDatabase {
     typeof raw === "string" ? normalizeSearchText(raw) : "",
   );
 
+  // Register deterministic canonical artist-key UDF backed by @hum/domain extractPrimaryArtist + normalizeArtistKey.
+  client.function(
+    "hum_artist_key",
+    { deterministic: true },
+    (artist: SQLInputValue, albumArtist: SQLInputValue): string => {
+      const primary = extractPrimaryArtist(
+        typeof artist === "string" ? artist : null,
+        typeof albumArtist === "string" ? albumArtist : null,
+      );
+      return primary.length > 0 ? normalizeArtistKey(primary) : "";
+    },
+  );
+
   if (parsed.data.autoMigrate ?? true) {
     runMigrations(client);
   }
@@ -259,6 +282,7 @@ export function openHumDatabase(options: OpenDatabaseOptions): HumDatabase {
     home: createHomeRepository(db, client),
     metadataCleanup: createMetadataCleanupRepository(client),
     metadataEnrichment: createMetadataEnrichmentRepository(db, client),
+    artistMedia: createArtistMediaRepository(db, client),
     artistTopTracks: createArtistTopTracksRepository(db, client),
     cleanVariants: createCleanVariantRepository(db, client),
     vibes: createVibeAutoTagRepository(db, client),

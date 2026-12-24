@@ -220,6 +220,14 @@ public final class OfflineStore: OfflineMediaResolving, OfflineLyricsResolving, 
         return manifest.tracks[id]
     }
 
+    /// Returns the set of cached `(trackId::variant)` slot keys currently stored in the manifest
+    /// for fast O(1) in-memory offline badge checks while scrolling long track lists.
+    public func cachedAudioSlotKeys() -> Set<String> {
+        lock.lock()
+        defer { lock.unlock() }
+        return Set(manifest.audioFiles.keys)
+    }
+
     public func hasCachedAudio(trackId: String, variant: StreamAudioVariant) -> Bool {
         localAudioURL(forTrackId: trackId, variant: variant) != nil
     }

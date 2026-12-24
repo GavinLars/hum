@@ -1,4 +1,5 @@
 import type { AlbumSummary, ArtistSummary } from "@hum/domain";
+import { ArtistPortrait } from "./ArtistPortrait";
 import { TrackArtwork } from "./TrackArtwork";
 
 export function formatBrowseTotalDuration(seconds: number): string {
@@ -45,9 +46,11 @@ export function AlbumCard({
 
 export function ArtistCard({
   artist,
+  isOnline = true,
   onSelect,
 }: {
   readonly artist: ArtistSummary;
+  readonly isOnline?: boolean | undefined;
   readonly onSelect: (artist: ArtistSummary) => void;
 }): React.JSX.Element {
   return (
@@ -57,7 +60,12 @@ export function ArtistCard({
       onClick={() => onSelect(artist)}
     >
       <div className="browse-card-art browse-card-art--round">
-        <TrackArtwork artworkHash={artist.artworkHash} title={artist.artist} variant="artist" />
+        <ArtistPortrait
+          artistName={artist.artist}
+          fallbackArtworkHash={artist.artworkHash}
+          tryServerPortrait
+          isOnline={isOnline}
+        />
       </div>
       <div className="browse-card-meta browse-card-meta--center">
         <span className="browse-card-title" title={artist.artist}>

@@ -208,7 +208,12 @@ export function LibraryBrowseView({
     <section className="browse-scroll" aria-label="Artists">
       <div className="browse-grid browse-grid--artists">
         {browse.artists.map((artist) => (
-          <ArtistCard key={artist.artist} artist={artist} onSelect={browse.openArtist} />
+          <ArtistCard
+            key={artist.artist}
+            artist={artist}
+            isOnline={isOnline}
+            onSelect={browse.openArtist}
+          />
         ))}
       </div>
       {browse.artistsHasMore ? (

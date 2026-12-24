@@ -43,7 +43,7 @@ public enum LyricsParser {
         switch lyrics {
         case .notFound:
             return []
-        case let .found(_, _, _, syncedLrc, syncedLines, _, _):
+        case let .found(_, _, _, syncedLrc, syncedLines, _, _, _):
             if !syncedLines.isEmpty {
                 return syncedLines
             }

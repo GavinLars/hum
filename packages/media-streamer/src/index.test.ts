@@ -26,6 +26,8 @@ import {
   MediaStreamerError,
   SQUARE_ARTWORK_SIZE_PX,
   type StreamTrackDescriptor,
+  TranscodeCache,
+  computeTranscodeCacheKey,
   createMediaStreamer,
   resolveStreamProfile,
 } from "./index.js";
@@ -333,8 +335,8 @@ describe("@hum/media-streamer", () => {
       expect(flacForced.profile).toBe("transcoded");
       expect(flacForced.targetBitrateKbps).toBe(192);
 
-      // Default transcode cache budget is 2 GiB.
-      expect(DEFAULT_MAX_TRANSCODE_CACHE_BYTES).toBe(2 * 1024 * 1024 * 1024);
+      // Default transcode cache budget is 25 GiB.
+      expect(DEFAULT_MAX_TRANSCODE_CACHE_BYTES).toBe(25 * 1024 * 1024 * 1024);
 
       // FFmpeg argv includes `-threads 0`, `-movflags +faststart`, and keeps sandbox flags before `-i`.
       const aacArgs = buildFfmpegTranscodeArgs(
@@ -1414,6 +1416,194 @@ describe("@hum/media-streamer", () => {
       expect(compactBytes.byteLength).toBeGreaterThan(1000);
       expect(compactBytes.subarray(4, 8).toString("ascii")).toBe("ftyp");
       expect(high.headers.ETag).not.toBe(compact.headers.ETag);
+    });
+  });
+
+  describe("TranscodeCache key isolation, deduplication, and LRU recency", () => {
+    it("isolates (trackId, contentHash, variant, qualityTier) keys fail-closed so original and clean never collide", async () => {
+      const baseReq = {
+        trackId: "trk-explicit-1",
+        sourceFileRealPath: path.join(musicDir, "source.wav"),
+        contentHash: "sha256:identical-hash",
+        variant: "original" as const,
+        qualityTier: "high" as const,
+        sourceSizeBytes: 12345,
+        sourceMtimeMs: 1_700_000_000_000,
+        format: "aac" as const,
+        bitrateKbps: 256,
+      };
+
+      const originalHighKey = computeTranscodeCacheKey(baseReq);
+      const cleanHighKey = computeTranscodeCacheKey({ ...baseReq, variant: "clean" });
+      const originalCompactKey = computeTranscodeCacheKey({
+        ...baseReq,
+        qualityTier: "compact",
+        bitrateKbps: 128,
+      });
+      const differentTrackKey = computeTranscodeCacheKey({
+        ...baseReq,
+        trackId: "trk-explicit-2",
+      });
+      const differentContentKey = computeTranscodeCacheKey({
+        ...baseReq,
+        contentHash: "sha256:other-hash",
+      });
+
+      // Deterministic repeatability
+      expect(computeTranscodeCacheKey(baseReq)).toBe(originalHighKey);
+      // Every dimension isolates cache entries cleanly (even if contentHash/size/mtime were identical)
+      expect(cleanHighKey).not.toBe(originalHighKey);
+      expect(originalCompactKey).not.toBe(originalHighKey);
+      expect(differentTrackKey).not.toBe(originalHighKey);
+      expect(differentContentKey).not.toBe(originalHighKey);
+
+      // Fail-closed validation rejects empty trackId/contentHash and invalid variant/qualityTier
+      expect(() => computeTranscodeCacheKey({ ...baseReq, trackId: "   " })).toThrowError(
+        MediaStreamerError,
+      );
+      expect(() => computeTranscodeCacheKey({ ...baseReq, contentHash: "" })).toThrowError(
+        MediaStreamerError,
+      );
+
+      // MediaStreamer fails closed when audioVariant="clean" is requested without a CleanVariant source
+      const wavBytes = createToneWavFixture({ durationMs: 200 });
+      await writeFile(path.join(musicDir, "explicit-only.wav"), wavBytes);
+      const track = makeTrackDescriptor(musicRoot.id, "explicit-only.wav", wavBytes, {
+        id: "trk-explicit-only",
+      });
+      const streamer = createMediaStreamer({ libraryRoots: [musicRoot], cacheDir });
+
+      await expect(
+        streamer.openStream({
+          track,
+          audioVariant: "clean",
+          requestedQuality: "high",
+        }),
+      ).rejects.toSatisfy(
+        (err: unknown) => err instanceof MediaStreamerError && err.code === "VALIDATION_ERROR",
+      );
+
+      // Verify clean linked_track and original never collide in TranscodeCache even with same bytes
+      await writeFile(path.join(musicDir, "clean-copy.wav"), wavBytes);
+      const cleanTrack = makeTrackDescriptor(musicRoot.id, "clean-copy.wav", wavBytes, {
+        id: "trk-clean-copy",
+      });
+      const origStream = await streamer.openStream({
+        track,
+        audioVariant: "original",
+        requestedQuality: "high",
+      });
+      const cleanStream = await streamer.openStream({
+        track,
+        cleanVariant: { kind: "linked_track", track: cleanTrack },
+        audioVariant: "clean",
+        requestedQuality: "high",
+      });
+      expect(origStream.status).toBe(200);
+      expect(cleanStream.status).toBe(200);
+      expect(origStream.headers.ETag).not.toBe(cleanStream.headers.ETag);
+      if (origStream.status === 200) {
+        await readStreamToBuffer(origStream.stream);
+      }
+      if (cleanStream.status === 200) {
+        await readStreamToBuffer(cleanStream.stream);
+      }
+    });
+
+    it("coalesces concurrent getOrTranscode and prewarm requests onto a single FFmpeg spawn and preserves recently touched LRU entries", async () => {
+      const wav1 = createToneWavFixture({ frequencyHz: 330, durationMs: 350 });
+      const wav2 = createToneWavFixture({ frequencyHz: 440, durationMs: 350 });
+      const wav3 = createToneWavFixture({ frequencyHz: 550, durationMs: 350 });
+
+      const p1 = path.join(musicDir, "dedup-1.wav");
+      const p2 = path.join(musicDir, "dedup-2.wav");
+      const p3 = path.join(musicDir, "dedup-3.wav");
+      await writeFile(p1, wav1);
+      await writeFile(p2, wav2);
+      await writeFile(p3, wav3);
+
+      const dedupCacheDir = path.join(tempRootDir, "dedup-cache");
+      const cache = new TranscodeCache({
+        cacheDir: dedupCacheDir,
+        maxCacheBytes: 50 * 1024 * 1024,
+        ffmpegPath: "ffmpeg",
+        transcodeTimeoutMs: 60_000,
+      });
+
+      const req1 = {
+        trackId: "dedup-1",
+        sourceFileRealPath: p1,
+        contentHash: `sha256:${sha256Buffer(wav1)}`,
+        variant: "original" as const,
+        qualityTier: "high" as const,
+        sourceSizeBytes: wav1.byteLength,
+        sourceMtimeMs: 1_700_000_000_000,
+        format: "aac" as const,
+        bitrateKbps: 256,
+      };
+
+      // Concurrent prewarm + 3 getOrTranscode calls must spawn FFmpeg exactly once.
+      const prewarmPromise = cache.prewarm(req1);
+      const [warmResult, rA, rB, rC] = await Promise.all([
+        prewarmPromise,
+        cache.getOrTranscode(req1),
+        cache.getOrTranscode(req1),
+        cache.getOrTranscode(req1),
+      ]);
+      await cache.waitForPrewarms();
+
+      expect(warmResult.status).toBe("warming");
+      expect(cache.getStats().totalTranscodeSpawns).toBe(1);
+      expect(rA.cacheKey).toBe(rB.cacheKey);
+      expect(rB.cacheKey).toBe(rC.cacheKey);
+      expect(rA.sizeBytes).toBeGreaterThan(500);
+
+      // Atomic write invariant: zero .tmp files left in cache directory.
+      const filesAfterWrite = await readdir(dedupCacheDir);
+      expect(filesAfterWrite).toEqual([`${rA.cacheKey}.m4a`]);
+
+      // LRU recency: budget fits ~2.4 entries; touch entry 1 after writing entry 2 so entry 2 is evicted instead of entry 1.
+      const lruCacheDir = path.join(tempRootDir, "lru-recency-cache");
+      const lruCache = new TranscodeCache({
+        cacheDir: lruCacheDir,
+        maxCacheBytes: Math.floor(rA.sizeBytes * 2.4),
+        ffmpegPath: "ffmpeg",
+        transcodeTimeoutMs: 60_000,
+      });
+
+      const lruReq1 = { ...req1, trackId: "lru-1" };
+      const lruReq2 = {
+        ...req1,
+        trackId: "lru-2",
+        sourceFileRealPath: p2,
+        contentHash: `sha256:${sha256Buffer(wav2)}`,
+        sourceSizeBytes: wav2.byteLength,
+      };
+      const lruReq3 = {
+        ...req1,
+        trackId: "lru-3",
+        sourceFileRealPath: p3,
+        contentHash: `sha256:${sha256Buffer(wav3)}`,
+        sourceSizeBytes: wav3.byteLength,
+      };
+
+      const e1 = await lruCache.getOrTranscode(lruReq1);
+      const e2 = await lruCache.getOrTranscode(lruReq2);
+      expect(e1.cacheHit).toBe(false);
+      expect(e2.cacheHit).toBe(false);
+
+      // Touch lru-1 so lru-2 becomes the least-recently-used entry.
+      const e1Hit = await lruCache.getOrTranscode(lruReq1);
+      expect(e1Hit.cacheHit).toBe(true);
+
+      // Adding lru-3 exceeds budget and must evict lru-2 while keeping lru-1 and lru-3!
+      const e3 = await lruCache.getOrTranscode(lruReq3);
+      expect(e3.cacheHit).toBe(false);
+
+      const remainingLruFiles = await readdir(lruCacheDir);
+      expect(remainingLruFiles).toContain(`${e1.cacheKey}.m4a`);
+      expect(remainingLruFiles).toContain(`${e3.cacheKey}.m4a`);
+      expect(remainingLruFiles).not.toContain(`${e2.cacheKey}.m4a`);
     });
   });
 });

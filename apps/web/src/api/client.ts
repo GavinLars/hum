@@ -28,6 +28,12 @@ import {
   createAccountAndAdminApiMethods,
 } from "./admin-accounts-types.js";
 import {
+  type ArtistMediaApiClientMethods,
+  type ArtistMediaOverrideFiles,
+  type UpdateArtistMediaOverrideInput,
+  createArtistMediaApiMethods,
+} from "./artist-media-types.js";
+import {
   type AlbumPageResponse,
   AlbumPageResponseSchema,
   type ArtistPageResponse,
@@ -97,6 +103,7 @@ import { type StatsApiClientMethods, createStatsApiMethods } from "./stats-types
 import { type VibesApiClientMethods, createVibesApiMethods } from "./vibes-types.js";
 
 export type { ChangePasswordResponse, RevokeAccountSessionsResponse };
+export type { ArtistMediaOverrideFiles, UpdateArtistMediaOverrideInput };
 export type {
   CreateListeningProfileInput,
   EstimateMissingAudioFeaturesRequestOptions,
@@ -267,6 +274,7 @@ export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
 
 export interface HumApiClient
   extends AccountAndAdminApiClientMethods,
+    ArtistMediaApiClientMethods,
     DjApiClientMethods,
     EqApiClientMethods,
     FamilyModeApiClientMethods,
@@ -456,6 +464,7 @@ export function createHumApiClient(
 
   return {
     ...createAccountAndAdminApiMethods(requestJson, requestVoid),
+    ...createArtistMediaApiMethods(requestJson),
     ...createDjApiMethods(requestJson),
     ...createEqApiMethods(requestJson, requestVoid),
     ...createFamilyModeApiMethods(requestJson),

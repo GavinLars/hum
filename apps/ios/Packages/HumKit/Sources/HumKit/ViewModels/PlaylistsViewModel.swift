@@ -21,6 +21,7 @@ public final class PlaylistsViewModel {
     public private(set) var vibes: [HomeVibeCard] = []
     public private(set) var isLoading = false
     public private(set) var isApplyingFlowOrder = false
+    public private(set) var activeQuickPlayId: String?
     public private(set) var errorMessage: String?
 
     private let api: HumBrowseAPIServicing
@@ -183,6 +184,101 @@ public final class PlaylistsViewModel {
     }
 
     // MARK: - 1-Tap Play, Shuffle & Smart Flow (FlowOrder)
+
+    /// Loads and starts a manual `Playlist` in 1 tap (standard, Shuffle, or Smart Flow `FlowOrder`).
+    public func quickPlay(
+        playlist: Playlist,
+        mode: CollectionPlaybackMode
+    ) async {
+        let token = "playlist:\(playlist.id)"
+        activeQuickPlayId = token
+        errorMessage = nil
+        defer {
+            if activeQuickPlayId == token {
+                activeQuickPlayId = nil
+            }
+        }
+
+        do {
+            let detail = try await loadPlaylistDetail(id: playlist.id)
+            await playCollection(
+                tracks: detail.items,
+                mode: mode,
+                contextSource: PlaybackContextSource(kind: .playlist, label: detail.playlist.name)
+            )
+        } catch let apiError as HumAPIError {
+            if !apiError.requiresReauthentication {
+                errorMessage = apiError.localizedDescription
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Loads and starts a `SmartPlaylist` in 1 tap (standard, Shuffle, or Smart Flow `FlowOrder`).
+    public func quickPlay(
+        smartPlaylist: SmartPlaylist,
+        mode: CollectionPlaybackMode,
+        hideLiveRecordings: Bool? = nil
+    ) async {
+        let token = "smart:\(smartPlaylist.id)"
+        activeQuickPlayId = token
+        errorMessage = nil
+        defer {
+            if activeQuickPlayId == token {
+                activeQuickPlayId = nil
+            }
+        }
+
+        do {
+            let response = try await loadSmartPlaylistTracks(
+                id: smartPlaylist.id,
+                hideLiveRecordings: hideLiveRecordings
+            )
+            await playCollection(
+                tracks: response.items,
+                mode: mode,
+                contextSource: PlaybackContextSource(kind: .smartPlaylist, label: smartPlaylist.name)
+            )
+        } catch let apiError as HumAPIError {
+            if !apiError.requiresReauthentication {
+                errorMessage = apiError.localizedDescription
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Evaluates and starts a curated `Vibe` in 1 tap (standard, Shuffle, or Smart Flow `FlowOrder`).
+    public func quickPlay(
+        vibe: Vibe,
+        mode: CollectionPlaybackMode,
+        hideLiveRecordings: Bool? = nil
+    ) async {
+        let token = "vibe:\(vibe.id.rawValue)"
+        activeQuickPlayId = token
+        errorMessage = nil
+        defer {
+            if activeQuickPlayId == token {
+                activeQuickPlayId = nil
+            }
+        }
+
+        do {
+            let tracks = try await loadVibeTracks(vibe, hideLiveRecordings: hideLiveRecordings)
+            await playCollection(
+                tracks: tracks,
+                mode: mode,
+                contextSource: PlaybackContextSource(kind: .vibe, label: vibe.label)
+            )
+        } catch let apiError as HumAPIError {
+            if !apiError.requiresReauthentication {
+                errorMessage = apiError.localizedDescription
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
 
     public func playCollection(
         tracks: [Track],

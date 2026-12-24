@@ -130,14 +130,28 @@ describe("GET /api/tracks/:id/stream AudioQualityTier & FamilyMode enforcement",
     expect(directWav.headers.get("Content-Type")).toBe("audio/wav");
     expect(Buffer.from(await directWav.arrayBuffer())).toEqual(wavBytes.subarray(0, 64));
 
-    // 2. High quality (256 kbps AAC-LC) for Opus track.
+    // 2. High quality (256 kbps AAC-LC) for Opus track (miss -> cached 206 byte-range hit).
     const highOpus = await app.request(`/api/tracks/${opusTrack.id}/stream?quality=high`);
     expect(highOpus.status).toBe(200);
     expect(highOpus.headers.get("X-Hum-Stream-Profile")).toBe("transcoded");
     expect(highOpus.headers.get("X-Hum-Audio-Quality")).toBe("high");
+    expect(highOpus.headers.get("X-Hum-Transcode-Cache")).toBe("miss");
+    expect(highOpus.headers.get("Accept-Ranges")).toBe("bytes");
     expect(highOpus.headers.get("Content-Type")).toBe("audio/mp4");
     const highBytes = Buffer.from(await highOpus.arrayBuffer());
+    expect(highOpus.headers.get("Content-Length")).toBe(String(highBytes.byteLength));
     expect(highBytes.subarray(4, 8).toString("ascii")).toBe("ftyp");
+
+    const highOpusRange = await app.request(`/api/tracks/${opusTrack.id}/stream?quality=high`, {
+      headers: { Range: "bytes=0-255" },
+    });
+    expect(highOpusRange.status).toBe(206);
+    expect(highOpusRange.headers.get("X-Hum-Transcode-Cache")).toBe("hit");
+    expect(highOpusRange.headers.get("Accept-Ranges")).toBe("bytes");
+    expect(highOpusRange.headers.get("Content-Length")).toBe("256");
+    expect(highOpusRange.headers.get("Content-Range")).toBe(`bytes 0-255/${highBytes.byteLength}`);
+    expect(highOpusRange.headers.get("ETag")).toBe(highOpus.headers.get("ETag"));
+    expect(Buffer.from(await highOpusRange.arrayBuffer())).toEqual(highBytes.subarray(0, 256));
 
     // 3. Compact quality (128 kbps AAC-LC) for Opus track.
     const compactOpus = await app.request(`/api/tracks/${opusTrack.id}/stream?quality=compact`);
@@ -284,7 +298,98 @@ describe("GET /api/tracks/:id/stream AudioQualityTier & FamilyMode enforcement",
       expect(swapped.headers.get("X-Hum-Audio-Quality")).toBe(quality);
       if (quality === "direct") {
         expect(Buffer.from(await swapped.arrayBuffer())).toEqual(cleanBytes);
+      } else {
+        // Verify original vs clean variants never collide in TranscodeCache (distinct ETags & bytes).
+        const originalRes = await app.request(
+          `/api/tracks/${explicitTrack.id}/stream?quality=${quality}&variant=original`,
+        );
+        expect(originalRes.status).toBe(200);
+        expect(originalRes.headers.get("X-Hum-Audio-Variant")).toBe("original");
+        expect(originalRes.headers.get("ETag")).not.toBe(swapped.headers.get("ETag"));
+        const swappedBuf = Buffer.from(await swapped.arrayBuffer());
+        const originalBuf = Buffer.from(await originalRes.arrayBuffer());
+        expect(swappedBuf.equals(originalBuf)).toBe(false);
       }
     }
+  });
+
+  it("enforces authentication and sliding-window rate limiting on POST /api/tracks/:id/prewarm", async () => {
+    const db = openTestDb();
+    const musicDir = await makeTempDir("hum-prewarm-rl-music-");
+    const cacheDir = await makeTempDir("hum-prewarm-rl-cache-");
+
+    const wavBytes = createToneWavBuffer(440, 200);
+    await writeFile(path.join(musicDir, "rate.opus"), wavBytes);
+
+    const root = db.libraryRoots.create({
+      name: "Rate Music",
+      path: musicDir,
+      kind: "watched",
+    });
+
+    const track = db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "rate.opus",
+      contentHash: "sha256:rate-opus-1",
+      codec: "Opus",
+      bitrateKbps: 128,
+      durationSeconds: 0.2,
+      sizeBytes: wavBytes.byteLength,
+      mtimeMs: 1_700_000_000_000,
+      metadata: {
+        title: "Rate Track",
+        artist: "Rate Artist",
+        album: "Rate Album",
+        albumArtist: "Rate Artist",
+        trackNumber: 1,
+        year: 2026,
+        genres: ["electronic"],
+      },
+    });
+
+    let nowMs = 1_700_000_000_000;
+    const { app, rawApp, mediaStreamer } = await createAuthenticatedServerApp({
+      db,
+      transcodeCacheDir: cacheDir,
+      prewarmRateLimit: {
+        maxAttempts: 2,
+        windowMs: 60_000,
+        now: () => nowMs,
+      },
+    });
+
+    // Unauthenticated requests are rejected with 401 before touching the rate limiter or FFmpeg.
+    const unauth = await rawApp.request(`/api/tracks/${track.id}/prewarm?quality=high`, {
+      method: "POST",
+    });
+    expect(unauth.status).toBe(401);
+
+    const first = await app.request(`/api/tracks/${track.id}/prewarm?quality=high`, {
+      method: "POST",
+    });
+    expect([200, 202]).toContain(first.status);
+
+    await mediaStreamer.waitForPrewarms();
+
+    const second = await app.request(`/api/tracks/${track.id}/prewarm?quality=high`, {
+      method: "POST",
+    });
+    expect(second.status).toBe(200);
+
+    // Third request inside window fails with 429 + Retry-After even if X-Forwarded-For is spoofed.
+    const limited = await app.request(`/api/tracks/${track.id}/prewarm?quality=high`, {
+      method: "POST",
+      headers: { "X-Forwarded-For": "203.0.113.99" },
+    });
+    expect(limited.status).toBe(429);
+    expect(Number(limited.headers.get("Retry-After"))).toBeGreaterThan(0);
+    expect(limited.headers.get("Cache-Control")).toBe("no-store");
+
+    // Once the window advances, prewarm succeeds again.
+    nowMs += 61_000;
+    const recovered = await app.request(`/api/tracks/${track.id}/prewarm?quality=high`, {
+      method: "POST",
+    });
+    expect(recovered.status).toBe(200);
   });
 });

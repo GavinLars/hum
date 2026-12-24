@@ -578,6 +578,17 @@ describe("Account Auth API, Invite Registration, Dual-Transport Sessions, RBAC &
       { method: "PATCH", path: `/api/tracks/${track.id}/metadata`, body: { title: "Tampered" } },
       { method: "GET", path: `/api/tracks/${track.id}/lyrics/candidates` },
       { method: "PUT", path: `/api/tracks/${track.id}/lyrics`, body: { plainLyrics: "Tampered" } },
+      {
+        method: "PATCH",
+        path: `/api/tracks/${track.id}/lyrics/offset`,
+        body: { syncOffsetMs: 250 },
+      },
+      { method: "POST", path: "/api/admin/artist-media/enrich", body: {} },
+      {
+        method: "PATCH",
+        path: "/api/admin/artists/RBAC%20Artist/media",
+        body: { bio: "Tampered" },
+      },
       { method: "POST", path: `/api/tracks/${track.id}/tags`, body: { name: "gym" } },
       { method: "DELETE", path: `/api/tracks/${track.id}/tags/gym` },
       { method: "POST", path: "/api/tags", body: { name: "custom" } },

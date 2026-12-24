@@ -926,18 +926,18 @@ describe("@hum/server Hono HTTP API & Auth", () => {
   });
 
   describe("server configuration defaults", () => {
-    it("defaults transcodeCacheDir to persistent <repo>/data/transcode-cache with a 2 GiB cap and honors env overrides", () => {
+    it("defaults transcodeCacheDir to persistent <repo>/data/transcode-cache with a 25 GiB cap and honors env overrides", () => {
       const defaults = loadServerConfig({
         HUM_DB_PATH: path.resolve("apps/server/hum.sqlite"),
       });
       expect(defaults.transcodeCacheDir).toBe(path.resolve("data", "transcode-cache"));
-      expect(defaults.transcodeCacheMaxBytes).toBe(2 * 1024 * 1024 * 1024);
+      expect(defaults.transcodeCacheMaxBytes).toBe(25 * 1024 * 1024 * 1024);
 
       const memoryConfig = loadServerConfig({
         HUM_DB_PATH: ":memory:",
       });
       expect(memoryConfig.transcodeCacheDir).toBeUndefined();
-      expect(memoryConfig.transcodeCacheMaxBytes).toBe(2 * 1024 * 1024 * 1024);
+      expect(memoryConfig.transcodeCacheMaxBytes).toBe(25 * 1024 * 1024 * 1024);
 
       const overridden = loadServerConfig({
         HUM_DB_PATH: ":memory:",
@@ -950,7 +950,7 @@ describe("@hum/server Hono HTTP API & Auth", () => {
       const malformedMax = loadServerConfig({
         HUM_TRANSCODE_CACHE_MAX_BYTES: "2gb",
       });
-      expect(malformedMax.transcodeCacheMaxBytes).toBe(2 * 1024 * 1024 * 1024);
+      expect(malformedMax.transcodeCacheMaxBytes).toBe(25 * 1024 * 1024 * 1024);
     });
   });
 

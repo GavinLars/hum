@@ -2,6 +2,263 @@ import HumKit
 import SwiftUI
 import UIKit
 
+// MARK: - Liquid Glass Design System Tokens
+
+/// Dark-first Liquid Glass design tokens, radii, and spacing tuned for iPhone Air.
+enum HumTheme {
+    static let background = Color(red: 0.04, green: 0.045, blue: 0.06)
+    static let elevatedSurface = Color(red: 0.10, green: 0.11, blue: 0.145)
+    static let subtleBorder = Color.white.opacity(0.10)
+    static let subtleDivider = Color.white.opacity(0.08)
+
+    static let artworkRadius: CGFloat = 10
+    static let cardRadius: CGFloat = 16
+    static let heroRadius: CGFloat = 24
+    static let pillRadius: CGFloat = 24
+
+    static let horizontalPadding: CGFloat = 16
+    static let sectionSpacing: CGFloat = 26
+
+    /// Specular top-edge hairline gradient that gives Liquid Glass surfaces their crisp light catch.
+    static var glassHighlightGradient: LinearGradient {
+        LinearGradient(
+            colors: [
+                Color.white.opacity(0.28),
+                Color.white.opacity(0.10),
+                Color.white.opacity(0.03),
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+    }
+}
+
+/// Lightweight tactile feedback helper for swipe skips, playback toggles, and primary actions.
+@MainActor
+enum HumHaptics {
+    private static let lightGenerator = UIImpactFeedbackGenerator(style: .light)
+    private static let mediumGenerator = UIImpactFeedbackGenerator(style: .medium)
+    private static let selectionGenerator = UISelectionFeedbackGenerator()
+
+    static func lightTick() {
+        lightGenerator.impactOccurred(intensity: 0.7)
+    }
+
+    static func mediumTick() {
+        mediumGenerator.impactOccurred(intensity: 0.75)
+    }
+
+    static func selectionTick() {
+        selectionGenerator.selectionChanged()
+    }
+}
+
+// MARK: - Offline Availability Environment Snapshot (O(1) Scroll Lookups)
+
+/// Immutable, `Sendable` snapshot of downloaded offline audio slots propagated via SwiftUI
+/// `@Environment(\.offlineAvailability)` so scrolling `TrackRowView`s render `↓` badges in O(1)
+/// with zero filesystem calls or actor hops.
+struct OfflineAvailabilitySnapshot: Equatable, Sendable {
+    static let empty = OfflineAvailabilitySnapshot(slotKeys: [], familyMode: false)
+
+    let slotKeys: Set<String>
+    let familyMode: Bool
+
+    func isDownloaded(_ track: Track) -> Bool {
+        guard !slotKeys.isEmpty,
+              let requiredVariant = try? OfflineVariantGuard.requiredVariant(
+                  for: track,
+                  familyMode: familyMode
+              )
+        else {
+            return false
+        }
+        return slotKeys.contains(OfflineStore.slotKey(trackId: track.id, variant: requiredVariant))
+    }
+}
+
+private struct OfflineAvailabilityEnvironmentKey: EnvironmentKey {
+    static let defaultValue: OfflineAvailabilitySnapshot = .empty
+}
+
+extension EnvironmentValues {
+    var offlineAvailability: OfflineAvailabilitySnapshot {
+        get { self[OfflineAvailabilityEnvironmentKey.self] }
+        set { self[OfflineAvailabilityEnvironmentKey.self] = newValue }
+    }
+}
+
+// MARK: - Liquid Glass Surfaces & Controls
+
+/// Subtle translucent Liquid Glass card surface with top hairline light catch and soft depth shadow.
+struct HumGlassCardModifier: ViewModifier {
+    var cornerRadius: CGFloat = HumTheme.cardRadius
+    var tint: Color = .clear
+    var shadowRadius: CGFloat = 10
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                ZStack {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .fill(.ultraThinMaterial)
+                    if tint != .clear {
+                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                            .fill(tint)
+                    }
+                }
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(HumTheme.glassHighlightGradient, lineWidth: 0.75)
+            }
+            .shadow(color: .black.opacity(0.24), radius: shadowRadius, x: 0, y: 5)
+    }
+}
+
+extension View {
+    func humGlassCard(
+        cornerRadius: CGFloat = HumTheme.cardRadius,
+        tint: Color = .clear,
+        shadowRadius: CGFloat = 10
+    ) -> some View {
+        modifier(HumGlassCardModifier(cornerRadius: cornerRadius, tint: tint, shadowRadius: shadowRadius))
+    }
+}
+
+/// Springy Liquid Glass pill button style for primary and secondary playback/navigation pills.
+struct HumGlassPillButtonStyle: ButtonStyle {
+    enum Emphasis {
+        case prominent
+        case glass
+        case accentGlass
+    }
+
+    var emphasis: Emphasis = .glass
+    var minHeight: CGFloat = 44
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .frame(minHeight: minHeight)
+            .background {
+                switch emphasis {
+                case .prominent:
+                    Capsule(style: .continuous)
+                        .fill(Color.accentColor)
+                case .glass:
+                    Capsule(style: .continuous)
+                        .fill(.ultraThinMaterial)
+                        .overlay {
+                            Capsule(style: .continuous)
+                                .fill(Color.white.opacity(0.06))
+                        }
+                case .accentGlass:
+                    Capsule(style: .continuous)
+                        .fill(.ultraThinMaterial)
+                        .overlay {
+                            Capsule(style: .continuous)
+                                .fill(Color.accentColor.opacity(0.22))
+                        }
+                }
+            }
+            .overlay {
+                Capsule(style: .continuous)
+                    .strokeBorder(
+                        emphasis == .prominent
+                            ? Color.white.opacity(0.22)
+                            : Color.white.opacity(0.16),
+                        lineWidth: 0.75
+                    )
+            }
+            .foregroundStyle(emphasis == .accentGlass ? Color.accentColor : Color.white)
+            .scaleEffect(configuration.isPressed ? 0.965 : 1.0)
+            .opacity(configuration.isPressed ? 0.88 : 1.0)
+            .animation(.spring(response: 0.24, dampingFraction: 0.76), value: configuration.isPressed)
+    }
+}
+
+/// Apple Music-inspired bold section header (`Title2.bold()`) with subtle `>` chevron and optional subtitle.
+struct HumSectionHeader<Trailing: View>: View {
+    let title: String
+    var subtitle: String? = nil
+    var showChevron: Bool = false
+    var onTap: (() -> Void)? = nil
+    @ViewBuilder var trailing: () -> Trailing
+
+    init(
+        title: String,
+        subtitle: String? = nil,
+        showChevron: Bool = false,
+        onTap: (() -> Void)? = nil,
+        @ViewBuilder trailing: @escaping () -> Trailing
+    ) {
+        self.title = title
+        self.subtitle = subtitle
+        self.showChevron = showChevron
+        self.onTap = onTap
+        self.trailing = trailing
+    }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            if let onTap {
+                Button(action: onTap) {
+                    titleStack
+                }
+                .buttonStyle(.plain)
+            } else {
+                titleStack
+            }
+
+            Spacer(minLength: 8)
+
+            trailing()
+        }
+        .padding(.horizontal, HumTheme.horizontalPadding)
+    }
+
+    private var titleStack: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 5) {
+                Text(title)
+                    .font(.title2.bold())
+                    .foregroundStyle(.primary)
+
+                if showChevron || onTap != nil {
+                    Image(systemName: "chevron.right")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+
+            if let subtitle, !subtitle.isEmpty {
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+extension HumSectionHeader where Trailing == EmptyView {
+    init(
+        title: String,
+        subtitle: String? = nil,
+        showChevron: Bool = false,
+        onTap: (() -> Void)? = nil
+    ) {
+        self.init(
+            title: title,
+            subtitle: subtitle,
+            showChevron: showChevron,
+            onTap: onTap,
+            trailing: { EmptyView() }
+        )
+    }
+}
+
+// MARK: - Formatting & Domain Visual Mappings
+
 enum HumFormatting {
     static func duration(_ seconds: Double) -> String {
         guard seconds.isFinite, seconds >= 0 else {
@@ -99,16 +356,17 @@ extension VibeIcon {
 struct ContentRatingBadgeView: View {
     var body: some View {
         Text("E")
-            .font(.system(size: 10, weight: .bold, design: .rounded))
+            .font(.system(size: 9.5, weight: .bold, design: .rounded))
             .foregroundStyle(.secondary)
             .padding(.horizontal, 4)
             .padding(.vertical, 1.5)
-            .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 3, style: .continuous))
+            .background(Color.white.opacity(0.11), in: RoundedRectangle(cornerRadius: 3.5, style: .continuous))
             .accessibilityLabel("Explicit")
     }
 }
 
-/// Efficient disk- and memory-cached square `Artwork` view for scrolling lists, shelves, and Mini-Player.
+/// Efficient downsampled disk- and `NSCache`-backed square `Artwork` view delegating directly to
+/// `HumRemoteImage` for instant frame-0 memory hits and off-main-thread ImageIO decoding.
 struct ArtworkImageView: View {
     let artworkHash: String?
     let cache: ArtworkCache
@@ -117,58 +375,42 @@ struct ArtworkImageView: View {
     var cornerRadius: CGFloat = 8
     var fallbackSystemImage: String = "music.note"
 
-    @State private var image: UIImage?
-    @State private var loadedHash: String?
+    var body: some View {
+        let resolvedSource: HumRemoteImageSource? = artworkHash
+            .flatMap { $0.isEmpty ? nil : .artwork(hash: $0, square: true) }
+
+        HumRemoteImage(
+            source: resolvedSource,
+            cache: cache,
+            fetcher: fetcher,
+            size: size,
+            cornerRadius: cornerRadius,
+            isCircular: false,
+            fallbackSystemImage: fallbackSystemImage,
+            strokeOpacity: cornerRadius > 0 ? 0.08 : 0
+        )
+    }
+}
+
+/// Circular real `ArtistMedia` portrait view (`GET /api/artists/:name/portrait`) with smooth
+/// fallback to the artist's cached album `Artwork` and a crisp circular `music.mic` placeholder.
+struct ArtistPortraitView: View {
+    let artistName: String
+    let fallbackArtworkHash: String?
+    let cache: ArtworkCache
+    let fetcher: ArtworkDataFetching?
+    let size: CGFloat
 
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .fill(Color(.secondarySystemGroupedBackground))
-
-            if let image {
-                Image(uiImage: image)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-                    .transition(.opacity.animation(.easeIn(duration: 0.14)))
-            } else {
-                Image(systemName: fallbackSystemImage)
-                    .font(.system(size: max(14, size * 0.34), weight: .medium))
-                    .foregroundStyle(.secondary.opacity(0.65))
-            }
-        }
-        .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-        .task(id: artworkHash) {
-            await loadArtworkIfNeeded()
-        }
-    }
-
-    private func loadArtworkIfNeeded() async {
-        guard let artworkHash, !artworkHash.isEmpty else {
-            image = nil
-            loadedHash = nil
-            return
-        }
-        if loadedHash == artworkHash, image != nil {
-            return
-        }
-        if let memoryData = await cache.cachedMemoryData(forHash: artworkHash),
-           let decoded = UIImage(data: memoryData)
-        {
-            image = decoded
-            loadedHash = artworkHash
-            return
-        }
-
-        let data = await cache.artworkData(forHash: artworkHash, fetcher: fetcher, square: true)
-        guard !Task.isCancelled else { return }
-        if let data, let decoded = UIImage(data: data) {
-            image = decoded
-            loadedHash = artworkHash
-        } else {
-            image = nil
-            loadedHash = nil
-        }
+        HumRemoteImage(
+            source: .artistPortrait(artistName: artistName, fallbackArtworkHash: fallbackArtworkHash),
+            cache: cache,
+            fetcher: fetcher,
+            size: size,
+            isCircular: true,
+            fallbackSystemImage: "music.mic",
+            strokeOpacity: 0.14
+        )
     }
 }
 
@@ -205,6 +447,10 @@ struct PlaylistCoverView: View {
                 }
                 .frame(width: size, height: size)
                 .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
+                }
             } else if playlist.mosaicArtworkHashes.count >= 4 {
                 let tileSize = size / 2
                 VStack(spacing: 0) {
@@ -219,6 +465,10 @@ struct PlaylistCoverView: View {
                 }
                 .frame(width: size, height: size)
                 .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.75)
+                }
             } else {
                 ArtworkImageView(
                     artworkHash: playlist.mosaicArtworkHashes.first,

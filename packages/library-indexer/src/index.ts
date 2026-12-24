@@ -9,6 +9,19 @@ export interface LibraryIndexerConfig {
 }
 
 export {
+  type ArtistMediaFileMimeType,
+  type ArtistMediaStore,
+  type ArtistMediaStoreOptions,
+  type ResolvedArtistMediaFile,
+  type StoredArtistMediaFile,
+  computeArtistMediaDirSlug,
+  createArtistMediaStore,
+  detectMp4VideoMagicBytes,
+  extractArtistMediaVersionTag,
+  validateArtistHeroVideoBytes,
+  validateArtistImageBytes,
+} from "./artist-media-store.js";
+export {
   type ArtworkCache,
   type ArtworkCacheOptions,
   DEFAULT_MAX_ARTWORK_BYTES,

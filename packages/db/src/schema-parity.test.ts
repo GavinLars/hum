@@ -991,6 +991,8 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
         "0020a_play_event_dedup",
         "0020b_feedback_notes",
         "0021_account_auth_sessions_and_invites",
+        "0022_artist_media",
+        "0023_lyrics_sync_offset",
       ]);
       assertSchemaMatchesDrizzle(legacyClient, "upgraded 0017 -> latest DB");
 
@@ -1064,6 +1066,8 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
         "0020a_play_event_dedup",
         "0020b_feedback_notes",
         "0021_account_auth_sessions_and_invites",
+        "0022_artist_media",
+        "0023_lyrics_sync_offset",
       ]);
       assertSchemaMatchesDrizzle(legacyClient, "upgraded 0018 -> latest DB");
 
@@ -1138,6 +1142,8 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
         "0020a_play_event_dedup",
         "0020b_feedback_notes",
         "0021_account_auth_sessions_and_invites",
+        "0022_artist_media",
+        "0023_lyrics_sync_offset",
       ]);
       assertSchemaMatchesDrizzle(legacyClient, "upgraded 0019 -> 0021 DB");
 
@@ -1241,6 +1247,8 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
         "0020a_play_event_dedup",
         "0020b_feedback_notes",
         "0021_account_auth_sessions_and_invites",
+        "0022_artist_media",
+        "0023_lyrics_sync_offset",
       ]);
       assertSchemaMatchesDrizzle(legacyClient, "upgraded 0020 -> 0021 DB");
 
@@ -1295,6 +1303,8 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
       expect(upgraded.appliedIds).toEqual([
         "0020b_feedback_notes",
         "0021_account_auth_sessions_and_invites",
+        "0022_artist_media",
+        "0023_lyrics_sync_offset",
       ]);
       assertSchemaMatchesDrizzle(legacyClient, "upgraded 0020a -> 0021 DB");
 
@@ -1390,8 +1400,8 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
       `);
 
       const upgraded = runMigrations(legacyClient);
-      expect(upgraded.appliedIds).toEqual(["0021_account_auth_sessions_and_invites"]);
-      assertSchemaMatchesDrizzle(legacyClient, "upgraded 0020b -> 0021 DB");
+      expect(upgraded.appliedIds).toContain("0021_account_auth_sessions_and_invites");
+      assertSchemaMatchesDrizzle(legacyClient, "upgraded 0020b -> latest DB");
 
       // Default Gavin profile is promoted to 'admin' with username = 'gavin'; legacy non-default profiles stay 'member' with NULL username.
       const migratedProfiles = legacyClient
@@ -1490,6 +1500,161 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
       expect(legacyClient.prepare("SELECT id FROM invite_codes ORDER BY id ASC").all()).toEqual([
         { id: "inv-def" },
       ]);
+    } finally {
+      legacyClient.close();
+    }
+  });
+
+  it("upgrades pre-0022 DB to 0022_artist_media with 1:1 Drizzle parity and strict CHECK constraints", () => {
+    const legacyClient = openInMemorySqlite();
+    try {
+      legacyClient.exec(`
+        CREATE TABLE IF NOT EXISTS __hum_migrations (
+          id TEXT PRIMARY KEY NOT NULL,
+          applied_at TEXT NOT NULL
+        );
+      `);
+      const insertMig = legacyClient.prepare(
+        "INSERT INTO __hum_migrations (id, applied_at) VALUES (?, ?)",
+      );
+      for (const migration of HUM_MIGRATIONS) {
+        if (migration.id >= "0022_artist_media") {
+          break;
+        }
+        if (migration.apply) {
+          migration.apply(legacyClient);
+        } else {
+          legacyClient.exec(migration.sql);
+        }
+        insertMig.run(migration.id, "2026-12-23T00:00:00.000Z");
+      }
+
+      const upgraded = runMigrations(legacyClient);
+      expect(upgraded.appliedIds).toEqual(["0022_artist_media", "0023_lyrics_sync_offset"]);
+      assertSchemaMatchesDrizzle(legacyClient, "upgraded 0021 -> latest DB");
+
+      // Valid artist_media insertion uses defaults source = 'none', manual_override = 0.
+      legacyClient.exec(`
+        INSERT INTO artist_media (artist_key, display_name, updated_at)
+        VALUES ('blink 182', 'blink-182', '2026-12-23T12:00:00.000Z');
+      `);
+      expect(
+        legacyClient
+          .prepare(
+            "SELECT source, manual_override FROM artist_media WHERE artist_key = 'blink 182'",
+          )
+          .get(),
+      ).toEqual({ source: "none", manual_override: 0 });
+
+      // Invalid source or manual_override values are rejected by CHECK constraints.
+      expect(() =>
+        legacyClient.exec(`
+          INSERT INTO artist_media (artist_key, display_name, source, updated_at)
+          VALUES ('bad-src', 'Bad', 'spotify', '2026-12-23T12:00:00.000Z');
+        `),
+      ).toThrow();
+      expect(() =>
+        legacyClient.exec(`
+          INSERT INTO artist_media (artist_key, display_name, manual_override, updated_at)
+          VALUES ('bad-override', 'Bad', 2, '2026-12-23T12:00:00.000Z');
+        `),
+      ).toThrow();
+
+      // Valid artist_similar_artists insertion succeeds; invalid score/source/self-link fail.
+      legacyClient.exec(`
+        INSERT INTO artist_similar_artists (artist_key, similar_artist_key, score, source)
+        VALUES ('blink 182', 'sum 41', 0.87, 'hybrid');
+      `);
+      expect(() =>
+        legacyClient.exec(`
+          INSERT INTO artist_similar_artists (artist_key, similar_artist_key, score, source)
+          VALUES ('blink 182', 'blink 182', 0.9, 'deezer');
+        `),
+      ).toThrow();
+      expect(() =>
+        legacyClient.exec(`
+          INSERT INTO artist_similar_artists (artist_key, similar_artist_key, score, source)
+          VALUES ('blink 182', 'green day', 1.2, 'deezer');
+        `),
+      ).toThrow();
+      expect(() =>
+        legacyClient.exec(`
+          INSERT INTO artist_similar_artists (artist_key, similar_artist_key, score, source)
+          VALUES ('blink 182', 'green day', 0.5, 'lastfm');
+        `),
+      ).toThrow();
+    } finally {
+      legacyClient.close();
+    }
+  });
+
+  it("upgrades pre-0023 DB to 0023_lyrics_sync_offset preserving existing track_lyrics rows and enforcing bounds", () => {
+    const legacyClient = openInMemorySqlite();
+    try {
+      legacyClient.exec(`
+        CREATE TABLE IF NOT EXISTS __hum_migrations (
+          id TEXT PRIMARY KEY NOT NULL,
+          applied_at TEXT NOT NULL
+        );
+      `);
+      const insertMigration = legacyClient.prepare(
+        "INSERT INTO __hum_migrations (id, applied_at) VALUES (?, ?)",
+      );
+      for (const migration of HUM_MIGRATIONS) {
+        if (migration.id >= "0023_lyrics_sync_offset") {
+          break;
+        }
+        if (migration.apply) {
+          migration.apply(legacyClient);
+        } else {
+          legacyClient.exec(migration.sql);
+        }
+        insertMigration.run(migration.id, "2026-12-23T00:00:00.000Z");
+      }
+
+      legacyClient.exec(`
+        INSERT INTO library_roots (id, name, path, kind, created_at)
+        VALUES ('root-0023', 'Music', '/music', 'watched', '2026-12-23T00:00:00.000Z');
+        INSERT INTO tracks (
+          id, library_root_id, relative_path, content_hash, codec, duration_seconds,
+          size_bytes, mtime_ms, title, added_at, updated_at
+        ) VALUES (
+          'trk-0023', 'root-0023', 'song.opus', 'hash-0023', 'opus', 200,
+          1000, 1700000000000, 'Synced Track', '2026-12-23T00:00:00.000Z', '2026-12-23T00:00:00.000Z'
+        );
+        INSERT INTO track_lyrics (track_id, source, plain_lyrics, synced_lrc, status, fetched_at)
+        VALUES ('trk-0023', 'lrclib', 'Hello', '[00:01.00]Hello', 'found', '2026-12-23T00:00:00.000Z');
+      `);
+
+      const upgraded = runMigrations(legacyClient);
+      expect(upgraded.appliedIds).toEqual(["0023_lyrics_sync_offset"]);
+      assertSchemaMatchesDrizzle(legacyClient, "upgraded 0022 -> 0023 DB");
+
+      expect(
+        legacyClient
+          .prepare("SELECT sync_offset_ms FROM track_lyrics WHERE track_id = 'trk-0023'")
+          .get(),
+      ).toEqual({ sync_offset_ms: 0 });
+
+      legacyClient.exec(
+        "UPDATE track_lyrics SET sync_offset_ms = -500 WHERE track_id = 'trk-0023';",
+      );
+      expect(
+        legacyClient
+          .prepare("SELECT sync_offset_ms FROM track_lyrics WHERE track_id = 'trk-0023'")
+          .get(),
+      ).toEqual({ sync_offset_ms: -500 });
+
+      expect(() =>
+        legacyClient.exec(
+          "UPDATE track_lyrics SET sync_offset_ms = 5001 WHERE track_id = 'trk-0023';",
+        ),
+      ).toThrow();
+      expect(() =>
+        legacyClient.exec(
+          "UPDATE track_lyrics SET sync_offset_ms = -5001 WHERE track_id = 'trk-0023';",
+        ),
+      ).toThrow();
     } finally {
       legacyClient.close();
     }

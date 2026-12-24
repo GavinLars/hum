@@ -95,6 +95,11 @@ private final class MockQueuePlayerBackend: QueuePlayerBackend {
     private(set) var pauseAtItemEnd = false
     private(set) var loadedDescriptors: [QueuePlayerItemDescriptor] = []
     private(set) var seekCalls: [Double] = []
+    private let monotonicNow: @Sendable () -> TimeInterval
+
+    init(monotonicNow: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+        self.monotonicNow = monotonicNow
+    }
 
     func loadAndPlay(
         _ descriptor: QueuePlayerItemDescriptor,
@@ -142,9 +147,28 @@ private final class MockQueuePlayerBackend: QueuePlayerBackend {
         onEvent?(.statusChanged(.idle))
     }
 
-    func simulateTimeTick(_ seconds: Double) {
+    func simulateTimeTick(_ seconds: Double, uptimeSeconds: TimeInterval? = nil) {
         currentTimeSeconds = seconds
-        onEvent?(.timeUpdated(currentTime: seconds, duration: durationSeconds, playbackRate: isPlaying ? 1.0 : 0.0))
+        let anchor = PlaybackTimeAnchor(
+            anchorMediaSeconds: seconds,
+            anchorUptimeSeconds: uptimeSeconds ?? monotonicNow(),
+            isPlaying: isPlaying,
+            playbackRate: isPlaying ? 1.0 : 0.0,
+            durationSeconds: durationSeconds
+        )
+        onEvent?(
+            .timeUpdated(
+                currentTime: seconds,
+                duration: durationSeconds,
+                playbackRate: isPlaying ? 1.0 : 0.0,
+                anchor: anchor
+            )
+        )
+    }
+
+    func simulateStatus(_ status: QueuePlayerStatus) {
+        isPlaying = status == .playing
+        onEvent?(.statusChanged(status))
     }
 
     /// Simulates AVQueuePlayer finishing the active track and auto-advancing to `prebufferedNextDescriptor`
@@ -182,7 +206,10 @@ private actor MockHumAudioAPIService: HumAudioAPIServicing {
     private(set) var djRequests: [DjNextSetRequest] = []
     private(set) var djFeedback: [DjFeedbackInput] = []
     private(set) var artworkFetches: [(hash: String, square: Bool)] = []
-    private(set) var prewarmedTrackIds: [String] = []
+    private(set) var prewarmedRequests: [(trackId: String, options: StreamURLOptions)] = []
+    var prewarmedTrackIds: [String] {
+        prewarmedRequests.map(\.trackId)
+    }
 
     var nextDjResponses: [DjNextSetResponse] = []
     var flowOrderResult: FlowOrderResponse?
@@ -279,7 +306,7 @@ private actor MockHumAudioAPIService: HumAudioAPIServicing {
     }
 
     func prewarmTrack(id trackId: String, options: StreamURLOptions) async throws -> PrewarmTrackResponse {
-        prewarmedTrackIds.append(trackId)
+        prewarmedRequests.append((trackId, options))
         return PrewarmTrackResponse(
             status: .cached,
             profile: .transcoded,
@@ -347,7 +374,7 @@ final class HumAudioEngineTests: XCTestCase {
     ) {
         let baseURL = try ServerURLValidator.normalize("https://gavins-pc.tail892ada.ts.net:4173")
         let clock = TestClock(start: 1_000)
-        let backend = MockQueuePlayerBackend()
+        let backend = MockQueuePlayerBackend(monotonicNow: { clock.now() })
         let session = MockAudioSessionController()
         let nowPlaying = MockNowPlayingPublisher()
         let remote = MockRemoteCommandController()
@@ -362,7 +389,8 @@ final class HumAudioEngineTests: XCTestCase {
             nowPlayingPublisher: nowPlaying,
             remoteCommandController: remote,
             artworkCache: artworkCache,
-            playEventTracker: PlayEventTracker(monotonicNow: { clock.now() })
+            playEventTracker: PlayEventTracker(monotonicNow: { clock.now() }),
+            monotonicNow: { clock.now() }
         )
         engine.configure(apiService: api, bearerToken: "test-bearer-token")
         return (engine, backend, session, nowPlaying, remote, api, clock)
@@ -682,5 +710,114 @@ final class HumAudioEngineTests: XCTestCase {
         let countAfterClear = await cache.memoryEntryCount()
         XCTAssertEqual(countAfterClear, 0)
         XCTAssertFalse(FileManager.default.fileExists(atPath: tempDir.path))
+    }
+
+    func testMonotonicPlayheadInterpolationAdvancesWhilePlayingFreezesWhenPausedOrBufferingAndReanchorsOnSeek() throws {
+        let (engine, backend, _, _, _, _, clock) = try makeHarness()
+        let t1 = makeTrack(id: "t1", durationSeconds: 180)
+
+        // Verify AVQueuePlayerBackend fast-start constants (10Hz observer + 5s remote buffer).
+        XCTAssertEqual(AVQueuePlayerBackend.periodicTimeObserverIntervalSeconds, 0.1, accuracy: 0.0001)
+        XCTAssertEqual(AVQueuePlayerBackend.remotePreferredForwardBufferDuration, 5.0, accuracy: 0.0001)
+
+        engine.play(track: t1, in: [t1])
+        XCTAssertTrue(engine.playbackAnchor.isPlaying)
+        XCTAssertEqual(engine.interpolatedPlaybackSeconds(), 0.0, accuracy: 0.0001)
+
+        // Advance monotonic clock smoothly at 60Hz/120Hz cadence without backend ticks.
+        clock.advance(by: 0.016)
+        XCTAssertEqual(engine.interpolatedPlaybackSeconds(), 0.016, accuracy: 0.0001)
+        clock.advance(by: 1.234)
+        XCTAssertEqual(engine.interpolatedPlaybackSeconds(), 1.250, accuracy: 0.0001)
+
+        // Buffering freezes playhead immediately at the current interpolated position.
+        backend.simulateStatus(.buffering)
+        XCTAssertFalse(engine.playbackAnchor.isPlaying)
+        let frozenAtBuffer = engine.interpolatedPlaybackSeconds()
+        clock.advance(by: 4.0)
+        XCTAssertEqual(engine.interpolatedPlaybackSeconds(), frozenAtBuffer, accuracy: 0.0001)
+
+        // Resuming playback continues advancing smoothly from the anchored position.
+        backend.simulateStatus(.playing)
+        clock.advance(by: 2.0)
+        XCTAssertEqual(engine.interpolatedPlaybackSeconds(), frozenAtBuffer + 2.0, accuracy: 0.001)
+
+        // Pausing freezes the interpolated playhead even as wall/monotonic time advances.
+        engine.pause()
+        XCTAssertFalse(engine.playbackAnchor.isPlaying)
+        let pausedTime = engine.interpolatedPlaybackSeconds()
+        clock.advance(by: 15.0)
+        XCTAssertEqual(engine.interpolatedPlaybackSeconds(), pausedTime, accuracy: 0.0001)
+
+        // Seeking while paused immediately re-anchors the frozen playhead.
+        engine.seek(to: 42.5)
+        XCTAssertEqual(engine.interpolatedPlaybackSeconds(), 42.5, accuracy: 0.0001)
+        clock.advance(by: 5.0)
+        XCTAssertEqual(engine.interpolatedPlaybackSeconds(), 42.5, accuracy: 0.0001)
+
+        // Resuming after seek clamps cleanly at track duration.
+        engine.play()
+        clock.advance(by: 500.0)
+        XCTAssertEqual(engine.interpolatedPlaybackSeconds(), 180.0, accuracy: 0.0001)
+
+        // Backward uptime glitch never moves playhead backwards.
+        let pastUptime = clock.now() - 10_000
+        XCTAssertEqual(engine.interpolatedPlaybackSeconds(atUptime: pastUptime), 42.5, accuracy: 0.0001)
+    }
+
+    func testNextTrackPrewarmInvokedOnPlayAndSkipRespectingFamilyModeAndOfflineFiles() async throws {
+        struct StubOfflineResolver: OfflineMediaResolving {
+            let offlineTrackIds: Set<String>
+            func localAudioURL(forTrackId trackId: String, variant _: StreamAudioVariant) -> URL? {
+                guard offlineTrackIds.contains(trackId) else { return nil }
+                return URL(fileURLWithPath: "/tmp/\(trackId).m4a")
+            }
+        }
+
+        let (engine, _, _, _, _, api, _) = try makeHarness()
+        let t1 = makeTrack(id: "t1", codec: "opus")
+        let t2 = makeTrack(id: "t2", codec: "opus")
+        let t3ExplicitCleaned = makeTrack(
+            id: "t3-clean",
+            codec: "opus",
+            contentRating: .explicit,
+            cleanVariantKind: .generatedAudio
+        )
+        let t4Offline = makeTrack(id: "t4-offline", codec: "opus")
+        let t5DirectFlac = makeTrack(id: "t5-flac", codec: "flac")
+
+        engine.setOfflineResolver(StubOfflineResolver(offlineTrackIds: ["t4-offline"]))
+
+        // 1. Playing t1 immediately fires background prewarm for next queued remote track t2.
+        engine.play(track: t1, in: [t1, t2, t3ExplicitCleaned, t4Offline, t5DirectFlac])
+        try await Task.sleep(for: .milliseconds(50))
+
+        var prewarms = await api.prewarmedRequests
+        XCTAssertEqual(prewarms.map(\.trackId), ["t2"])
+        XCTAssertEqual(prewarms.first?.options.quality, .high)
+        XCTAssertEqual(prewarms.first?.options.ios, true)
+
+        // 2. Enabling FamilyMode + skipping to t2 prewarms t3-clean strictly with `?variant=clean`.
+        engine.setFamilyMode(true)
+        engine.nextTrack()
+        try await Task.sleep(for: .milliseconds(50))
+
+        prewarms = await api.prewarmedRequests
+        XCTAssertEqual(prewarms.last?.trackId, "t3-clean")
+        XCTAssertEqual(prewarms.last?.options.variant, .clean)
+
+        // 3. Skipping to t3-clean whose next track (t4-offline) is already downloaded skips network prewarm.
+        let countBeforeOfflineNext = prewarms.count
+        engine.nextTrack()
+        try await Task.sleep(for: .milliseconds(50))
+        prewarms = await api.prewarmedRequests
+        XCTAssertEqual(prewarms.count, countBeforeOfflineNext)
+
+        // 4. Switching quality to `.direct` and skipping to t4-offline whose next track is iOS-native FLAC skips prewarm.
+        engine.setAudioQualityTier(.direct)
+        engine.nextTrack()
+        try await Task.sleep(for: .milliseconds(50))
+        prewarms = await api.prewarmedRequests
+        XCTAssertEqual(prewarms.count, countBeforeOfflineNext)
     }
 }

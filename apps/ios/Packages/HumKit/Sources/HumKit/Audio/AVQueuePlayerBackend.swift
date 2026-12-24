@@ -35,10 +35,75 @@ public struct QueuePlayerItemDescriptor: Equatable, Sendable {
     }
 }
 
+/// Monotonic playback timing anchor captured from `AVQueuePlayer` (10Hz periodic observer, seek,
+/// or playback-state transition) so 60–120Hz UI views (such as synced `Lyrics`) can smoothly
+/// interpolate the playhead without flooding `@Observable` mutations.
+public struct PlaybackTimeAnchor: Equatable, Sendable {
+    public let anchorMediaSeconds: Double
+    public let anchorUptimeSeconds: TimeInterval
+    public let isPlaying: Bool
+    public let playbackRate: Double
+    public let durationSeconds: Double
+
+    public static let zero = PlaybackTimeAnchor()
+
+    public init(
+        anchorMediaSeconds: Double = 0,
+        anchorUptimeSeconds: TimeInterval = 0,
+        isPlaying: Bool = false,
+        playbackRate: Double = 0,
+        durationSeconds: Double = 0
+    ) {
+        self.anchorMediaSeconds = anchorMediaSeconds.isFinite ? max(0, anchorMediaSeconds) : 0
+        self.anchorUptimeSeconds = anchorUptimeSeconds.isFinite ? anchorUptimeSeconds : 0
+        self.isPlaying = isPlaying
+        self.playbackRate = playbackRate.isFinite ? max(0, playbackRate) : 0
+        self.durationSeconds = durationSeconds.isFinite ? max(0, durationSeconds) : 0
+    }
+
+    /// Computes the interpolated media playhead position in seconds at `uptimeSeconds`.
+    /// - Advances monotonically while `isPlaying == true`.
+    /// - Freezes at `anchorMediaSeconds` while paused, loading, or buffering (`isPlaying == false`).
+    /// - Clamps negative clock deltas to `0` and clamps the result to `[0, durationSeconds]`.
+    public func interpolatedSeconds(atUptime uptimeSeconds: TimeInterval) -> Double {
+        guard isPlaying else {
+            return clampToDuration(anchorMediaSeconds)
+        }
+        let effectiveRate = playbackRate > 0 ? playbackRate : 1.0
+        let rawDelta = uptimeSeconds - anchorUptimeSeconds
+        let safeDelta = rawDelta.isFinite ? max(0, rawDelta) : 0
+        return clampToDuration(anchorMediaSeconds + safeDelta * effectiveRate)
+    }
+
+    /// Computes effective synced-lyrics time in milliseconds at `uptimeSeconds`, applying
+    /// `syncOffsetMs` (positive advances lyrics earlier; negative delays lyrics) and clamping to `>= 0`.
+    public func effectiveLyricsTimeMs(
+        atUptime uptimeSeconds: TimeInterval,
+        syncOffsetMs: Int = 0
+    ) -> Int {
+        let seconds = interpolatedSeconds(atUptime: uptimeSeconds)
+        let rawMs = Int((seconds * 1000.0).rounded(.down)) + syncOffsetMs
+        return max(0, rawMs)
+    }
+
+    private func clampToDuration(_ value: Double) -> Double {
+        let nonNegative = value.isFinite ? max(0, value) : 0
+        guard durationSeconds > 0 else {
+            return nonNegative
+        }
+        return min(nonNegative, durationSeconds)
+    }
+}
+
 /// Events emitted from `QueuePlayerBackend` to `HumAudioEngine` on `@MainActor`.
 public enum QueuePlayerEvent: Equatable, Sendable {
     case statusChanged(QueuePlayerStatus)
-    case timeUpdated(currentTime: Double, duration: Double, playbackRate: Double)
+    case timeUpdated(
+        currentTime: Double,
+        duration: Double,
+        playbackRate: Double,
+        anchor: PlaybackTimeAnchor
+    )
     case itemDidPlayToEnd(descriptor: QueuePlayerItemDescriptor, endTimeSeconds: Double)
     case currentItemChanged(descriptor: QueuePlayerItemDescriptor?)
     case itemFailed(descriptor: QueuePlayerItemDescriptor, message: String)
@@ -54,6 +119,7 @@ public protocol QueuePlayerBackend: AnyObject {
     var isPlaying: Bool { get }
     var currentTimeSeconds: Double { get }
     var durationSeconds: Double { get }
+    var playbackAnchor: PlaybackTimeAnchor { get }
 
     func loadAndPlay(
         _ descriptor: QueuePlayerItemDescriptor,
@@ -66,6 +132,18 @@ public protocol QueuePlayerBackend: AnyObject {
     func pause()
     func seek(toSeconds seconds: Double)
     func stopAndClear()
+}
+
+public extension QueuePlayerBackend {
+    var playbackAnchor: PlaybackTimeAnchor {
+        PlaybackTimeAnchor(
+            anchorMediaSeconds: currentTimeSeconds,
+            anchorUptimeSeconds: ProcessInfo.processInfo.systemUptime,
+            isPlaying: isPlaying,
+            playbackRate: isPlaying ? 1.0 : 0.0,
+            durationSeconds: durationSeconds
+        )
+    }
 }
 
 /// Lock-protected cleanup container so `AVQueuePlayerBackend` tears down observers cleanly on `deinit`
@@ -141,25 +219,37 @@ private final class AVQueuePlayerObserverContainer: @unchecked Sendable {
 /// and next-item pre-buffering for gapless background transitions.
 @MainActor
 public final class AVQueuePlayerBackend: QueuePlayerBackend {
+    /// 10Hz periodic time observer interval for crisp playhead tracking and drift correction.
+    public static let periodicTimeObserverIntervalSeconds: Double = 0.1
+    /// Forward buffer target for remote streams: small enough for fast initial start on cached
+    /// `206` fast-start M4A streams while keeping a smooth lookahead cushion over Tailscale/cellular.
+    public static let remotePreferredForwardBufferDuration: TimeInterval = 5.0
+
     public var onEvent: (@MainActor (QueuePlayerEvent) -> Void)?
 
     public private(set) var currentDescriptor: QueuePlayerItemDescriptor?
     public private(set) var prebufferedNextDescriptor: QueuePlayerItemDescriptor?
     public private(set) var currentTimeSeconds: Double = 0
     public private(set) var durationSeconds: Double = 0
+    public private(set) var playbackAnchor: PlaybackTimeAnchor = .zero
 
     public var isPlaying: Bool {
         player.timeControlStatus == .playing || player.rate > 0
     }
 
     private let player: AVQueuePlayer
+    private let monotonicNow: @Sendable () -> TimeInterval
     private let observerContainer: AVQueuePlayerObserverContainer
     private let notificationBag: NotificationObserverBag
     private var descriptorsByItemId: [ObjectIdentifier: QueuePlayerItemDescriptor] = [:]
     private var prebufferedItemId: ObjectIdentifier?
 
-    public init(player: AVQueuePlayer = AVQueuePlayer()) {
+    public init(
+        player: AVQueuePlayer = AVQueuePlayer(),
+        monotonicNow: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    ) {
         self.player = player
+        self.monotonicNow = monotonicNow
         self.observerContainer = AVQueuePlayerObserverContainer(player: player)
         self.notificationBag = NotificationObserverBag()
         self.player.automaticallyWaitsToMinimizeStalling = true
@@ -188,6 +278,13 @@ public final class AVQueuePlayerBackend: QueuePlayerBackend {
         currentDescriptor = descriptor
         currentTimeSeconds = max(0, startAtSeconds ?? 0)
         durationSeconds = descriptor.expectedDurationSeconds
+        playbackAnchor = PlaybackTimeAnchor(
+            anchorMediaSeconds: currentTimeSeconds,
+            anchorUptimeSeconds: monotonicNow(),
+            isPlaying: false,
+            playbackRate: 0,
+            durationSeconds: durationSeconds
+        )
 
         player.insert(item, after: nil)
         attachItemObservers(to: item, descriptor: descriptor)
@@ -260,6 +357,14 @@ public final class AVQueuePlayerBackend: QueuePlayerBackend {
         let clamped = min(max(0, seconds), upperBound)
         let target = CMTime(seconds: clamped, preferredTimescale: 600)
         currentTimeSeconds = clamped
+        let activelyPlaying = player.timeControlStatus == .playing && player.rate > 0
+        playbackAnchor = PlaybackTimeAnchor(
+            anchorMediaSeconds: clamped,
+            anchorUptimeSeconds: monotonicNow(),
+            isPlaying: activelyPlaying,
+            playbackRate: activelyPlaying ? Double(player.rate) : 0,
+            durationSeconds: durationSeconds
+        )
         player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -278,6 +383,7 @@ public final class AVQueuePlayerBackend: QueuePlayerBackend {
         prebufferedItemId = nil
         currentTimeSeconds = 0
         durationSeconds = 0
+        playbackAnchor = .zero
         onEvent?(.statusChanged(.idle))
     }
 
@@ -310,20 +416,33 @@ public final class AVQueuePlayerBackend: QueuePlayerBackend {
         }
     }
 
+    public static func preferredForwardBufferDuration(for source: ResolvedPlaybackSource) -> TimeInterval {
+        switch source {
+        case .localFile:
+            return 0
+        case .remoteStream:
+            return remotePreferredForwardBufferDuration
+        case .blockedExplicitInFamilyMode, .missingAuthentication:
+            return 0
+        }
+    }
+
     private static func makePlayerItem(for descriptor: QueuePlayerItemDescriptor) -> AVPlayerItem? {
         guard let asset = makeAVURLAsset(for: descriptor.source) else {
             return nil
         }
         let item = AVPlayerItem(asset: asset)
-        // Allow generous forward buffering so cellular/Tailscale hiccups never stall playback.
-        item.preferredForwardBufferDuration = 20
+        item.preferredForwardBufferDuration = preferredForwardBufferDuration(for: descriptor.source)
         return item
     }
 
     // MARK: - Observers
 
     private func installObservers() {
-        let interval = CMTime(seconds: 0.5, preferredTimescale: 600)
+        let interval = CMTime(
+            seconds: Self.periodicTimeObserverIntervalSeconds,
+            preferredTimescale: 600
+        )
         let periodicToken = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.emitCurrentTime()
@@ -417,16 +536,53 @@ public final class AVQueuePlayerBackend: QueuePlayerBackend {
             return
         }
         guard currentDescriptor != nil else {
+            playbackAnchor = .zero
             onEvent?(.statusChanged(.idle))
             return
         }
+        let rawCurrent = CMTimeGetSeconds(player.currentTime())
+        let safeCurrent = rawCurrent.isFinite && rawCurrent >= 0 ? rawCurrent : currentTimeSeconds
+        currentTimeSeconds = safeCurrent
+        let activelyPlaying = status == .playing
+        let effectiveRate = activelyPlaying ? (player.rate > 0 ? Double(player.rate) : 1.0) : 0.0
+        playbackAnchor = PlaybackTimeAnchor(
+            anchorMediaSeconds: safeCurrent,
+            anchorUptimeSeconds: monotonicNow(),
+            isPlaying: activelyPlaying,
+            playbackRate: effectiveRate,
+            durationSeconds: durationSeconds
+        )
         switch status {
         case .playing:
             onEvent?(.statusChanged(.playing))
+            onEvent?(
+                .timeUpdated(
+                    currentTime: safeCurrent,
+                    duration: durationSeconds,
+                    playbackRate: effectiveRate,
+                    anchor: playbackAnchor
+                )
+            )
         case .waitingToPlayAtSpecifiedRate:
             onEvent?(.statusChanged(.buffering))
+            onEvent?(
+                .timeUpdated(
+                    currentTime: safeCurrent,
+                    duration: durationSeconds,
+                    playbackRate: 0,
+                    anchor: playbackAnchor
+                )
+            )
         case .paused:
             onEvent?(.statusChanged(.paused))
+            onEvent?(
+                .timeUpdated(
+                    currentTime: safeCurrent,
+                    duration: durationSeconds,
+                    playbackRate: 0,
+                    anchor: playbackAnchor
+                )
+            )
         @unknown default:
             break
         }
@@ -438,6 +594,7 @@ public final class AVQueuePlayerBackend: QueuePlayerBackend {
             currentDescriptor = nil
             prebufferedNextDescriptor = nil
             prebufferedItemId = nil
+            playbackAnchor = .zero
             onEvent?(.currentItemChanged(descriptor: nil))
             return
         }
@@ -460,6 +617,14 @@ public final class AVQueuePlayerBackend: QueuePlayerBackend {
             durationSeconds = rawDuration.isFinite && rawDuration > 0
                 ? rawDuration
                 : descriptor.expectedDurationSeconds
+            let activelyPlaying = player.timeControlStatus == .playing && player.rate > 0
+            playbackAnchor = PlaybackTimeAnchor(
+                anchorMediaSeconds: 0,
+                anchorUptimeSeconds: monotonicNow(),
+                isPlaying: activelyPlaying,
+                playbackRate: activelyPlaying ? Double(player.rate) : 0,
+                durationSeconds: durationSeconds
+            )
             attachItemObservers(to: activeItem, descriptor: descriptor)
             pruneRetiredDescriptors()
             onEvent?(.currentItemChanged(descriptor: descriptor))
@@ -501,7 +666,23 @@ public final class AVQueuePlayerBackend: QueuePlayerBackend {
         currentTimeSeconds = safeCurrent
         durationSeconds = safeDuration
         let rate = Double(player.rate)
-        onEvent?(.timeUpdated(currentTime: safeCurrent, duration: safeDuration, playbackRate: rate))
+        let activelyPlaying = player.timeControlStatus == .playing && rate > 0
+        let anchor = PlaybackTimeAnchor(
+            anchorMediaSeconds: safeCurrent,
+            anchorUptimeSeconds: monotonicNow(),
+            isPlaying: activelyPlaying,
+            playbackRate: activelyPlaying ? rate : 0,
+            durationSeconds: safeDuration
+        )
+        playbackAnchor = anchor
+        onEvent?(
+            .timeUpdated(
+                currentTime: safeCurrent,
+                duration: safeDuration,
+                playbackRate: rate,
+                anchor: anchor
+            )
+        )
     }
 
     private func pruneRetiredDescriptors() {
