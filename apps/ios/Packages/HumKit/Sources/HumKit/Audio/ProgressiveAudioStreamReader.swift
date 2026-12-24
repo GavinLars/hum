@@ -306,6 +306,8 @@ public final class ProgressiveAudioStreamReader: @unchecked Sendable {
 
     // Remote AudioFileStream decode-queue state
     private var audioFileStreamID: AudioFileStreamID?
+    private var activeFileTypeHint: AudioFileTypeID = 0
+    private var suppressPacketsDuringHeaderReplay = false
     private var sourceFormat: AVAudioFormat?
     private var remoteConverter: AVAudioConverter?
     private var magicCookieData: Data?
@@ -900,6 +902,7 @@ public final class ProgressiveAudioStreamReader: @unchecked Sendable {
 
     private func openAudioFileStream(fileTypeHint: AudioFileTypeID) {
         closeAudioFileStream()
+        activeFileTypeHint = fileTypeHint
         var streamID: AudioFileStreamID?
         let clientData = Unmanaged.passUnretained(self).toOpaque()
         let status = AudioFileStreamOpen(
@@ -1080,6 +1083,7 @@ public final class ProgressiveAudioStreamReader: @unchecked Sendable {
         packetDescriptions: UnsafeMutablePointer<AudioStreamPacketDescription>?
     ) {
         guard !isClosedFlag(),
+              !suppressPacketsDuringHeaderReplay,
               numberBytes > 0,
               numberPackets > 0,
               let sourceFormat,
@@ -1299,9 +1303,12 @@ public final class ProgressiveAudioStreamReader: @unchecked Sendable {
 
         if isLocalHit {
             // Instant 0-RTT seek inside the downloaded temporary spool file!
+            // Re-open AudioFileStream and replay header bytes (`0..<streamDataOffset`) so CoreAudio's
+            // internal data-byte counter resets cleanly even after the stream previously reached EOF.
             clearPCMQueueForSeek(incrementLocalSeek: true)
             pendingFrontierSeekByteOffset = nil
             remoteConverter?.reset()
+            resetAudioFileStreamForLocalSpoolSeek(targetSeconds: targetSeconds)
             decodeByteCursor = targetByteOffset
             pendingDiscontinuity = true
             pumpPendingDecode()
@@ -1338,6 +1345,44 @@ public final class ProgressiveAudioStreamReader: @unchecked Sendable {
         clearPCMQueueForSeek(incrementLocalSeek: true)
         remoteConverter?.reset()
         pendingFrontierSeekByteOffset = targetByteOffset
+    }
+
+    private func resetAudioFileStreamForLocalSpoolSeek(targetSeconds: Double) {
+        let headerLength = streamDataOffset
+        let hint = activeFileTypeHint
+        openAudioFileStream(fileTypeHint: hint)
+        guard let freshStreamID = audioFileStreamID else { return }
+
+        if headerLength > 0 {
+            suppressPacketsDuringHeaderReplay = true
+            defer { suppressPacketsDuringHeaderReplay = false }
+            var offset: Int64 = 0
+            while offset < headerLength {
+                let remaining = headerLength - offset
+                let toRead = Int(min(Int64(Self.defaultSpoolReadChunkBytes), remaining))
+                guard let chunk = spoolBox.read(atOffset: offset, maxLength: toRead), !chunk.isEmpty else {
+                    break
+                }
+                _ = chunk.withUnsafeBytes { rawBuffer -> OSStatus in
+                    guard let base = rawBuffer.baseAddress else { return noErr }
+                    return AudioFileStreamParseBytes(freshStreamID, UInt32(chunk.count), base, [])
+                }
+                offset += Int64(chunk.count)
+            }
+        }
+
+        if let sourceFormat {
+            let asbd = sourceFormat.streamDescription.pointee
+            if asbd.mSampleRate > 0 {
+                let framesPerPacket = max(1.0, Double(asbd.mFramesPerPacket))
+                let packetOffset = targetSeconds <= 0.001
+                    ? Int64(0)
+                    : Int64((targetSeconds * asbd.mSampleRate) / framesPerPacket)
+                var seekByteOffset: Int64 = 0
+                var seekFlags: AudioFileStreamSeekFlags = []
+                _ = AudioFileStreamSeek(freshStreamID, packetOffset, &seekByteOffset, &seekFlags)
+            }
+        }
     }
 
     private func computeSeekByteOffset(forSeconds seconds: Double) -> Int64? {
