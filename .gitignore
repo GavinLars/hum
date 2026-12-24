@@ -30,7 +30,6 @@ data/artist-media/
 Thumbs.db
 
 # Native iOS / Xcode / SwiftPM build & local signing artifacts
-apps/ios/Hum.xcodeproj/
 apps/ios/DerivedData/
 apps/ios/.build/
 apps/ios/Packages/HumKit/.build/

@@ -44,7 +44,7 @@ const REQUIRED_GITIGNORE_ENTRIES = [
   "data/artist-media/",
   "data/clean-variants/",
   "data/transcode-cache/",
-  "apps/ios/Hum.xcodeproj/",
+  "xcuserdata/",
   "apps/ios/Config/Signing.local.xcconfig",
   "apps/ios/Config/ExportOptions.plist",
 ];
