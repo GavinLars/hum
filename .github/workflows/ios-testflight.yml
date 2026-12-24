@@ -132,11 +132,9 @@ jobs:
         working-directory: apps/ios
         run: xcodegen generate
 
-      - name: Archive Release build (Cloud Automatic Signing)
+      - name: Archive Release build (ad-hoc for Cloud Distribution export)
         working-directory: apps/ios
         env:
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           BUILD_NUMBER: ${{ inputs.build_number || github.run_number }}
         run: |
           xcodebuild archive \
@@ -146,11 +144,11 @@ jobs:
             -destination 'generic/platform=iOS' \
             -archivePath "$RUNNER_TEMP/Hum.xcarchive" \
             CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
-            CODE_SIGN_IDENTITY="Apple Distribution" \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8" \
-            -authenticationKeyID "$ASC_KEY_ID" \
-            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_REQUIRED=NO \
+            PROVISIONING_PROFILE_SPECIFIER=""
+          codesign -d --entitlements :- "$RUNNER_TEMP/Hum.xcarchive/Products/Applications/Hum.app"
 
       - name: Export & Upload to TestFlight
         working-directory: apps/ios
