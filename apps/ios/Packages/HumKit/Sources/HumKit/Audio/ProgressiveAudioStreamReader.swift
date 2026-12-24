@@ -1346,15 +1346,28 @@ public final class ProgressiveAudioStreamReader: @unchecked Sendable {
         let duration = resolvedDurationSeconds ?? expectedDurationSeconds
 
         if seconds <= 0.001 {
+            if let streamID = audioFileStreamID {
+                var dataByteOffset: Int64 = 0
+                var flags: AudioFileStreamSeekFlags = []
+                _ = AudioFileStreamSeek(streamID, 0, &dataByteOffset, &flags)
+            }
             return streamDataOffset
         }
 
-        // Linear PCM exact byte calculation.
+        // Linear PCM exact byte calculation (still call AudioFileStreamSeek so CoreAudio's
+        // internal parser cursor resets off EOF before subsequent `.discontinuity` bytes).
         if asbd.mFormatID == kAudioFormatLinearPCM,
            asbd.mSampleRate > 0,
            asbd.mBytesPerFrame > 0
         {
             let targetFrame = Int64(seconds * asbd.mSampleRate)
+            if let streamID = audioFileStreamID {
+                let framesPerPacket = max(1, Int64(asbd.mFramesPerPacket))
+                let packetOffset = targetFrame / framesPerPacket
+                var seekByteOffset: Int64 = 0
+                var seekFlags: AudioFileStreamSeekFlags = []
+                _ = AudioFileStreamSeek(streamID, packetOffset, &seekByteOffset, &seekFlags)
+            }
             let byteOffset = streamDataOffset + targetFrame * Int64(asbd.mBytesPerFrame)
             if streamAudioDataByteCount > 0 {
                 return min(byteOffset, streamDataOffset + streamAudioDataByteCount)

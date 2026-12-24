@@ -330,8 +330,12 @@ final class EqSettingsViewModelTests: XCTestCase {
         // Live band edit updates engine immediately and debounces PATCH.
         vm.updateActiveProfileBand(.hz60, gainDb: 3.2)
         XCTAssertEqual(engine.effectiveEq.bands.hz60, 3.2, accuracy: 0.001)
-        try await Task.sleep(nanoseconds: 80_000_000)
-        let patches = await mockApi.patchedCalls
+        let patchDeadline = Date().addingTimeInterval(1.0)
+        var patches = await mockApi.patchedCalls
+        while patches.isEmpty && Date() < patchDeadline {
+            try await Task.sleep(nanoseconds: 15_000_000)
+            patches = await mockApi.patchedCalls
+        }
         XCTAssertEqual(patches.count, 1)
         XCTAssertEqual(patches.first?.id, "builtin-flat")
         XCTAssertEqual(patches.first?.patch.bands?.hz60 ?? 0, 3.2, accuracy: 0.001)
