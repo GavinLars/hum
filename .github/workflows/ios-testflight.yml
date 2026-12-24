@@ -132,7 +132,7 @@ jobs:
         working-directory: apps/ios
         run: xcodegen generate
 
-      - name: Archive Release build (ad-hoc for Cloud Distribution export)
+      - name: Archive Release build (unsigned for Cloud Distribution export)
         working-directory: apps/ios
         env:
           BUILD_NUMBER: ${{ inputs.build_number || github.run_number }}
@@ -144,11 +144,7 @@ jobs:
             -destination 'generic/platform=iOS' \
             -archivePath "$RUNNER_TEMP/Hum.xcarchive" \
             CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
-            CODE_SIGN_STYLE=Manual \
-            CODE_SIGN_IDENTITY="-" \
-            CODE_SIGNING_REQUIRED=NO \
-            PROVISIONING_PROFILE_SPECIFIER=""
-          codesign -d --entitlements :- "$RUNNER_TEMP/Hum.xcarchive/Products/Applications/Hum.app"
+            CODE_SIGNING_ALLOWED=NO
 
       - name: Export & Upload to TestFlight
         working-directory: apps/ios
