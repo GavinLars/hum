@@ -94,7 +94,7 @@ export function EditorialCollectionView({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: profileId, familyMode, hideLiveRecordings, and reloadNonce intentionally refetch the server-computed collection.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: profileId and reloadNonce intentionally refetch the server-computed collection.
   useEffect(() => {
     if (!isOnline) {
       setIsLoading(false);
@@ -105,7 +105,7 @@ export function EditorialCollectionView({
     setErrorMessage(null);
 
     void defaultApiClient
-      .getEditorialCollection(collectionId, {}, controller.signal)
+      .getEditorialCollection(collectionId, { familyMode, hideLiveRecordings }, controller.signal)
       .then((response) => {
         if (controller.signal.aborted) {
           return;

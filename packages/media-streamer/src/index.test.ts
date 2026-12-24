@@ -1847,5 +1847,61 @@ describe("@hum/media-streamer", () => {
         (err: unknown) => err instanceof MediaStreamerError && err.code === "TRANSCODE_FAILED",
       );
     });
+
+    it("prunes externally-deleted ENOENT ghost entries from TranscodeLruIndex during eviction", async () => {
+      const wavA = createToneWavFixture({ frequencyHz: 330, durationMs: 300 });
+      const wavB = createToneWavFixture({ frequencyHz: 440, durationMs: 300 });
+      await writeFile(path.join(musicDir, "ghost-a.wav"), wavA);
+      await writeFile(path.join(musicDir, "ghost-b.wav"), wavB);
+
+      const trackA = makeTrackDescriptor(musicRoot.id, "ghost-a.wav", wavA, { id: "trk-ghost-a" });
+      const trackB = makeTrackDescriptor(musicRoot.id, "ghost-b.wav", wavB, { id: "trk-ghost-b" });
+
+      const ghostCacheDir = path.join(tempRootDir, "ghost-lru-cache");
+      const probe = createMediaStreamer({
+        libraryRoots: [musicRoot],
+        cacheDir: ghostCacheDir,
+      });
+      const resA = await probe.openStream({
+        track: trackA,
+        requestedProfile: "transcoded",
+        maxBitrateKbps: 128,
+      });
+      expect(resA.status).toBe(200);
+      if (resA.status !== 200) {
+        throw new Error("Expected 200 for ghost-a");
+      }
+      const bytesA = await readStreamToBuffer(resA.stream);
+      await probe.waitForPrewarms();
+
+      // Configure a second streamer whose cap fits 1 artifact, hydrate with trackA on disk,
+      // then externally delete trackA's cache file before writing trackB to trigger ENOENT eviction.
+      const tightStreamer = createMediaStreamer({
+        libraryRoots: [musicRoot],
+        cacheDir: ghostCacheDir,
+        maxCacheBytes: Math.floor(bytesA.byteLength * 1.4),
+      });
+      const initialUsage = await tightStreamer.getTranscodeCacheUsage();
+      expect(initialUsage.entryCount).toBe(1);
+
+      const cachedBefore = await readdir(ghostCacheDir);
+      expect(cachedBefore).toHaveLength(1);
+      await rm(path.join(ghostCacheDir, cachedBefore[0] ?? ""), { force: true });
+
+      const resB = await tightStreamer.openStream({
+        track: trackB,
+        requestedProfile: "transcoded",
+        maxBitrateKbps: 128,
+      });
+      expect(resB.status).toBe(200);
+      if (resB.status === 200) {
+        await readStreamToBuffer(resB.stream);
+      }
+      await tightStreamer.waitForPrewarms();
+
+      const usageAfter = await tightStreamer.getTranscodeCacheUsage();
+      expect(usageAfter.entryCount).toBe(1);
+      expect(usageAfter.totalBytes).toBeLessThanOrEqual(usageAfter.maxCacheBytes);
+    });
   });
 });

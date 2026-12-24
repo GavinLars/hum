@@ -439,6 +439,15 @@ export function createTrackRoutes({
       return new Response(null, { status: result.status, headers });
     }
 
+    if (c.req.raw.signal.aborted) {
+      if (result.liveStream) {
+        result.abort();
+      } else {
+        result.stream.destroy();
+      }
+      return new Response(null, { status: 499, headers });
+    }
+
     c.req.raw.signal.addEventListener(
       "abort",
       () => {

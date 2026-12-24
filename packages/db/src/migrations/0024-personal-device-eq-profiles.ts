@@ -51,6 +51,7 @@ export function applyPersonalDeviceEqProfilesMigration(client: DatabaseSync): vo
       `SELECT id
        FROM profiles
        WHERE id = ?
+         AND role = 'admin'
          AND password_hash IS NOT NULL
          AND (lower(coalesce(username, '')) = 'gavin' OR lower(name) = 'gavin')`,
     )

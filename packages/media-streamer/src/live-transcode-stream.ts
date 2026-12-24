@@ -142,6 +142,7 @@ export function openLiveTranscodeStream(
         }
       }
       child.stdout?.destroy();
+      child.stderr?.destroy();
     };
 
     const abortStream = (): void => {

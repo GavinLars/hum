@@ -1,6 +1,6 @@
 # Spec 010: `hum` v10 — Sub-300ms `AVAudioEngine` Playback, Native iOS EQ, Apple Music-Grade Lyrics & Editorial Craft
 
-- **Status**: Planned (Tickets `080`–`087`)
+- **Status**: Complete (Tickets `080`–`087`; closed by [Batch Retro 011](../retros/011-tickets-080-to-086.md))
 - **Previous Milestone**: [Spec 009 (v9 Complete — Ticket 079)](009-v9-frontier-ios-speed-liquid-glass-and-artist-media.md) & [Batch Retro 010](../retros/010-tickets-073-to-078.md)
 - **Glossary Updates**: Minted `EditorialCollection` and `AudioRouteBinding` in [docs/glossary.md](../glossary.md).
 - **New ADR**: [ADR 009: Unified Native iOS `AVAudioEngine` Progressive Streaming, Live Cold-Miss Transcoding, and v10 Editorial Craft](../adr/009-avaudioengine-progressive-streaming-and-editorial-v10.md).

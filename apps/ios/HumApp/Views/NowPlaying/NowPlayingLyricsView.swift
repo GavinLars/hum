@@ -234,8 +234,8 @@ struct NowPlayingLyricsView: View {
             }
             .padding(.horizontal, 4)
             .padding(.bottom, 6)
-            .animation(.spring(response: 0.28, dampingFraction: 0.80), value: isShowingOffsetPopover)
-            .animation(.easeInOut(duration: 0.2), value: isUserScrolling)
+            .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.80), value: isShowingOffsetPopover)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isUserScrolling)
         }
     }
 
@@ -245,7 +245,7 @@ struct NowPlayingLyricsView: View {
 
         return Button {
             HumHaptics.selectionTick()
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.80)) {
+            withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.80)) {
                 isShowingOffsetPopover.toggle()
             }
         } label: {

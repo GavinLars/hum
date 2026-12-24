@@ -364,6 +364,7 @@ final class AppSessionController {
         audioEngine.resetForSignOut()
         await artworkCache.clearAll()
         await artworkCache.setOfflineResolver(nil)
+        await HeroFocalPointDetector.shared.clearCache()
         bootstrappingSession = nil
 
         if let activeClient {
@@ -430,6 +431,7 @@ final class AppSessionController {
                 audioEngine.resetForSignOut()
                 await artworkCache.clearAll()
                 await artworkCache.setOfflineResolver(nil)
+                await HeroFocalPointDetector.shared.clearCache()
                 try? sessionStore.clear()
                 state = .unauthenticated(
                     notice: "Your session has expired or was signed out. Please sign in again."
@@ -455,6 +457,7 @@ final class AppSessionController {
                 audioEngine.resetForSignOut()
                 await artworkCache.clearAll()
                 await artworkCache.setOfflineResolver(nil)
+                await HeroFocalPointDetector.shared.clearCache()
                 try? sessionStore.clear()
                 state = .unauthenticated(notice: apiError.localizedDescription)
             } else {
@@ -647,6 +650,7 @@ final class AppSessionController {
         Task {
             await sharedArtworkCache.clearAll()
             await sharedArtworkCache.setOfflineResolver(nil)
+            await HeroFocalPointDetector.shared.clearCache()
         }
         state = .unauthenticated(notice: "Your session was signed out. Please sign in again.")
     }

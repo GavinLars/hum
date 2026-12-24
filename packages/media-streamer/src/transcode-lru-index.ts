@@ -298,8 +298,11 @@ export class TranscodeLruIndex {
         try {
           await unlink(fullPath);
           this.remove(candidate.name);
-        } catch {
-          // File may be open for reading (e.g., on Windows) or already deleted; skip cleanly.
+        } catch (err) {
+          if (typeof err === "object" && err !== null && "code" in err && err.code === "ENOENT") {
+            this.remove(candidate.name);
+          }
+          // File may still be open for reading (e.g., on Windows); skip cleanly.
         }
       }
     };

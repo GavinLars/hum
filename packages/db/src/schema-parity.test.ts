@@ -1852,5 +1852,45 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
     } finally {
       otherAdminClient.close();
     }
+
+    // 4. Configured DB where default Profile matches name 'gavin' but role is 'member' (not 'admin'): must NOT seed.
+    const memberGavinClient = openInMemorySqlite();
+    try {
+      memberGavinClient.exec(`
+        CREATE TABLE IF NOT EXISTS __hum_migrations (
+          id TEXT PRIMARY KEY NOT NULL,
+          applied_at TEXT NOT NULL
+        );
+      `);
+      const insertMigration = memberGavinClient.prepare(
+        "INSERT INTO __hum_migrations (id, applied_at) VALUES (?, ?)",
+      );
+      for (const migration of HUM_MIGRATIONS) {
+        if (migration.id >= "0024_personal_device_eq_profiles") {
+          break;
+        }
+        if (migration.apply) {
+          migration.apply(memberGavinClient);
+        } else {
+          memberGavinClient.exec(migration.sql);
+        }
+        insertMigration.run(migration.id, "2026-12-23T00:00:00.000Z");
+      }
+
+      memberGavinClient.exec(`
+        UPDATE profiles
+        SET username = 'gavin', name = 'Gavin', password_hash = 'scrypt$salt4$hash4', role = 'member'
+        WHERE id = 'default';
+      `);
+
+      runMigrations(memberGavinClient);
+      expect(
+        memberGavinClient
+          .prepare("SELECT id FROM listening_profiles WHERE id LIKE 'personal-%'")
+          .all(),
+      ).toEqual([]);
+    } finally {
+      memberGavinClient.close();
+    }
   });
 });

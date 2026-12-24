@@ -387,9 +387,16 @@ public final class AVAudioEngineBackend: QueuePlayerBackend {
         case let .ended(shouldResume):
             do {
                 try dspGraph.handleInterruptionEnded(shouldResume: shouldResume && shouldBePlaying)
-                if shouldResume && shouldBePlaying && currentDescriptor != nil {
-                    dspGraph.play(slot: activeSlot)
-                    enterPlayingState()
+                if shouldResume && shouldBePlaying && currentDescriptor != nil && !isWaitingForInitialReady {
+                    scheduleAvailableBuffersOnActiveSlot()
+                    if inFlightBuffers > 0 {
+                        dspGraph.play(slot: activeSlot)
+                        enterPlayingState()
+                    } else if activeReader?.hasDrainedToEOF == true {
+                        handleActiveTrackReachedEnd()
+                    } else {
+                        enterBufferingState()
+                    }
                 }
             } catch {
                 // HumAudioEngine will re-activate session or surface error cleanly if needed.
@@ -402,7 +409,9 @@ public final class AVAudioEngineBackend: QueuePlayerBackend {
         currentTimeSeconds = resumeTime
         isPlaying = false
         stopTimeTicker()
+        activeGeneration = allocateGeneration()
         inFlightBuffers = 0
+        standbyScheduledBuffers = 0
         playbackBaseSeconds = resumeTime
         dspGraph.rebuildAfterMediaServicesReset()
         dspGraph.applyEq(latestEqResult, rampDuration: 0)
@@ -826,11 +835,18 @@ public final class AVAudioEngineBackend: QueuePlayerBackend {
         let resumeTime = computeCurrentMediaSeconds()
         stopTimeTicker()
         dspGraph.stop(slot: activeSlot)
+        dspGraph.stop(slot: activeSlot.other)
         activeGeneration = allocateGeneration()
         inFlightBuffers = 0
+        standbyScheduledBuffers = 0
         playbackBaseSeconds = resumeTime
         currentTimeSeconds = resumeTime
         isPlaying = false
+
+        if standbyReader != nil {
+            standbyGeneration = allocateGeneration()
+            preScheduleStandbyBuffersIfPossible()
+        }
 
         guard shouldBePlaying && !isWaitingForInitialReady else {
             return

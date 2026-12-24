@@ -764,4 +764,57 @@ describe("GET /api/tracks/:id/stream AudioQualityTier & FamilyMode enforcement",
     expect(completed.cachedTracks).toBe(2);
     expect(completed.remainingTracks).toBe(0);
   });
+
+  it("cancels TranscodePrewarmRunner cleanly even when cancel() arrives while start() is scanning targets", async () => {
+    const db = openTestDb();
+    const musicDir = await makeTempDir("hum-cancel-race-music-");
+    const cacheDir = await makeTempDir("hum-cancel-race-cache-");
+    const wav = createToneWavBuffer(440, 250);
+    await writeFile(path.join(musicDir, "race.opus"), wav);
+
+    const root = db.libraryRoots.create({
+      name: "Race Music",
+      path: musicDir,
+      kind: "watched",
+    });
+    db.tracks.upsertTrack({
+      libraryRootId: root.id,
+      relativePath: "race.opus",
+      contentHash: "sha256:cancel-race",
+      codec: "Opus",
+      bitrateKbps: 128,
+      durationSeconds: 0.25,
+      sizeBytes: wav.byteLength,
+      mtimeMs: 1_700_000_000_000,
+      metadata: {
+        title: "Cancel Race",
+        artist: "Race Artist",
+        album: "Race Album",
+        albumArtist: "Race Artist",
+        trackNumber: 1,
+        year: 2026,
+        genres: ["electronic"],
+      },
+    });
+
+    const { transcodePrewarmRunner } = await createAuthenticatedServerApp({
+      db,
+      transcodeCacheDir: cacheDir,
+      transcodePrewarmConcurrency: 1,
+    });
+
+    // Fire start() and cancel() concurrently without awaiting start() first so cancel() hits during inspectTargets().
+    const startPromise = transcodePrewarmRunner.start({ quality: "high" });
+    const cancelStatus = await transcodePrewarmRunner.cancel();
+    const startStatus = await startPromise;
+    await transcodePrewarmRunner.waitForIdle();
+
+    expect(cancelStatus.state).toBe("cancelled");
+    expect(startStatus.state).toBe("cancelled");
+
+    const afterStatus = await transcodePrewarmRunner.getStatus("high");
+    expect(afterStatus.state).toBe("cancelled");
+    expect(afterStatus.cachedTracks).toBe(0);
+    expect(afterStatus.remainingTracks).toBe(1);
+  });
 });

@@ -176,11 +176,11 @@ export function MainSectionView({
         ) ?? null;
       return (
         <LazyViewBoundary
-          resetKey={`collection:${selectedEditorialCollectionId}`}
+          resetKey={`collection:${auth.activeProfileId}:${selectedEditorialCollectionId}`}
           label="Collection"
         >
           <LazyEditorialCollectionView
-            key={selectedEditorialCollectionId}
+            key={`${auth.activeProfileId}:${selectedEditorialCollectionId}`}
             collectionId={selectedEditorialCollectionId}
             initialCollection={initialCollection}
             profileId={auth.activeProfileId}

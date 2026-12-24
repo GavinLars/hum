@@ -45,9 +45,13 @@ struct EditorialCollectionDetailView: View {
         self.artworkCache = artworkCache
         self.fetcher = fetcher
         self.makeTrackActions = makeTrackActions
+        let initialTracks = AudioStreamResolver.filterPlayableTracks(
+            collection.previewTracks,
+            familyMode: audioEngine.familyMode
+        )
         _resolvedCollection = State(initialValue: collection)
-        _tracks = State(initialValue: collection.previewTracks)
-        _isLoading = State(initialValue: collection.previewTracks.isEmpty)
+        _tracks = State(initialValue: initialTracks)
+        _isLoading = State(initialValue: initialTracks.isEmpty)
     }
 
     private var palette: EditorialPosterPalette {

@@ -29,6 +29,7 @@ public struct ProgressiveStreamCallbacks: Sendable {
 public struct ProgressiveStreamMetrics: Equatable, Sendable {
     public let queuedPCMFrames: Int
     public let spooledByteCount: Int64
+    public let liveUnspooledByteCount: Int
     public let localSeekCount: Int
     public let rangeSeekCount: Int
     public let networkRequestCount: Int
@@ -38,6 +39,7 @@ public struct ProgressiveStreamMetrics: Equatable, Sendable {
     public init(
         queuedPCMFrames: Int,
         spooledByteCount: Int64,
+        liveUnspooledByteCount: Int = 0,
         localSeekCount: Int,
         rangeSeekCount: Int,
         networkRequestCount: Int,
@@ -46,6 +48,7 @@ public struct ProgressiveStreamMetrics: Equatable, Sendable {
     ) {
         self.queuedPCMFrames = queuedPCMFrames
         self.spooledByteCount = spooledByteCount
+        self.liveUnspooledByteCount = liveUnspooledByteCount
         self.localSeekCount = localSeekCount
         self.rangeSeekCount = rangeSeekCount
         self.networkRequestCount = networkRequestCount
@@ -224,6 +227,7 @@ public final class ProgressiveAudioStreamReader: @unchecked Sendable {
     public static let defaultHighWaterSeconds: Double = 3.0
     public static let defaultLowWaterSeconds: Double = 1.5
     public static let defaultMaxSpoolBytes: Int64 = 64 * 1024 * 1024 // 64 MiB
+    public static let defaultMaxLiveUnspooledBytes: Int = 4 * 1024 * 1024 // 4 MiB backpressure ceiling
     public static let defaultReadChunkFrames: AVAudioFrameCount = 4096
     public static let defaultSpoolReadChunkBytes: Int = 32 * 1024
     public static let frontierWaitThresholdBytes: Int64 = 256 * 1024
@@ -258,6 +262,7 @@ public final class ProgressiveAudioStreamReader: @unchecked Sendable {
     private let highWaterFrames: Int
     private let lowWaterFrames: Int
     private let maxSpoolBytes: Int64
+    private let maxLiveUnspooledBytes: Int
     private let spoolDirectoryURL: URL
     private let sessionConfiguration: URLSessionConfiguration
     private let callbacks: ProgressiveStreamCallbacks
@@ -273,11 +278,13 @@ public final class ProgressiveAudioStreamReader: @unchecked Sendable {
     private var pcmQueue: [PCMBufferTransferBox] = []
     private var queuedPCMFrames: Int = 0
     private var isClosed = false
+    private var hasTornDown = false
     private var hasNotifiedReady = false
     private var hasNotifiedEOF = false
     private var downloadFinished = false
     private var localFileReachedEOF = false
     private var spooledByteCount: Int64 = 0
+    private var liveUnspooledByteCountLocked: Int = 0
     private var localSeekCount: Int = 0
     private var rangeSeekCount: Int = 0
     private var networkRequestCount: Int = 0
@@ -315,6 +322,8 @@ public final class ProgressiveAudioStreamReader: @unchecked Sendable {
     private var pendingFrontierSeekByteOffset: Int64?
     private var pendingInitialSeekSeconds: Double?
     private var liveUnspooledQueue: [Data] = []
+    private var liveUnspooledBytes: Int = 0
+    private var isDataTaskSuspended = false
     private var activeRemoteURL: URL?
     private var activeRemoteHeaders: [String: String] = [:]
 
@@ -333,6 +342,7 @@ public final class ProgressiveAudioStreamReader: @unchecked Sendable {
         initialPrimeSeconds: Double = ProgressiveAudioStreamReader.defaultInitialPrimeSeconds,
         highWaterSeconds: Double = ProgressiveAudioStreamReader.defaultHighWaterSeconds,
         maxSpoolBytes: Int64 = ProgressiveAudioStreamReader.defaultMaxSpoolBytes,
+        maxLiveUnspooledBytes: Int = ProgressiveAudioStreamReader.defaultMaxLiveUnspooledBytes,
         spoolDirectoryURL: URL = ProgressiveAudioStreamReader.temporarySpoolDirectoryURL,
         sessionConfiguration: URLSessionConfiguration? = nil,
         callbacks: ProgressiveStreamCallbacks
@@ -345,6 +355,7 @@ public final class ProgressiveAudioStreamReader: @unchecked Sendable {
         self.highWaterFrames = max(4096, Int(outputSampleRate * max(0.5, highWaterSeconds)))
         self.lowWaterFrames = max(2048, self.highWaterFrames / 2)
         self.maxSpoolBytes = max(64 * 1024, maxSpoolBytes)
+        self.maxLiveUnspooledBytes = max(64 * 1024, maxLiveUnspooledBytes)
         self.spoolDirectoryURL = spoolDirectoryURL
 
         if let sessionConfiguration {
@@ -452,6 +463,7 @@ public final class ProgressiveAudioStreamReader: @unchecked Sendable {
         stateLock.lock()
         let frames = queuedPCMFrames
         let spooled = spooledByteCount
+        let liveBytes = liveUnspooledByteCountLocked
         let localSeeks = localSeekCount
         let rangeSeeks = rangeSeekCount
         let netRequests = networkRequestCount
@@ -460,6 +472,7 @@ public final class ProgressiveAudioStreamReader: @unchecked Sendable {
         return ProgressiveStreamMetrics(
             queuedPCMFrames: frames,
             spooledByteCount: spooled,
+            liveUnspooledByteCount: liveBytes,
             localSeekCount: localSeeks,
             rangeSeekCount: rangeSeeks,
             networkRequestCount: netRequests,
@@ -496,8 +509,10 @@ public final class ProgressiveAudioStreamReader: @unchecked Sendable {
         activeTaskIdentifier = nil
         stateLock.unlock()
 
-        decodeQueue.async { [weak self] in
-            self?.tearDownOnDecodeQueue()
+        // Retain `self` strongly until teardown finishes on `decodeQueue` so `URLSession` and
+        // CoreAudio `AudioFileStreamID` are always closed on the owning serial queue without leaking.
+        decodeQueue.async {
+            self.tearDownOnDecodeQueue()
         }
     }
 
@@ -661,7 +676,7 @@ public final class ProgressiveAudioStreamReader: @unchecked Sendable {
         stateLock.unlock()
 
         let status = httpResponse.statusCode
-        let validStatus = expectedRange ? (status == 206 || status == 200) : (status == 200 || status == 206)
+        let validStatus = expectedRange ? (status == 206) : (status == 200 || status == 206)
 
         if !validStatus {
             let message: String
@@ -682,12 +697,12 @@ public final class ProgressiveAudioStreamReader: @unchecked Sendable {
             return false
         }
 
-        // Fail-closed FamilyMode variant verification: never accept `.original` bytes when `.clean` was requested.
+        // Fail-closed FamilyMode variant verification: require explicit `X-Hum-Audio-Variant: clean`
+        // whenever `.clean` was requested (rejecting both missing and mismatched headers).
         let headerVariant = Self.headerValue(named: "X-Hum-Audio-Variant", in: httpResponse)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
         if expectedVariant == .clean,
-           let headerVariant,
            headerVariant != StreamAudioVariant.clean.rawValue
         {
             decodeQueue.async { [weak self] in
@@ -819,8 +834,13 @@ public final class ProgressiveAudioStreamReader: @unchecked Sendable {
         }
 
         liveUnspooledQueue.append(data)
+        liveUnspooledBytes += data.count
         updateUnreadSourceBytesFlag()
         pumpPendingDecode()
+        if !spoolEnabled && !isDataTaskSuspended && liveUnspooledBytes >= maxLiveUnspooledBytes && !isClosedFlag() {
+            isDataTaskSuspended = true
+            activeDataTask?.suspend()
+        }
     }
 
     private func pumpPendingDecode() {
@@ -852,7 +872,12 @@ public final class ProgressiveAudioStreamReader: @unchecked Sendable {
         } else {
             while currentQueuedFrames() < highWaterFrames && !liveUnspooledQueue.isEmpty && !isClosedFlag() {
                 let chunk = liveUnspooledQueue.removeFirst()
+                liveUnspooledBytes = max(0, liveUnspooledBytes - chunk.count)
                 parseBytesIntoAudioFileStream(chunk)
+            }
+            if isDataTaskSuspended && liveUnspooledBytes <= maxLiveUnspooledBytes / 2 && !isClosedFlag() {
+                isDataTaskSuspended = false
+                activeDataTask?.resume()
             }
         }
 
@@ -869,6 +894,7 @@ public final class ProgressiveAudioStreamReader: @unchecked Sendable {
         }
         stateLock.lock()
         hasUnreadSourceBytesLocked = hasUnread
+        liveUnspooledByteCountLocked = liveUnspooledBytes
         stateLock.unlock()
     }
 
@@ -1260,6 +1286,10 @@ public final class ProgressiveAudioStreamReader: @unchecked Sendable {
         }
 
         // 2. Remote stream seek.
+        if sourceFormat == nil {
+            pendingInitialSeekSeconds = targetSeconds
+            return
+        }
         guard let targetByteOffset = computeSeekByteOffset(forSeconds: targetSeconds) else {
             return
         }
@@ -1285,6 +1315,10 @@ public final class ProgressiveAudioStreamReader: @unchecked Sendable {
            let url = activeRemoteURL
         {
             // Issue one clean authenticated HTTP Range request starting at targetByteOffset.
+            if isDataTaskSuspended {
+                isDataTaskSuspended = false
+                activeDataTask?.resume()
+            }
             activeDataTask?.cancel()
             activeDataTask = nil
             clearPCMQueueForSeek(incrementLocalSeek: false, incrementRangeSeek: true)
@@ -1293,6 +1327,8 @@ public final class ProgressiveAudioStreamReader: @unchecked Sendable {
             spoolEnabled = false
             spoolBox.closeAndDelete()
             liveUnspooledQueue.removeAll()
+            liveUnspooledBytes = 0
+            updateUnreadSourceBytesFlag()
             pendingDiscontinuity = true
             startRemoteStream(url: url, headers: activeRemoteHeaders, rangeStartByte: targetByteOffset)
             return
@@ -1438,6 +1474,15 @@ public final class ProgressiveAudioStreamReader: @unchecked Sendable {
     }
 
     private func tearDownOnDecodeQueue() {
+        stateLock.lock()
+        hasTornDown = true
+        liveUnspooledByteCountLocked = 0
+        stateLock.unlock()
+
+        if isDataTaskSuspended {
+            isDataTaskSuspended = false
+            activeDataTask?.resume()
+        }
         activeDataTask?.cancel()
         activeDataTask = nil
         urlSessionDelegate?.owner = nil
@@ -1452,19 +1497,22 @@ public final class ProgressiveAudioStreamReader: @unchecked Sendable {
         localAudioFile = nil
         localConverter = nil
         liveUnspooledQueue.removeAll()
+        liveUnspooledBytes = 0
         spoolBox.closeAndDelete()
     }
 
     private func closeSyncIfNeeded() {
         stateLock.lock()
-        let alreadyClosed = isClosed
+        let alreadyTornDown = hasTornDown
         isClosed = true
+        hasTornDown = true
         pcmQueue.removeAll()
         queuedPCMFrames = 0
+        liveUnspooledByteCountLocked = 0
         activeTaskIdentifier = nil
         stateLock.unlock()
 
-        if !alreadyClosed {
+        if !alreadyTornDown {
             spoolBox.closeAndDelete()
             urlSessionDelegate?.owner = nil
             urlSession?.invalidateAndCancel()

@@ -263,6 +263,13 @@ export function createTranscodePrewarmRunner(
       const now = new Date().toISOString();
       startedAt = now;
 
+      if (cancelRequested) {
+        pendingQueue = [];
+        state = "cancelled";
+        finishedAt = now;
+        return formatCurrentStatus(activeQuality, { total: totalTracks, cached: cachedTracks });
+      }
+
       if (snapshot.uncached.length === 0) {
         pendingQueue = [];
         state = "completed";
@@ -340,7 +347,7 @@ export function createTranscodePrewarmRunner(
   }
 
   async function cancel(): Promise<TranscodePrewarmStatus> {
-    if (state === "running") {
+    if (state === "running" || startingPromise !== null) {
       cancelRequested = true;
       pendingQueue = [];
       state = "cancelled";

@@ -1054,9 +1054,48 @@ async function checkCrossRuntimeCleanAudioContracts(errors) {
       "apps/server/src/routes/admin-transcode-cache.ts",
       "utf8",
     );
-    if (!adminTranscodeRoutesSrc.includes("no-store")) {
+    if (
+      !adminTranscodeRoutesSrc.includes("no-store") ||
+      !/routes\.get\(\s*"\/admin\/transcode-cache\/status"\s*,\s*requireAdmin\b/.test(
+        adminTranscodeRoutesSrc,
+      ) ||
+      !/routes\.post\(\s*"\/admin\/transcode-cache\/prewarm"\s*,\s*requireAdmin\b/.test(
+        adminTranscodeRoutesSrc,
+      ) ||
+      !/routes\.post\(\s*"\/admin\/transcode-cache\/cancel"\s*,\s*requireAdmin\b/.test(
+        adminTranscodeRoutesSrc,
+      )
+    ) {
       errors.push(
-        "apps/server/src/routes/admin-transcode-cache.ts: must enforce Cache-Control: no-store",
+        "apps/server/src/routes/admin-transcode-cache.ts: all TranscodePrewarmRunner routes (/status, /prewarm, /cancel) must enforce requireAdmin and Cache-Control: no-store",
+      );
+    }
+
+    const homeRoutesSrc = await readFile("apps/server/src/routes/home.ts", "utf8");
+    if (
+      !homeRoutesSrc.includes("getActiveProfileId") ||
+      !homeRoutesSrc.includes("familyMode") ||
+      !homeRoutesSrc.includes("hideLiveRecordings") ||
+      !homeRoutesSrc.includes("no-store") ||
+      !homeRoutesSrc.includes("EditorialCollectionIdSchema")
+    ) {
+      errors.push(
+        "apps/server/src/routes/home.ts: Home and EditorialCollection routes must enforce getActiveProfileId, familyMode, hideLiveRecordings, EditorialCollectionIdSchema, and Cache-Control: no-store",
+      );
+    }
+
+    const personalEqMigrationSrc = await readFile(
+      "packages/db/src/migrations/0024-personal-device-eq-profiles.ts",
+      "utf8",
+    );
+    if (
+      !personalEqMigrationSrc.includes("INSERT OR IGNORE") ||
+      !personalEqMigrationSrc.includes("password_hash IS NOT NULL") ||
+      !personalEqMigrationSrc.includes("role = 'admin'") ||
+      !personalEqMigrationSrc.includes("VALUES (?, ?, 0,")
+    ) {
+      errors.push(
+        "packages/db/src/migrations/0024-personal-device-eq-profiles.ts: must enforce INSERT OR IGNORE, password_hash IS NOT NULL, role = 'admin', and is_built_in = 0 so Gavin's personal curves never overwrite existing rows or leak to member accounts",
       );
     }
   } catch (err) {
@@ -1099,10 +1138,12 @@ async function checkCrossRuntimeCleanAudioContracts(errors) {
     if (
       !liveTranscodeSrc.includes('"-protocol_whitelist"') ||
       !liveTranscodeSrc.includes('"-format_whitelist"') ||
-      !liveTranscodeSrc.includes("shell: false")
+      !liveTranscodeSrc.includes("shell: false") ||
+      !liveTranscodeSrc.includes('child.kill("SIGKILL")') ||
+      !liveTranscodeSrc.includes("options.signal")
     ) {
       errors.push(
-        "packages/media-streamer/src/live-transcode-stream.ts: live progressive FFmpeg streaming must enforce -protocol_whitelist, -format_whitelist, and shell: false",
+        "packages/media-streamer/src/live-transcode-stream.ts: live progressive FFmpeg streaming must enforce -protocol_whitelist, -format_whitelist, shell: false, AbortSignal wiring, and SIGKILL termination on abort",
       );
     }
     const serverSchemasSrc = await readFile("apps/server/src/schemas.ts", "utf8");
@@ -1406,6 +1447,92 @@ async function checkIosNativeInvariants(errors) {
     if (!/nonisolated\s+static\s+func\s+clampSyncOffsetMs\b/.test(lyricsVmSrc)) {
       errors.push(
         "apps/ios/Packages/HumKit/Sources/HumKit/Lyrics/LyricsViewModel.swift: clampSyncOffsetMs must be nonisolated for Swift 6 strict concurrency actor callers",
+      );
+    }
+
+    // 6. Spec 010 / Retro 011 native iOS AVAudioEngine progressive streamer, DSP peak limiter, Vision focal framing, and static MeshGradient poster invariants.
+    const progressiveReaderSrc = await readFile(
+      "apps/ios/Packages/HumKit/Sources/HumKit/Audio/ProgressiveAudioStreamReader.swift",
+      "utf8",
+    );
+    for (const required of [
+      "isExcludedFromBackup = true",
+      "purgeAllTemporarySpoolFiles",
+      "X-Hum-Audio-Variant",
+      "maxLiveUnspooledBytes",
+      "Accept-Encoding",
+    ]) {
+      if (!progressiveReaderSrc.includes(required)) {
+        errors.push(
+          `apps/ios/Packages/HumKit/Sources/HumKit/Audio/ProgressiveAudioStreamReader.swift: missing required v10 streaming safety guard "${required}"`,
+        );
+      }
+    }
+    if (
+      /if\s+expectedVariant\s*==\s*\.clean\s*,\s*let\s+headerVariant\b/.test(progressiveReaderSrc)
+    ) {
+      errors.push(
+        "apps/ios/Packages/HumKit/Sources/HumKit/Audio/ProgressiveAudioStreamReader.swift: X-Hum-Audio-Variant verification on .clean streams must fail closed on missing headers (do not gate behind `let headerVariant`)",
+      );
+    }
+
+    const dspGraphSrc = await readFile(
+      "apps/ios/Packages/HumKit/Sources/HumKit/Audio/HumAudioDSPGraph.swift",
+      "utf8",
+    );
+    for (const required of [
+      "kAudioUnitSubType_DynamicsProcessor",
+      "safetyLimiterThresholdDb",
+      "rebuildAfterMediaServicesReset",
+      "AVAudioEngineConfigurationChange",
+    ]) {
+      if (!dspGraphSrc.includes(required)) {
+        errors.push(
+          `apps/ios/Packages/HumKit/Sources/HumKit/Audio/HumAudioDSPGraph.swift: missing required DSP limiter or lifecycle recovery guard "${required}"`,
+        );
+      }
+    }
+
+    const avEngineBackendSrc = await readFile(
+      "apps/ios/Packages/HumKit/Sources/HumKit/Audio/AVAudioEngineBackend.swift",
+      "utf8",
+    );
+    if (
+      !avEngineBackendSrc.includes("descriptor.source.isPlayable") ||
+      !avEngineBackendSrc.includes("purgeAllTemporarySpoolFiles")
+    ) {
+      errors.push(
+        "apps/ios/Packages/HumKit/Sources/HumKit/Audio/AVAudioEngineBackend.swift: must enforce fail-closed descriptor.source.isPlayable check and purgeAllTemporarySpoolFiles() cleanup",
+      );
+    }
+
+    const focalDetectorSrc = await readFile(
+      "apps/ios/Packages/HumKit/Sources/HumKit/Cache/HeroFocalPointDetector.swift",
+      "utf8",
+    );
+    if (
+      !focalDetectorSrc.includes("Task.detached") ||
+      !focalDetectorSrc.includes("NSCache") ||
+      !focalDetectorSrc.includes("countLimit") ||
+      !focalDetectorSrc.includes("VNDetectFaceRectanglesRequest")
+    ) {
+      errors.push(
+        "apps/ios/Packages/HumKit/Sources/HumKit/Cache/HeroFocalPointDetector.swift: Vision face detection must run off-main-thread via Task.detached and cache into a bounded NSCache (countLimit)",
+      );
+    }
+
+    const posterCardSrc = await readFile(
+      "apps/ios/HumApp/Views/Components/EditorialPosterCardView.swift",
+      "utf8",
+    );
+    if (!/nonisolated\s+static\s+func\s+formatArtistRoster\b/.test(posterCardSrc)) {
+      errors.push(
+        "apps/ios/HumApp/Views/Components/EditorialPosterCardView.swift: formatArtistRoster must be nonisolated for Swift 6 strict concurrency",
+      );
+    }
+    if (/\b(?:repeatForever|TimelineView)\b/.test(posterCardSrc)) {
+      errors.push(
+        "apps/ios/HumApp/Views/Components/EditorialPosterCardView.swift: poster MeshGradient artwork must stay static (no repeatForever/TimelineView) for locked 120fps scrolling",
       );
     }
   } catch (err) {

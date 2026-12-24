@@ -930,9 +930,38 @@ final class AVAudioEngineBackendTests: XCTestCase {
         XCTAssertTrue(rejected, "Server returning X-Hum-Audio-Variant: original for .clean request must fail closed")
         XCTAssertFalse(backend.isPlaying)
         XCTAssertEqual(dsp.scheduledBufferCount(for: .primary), 0)
+
+        // Missing X-Hum-Audio-Variant header on a `.clean` request must ALSO fail closed (never fail-open).
+        let missingHeaderPath = "/api/tracks/trk-missing-variant/stream"
+        MockProgressiveURLProtocolStore.shared.register(
+            path: missingHeaderPath,
+            config: MockProgressiveRouteConfig(
+                payload: wavBytes,
+                contentType: "audio/wav",
+                audioVariantHeader: nil
+            )
+        )
+        let missingHeaderDescriptor = QueuePlayerItemDescriptor(
+            trackId: "trk-missing-variant",
+            source: .remoteStream(
+                url: URL(string: "https://gavins-pc.tail892ada.ts.net:4173\(missingHeaderPath)?variant=clean&mode=progressive")!,
+                headers: ["Authorization": "Bearer clean-tok"],
+                effectiveQuality: .high,
+                variant: .clean
+            ),
+            expectedDurationSeconds: 0.3
+        )
+
+        backend.loadAndPlay(missingHeaderDescriptor, startAtSeconds: nil, autoPlay: true)
+        let rejectedMissingHeader = await waitUntil(timeoutSeconds: 2.0) {
+            failedEvents.contains(where: { $0.0.trackId == "trk-missing-variant" })
+        }
+        XCTAssertTrue(rejectedMissingHeader, "Missing X-Hum-Audio-Variant header on .clean request must fail closed")
+        XCTAssertFalse(backend.isPlaying)
+        XCTAssertEqual(dsp.scheduledBufferCount(for: .primary), 0)
     }
 
-    // MARK: - 7. DSP Configuration Change Recovery
+    // MARK: - 7. DSP Configuration Change, Interruption & Media Services Reset Recovery
 
     func testDSPConfigurationChangeRestartsEngineAndPreservesPlayhead() async throws {
         let localURL = try SyntheticWAVFixture.writeTempWAVFile(
@@ -968,7 +997,135 @@ final class AVAudioEngineBackendTests: XCTestCase {
         XCTAssertTrue(recovered)
         XCTAssertGreaterThanOrEqual(backend.currentTimeSeconds, 0.39)
 
+        // Simulate AVAudioSession interruption begin -> end(shouldResume: true).
+        backend.handleAudioSessionInterruption(.began(wasSuspended: false))
+        XCTAssertFalse(backend.isPlaying)
+        backend.handleAudioSessionInterruption(.ended(shouldResume: true))
+        XCTAssertTrue(backend.isPlaying)
+
+        // Simulate mediaServicesWereReset -> rebuilds DSP graph cleanly and preserves EQ.
+        let rebuildsBefore = dsp.rebuildCallCount
+        backend.handleMediaServicesReset()
+        XCTAssertEqual(dsp.rebuildCallCount, rebuildsBefore + 1)
+        XCTAssertFalse(backend.isPlaying)
+
         backend.stopAndClear()
+    }
+
+    // MARK: - 8. Reader Close + Immediate Deallocation & Unspooled Backpressure
+
+    func testReaderCloseAndImmediateDeallocationCleansUpTempSpoolWithoutLeaking() async throws {
+        let wavBytes = SyntheticWAVFixture.makeStereoWAVData(durationSeconds: 1.5, sampleRate: 48_000)
+        let streamPath = "/api/tracks/trk-dealloc/stream"
+        MockProgressiveURLProtocolStore.shared.register(
+            path: streamPath,
+            config: MockProgressiveRouteConfig(
+                payload: wavBytes,
+                chunkSize: 16 * 1024,
+                contentType: "audio/wav",
+                acceptRanges: true,
+                audioVariantHeader: "original",
+                pauseAfterBytes: 32 * 1024
+            )
+        )
+
+        let streamURL = URL(string: "https://gavins-pc.tail892ada.ts.net:4173\(streamPath)?quality=high&ios=1&mode=progressive")!
+        let callbacks = ProgressiveStreamCallbacks(
+            onReadyToPlay: { _ in },
+            onBuffersAvailable: {},
+            onDurationResolved: { _ in },
+            onEOF: {},
+            onFailure: { _ in }
+        )
+
+        var reader: ProgressiveAudioStreamReader? = ProgressiveAudioStreamReader(
+            source: .remoteStream(
+                url: streamURL,
+                headers: ["Authorization": "Bearer dealloc-tok"],
+                effectiveQuality: .high,
+                variant: .original
+            ),
+            expectedDurationSeconds: 1.5,
+            initialPrimeSeconds: 0.05,
+            sessionConfiguration: makeMockSessionConfiguration(),
+            callbacks: callbacks
+        )
+        reader?.start()
+
+        let ready = await waitUntil(timeoutSeconds: 2.0) {
+            (reader?.metricsSnapshot().spooledByteCount ?? 0) >= 16 * 1024
+        }
+        XCTAssertTrue(ready)
+        let unwrappedSpoolURL = try XCTUnwrap(reader?.metricsSnapshot().spoolFileURL)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: unwrappedSpoolURL.path))
+
+        // Close and immediately drop the last reference on MainActor: teardown must still run on decodeQueue.
+        reader?.close()
+        reader = nil
+
+        let deleted = await waitUntil(timeoutSeconds: 2.0) {
+            !FileManager.default.fileExists(atPath: unwrappedSpoolURL.path)
+        }
+        XCTAssertTrue(deleted, "Temp spool file must be removed even when reader is deallocated immediately after close()")
+    }
+
+    func testUnspooledLiveQueueAppliesBackpressureUnderTightMemoryCap() async throws {
+        // 3.0s WAV (~576 KiB) with a 64 KiB spool cap + 64 KiB live queue cap forces unspooled backpressure.
+        let wavBytes = SyntheticWAVFixture.makeStereoWAVData(durationSeconds: 3.0, sampleRate: 48_000)
+        let streamPath = "/api/tracks/trk-backpressure/stream"
+        MockProgressiveURLProtocolStore.shared.register(
+            path: streamPath,
+            config: MockProgressiveRouteConfig(
+                payload: wavBytes,
+                chunkSize: 16 * 1024,
+                contentType: "audio/wav",
+                acceptRanges: true,
+                audioVariantHeader: "original"
+            )
+        )
+
+        let streamURL = URL(string: "https://gavins-pc.tail892ada.ts.net:4173\(streamPath)?quality=high&ios=1&mode=progressive")!
+        let callbacks = ProgressiveStreamCallbacks(
+            onReadyToPlay: { _ in },
+            onBuffersAvailable: {},
+            onDurationResolved: { _ in },
+            onEOF: {},
+            onFailure: { _ in }
+        )
+
+        let reader = ProgressiveAudioStreamReader(
+            source: .remoteStream(
+                url: streamURL,
+                headers: ["Authorization": "Bearer bp-tok"],
+                effectiveQuality: .high,
+                variant: .original
+            ),
+            expectedDurationSeconds: 3.0,
+            initialPrimeSeconds: 0.05,
+            highWaterSeconds: 0.5,
+            maxSpoolBytes: 64 * 1024,
+            maxLiveUnspooledBytes: 64 * 1024,
+            sessionConfiguration: makeMockSessionConfiguration(),
+            callbacks: callbacks
+        )
+        reader.start()
+
+        let primed = await waitUntil(timeoutSeconds: 2.0) {
+            reader.isReadyToPlay
+        }
+        XCTAssertTrue(primed)
+
+        // Drain all buffers to confirm backpressure resumes cleanly and reaches EOF without deadlocking.
+        var drainedBuffers = 0
+        let reachedEOF = await waitUntil(timeoutSeconds: 3.0) {
+            while reader.dequeuePCMBuffer() != nil {
+                drainedBuffers += 1
+            }
+            return reader.hasDrainedToEOF
+        }
+        XCTAssertTrue(reachedEOF, "Backpressured unspooled reader must resume and drain cleanly to EOF")
+        XCTAssertGreaterThan(drainedBuffers, 0)
+        reader.close()
     }
 
     // MARK: - Async Wait Helper
