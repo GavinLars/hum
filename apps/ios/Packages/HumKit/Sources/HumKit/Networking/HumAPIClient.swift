@@ -34,6 +34,26 @@ private struct DjFeedbackEnvelope: Decodable {
     let feedback: DjFeedbackRecord
 }
 
+private struct ListeningProfilesListEnvelope: Decodable {
+    let items: [ListeningProfile]
+}
+
+private struct ListeningProfileEnvelope: Decodable {
+    let profile: ListeningProfile
+}
+
+private struct TrackEqOverrideEnvelope: Decodable {
+    let override: TrackEqOverride?
+}
+
+private struct TrackEqOverrideNonOptionalEnvelope: Decodable {
+    let override: TrackEqOverride
+}
+
+private struct TrackAudioAnalysisEnvelope: Decodable {
+    let analysis: TrackAudioAnalysis?
+}
+
 private struct SetPreferenceBody: Encodable {
     let preference: Preference
 }
@@ -497,6 +517,101 @@ public actor HumAPIClient {
     ) async throws -> LibrarySettingsStatus {
         let url = try urlBuilder.endpointURL(path: "/api/settings")
         return try await send(url: url, method: "PATCH", body: input, requiresAuth: true)
+    }
+
+    // MARK: - Equalizer & Audio Analysis
+
+    public func listListeningProfiles() async throws -> [ListeningProfile] {
+        let url = try urlBuilder.endpointURL(path: "/api/eq/profiles")
+        let envelope: ListeningProfilesListEnvelope = try await send(
+            url: url,
+            method: "GET",
+            requiresAuth: true
+        )
+        return envelope.items
+    }
+
+    public func createListeningProfile(
+        _ input: CreateListeningProfileInput
+    ) async throws -> ListeningProfile {
+        let url = try urlBuilder.endpointURL(path: "/api/eq/profiles")
+        let envelope: ListeningProfileEnvelope = try await send(
+            url: url,
+            method: "POST",
+            body: input,
+            requiresAuth: true
+        )
+        return envelope.profile
+    }
+
+    public func updateListeningProfile(
+        id: String,
+        patch: UpdateListeningProfilePatch
+    ) async throws -> ListeningProfile {
+        let url = try urlBuilder.endpointURL(
+            path: "/api/eq/profiles/\(HumURLBuilder.encodePathSegment(id))"
+        )
+        let envelope: ListeningProfileEnvelope = try await send(
+            url: url,
+            method: "PATCH",
+            body: patch,
+            requiresAuth: true
+        )
+        return envelope.profile
+    }
+
+    public func deleteListeningProfile(id: String) async throws {
+        let url = try urlBuilder.endpointURL(
+            path: "/api/eq/profiles/\(HumURLBuilder.encodePathSegment(id))"
+        )
+        try await sendVoid(url: url, method: "DELETE", requiresAuth: true)
+    }
+
+    public func getTrackEqOverride(trackId: String) async throws -> TrackEqOverride? {
+        let url = try urlBuilder.endpointURL(
+            path: "/api/tracks/\(HumURLBuilder.encodePathSegment(trackId))/eq"
+        )
+        let envelope: TrackEqOverrideEnvelope = try await send(
+            url: url,
+            method: "GET",
+            requiresAuth: true
+        )
+        return envelope.override
+    }
+
+    public func upsertTrackEqOverride(
+        trackId: String,
+        input: UpsertTrackEqOverrideInput
+    ) async throws -> TrackEqOverride {
+        let url = try urlBuilder.endpointURL(
+            path: "/api/tracks/\(HumURLBuilder.encodePathSegment(trackId))/eq"
+        )
+        let envelope: TrackEqOverrideNonOptionalEnvelope = try await send(
+            url: url,
+            method: "PUT",
+            body: input,
+            requiresAuth: true
+        )
+        return envelope.override
+    }
+
+    public func deleteTrackEqOverride(trackId: String) async throws {
+        let url = try urlBuilder.endpointURL(
+            path: "/api/tracks/\(HumURLBuilder.encodePathSegment(trackId))/eq"
+        )
+        try await sendVoid(url: url, method: "DELETE", requiresAuth: true)
+    }
+
+    public func getTrackAudioAnalysis(trackId: String) async throws -> TrackAudioAnalysis? {
+        let url = try urlBuilder.endpointURL(
+            path: "/api/tracks/\(HumURLBuilder.encodePathSegment(trackId))/audio-analysis"
+        )
+        let envelope: TrackAudioAnalysisEnvelope = try await send(
+            url: url,
+            method: "GET",
+            requiresAuth: true
+        )
+        return envelope.analysis
     }
 
     // MARK: - Media Stream & Artwork URLs

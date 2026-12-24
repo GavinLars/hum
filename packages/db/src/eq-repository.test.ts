@@ -605,4 +605,22 @@ describe("@hum/db EqRepository", () => {
     expect(canonicalBuiltInListeningProfileId(brotherCar?.id ?? "")).toBe("builtin-car");
     expect(getBuiltInListeningProfileSeed(brotherCar?.id ?? "")?.bands.hz60).toBe(3.5);
   });
+
+  it("isolates migration 0024 personal ListeningProfiles strictly to Gavin's configured default Profile", () => {
+    // Generic fresh DB has only built-in profiles and newly registered member accounts never get Gavin's personal curves.
+    const db = createTestDb();
+    expect(db.eq.listProfiles().every((profile) => profile.isBuiltIn)).toBe(true);
+
+    const member = db.accounts.createAccountProfile({
+      username: "sam",
+      name: "Sam",
+      passwordHash: "scrypt$member$hash",
+      avatarColor: "teal",
+      role: "member",
+    });
+    expect(db.eq.listProfiles(member.id).map((p) => p.name)).toEqual(
+      BUILT_IN_LISTENING_PROFILES.map((seed) => seed.name),
+    );
+    expect(db.eq.listProfiles(member.id).some((p) => p.id.startsWith("personal-"))).toBe(false);
+  });
 });

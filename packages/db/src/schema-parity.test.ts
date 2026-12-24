@@ -993,6 +993,7 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
         "0021_account_auth_sessions_and_invites",
         "0022_artist_media",
         "0023_lyrics_sync_offset",
+        "0024_personal_device_eq_profiles",
       ]);
       assertSchemaMatchesDrizzle(legacyClient, "upgraded 0017 -> latest DB");
 
@@ -1068,6 +1069,7 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
         "0021_account_auth_sessions_and_invites",
         "0022_artist_media",
         "0023_lyrics_sync_offset",
+        "0024_personal_device_eq_profiles",
       ]);
       assertSchemaMatchesDrizzle(legacyClient, "upgraded 0018 -> latest DB");
 
@@ -1144,6 +1146,7 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
         "0021_account_auth_sessions_and_invites",
         "0022_artist_media",
         "0023_lyrics_sync_offset",
+        "0024_personal_device_eq_profiles",
       ]);
       assertSchemaMatchesDrizzle(legacyClient, "upgraded 0019 -> 0021 DB");
 
@@ -1249,6 +1252,7 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
         "0021_account_auth_sessions_and_invites",
         "0022_artist_media",
         "0023_lyrics_sync_offset",
+        "0024_personal_device_eq_profiles",
       ]);
       assertSchemaMatchesDrizzle(legacyClient, "upgraded 0020 -> 0021 DB");
 
@@ -1305,6 +1309,7 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
         "0021_account_auth_sessions_and_invites",
         "0022_artist_media",
         "0023_lyrics_sync_offset",
+        "0024_personal_device_eq_profiles",
       ]);
       assertSchemaMatchesDrizzle(legacyClient, "upgraded 0020a -> 0021 DB");
 
@@ -1530,7 +1535,11 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
       }
 
       const upgraded = runMigrations(legacyClient);
-      expect(upgraded.appliedIds).toEqual(["0022_artist_media", "0023_lyrics_sync_offset"]);
+      expect(upgraded.appliedIds).toEqual([
+        "0022_artist_media",
+        "0023_lyrics_sync_offset",
+        "0024_personal_device_eq_profiles",
+      ]);
       assertSchemaMatchesDrizzle(legacyClient, "upgraded 0021 -> latest DB");
 
       // Valid artist_media insertion uses defaults source = 'none', manual_override = 0.
@@ -1627,7 +1636,10 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
       `);
 
       const upgraded = runMigrations(legacyClient);
-      expect(upgraded.appliedIds).toEqual(["0023_lyrics_sync_offset"]);
+      expect(upgraded.appliedIds).toEqual([
+        "0023_lyrics_sync_offset",
+        "0024_personal_device_eq_profiles",
+      ]);
       assertSchemaMatchesDrizzle(legacyClient, "upgraded 0022 -> 0023 DB");
 
       expect(
@@ -1657,6 +1669,188 @@ describe("@hum/db Drizzle schema vs SQL migration parity", () => {
       ).toThrow();
     } finally {
       legacyClient.close();
+    }
+  });
+
+  it("upgrades pre-0024 DBs to seed Gavin's 3 personal ListeningProfiles only on Gavin's configured default Profile without mutating existing curves or leaking", () => {
+    // 1. Fresh DB (unclaimed default profile with password_hash = NULL): must NOT seed Gavin's personal profiles.
+    const freshClient = openInMemorySqlite();
+    try {
+      runMigrations(freshClient);
+      assertSchemaMatchesDrizzle(freshClient, "fresh 0024 DB");
+      const freshPersonal = freshClient
+        .prepare("SELECT id FROM listening_profiles WHERE id LIKE 'personal-%' ORDER BY id ASC")
+        .all();
+      expect(freshPersonal).toEqual([]);
+    } finally {
+      freshClient.close();
+    }
+
+    // 2. Upgraded pre-0024 DB where default Profile is configured Gavin + secondary member account.
+    const gavinClient = openInMemorySqlite();
+    try {
+      gavinClient.exec(`
+        CREATE TABLE IF NOT EXISTS __hum_migrations (
+          id TEXT PRIMARY KEY NOT NULL,
+          applied_at TEXT NOT NULL
+        );
+      `);
+      const insertMigration = gavinClient.prepare(
+        "INSERT INTO __hum_migrations (id, applied_at) VALUES (?, ?)",
+      );
+      for (const migration of HUM_MIGRATIONS) {
+        if (migration.id >= "0024_personal_device_eq_profiles") {
+          break;
+        }
+        if (migration.apply) {
+          migration.apply(gavinClient);
+        } else {
+          gavinClient.exec(migration.sql);
+        }
+        insertMigration.run(migration.id, "2026-12-23T00:00:00.000Z");
+      }
+
+      // Simulate Gavin's configured admin account, customized Over-Ear Headphones (+3 dB 60 Hz), and a member account.
+      gavinClient.exec(`
+        UPDATE profiles
+        SET username = 'gavin', name = 'Gavin', password_hash = 'scrypt$salt$hash', role = 'admin'
+        WHERE id = 'default';
+
+        UPDATE listening_profiles
+        SET hz_60 = 3.0
+        WHERE id = 'builtin-headphones' AND profile_id = 'default';
+
+        INSERT INTO profiles (
+          id, name, avatar_color, pin_hash, is_default, username, password_hash, role, disabled_at, created_at, updated_at
+        ) VALUES (
+          'member-alex', 'Alex', 'emerald', NULL, 0, 'alex', 'scrypt$salt2$hash2', 'member', NULL,
+          '2026-12-23T00:00:00.000Z', '2026-12-23T00:00:00.000Z'
+        );
+      `);
+
+      const upgraded = runMigrations(gavinClient);
+      expect(upgraded.appliedIds).toEqual(["0024_personal_device_eq_profiles"]);
+      assertSchemaMatchesDrizzle(gavinClient, "upgraded 0023 -> 0024 Gavin DB");
+
+      const seededPersonal = gavinClient
+        .prepare(
+          `SELECT id, name, is_built_in, hz_60, hz_230, hz_910, hz_3600, hz_14000, preamp_db, profile_id
+           FROM listening_profiles
+           WHERE id LIKE 'personal-%'
+           ORDER BY id ASC`,
+        )
+        .all();
+      expect(seededPersonal).toEqual([
+        {
+          id: "personal-2009-mercedes-slk300",
+          name: "2009 Mercedes SLK300",
+          is_built_in: 0,
+          hz_60: 2.5,
+          hz_230: -2.2,
+          hz_910: 1.5,
+          hz_3600: 2.4,
+          hz_14000: 1.5,
+          preamp_db: -2.0,
+          profile_id: "default",
+        },
+        {
+          id: "personal-airpods-pro-3",
+          name: "AirPods Pro 3",
+          is_built_in: 0,
+          hz_60: 1.0,
+          hz_230: -0.5,
+          hz_910: 0.5,
+          hz_3600: 1.2,
+          hz_14000: 1.8,
+          preamp_db: -1.5,
+          profile_id: "default",
+        },
+        {
+          id: "personal-logitech-g-pro-x",
+          name: "Logitech G Pro X Headset",
+          is_built_in: 0,
+          hz_60: 1.5,
+          hz_230: -2.0,
+          hz_910: 0.8,
+          hz_3600: 2.2,
+          hz_14000: 2.5,
+          preamp_db: -2.0,
+          profile_id: "default",
+        },
+      ]);
+
+      // Existing customized curve on Over-Ear Headphones must remain untouched.
+      expect(
+        gavinClient
+          .prepare("SELECT hz_60 FROM listening_profiles WHERE id = 'builtin-headphones'")
+          .get(),
+      ).toEqual({ hz_60: 3.0 });
+
+      // Secondary member account must NEVER receive Gavin's personal curves.
+      expect(
+        gavinClient
+          .prepare("SELECT id FROM listening_profiles WHERE profile_id = 'member-alex'")
+          .all(),
+      ).toEqual([]);
+
+      // Re-running migration 0024 after customizing a personal profile is idempotent and preserves edits.
+      gavinClient.exec(
+        "UPDATE listening_profiles SET hz_60 = 2.0 WHERE id = 'personal-airpods-pro-3';",
+      );
+      gavinClient
+        .prepare("DELETE FROM __hum_migrations WHERE id = ?")
+        .run("0024_personal_device_eq_profiles");
+      const reRun = runMigrations(gavinClient);
+      expect(reRun.appliedIds).toEqual(["0024_personal_device_eq_profiles"]);
+      expect(
+        gavinClient
+          .prepare("SELECT hz_60 FROM listening_profiles WHERE id = 'personal-airpods-pro-3'")
+          .get(),
+      ).toEqual({ hz_60: 2.0 });
+    } finally {
+      gavinClient.close();
+    }
+
+    // 3. Configured DB where default Profile belongs to another admin (not Gavin): must NOT seed personal profiles.
+    const otherAdminClient = openInMemorySqlite();
+    try {
+      otherAdminClient.exec(`
+        CREATE TABLE IF NOT EXISTS __hum_migrations (
+          id TEXT PRIMARY KEY NOT NULL,
+          applied_at TEXT NOT NULL
+        );
+      `);
+      const insertMigration = otherAdminClient.prepare(
+        "INSERT INTO __hum_migrations (id, applied_at) VALUES (?, ?)",
+      );
+      for (const migration of HUM_MIGRATIONS) {
+        if (migration.id >= "0024_personal_device_eq_profiles") {
+          break;
+        }
+        if (migration.apply) {
+          migration.apply(otherAdminClient);
+        } else {
+          otherAdminClient.exec(migration.sql);
+        }
+        insertMigration.run(migration.id, "2026-12-23T00:00:00.000Z");
+      }
+
+      otherAdminClient.exec(`
+        UPDATE profiles
+        SET username = 'jordan', name = 'Jordan', password_hash = 'scrypt$salt3$hash3', role = 'admin'
+        WHERE id = 'default';
+      `);
+
+      const upgraded = runMigrations(otherAdminClient);
+      expect(upgraded.appliedIds).toEqual(["0024_personal_device_eq_profiles"]);
+      assertSchemaMatchesDrizzle(otherAdminClient, "upgraded 0023 -> 0024 non-Gavin DB");
+      expect(
+        otherAdminClient
+          .prepare("SELECT id FROM listening_profiles WHERE id LIKE 'personal-%'")
+          .all(),
+      ).toEqual([]);
+    } finally {
+      otherAdminClient.close();
     }
   });
 });

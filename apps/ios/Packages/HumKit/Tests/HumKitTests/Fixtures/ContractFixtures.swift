@@ -541,4 +541,99 @@ enum ContractFixtures {
       "similarArtists": []
     }
     """
+
+    static let listeningProfilesListEnvelopeJSON = """
+    {
+      "items": [
+        {
+          "id": "builtin-flat",
+          "name": "Flat",
+          "isBuiltIn": true,
+          "bands": { "hz60": 0, "hz230": 0, "hz910": 0, "hz3600": 0, "hz14000": 0 },
+          "preampDb": 0,
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-01-01T00:00:00.000Z"
+        },
+        {
+          "id": "personal-airpods-pro-3",
+          "name": "AirPods Pro 3",
+          "isBuiltIn": false,
+          "bands": { "hz60": 1.0, "hz230": -0.5, "hz910": 0.5, "hz3600": 1.2, "hz14000": 1.8 },
+          "preampDb": -1.5,
+          "createdAt": "2026-12-24T00:00:00.000Z",
+          "updatedAt": "2026-12-24T00:00:00.000Z"
+        },
+        {
+          "id": "personal-2009-mercedes-slk300",
+          "name": "2009 Mercedes SLK300",
+          "isBuiltIn": false,
+          "bands": { "hz60": 2.5, "hz230": -2.2, "hz910": 1.5, "hz3600": 2.4, "hz14000": 1.5 },
+          "preampDb": -2.0,
+          "createdAt": "2026-12-24T00:00:00.000Z",
+          "updatedAt": "2026-12-24T00:00:00.000Z"
+        }
+      ]
+    }
+    """
+
+    static let trackEqOverrideEnvelopeJSON = """
+    {
+      "override": {
+        "trackId": "trk-001",
+        "bands": { "hz60": 2.0, "hz230": -1.0, "hz910": 0.0, "hz3600": 1.5, "hz14000": 0.5 },
+        "preampDb": -1.0,
+        "updatedAt": "2026-12-24T05:00:00.000Z"
+      }
+    }
+    """
+
+    static let trackEqOverrideNullEnvelopeJSON = """
+    {
+      "override": null
+    }
+    """
+
+    static let trackAudioAnalysisEnvelopeJSON = """
+    {
+      "analysis": {
+        "trackId": "trk-001",
+        "integratedLufs": -13.6,
+        "recommendedPreampDb": 2.6,
+        "autoEqBands": { "hz60": 0.8, "hz230": -1.2, "hz910": -0.4, "hz3600": 0.6, "hz14000": 2.0 },
+        "analyzedAt": "2026-12-20T12:00:00.000Z",
+        "loudnessAnalyzed": true,
+        "audioFeatures": {
+          "bpm": 122.8,
+          "musicalKey": "8A",
+          "energy": 0.84,
+          "valence": 0.76,
+          "introSilenceMs": 140,
+          "outroSilenceMs": 920,
+          "featuresSource": "python_dsp"
+        }
+      }
+    }
+    """
+
+    static let trackAudioAnalysisFeatureOnlyEnvelopeJSON = """
+    {
+      "analysis": {
+        "trackId": "trk-002",
+        "integratedLufs": -11.0,
+        "recommendedPreampDb": 0.0,
+        "autoEqBands": { "hz60": 0, "hz230": 0, "hz910": 0, "hz3600": 0, "hz14000": 0 },
+        "analyzedAt": "2026-12-20T12:05:00.000Z",
+        "loudnessAnalyzed": false,
+        "audioFeatures": {
+          "bpm": 140.0,
+          "musicalKey": null,
+          "energy": 0.72,
+          "valence": 0.51,
+          "introSilenceMs": null,
+          "outroSilenceMs": null,
+          "featuresSource": "heuristic"
+        }
+      }
+    }
+    """
 }

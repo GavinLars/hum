@@ -15,15 +15,18 @@ struct NowPlayingSheet: View {
     let artworkCache: ArtworkCache
     let fetcher: ArtworkDataFetching?
     let lyricsViewModel: LyricsViewModel
+    let eqViewModel: EqSettingsViewModel
     let onSetPreference: (Track, Preference) async -> Void
     let onPivotDj: () async -> Void
     let onNavigate: (HumNavigationRoute) -> Void
+    let onOpenFullEqualizer: () -> Void
 
     @State private var isScrubbing = false
     @State private var scrubTimeSeconds: Double = 0
     @State private var isShowingLyrics = false
     @State private var isQueuePresented = false
     @State private var isSleepTimerPresented = false
+    @State private var isEqSheetPresented = false
     @State private var ambientPalette: ArtworkAmbientPalette = .default
     @State private var ambientDriftPhase = false
 
@@ -97,6 +100,17 @@ struct NowPlayingSheet: View {
         }
         .sheet(isPresented: $isSleepTimerPresented) {
             SleepTimerSheet(audioEngine: audioEngine)
+        }
+        .sheet(isPresented: $isEqSheetPresented) {
+            NowPlayingEqSheet(
+                viewModel: eqViewModel,
+                audioEngine: audioEngine,
+                onOpenFullEqualizer: {
+                    isEqSheetPresented = false
+                    dismiss()
+                    onOpenFullEqualizer()
+                }
+            )
         }
     }
 
@@ -665,6 +679,40 @@ struct NowPlayingSheet: View {
 
             Spacer()
 
+            // Compact EQ Quick-Picker Pill
+            Button {
+                HumHaptics.selectionTick()
+                isEqSheetPresented = true
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "slider.vertical.3")
+                        .font(.caption.weight(.bold))
+                    Text(compactEqPillLabel)
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(eqViewModel.eqEnabled ? Color.white : Color.white.opacity(0.65))
+                .padding(.horizontal, 11)
+                .padding(.vertical, 7)
+                .background(
+                    (eqViewModel.eqEnabled ? Color.accentColor.opacity(0.32) : Color.white.opacity(0.10)),
+                    in: Capsule()
+                )
+                .overlay {
+                    Capsule()
+                        .strokeBorder(
+                            eqViewModel.eqEnabled ? Color.accentColor.opacity(0.55) : Color.white.opacity(0.16),
+                            lineWidth: 0.75
+                        )
+                }
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(eqAccessibilityLabel)
+
+            Spacer()
+
             // Sleep Timer
             Button {
                 isSleepTimerPresented = true
@@ -726,6 +774,14 @@ struct NowPlayingSheet: View {
                 .foregroundStyle(.white.opacity(0.7))
                 .multilineTextAlignment(.center)
                 .lineLimit(2)
+        } else if let eqNotice = eqViewModel.routeSwitchNotice {
+            Label(eqNotice, systemImage: "slider.vertical.3")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.white.opacity(0.88))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(.white.opacity(0.12), in: Capsule())
+                .lineLimit(1)
         }
     }
 
@@ -791,6 +847,35 @@ struct NowPlayingSheet: View {
             return "Sleep Timer: \(label)"
         }
         return "Sleep Timer"
+    }
+
+    private var compactEqPillLabel: String {
+        guard eqViewModel.eqEnabled else {
+            return "EQ Off"
+        }
+        guard let name = eqViewModel.activeProfile?.name else {
+            return "EQ"
+        }
+        if name.count <= 12 {
+            return name
+        }
+        if name.localizedCaseInsensitiveContains("SLK300") {
+            return "SLK300"
+        }
+        if name.localizedCaseInsensitiveContains("AirPods") {
+            return "AirPods"
+        }
+        if name.localizedCaseInsensitiveContains("Logitech") {
+            return "Pro X"
+        }
+        return String(name.prefix(10)) + "…"
+    }
+
+    private var eqAccessibilityLabel: String {
+        if eqViewModel.eqEnabled, let name = eqViewModel.activeProfile?.name {
+            return "Equalizer: \(name)"
+        }
+        return "Equalizer Off"
     }
 
     private func updateAmbientDrift(isPlaying: Bool) {

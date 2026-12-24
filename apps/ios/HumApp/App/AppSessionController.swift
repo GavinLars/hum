@@ -34,6 +34,7 @@ final class AppSessionController {
 
     let audioEngine: HumAudioEngine
     let artworkCache: ArtworkCache
+    let eqViewModel: EqSettingsViewModel
     private(set) var offlineStore: OfflineStore?
     private(set) var offlineDownloadManager: OfflineDownloadManager?
     private(set) var offlineSyncCoordinator: OfflineSyncCoordinator?
@@ -66,6 +67,14 @@ final class AppSessionController {
             self.audioEngine = HumAudioEngine(backendKind: savedBackend)
         }
         self.artworkCache = artworkCache
+        let eqVM = EqSettingsViewModel(
+            audioEngine: self.audioEngine,
+            userDefaults: userDefaults
+        )
+        self.eqViewModel = eqVM
+        self.audioEngine.onCurrentTrackChanged = { [weak eqVM] track in
+            eqVM?.handleTrackChanged(trackId: track?.id)
+        }
     }
 
     var activeSession: StoredAccountSession? {
@@ -351,6 +360,7 @@ final class AppSessionController {
         }
 
         tearDownOfflineSubsystems(removeStorageForProfileId: signedOutProfileId)
+        eqViewModel.resetForSignOut(clearingProfileId: signedOutProfileId)
         audioEngine.resetForSignOut()
         await artworkCache.clearAll()
         await artworkCache.setOfflineResolver(nil)
@@ -373,6 +383,7 @@ final class AppSessionController {
     /// Lock Screen Now Playing metadata, and queued offline mutations synchronize immediately.
     func handleSceneDidBecomeActive() {
         audioEngine.syncOnForegroundResume()
+        eqViewModel.routeMonitor.refreshCurrentRoute(notifyIfUnchanged: false)
         offlineDownloadManager?.refreshSnapshotFromStore()
         offlineSyncCoordinator?.handleForegroundResume()
     }
@@ -415,6 +426,7 @@ final class AppSessionController {
             case .unauthenticated, .needsAdminSetup:
                 bootstrappingSession = nil
                 tearDownOfflineSubsystems(removeStorageForProfileId: stored.profile.id)
+                eqViewModel.resetForSignOut(clearingProfileId: stored.profile.id)
                 audioEngine.resetForSignOut()
                 await artworkCache.clearAll()
                 await artworkCache.setOfflineResolver(nil)
@@ -439,6 +451,7 @@ final class AppSessionController {
                 )
             } else if apiError.requiresReauthentication {
                 tearDownOfflineSubsystems(removeStorageForProfileId: stored.profile.id)
+                eqViewModel.resetForSignOut(clearingProfileId: stored.profile.id)
                 audioEngine.resetForSignOut()
                 await artworkCache.clearAll()
                 await artworkCache.setOfflineResolver(nil)
@@ -512,6 +525,7 @@ final class AppSessionController {
         // Restore persisted FamilyMode immediately before any offline playback can begin.
         let persistedFamilyMode = userDefaults.bool(forKey: Self.lastKnownFamilyModeKeyPrefix + profileId)
         audioEngine.setFamilyMode(persistedFamilyMode)
+        eqViewModel.configure(api: client, profileId: profileId)
 
         if activeOfflineProfileId == profileId,
            let existingStore = offlineStore,
@@ -605,6 +619,7 @@ final class AppSessionController {
             rememberFamilyMode(settings.familyMode, forProfileId: profileId)
             audioEngine.setFamilyMode(settings.familyMode)
         }
+        await eqViewModel.loadProfiles()
     }
 
     private func makeAuthenticatedClient(serverURL: URL, bearerToken: String) -> HumAPIClient {
@@ -625,6 +640,7 @@ final class AppSessionController {
         let revokedProfileId = activeOfflineProfileId
         bootstrappingSession = nil
         tearDownOfflineSubsystems(removeStorageForProfileId: revokedProfileId)
+        eqViewModel.resetForSignOut(clearingProfileId: revokedProfileId)
         audioEngine.resetForSignOut()
         try? sessionStore.clear()
         let sharedArtworkCache = artworkCache

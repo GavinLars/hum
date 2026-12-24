@@ -138,12 +138,16 @@ struct AuthenticatedShellView: View {
             NavigationStack(path: $settingsPath) {
                 SettingsTabView(
                     viewModel: settingsViewModel,
+                    eqViewModel: controller.eqViewModel,
                     session: session,
                     offlineDownloadManager: controller.offlineDownloadManager,
                     offlineSyncCoordinator: controller.offlineSyncCoordinator,
                     offlineNotice: offlineNotice,
                     onOpenOfflineBundle: { bundleId in
                         settingsPath.append(.offlineBundle(bundleId: bundleId))
+                    },
+                    onOpenEqualizer: {
+                        settingsPath.append(.equalizer)
                     },
                     onReconnect: { await controller.retryConnection() },
                     onSignOut: {
@@ -179,6 +183,7 @@ struct AuthenticatedShellView: View {
                 artworkCache: artworkCache,
                 fetcher: client,
                 lyricsViewModel: lyricsViewModel,
+                eqViewModel: controller.eqViewModel,
                 onSetPreference: { track, preference in
                     let updated = await controller.setTrackPreference(track: track, preference: preference)
                     libraryViewModel.applyExternalTrackUpdate(updated)
@@ -190,6 +195,13 @@ struct AuthenticatedShellView: View {
                 onNavigate: { route in
                     isNowPlayingPresented = false
                     push(route, onTab: selectedTab)
+                },
+                onOpenFullEqualizer: {
+                    isNowPlayingPresented = false
+                    selectedTab = .settings
+                    if settingsPath.last != .equalizer {
+                        settingsPath.append(.equalizer)
+                    }
                 }
             )
         }
@@ -201,6 +213,25 @@ struct AuthenticatedShellView: View {
                 fetcher: client
             )
         }
+        .overlay(alignment: .top) {
+            if !isNowPlayingPresented, let eqNotice = controller.eqViewModel.routeSwitchNotice {
+                Label(eqNotice, systemImage: "slider.vertical.3")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay {
+                        Capsule()
+                            .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75)
+                    }
+                    .shadow(color: .black.opacity(0.28), radius: 10, x: 0, y: 4)
+                    .padding(.top, 8)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .allowsHitTesting(false)
+            }
+        }
+        .animation(.spring(response: 0.32, dampingFraction: 0.82), value: controller.eqViewModel.routeSwitchNotice)
         .task {
             wireListeningFilterSyncIfNeeded()
             await wireOfflineResolvers()
@@ -352,6 +383,12 @@ struct AuthenticatedShellView: View {
                     description: Text("Offline downloads are currently unavailable.")
                 )
             }
+        case .equalizer:
+            EqualizerSettingsView(
+                viewModel: controller.eqViewModel,
+                audioEngine: engine,
+                offlineNotice: offlineNotice
+            )
         }
     }
 
@@ -364,9 +401,10 @@ struct AuthenticatedShellView: View {
         case .playlists:
             playlistsPath.append(route)
         case .settings:
-            if case .offlineBundle = route {
+            switch route {
+            case .offlineBundle, .equalizer:
                 settingsPath.append(route)
-            } else {
+            default:
                 selectedTab = .library
                 libraryPath.append(route)
             }

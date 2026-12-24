@@ -12,4 +12,5 @@ enum HumNavigationRoute: Hashable {
     case smartPlaylist(SmartPlaylist)
     case vibe(Vibe)
     case offlineBundle(bundleId: String)
+    case equalizer
 }

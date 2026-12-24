@@ -10,11 +10,13 @@ import SwiftUI
 /// - `FamilyMode` and Hide Live Recordings toggles synced immediately with `PATCH /api/settings`
 struct SettingsTabView: View {
     let viewModel: SettingsViewModel
+    let eqViewModel: EqSettingsViewModel
     let session: StoredAccountSession
     let offlineDownloadManager: OfflineDownloadManager?
     let offlineSyncCoordinator: OfflineSyncCoordinator?
     let offlineNotice: String?
     let onOpenOfflineBundle: (String) -> Void
+    let onOpenEqualizer: () -> Void
     let onReconnect: () async -> Void
     let onSignOut: () async -> Void
 
@@ -81,6 +83,47 @@ struct SettingsTabView: View {
 
                 LabeledContent("Server", value: session.serverURL.host() ?? session.serverURL.absoluteString)
                 LabeledContent("Status", value: offlineNotice == nil ? "Connected" : "Offline")
+            }
+
+            // Equalizer & Sound
+            Section {
+                Button {
+                    HumHaptics.selectionTick()
+                    onOpenEqualizer()
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "slider.vertical.3")
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(eqViewModel.eqEnabled ? Color.accentColor : .secondary)
+                            .frame(width: 32)
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Equalizer & Sound")
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(.primary)
+                            Text(eqViewModel.currentRoute.displayBadge)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+
+                        Spacer(minLength: 6)
+
+                        Text(eqViewModel.eqEnabled ? (eqViewModel.activeProfile?.name ?? "Flat") : "Off")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(eqViewModel.eqEnabled ? Color.accentColor : .secondary)
+                            .lineLimit(1)
+
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            } header: {
+                Text("Sound")
             }
 
             // Audio Quality Tier Pickers

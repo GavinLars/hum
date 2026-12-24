@@ -274,4 +274,76 @@ final class CodableContractTests: XCTestCase {
         XCTAssertFalse(fallback.hasHeroVideo)
         XCTAssertTrue(fallback.similarArtists.isEmpty)
     }
+
+    func testDecodeListeningProfilesTrackEqOverrideAndAudioAnalysis() throws {
+        struct ProfilesEnvelope: Decodable { let items: [ListeningProfile] }
+        struct OverrideEnvelope: Decodable { let override: TrackEqOverride? }
+        struct AnalysisEnvelope: Decodable { let analysis: TrackAudioAnalysis? }
+
+        let profiles = try decoder.decode(
+            ProfilesEnvelope.self,
+            from: Data(ContractFixtures.listeningProfilesListEnvelopeJSON.utf8)
+        ).items
+        XCTAssertEqual(profiles.count, 3)
+        XCTAssertTrue(profiles[0].isBuiltIn)
+        XCTAssertEqual(profiles[0].canonicalBuiltInId, "builtin-flat")
+        XCTAssertFalse(profiles[1].isBuiltIn)
+        XCTAssertTrue(profiles[1].isPersonalDeviceProfile)
+        XCTAssertEqual(profiles[1].name, "AirPods Pro 3")
+        XCTAssertEqual(profiles[1].bands.hz14000, 1.8)
+        XCTAssertEqual(profiles[1].preampDb, -1.5)
+        XCTAssertEqual(profiles[2].name, "2009 Mercedes SLK300")
+        XCTAssertEqual(profiles[2].bands.hz60, 2.5)
+        XCTAssertEqual(profiles[2].bands.hz230, -2.2)
+
+        let overrideEnvelope = try decoder.decode(
+            OverrideEnvelope.self,
+            from: Data(ContractFixtures.trackEqOverrideEnvelopeJSON.utf8)
+        )
+        let trackOverride = try XCTUnwrap(overrideEnvelope.override)
+        XCTAssertEqual(trackOverride.trackId, "trk-001")
+        XCTAssertEqual(trackOverride.bands.hz60, 2.0)
+        XCTAssertEqual(trackOverride.preampDb, -1.0)
+
+        let nullOverride = try decoder.decode(
+            OverrideEnvelope.self,
+            from: Data(ContractFixtures.trackEqOverrideNullEnvelopeJSON.utf8)
+        )
+        XCTAssertNil(nullOverride.override)
+
+        let analysisEnvelope = try decoder.decode(
+            AnalysisEnvelope.self,
+            from: Data(ContractFixtures.trackAudioAnalysisEnvelopeJSON.utf8)
+        )
+        let analysis = try XCTUnwrap(analysisEnvelope.analysis)
+        XCTAssertEqual(analysis.trackId, "trk-001")
+        XCTAssertEqual(analysis.integratedLufs, -13.6)
+        XCTAssertTrue(analysis.isLoudnessAnalyzed)
+        XCTAssertNotNil(analysis.eqInput)
+        XCTAssertEqual(analysis.audioFeatures?.bpm, 122.8)
+        XCTAssertEqual(analysis.audioFeatures?.musicalKey, "8A")
+        XCTAssertEqual(analysis.audioFeatures?.featuresSource, .pythonDsp)
+
+        let featureOnly = try XCTUnwrap(
+            decoder.decode(
+                AnalysisEnvelope.self,
+                from: Data(ContractFixtures.trackAudioAnalysisFeatureOnlyEnvelopeJSON.utf8)
+            ).analysis
+        )
+        XCTAssertFalse(featureOnly.isLoudnessAnalyzed)
+        XCTAssertNil(featureOnly.eqInput)
+
+        // Verify partial UpdateListeningProfilePatch omits nil fields for server z.strictObject().
+        let patch = UpdateListeningProfilePatch(
+            bands: EqBands(hz60: 1.5, hz230: 0, hz910: 0, hz3600: 0.5, hz14000: 1.0),
+            preampDb: -1.0
+        )
+        let encodedPatch = try encoder.encode(patch)
+        let patchJSON = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: encodedPatch) as? [String: Any]
+        )
+        XCTAssertFalse(patchJSON.keys.contains("name"))
+        XCTAssertNotNil(patchJSON["bands"])
+        XCTAssertEqual(patchJSON["preampDb"] as? Double, -1.0)
+    }
 }

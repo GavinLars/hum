@@ -53,6 +53,7 @@ public final class HumAudioEngine {
 
     public var onTrackPlayEventRecorded: (@MainActor (RecordPlayEventResult) -> Void)?
     public var onDeferredPlayEvent: (@Sendable (PendingPlayEvent) async -> Void)?
+    public var onCurrentTrackChanged: (@MainActor (Track?) -> Void)?
 
     private var backend: QueuePlayerBackend
     private let backendFactory: (@MainActor (AudioPlaybackBackendKind) -> QueuePlayerBackend)?
@@ -74,6 +75,7 @@ public final class HumAudioEngine {
     private var currentArtworkHash: String?
     private var currentArtworkData: Data?
     private var lastPrewarmedKey: String?
+    private var lastNotifiedTrackId: String?
     private var lastNowPlayingPublishSeconds: Double = -10
     private var remoteCommandsRegistered = false
 
@@ -796,6 +798,7 @@ public final class HumAudioEngine {
         currentArtworkHash = nil
         currentArtworkData = nil
         lastPrewarmedKey = nil
+        lastNotifiedTrackId = nil
         playbackState = .idle
         isPlaying = false
         currentTimeSeconds = 0
@@ -809,6 +812,7 @@ public final class HumAudioEngine {
         nowPlayingPublisher?.clear()
         remoteCommandController?.update(configuration: .disabled)
         audioSession.deactivate()
+        onCurrentTrackChanged?(nil)
         let cacheToClear = artworkCache
         Task {
             await cacheToClear.clearAll()
@@ -921,6 +925,8 @@ public final class HumAudioEngine {
                 if autoPlay {
                     playEventTracker.onPlaying(mediaCurrentTimeSeconds: currentTimeSeconds)
                 }
+
+                notifyCurrentTrackChangedIfNeeded(track)
 
                 backend.loadAndPlay(
                     descriptor,
@@ -1368,6 +1374,8 @@ public final class HumAudioEngine {
         )
         playEventTracker.onPlaying(mediaCurrentTimeSeconds: 0)
 
+        notifyCurrentTrackChangedIfNeeded(track)
+
         syncPrebufferedNextItem()
         triggerDjPrefetchIfNeeded()
         refreshNowPlayingArtworkIfNeeded(for: track)
@@ -1663,6 +1671,16 @@ public final class HumAudioEngine {
         activeSourceIsOffline = false
         nowPlayingPublisher?.clear()
         remoteCommandController?.update(configuration: .disabled)
+        notifyCurrentTrackChangedIfNeeded(nil)
+    }
+
+    private func notifyCurrentTrackChangedIfNeeded(_ track: Track?) {
+        let nextId = track?.id
+        guard lastNotifiedTrackId != nextId else {
+            return
+        }
+        lastNotifiedTrackId = nextId
+        onCurrentTrackChanged?(track)
     }
 
     private func updatePlaybackAnchor(
