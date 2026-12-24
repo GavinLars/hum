@@ -421,4 +421,192 @@ final class LyricsParserTests: XCTestCase {
         XCTAssertEqual(vm.syncOffsetMs, 250)
         XCTAssertEqual(vm.syncOffsetSaveError, "Saved on this device.")
     }
+
+    func testPlaybackSnapshotHoldsAcrossShortInterLineGapsAndKeepsFindActiveBackwardsCompatible() {
+        let rawLrc = """
+        [00:10.86] <00:10.97>Called <00:11.80>you <00:12.40>today<00:13.17>
+        [00:14.76] <00:14.76>Next <00:15.40>line<00:16.20>
+        """
+        let parsed = LyricsParser.parseLrc(rawLrc)
+        XCTAssertEqual(parsed.lines.count, 2)
+        XCTAssertEqual(parsed.lines[0].endTimeMs, 13_170)
+        XCTAssertEqual(parsed.lines[1].startTimeMs, 14_760)
+
+        // Strict legacy API still returns nil inside the 1590ms inter-line gap.
+        XCTAssertNil(LyricsParser.findActiveLineIndex(in: parsed.lines, atTimeMs: 13_500))
+
+        // Continuous snapshot holds line 0 across the 1590ms (< 3500ms) gap.
+        let held = LyricsParser.playbackSnapshot(in: parsed.lines, atTimeMs: 13_500)
+        XCTAssertEqual(held.activeLineIndex, 0)
+        XCTAssertEqual(held.lastCompletedLineIndex, 0)
+        XCTAssertEqual(held.upcomingLineIndex, 1)
+        XCTAssertTrue(held.isHoldingAcrossShortGap)
+        XCTAssertNil(held.instrumentalBreak)
+
+        // All words on the held line remain smoothly completed at 1.0.
+        for word in parsed.lines[0].words ?? [] {
+            XCTAssertEqual(
+                LyricsParser.smoothedWordProgress(for: word, atTimeMs: 13_500),
+                1.0,
+                accuracy: 0.0001
+            )
+        }
+
+        // Exact boundary check: 3499ms gap holds; 3500ms gap enters instrumental break.
+        let boundaryHoldLines = [
+            SyncedLyricLine(startTimeMs: 1000, endTimeMs: 3000, text: "A", words: nil),
+            SyncedLyricLine(startTimeMs: 6499, endTimeMs: 8000, text: "B", words: nil),
+        ]
+        let justUnder = LyricsParser.playbackSnapshot(in: boundaryHoldLines, atTimeMs: 4500)
+        XCTAssertEqual(justUnder.activeLineIndex, 0)
+        XCTAssertTrue(justUnder.isHoldingAcrossShortGap)
+        XCTAssertNil(justUnder.instrumentalBreak)
+
+        let boundaryBreakLines = [
+            SyncedLyricLine(startTimeMs: 1000, endTimeMs: 3000, text: "A", words: nil),
+            SyncedLyricLine(startTimeMs: 6500, endTimeMs: 8000, text: "B", words: nil),
+        ]
+        let exactThreshold = LyricsParser.playbackSnapshot(in: boundaryBreakLines, atTimeMs: 4750)
+        XCTAssertNil(exactThreshold.activeLineIndex)
+        XCTAssertEqual(exactThreshold.lastCompletedLineIndex, 0)
+        XCTAssertEqual(exactThreshold.upcomingLineIndex, 1)
+        XCTAssertFalse(exactThreshold.isHoldingAcrossShortGap)
+        XCTAssertEqual(exactThreshold.instrumentalBreak?.startMs, 3000)
+        XCTAssertEqual(exactThreshold.instrumentalBreak?.endMs, 6500)
+        XCTAssertEqual(exactThreshold.instrumentalBreak?.progress ?? -1, 0.5, accuracy: 0.0001)
+    }
+
+    func testPlaybackSnapshotDetectsLongInstrumentalBreakIntroAndOutro() {
+        let lines = [
+            SyncedLyricLine(startTimeMs: 4000, endTimeMs: 7000, text: "Opening line", words: nil),
+            SyncedLyricLine(startTimeMs: 15_000, endTimeMs: 18_000, text: "After solo", words: nil),
+        ]
+
+        // 1. Intro >= 1500ms emits intro instrumental break with [0, 1] progress.
+        let introStart = LyricsParser.playbackSnapshot(in: lines, atTimeMs: 0)
+        XCTAssertNil(introStart.activeLineIndex)
+        XCTAssertNil(introStart.lastCompletedLineIndex)
+        XCTAssertEqual(introStart.upcomingLineIndex, 0)
+        XCTAssertFalse(introStart.isHoldingAcrossShortGap)
+        XCTAssertEqual(introStart.instrumentalBreak, InstrumentalBreakState(startMs: 0, endMs: 4000, progress: 0.0))
+
+        let introMid = LyricsParser.playbackSnapshot(in: lines, atTimeMs: 2000)
+        XCTAssertEqual(introMid.instrumentalBreak?.progress ?? -1, 0.5, accuracy: 0.0001)
+
+        // Short intro (< 1500ms) does not emit an instrumental break indicator.
+        let shortIntroLines = [
+            SyncedLyricLine(startTimeMs: 1200, endTimeMs: 3000, text: "Quick start", words: nil),
+        ]
+        let shortIntro = LyricsParser.playbackSnapshot(in: shortIntroLines, atTimeMs: 600)
+        XCTAssertNil(shortIntro.activeLineIndex)
+        XCTAssertEqual(shortIntro.upcomingLineIndex, 0)
+        XCTAssertNil(shortIntro.instrumentalBreak)
+
+        // 2. Long inter-line instrumental break (8000ms: 7000 -> 15000) keeps lastCompletedLineIndex = 0.
+        let breakMid = LyricsParser.playbackSnapshot(in: lines, atTimeMs: 11_000)
+        XCTAssertNil(breakMid.activeLineIndex)
+        XCTAssertEqual(breakMid.lastCompletedLineIndex, 0)
+        XCTAssertEqual(breakMid.upcomingLineIndex, 1)
+        XCTAssertFalse(breakMid.isHoldingAcrossShortGap)
+        XCTAssertEqual(breakMid.instrumentalBreak?.startMs, 7000)
+        XCTAssertEqual(breakMid.instrumentalBreak?.endMs, 15_000)
+        XCTAssertEqual(breakMid.instrumentalBreak?.progress ?? -1, 0.5, accuracy: 0.0001)
+
+        // 3. Final line outro: holds for < 3500ms, then releases to past without an instrumental break pill.
+        let outroHold = LyricsParser.playbackSnapshot(in: lines, atTimeMs: 19_500)
+        XCTAssertEqual(outroHold.activeLineIndex, 1)
+        XCTAssertEqual(outroHold.lastCompletedLineIndex, 1)
+        XCTAssertNil(outroHold.upcomingLineIndex)
+        XCTAssertTrue(outroHold.isHoldingAcrossShortGap)
+        XCTAssertNil(outroHold.instrumentalBreak)
+
+        let outroPast = LyricsParser.playbackSnapshot(in: lines, atTimeMs: 22_000)
+        XCTAssertNil(outroPast.activeLineIndex)
+        XCTAssertEqual(outroPast.lastCompletedLineIndex, 1)
+        XCTAssertNil(outroPast.upcomingLineIndex)
+        XCTAssertFalse(outroPast.isHoldingAcrossShortGap)
+        XCTAssertNil(outroPast.instrumentalBreak)
+
+        // 4. Empty lines & invalid negative/NaN times return empty snapshot safely.
+        let emptySnap = LyricsParser.playbackSnapshot(in: [], atTimeMs: 1000)
+        XCTAssertNil(emptySnap.activeLineIndex)
+        XCTAssertNil(emptySnap.instrumentalBreak)
+
+        let nanSnap = LyricsParser.playbackSnapshot(in: lines, atSeconds: .nan)
+        XCTAssertNil(nanSnap.activeLineIndex)
+        XCTAssertNil(nanSnap.upcomingLineIndex)
+    }
+
+    func testSmoothedWordProgressIsMonotonicAndEnforcesNinetyMsFloor() {
+        let normalWord = SyncedLyricWord(startTimeMs: 1000, endTimeMs: 1600, text: "melody ")
+        XCTAssertEqual(LyricsParser.smoothedWordProgress(for: normalWord, atTimeMs: 900), 0.0, accuracy: 0.0001)
+        XCTAssertEqual(LyricsParser.smoothedWordProgress(for: normalWord, atTimeMs: 1000), 0.0, accuracy: 0.0001)
+        XCTAssertEqual(LyricsParser.smoothedWordProgress(for: normalWord, atTimeMs: 1300), 0.5, accuracy: 0.0001)
+        XCTAssertEqual(LyricsParser.smoothedWordProgress(for: normalWord, atTimeMs: 1600), 1.0, accuracy: 0.0001)
+        XCTAssertEqual(LyricsParser.smoothedWordProgress(for: normalWord, atTimeMs: 2200), 1.0, accuracy: 0.0001)
+
+        var previous = -0.01
+        for ms in stride(from: 1000, through: 1600, by: 20) {
+            let value = LyricsParser.smoothedWordProgress(for: normalWord, atTimeMs: ms)
+            XCTAssertGreaterThanOrEqual(value, 0.0)
+            XCTAssertLessThanOrEqual(value, 1.0)
+            XCTAssertGreaterThanOrEqual(value, previous)
+            previous = value
+        }
+
+        // Ultra-short (< 90ms) word uses the 90ms visual sweep floor instead of blinking instantly.
+        let shortWord = SyncedLyricWord(startTimeMs: 2000, endTimeMs: 2030, text: "I ")
+        XCTAssertEqual(LyricsParser.smoothedWordProgress(for: shortWord, atTimeMs: 2000), 0.0, accuracy: 0.0001)
+        XCTAssertEqual(LyricsParser.smoothedWordProgress(for: shortWord, atTimeMs: 2045), 0.5, accuracy: 0.0001)
+        XCTAssertEqual(LyricsParser.smoothedWordProgress(for: shortWord, atTimeMs: 2090), 1.0, accuracy: 0.0001)
+
+        // Zero-duration and nil-endTimeMs words also sweep smoothly across 90ms.
+        let zeroWord = SyncedLyricWord(startTimeMs: 3000, endTimeMs: 3000, text: "a ")
+        XCTAssertEqual(LyricsParser.smoothedWordProgress(for: zeroWord, atTimeMs: 3045), 0.5, accuracy: 0.0001)
+        XCTAssertEqual(LyricsParser.smoothedWordProgress(for: zeroWord, atTimeMs: 3090), 1.0, accuracy: 0.0001)
+
+        let openEndWord = SyncedLyricWord(startTimeMs: 4000, endTimeMs: nil, text: "end")
+        XCTAssertEqual(LyricsParser.smoothedWordProgress(for: openEndWord, atTimeMs: 4045), 0.5, accuracy: 0.0001)
+        XCTAssertEqual(LyricsParser.smoothedWordProgress(for: openEndWord, atTimeMs: 4090), 1.0, accuracy: 0.0001)
+    }
+
+    @MainActor
+    func testLyricsViewModelPlaybackSnapshotAndSmoothedWordProgressHonorSyncOffsetMs() async {
+        let enhancedLyrics = Lyrics.found(
+            trackId: "trk-enhanced-offset",
+            source: .lrclib,
+            plainLyrics: "Hello world\nNext line",
+            syncedLrc: "[00:05.00] <00:05.00>Hello <00:05.50>world<00:06.00>\n[00:07.50] <00:07.50>Next <00:08.00>line<00:08.50>",
+            syncedLines: [],
+            hasWordTimings: true,
+            fetchedAt: "2026-12-24T00:00:00.000Z",
+            syncOffsetMs: 0
+        )
+        let fetcher = MockTrackLyricsFetcher(responses: ["trk-enhanced-offset": .success(enhancedLyrics)])
+        let vm = LyricsViewModel(fetcher: fetcher, offlineResolver: nil, userDefaults: nil)
+        await vm.loadLyrics(forTrackId: "trk-enhanced-offset")
+
+        // At 4.75s with 0ms offset -> still in 5000ms intro break.
+        let beforeOffsetSnap = vm.playbackSnapshot(atSeconds: 4.75)
+        XCTAssertNil(beforeOffsetSnap.activeLineIndex)
+        XCTAssertEqual(beforeOffsetSnap.upcomingLineIndex, 0)
+        XCTAssertNotNil(beforeOffsetSnap.instrumentalBreak)
+
+        // Apply +500ms sync offset -> effective time becomes 5250ms -> line 0 active, "Hello " at 0.5 sweep.
+        vm.setSyncOffsetMs(500, persistToServer: false)
+        let shiftedSnap = vm.playbackSnapshot(atSeconds: 4.75)
+        XCTAssertEqual(shiftedSnap.activeLineIndex, 0)
+        XCTAssertNil(shiftedSnap.instrumentalBreak)
+        let effectiveMs = vm.effectiveTimeMs(forPlaybackSeconds: 4.75)
+        XCTAssertEqual(effectiveMs, 5250)
+        if let firstWord = vm.syncedLines.first?.words?.first {
+            XCTAssertEqual(
+                LyricsParser.smoothedWordProgress(for: firstWord, atTimeMs: effectiveMs),
+                0.5,
+                accuracy: 0.0001
+            )
+        } else {
+            XCTFail("Expected enhanced words on line 0")
+        }
+    }
 }

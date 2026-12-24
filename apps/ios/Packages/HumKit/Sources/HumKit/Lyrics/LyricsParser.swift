@@ -13,9 +13,57 @@ public struct ParsedLrcResult: Equatable, Sendable {
     }
 }
 
+/// Progress state for an instrumental intro (`>= 1500ms` before line 0) or inter-line
+/// instrumental break (`>= 3500ms` between consecutive lines).
+public struct InstrumentalBreakState: Equatable, Sendable {
+    public let startMs: Int
+    public let endMs: Int
+    public let progress: Double
+
+    public init(startMs: Int, endMs: Int, progress: Double) {
+        self.startMs = startMs
+        self.endMs = endMs
+        self.progress = progress
+    }
+}
+
+/// Continuous playback snapshot for synced lyrics rendering, holding finished lines across
+/// short inter-line gaps (`< 3500ms`) and surfacing true instrumental breaks (`>= 3500ms` or intro).
+public struct LyricsPlaybackSnapshot: Equatable, Sendable {
+    public let activeLineIndex: Int?
+    public let lastCompletedLineIndex: Int?
+    public let upcomingLineIndex: Int?
+    public let isHoldingAcrossShortGap: Bool
+    public let instrumentalBreak: InstrumentalBreakState?
+
+    public init(
+        activeLineIndex: Int?,
+        lastCompletedLineIndex: Int?,
+        upcomingLineIndex: Int?,
+        isHoldingAcrossShortGap: Bool,
+        instrumentalBreak: InstrumentalBreakState?
+    ) {
+        self.activeLineIndex = activeLineIndex
+        self.lastCompletedLineIndex = lastCompletedLineIndex
+        self.upcomingLineIndex = upcomingLineIndex
+        self.isHoldingAcrossShortGap = isHoldingAcrossShortGap
+        self.instrumentalBreak = instrumentalBreak
+    }
+}
+
 /// Pure, deterministic LRC / enhanced word-by-word LRC parser and active-line matcher
 /// mirroring `@hum/domain/src/lyrics.ts` and `lyrics-timing.ts`.
 public enum LyricsParser {
+    /// Inter-line gaps shorter than this threshold hold the finished line active instead of
+    /// snapping inactive between consecutive lines.
+    public static let shortGapHoldThresholdMs = 3500
+
+    /// Minimum duration before line 0 required to surface an intro instrumental break indicator.
+    public static let introBreakMinDurationMs = 1500
+
+    /// Minimum visual sweep window (ms) for ultra-short or zero-duration tagged words so they
+    /// sweep smoothly instead of blinking instantaneously.
+    public static let minVisualWordSweepMs = 90
     private static let lineTimestampPrefixRegex: NSRegularExpression = {
         // Matches leading `[mm:ss]`, `[mm:ss.xx]`, `[mm:ss.xxx]`, or `[mm:ss:xx]`
         try! NSRegularExpression(
@@ -278,7 +326,7 @@ public enum LyricsParser {
         return findActiveLineIndex(in: lines, atTimeMs: timeMs)
     }
 
-    /// Computes clamped `[0, 1]` highlight progress for a single enhanced `SyncedLyricWord`.
+    /// Computes clamped `[0, 1]` linear highlight progress for a single enhanced `SyncedLyricWord`.
     public static func wordProgress(
         for word: SyncedLyricWord,
         atTimeMs currentTimeMs: Int
@@ -293,6 +341,171 @@ public enum LyricsParser {
             return 1
         }
         return Double(currentTimeMs - word.startTimeMs) / Double(endTimeMs - word.startTimeMs)
+    }
+
+    /// Computes a gentle eased `[0, 1]` sweep progress for a single enhanced `SyncedLyricWord`,
+    /// enforcing a minimum `90ms` visual sweep floor so ultra-short or zero-duration tagged words
+    /// sweep smoothly rather than blinking abruptly.
+    public static func smoothedWordProgress(
+        for word: SyncedLyricWord,
+        atTimeMs currentTimeMs: Int
+    ) -> Double {
+        if currentTimeMs <= word.startTimeMs {
+            return 0
+        }
+        let rawDurationMs: Int
+        if let endTimeMs = word.endTimeMs {
+            rawDurationMs = max(0, endTimeMs - word.startTimeMs)
+        } else {
+            rawDurationMs = minVisualWordSweepMs
+        }
+        let effectiveDurationMs = max(minVisualWordSweepMs, rawDurationMs)
+        let elapsedMs = currentTimeMs - word.startTimeMs
+        if elapsedMs >= effectiveDurationMs {
+            return 1
+        }
+        let t = Double(elapsedMs) / Double(effectiveDurationMs)
+        // Strictly monotonic blend of linear (30%) + smoothstep (70%) for silky syllable sweep.
+        let smoothstep = t * t * (3.0 - 2.0 * t)
+        let eased = 0.30 * t + 0.70 * smoothstep
+        return min(1.0, max(0.0, eased))
+    }
+
+    /// Computes a continuous `LyricsPlaybackSnapshot` at `currentTimeMs`:
+    /// - Holds finished lines smoothly across short inter-line gaps (`< 3500ms`) with
+    ///   `isHoldingAcrossShortGap == true`.
+    /// - Surfaces `instrumentalBreak` with `[0, 1]` progress during intros (`>= 1500ms` before line 0)
+    ///   and true inter-line instrumental breaks (`>= 3500ms`) while keeping `lastCompletedLineIndex`
+    ///   populated so past lines stay softly dimmed.
+    public static func playbackSnapshot(
+        in lines: [SyncedLyricLine],
+        atTimeMs currentTimeMs: Int
+    ) -> LyricsPlaybackSnapshot {
+        guard !lines.isEmpty, currentTimeMs >= 0 else {
+            return LyricsPlaybackSnapshot(
+                activeLineIndex: nil,
+                lastCompletedLineIndex: nil,
+                upcomingLineIndex: nil,
+                isHoldingAcrossShortGap: false,
+                instrumentalBreak: nil
+            )
+        }
+
+        var low = 0
+        var high = lines.count - 1
+        var candidate: Int?
+
+        while low <= high {
+            let mid = low + (high - low) / 2
+            if lines[mid].startTimeMs <= currentTimeMs {
+                candidate = mid
+                low = mid + 1
+            } else {
+                high = mid - 1
+            }
+        }
+
+        // Before the first lyric line (intro).
+        guard let index = candidate else {
+            let firstStartMs = lines[0].startTimeMs
+            let introBreak: InstrumentalBreakState?
+            if firstStartMs >= introBreakMinDurationMs {
+                let progress = clampUnitInterval(Double(currentTimeMs) / Double(firstStartMs))
+                introBreak = InstrumentalBreakState(
+                    startMs: 0,
+                    endMs: firstStartMs,
+                    progress: progress
+                )
+            } else {
+                introBreak = nil
+            }
+            return LyricsPlaybackSnapshot(
+                activeLineIndex: nil,
+                lastCompletedLineIndex: nil,
+                upcomingLineIndex: 0,
+                isHoldingAcrossShortGap: false,
+                instrumentalBreak: introBreak
+            )
+        }
+
+        let line = lines[index]
+        let nextIndex: Int? = index + 1 < lines.count ? index + 1 : nil
+
+        // Actively inside the line's [startTimeMs, endTimeMs) window (or open-ended final line).
+        guard let endTimeMs = line.endTimeMs, currentTimeMs >= endTimeMs else {
+            return LyricsPlaybackSnapshot(
+                activeLineIndex: index,
+                lastCompletedLineIndex: index > 0 ? index - 1 : nil,
+                upcomingLineIndex: nextIndex,
+                isHoldingAcrossShortGap: false,
+                instrumentalBreak: nil
+            )
+        }
+
+        // Past `line.endTimeMs`: distinguish short inter-line hold vs true instrumental break.
+        if let nextIndex {
+            let nextStartMs = lines[nextIndex].startTimeMs
+            let gapMs = max(0, nextStartMs - endTimeMs)
+            if gapMs < shortGapHoldThresholdMs {
+                return LyricsPlaybackSnapshot(
+                    activeLineIndex: index,
+                    lastCompletedLineIndex: index,
+                    upcomingLineIndex: nextIndex,
+                    isHoldingAcrossShortGap: true,
+                    instrumentalBreak: nil
+                )
+            }
+
+            let progress = clampUnitInterval(Double(currentTimeMs - endTimeMs) / Double(gapMs))
+            return LyricsPlaybackSnapshot(
+                activeLineIndex: nil,
+                lastCompletedLineIndex: index,
+                upcomingLineIndex: nextIndex,
+                isHoldingAcrossShortGap: false,
+                instrumentalBreak: InstrumentalBreakState(
+                    startMs: endTimeMs,
+                    endMs: nextStartMs,
+                    progress: progress
+                )
+            )
+        }
+
+        // Outro after the final line's explicit endTimeMs: hold briefly, then release to past.
+        let elapsedAfterOutroMs = currentTimeMs - endTimeMs
+        if elapsedAfterOutroMs < shortGapHoldThresholdMs {
+            return LyricsPlaybackSnapshot(
+                activeLineIndex: index,
+                lastCompletedLineIndex: index,
+                upcomingLineIndex: nil,
+                isHoldingAcrossShortGap: true,
+                instrumentalBreak: nil
+            )
+        }
+
+        return LyricsPlaybackSnapshot(
+            activeLineIndex: nil,
+            lastCompletedLineIndex: index,
+            upcomingLineIndex: nil,
+            isHoldingAcrossShortGap: false,
+            instrumentalBreak: nil
+        )
+    }
+
+    /// Convenience overload accepting playback time in seconds (`HumAudioEngine.currentTimeSeconds`).
+    public static func playbackSnapshot(
+        in lines: [SyncedLyricLine],
+        atSeconds currentTimeSeconds: Double
+    ) -> LyricsPlaybackSnapshot {
+        guard currentTimeSeconds.isFinite, currentTimeSeconds >= 0 else {
+            return playbackSnapshot(in: lines, atTimeMs: -1)
+        }
+        let timeMs = Int((currentTimeSeconds * 1000.0).rounded(.down))
+        return playbackSnapshot(in: lines, atTimeMs: timeMs)
+    }
+
+    private static func clampUnitInterval(_ value: Double) -> Double {
+        guard value.isFinite else { return 0 }
+        return min(1.0, max(0.0, value))
     }
 
     // MARK: - Private Parsing Helpers

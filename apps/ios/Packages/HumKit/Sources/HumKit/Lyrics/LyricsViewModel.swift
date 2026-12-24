@@ -239,6 +239,24 @@ public final class LyricsViewModel {
         return LyricsParser.findActiveLineIndex(in: syncedLines, atTimeMs: timeMs)
     }
 
+    /// Returns the continuous `LyricsPlaybackSnapshot` for `currentTimeSeconds` (with `syncOffsetMs` applied).
+    public func playbackSnapshot(atSeconds currentTimeSeconds: Double) -> LyricsPlaybackSnapshot {
+        guard currentTimeSeconds.isFinite, currentTimeSeconds >= 0 else {
+            return LyricsParser.playbackSnapshot(in: syncedLines, atTimeMs: -1)
+        }
+        let timeMs = effectiveTimeMs(forPlaybackSeconds: currentTimeSeconds)
+        return LyricsParser.playbackSnapshot(in: syncedLines, atTimeMs: timeMs)
+    }
+
+    /// Returns the continuous `LyricsPlaybackSnapshot` for a monotonic `PlaybackTimeAnchor` at `uptimeSeconds`.
+    public func playbackSnapshot(
+        for anchor: PlaybackTimeAnchor,
+        atUptime uptimeSeconds: TimeInterval = ProcessInfo.processInfo.systemUptime
+    ) -> LyricsPlaybackSnapshot {
+        let timeMs = effectiveTimeMs(for: anchor, atUptime: uptimeSeconds)
+        return LyricsParser.playbackSnapshot(in: syncedLines, atTimeMs: timeMs)
+    }
+
     // MARK: - Loading
 
     /// Loads `Lyrics` for `trackId`, checking in-memory cache and `OfflineLyricsResolving` first
