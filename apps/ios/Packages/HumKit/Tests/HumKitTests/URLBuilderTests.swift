@@ -165,7 +165,7 @@ final class URLBuilderTests: XCTestCase {
             from: Data(ContractFixtures.artistMediaEnrichedJSON.utf8)
         )
         let client = HumAPIClient(baseURL: baseURL, bearerToken: "hum_secret_token_test")
-        let videoAssetOpt = await client.authenticatedHeroVideoAsset(forArtist: "Daft Punk", media: enriched)
+        let videoAssetOpt = try await client.authenticatedHeroVideoAsset(forArtist: "Daft Punk", media: enriched)
         let videoAsset = try XCTUnwrap(videoAssetOpt)
         XCTAssertEqual(
             videoAsset.url.absoluteString,
