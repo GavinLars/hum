@@ -4,6 +4,10 @@ import Foundation
 /// and mockable in `HumKit` Swift unit tests.
 public protocol HumBrowseAPIServicing: Sendable {
     func getHomeFeed(params: GetHomeFeedParams) async throws -> HomeFeedResponse
+    func getEditorialCollection(
+        id: EditorialCollectionId,
+        params: GetEditorialCollectionParams
+    ) async throws -> EditorialCollectionDetailResponse
     func universalSearch(params: UniversalSearchParams) async throws -> UniversalSearchResult
 
     func listTracks(params: ListTracksParams) async throws -> TrackPage

@@ -1,9 +1,22 @@
 import type { HumDatabase } from "@hum/db";
-import { BUILT_IN_VIBES, type HomeFeedResponse, type HomeVibeCard } from "@hum/domain";
+import {
+  BUILT_IN_VIBES,
+  DEFAULT_FEATURED_ARTIST_LIMIT,
+  type EditorialCollectionDetailResponse,
+  EditorialCollectionIdSchema,
+  type HomeFeedResponse,
+  type HomeVibeCard,
+  extractRankedFeaturedArtistNames,
+} from "@hum/domain";
 import type { PlaylistEngine } from "@hum/playlist-engine";
 import { Hono } from "hono";
 import { getActiveProfileId } from "../profile-session.js";
-import { GetHomeFeedQuerySchema, parseQuery } from "../schemas.js";
+import {
+  GetEditorialCollectionQuerySchema,
+  GetHomeFeedQuerySchema,
+  parseQuery,
+  parseValue,
+} from "../schemas.js";
 
 export interface HomeRoutesDeps {
   readonly db: HumDatabase;
@@ -39,6 +52,7 @@ export function createHomeRoutes({ db, playlistEngine }: HomeRoutesDeps): Hono {
       return {
         vibe,
         trackCount: matched.length,
+        artistNames: extractRankedFeaturedArtistNames(matched, DEFAULT_FEATURED_ARTIST_LIMIT),
       };
     });
 
@@ -48,6 +62,39 @@ export function createHomeRoutes({ db, playlistEngine }: HomeRoutesDeps): Hono {
       recentlyAdded: shelves.recentlyAdded,
       unheardGems: shelves.unheardGems,
       vibes,
+      editorialCollections: shelves.editorialCollections,
+      hideLiveRecordings,
+      familyMode,
+      generatedAt: new Date().toISOString(),
+    };
+
+    c.header("Cache-Control", "no-store");
+    return c.json(payload);
+  });
+
+  routes.get("/home/collections/:id", (c) => {
+    const profileId = getActiveProfileId(c);
+    const collectionId = parseValue(
+      EditorialCollectionIdSchema,
+      c.req.param("id"),
+      "Invalid editorial collection id",
+    );
+    const query = parseQuery(c, GetEditorialCollectionQuerySchema);
+    const hideLiveRecordings =
+      query.hideLiveRecordings ?? db.settings.getHideLiveRecordings(profileId);
+    const familyMode = query.familyMode ?? db.settings.getFamilyMode(profileId);
+
+    const result = db.home.getEditorialCollection({
+      id: collectionId,
+      limit: query.limit,
+      hideLiveRecordings,
+      familyMode,
+      profileId,
+    });
+
+    const payload: EditorialCollectionDetailResponse = {
+      collection: result.collection,
+      tracks: result.tracks,
       hideLiveRecordings,
       familyMode,
       generatedAt: new Date().toISOString(),

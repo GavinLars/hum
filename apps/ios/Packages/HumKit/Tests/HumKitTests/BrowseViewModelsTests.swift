@@ -152,9 +152,32 @@ private actor MockBrowseAPIService: HumBrowseAPIServicing, HumAudioAPIServicing 
             recentlyAdded: [],
             unheardGems: [],
             vibes: [],
+            editorialCollections: [],
             hideLiveRecordings: settingsStatus.hideLiveRecordings,
             familyMode: settingsStatus.familyMode,
             generatedAt: "2026-12-23T00:00:00.000Z"
+        )
+    }
+
+    func getEditorialCollection(
+        id: EditorialCollectionId,
+        params: GetEditorialCollectionParams
+    ) async throws -> EditorialCollectionDetailResponse {
+        let collection = EditorialCollection(
+            id: id,
+            title: "Mock Collection",
+            subtitle: "Mock subtitle",
+            paletteKey: .amberGold,
+            artistNames: [],
+            trackCount: 0,
+            previewTracks: []
+        )
+        return EditorialCollectionDetailResponse(
+            collection: collection,
+            tracks: [],
+            hideLiveRecordings: params.hideLiveRecordings ?? settingsStatus.hideLiveRecordings,
+            familyMode: params.familyMode ?? settingsStatus.familyMode,
+            generatedAt: "2026-12-24T00:00:00.000Z"
         )
     }
 

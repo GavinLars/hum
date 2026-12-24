@@ -67,14 +67,129 @@ extension HomeRecentlyPlayedItem: Codable {
     }
 }
 
+/// Canonical server-computed `EditorialCollection` identifiers.
+public enum EditorialCollectionId: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
+    case heavyRotation = "heavy-rotation"
+    case yourEssentials = "your-essentials"
+    case unheardGems = "unheard-gems"
+}
+
+/// Visual mesh palette key for `EditorialCollection` poster cards.
+public enum EditorialCollectionPaletteKey: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
+    case amberGold = "amber-gold"
+    case violetRose = "violet-rose"
+    case emeraldCyan = "emerald-cyan"
+}
+
+/// Personalized `Profile`-scoped editorial collection surfaced on Home.
+public struct EditorialCollection: Codable, Equatable, Identifiable, Sendable {
+    public let id: EditorialCollectionId
+    public let title: String
+    public let subtitle: String
+    public let paletteKey: EditorialCollectionPaletteKey
+    public let artistNames: [String]
+    public let trackCount: Int
+    public let previewTracks: [Track]
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case title
+        case subtitle
+        case paletteKey
+        case artistNames
+        case trackCount
+        case previewTracks
+    }
+
+    public init(
+        id: EditorialCollectionId,
+        title: String,
+        subtitle: String,
+        paletteKey: EditorialCollectionPaletteKey,
+        artistNames: [String] = [],
+        trackCount: Int,
+        previewTracks: [Track] = []
+    ) {
+        self.id = id
+        self.title = title
+        self.subtitle = subtitle
+        self.paletteKey = paletteKey
+        self.artistNames = artistNames
+        self.trackCount = trackCount
+        self.previewTracks = previewTracks
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(EditorialCollectionId.self, forKey: .id)
+        self.title = try container.decode(String.self, forKey: .title)
+        self.subtitle = try container.decode(String.self, forKey: .subtitle)
+        self.paletteKey = try container.decode(EditorialCollectionPaletteKey.self, forKey: .paletteKey)
+        self.artistNames = try container.decodeIfPresent([String].self, forKey: .artistNames) ?? []
+        self.trackCount = try container.decode(Int.self, forKey: .trackCount)
+        self.previewTracks = try container.decodeIfPresent([Track].self, forKey: .previewTracks) ?? []
+    }
+}
+
+/// Detailed response returned by `GET /api/home/collections/:id`.
+public struct EditorialCollectionDetailResponse: Codable, Equatable, Sendable {
+    public let collection: EditorialCollection
+    public let tracks: [Track]
+    public let hideLiveRecordings: Bool
+    public let familyMode: Bool
+    public let generatedAt: String
+
+    public init(
+        collection: EditorialCollection,
+        tracks: [Track],
+        hideLiveRecordings: Bool,
+        familyMode: Bool,
+        generatedAt: String
+    ) {
+        self.collection = collection
+        self.tracks = tracks
+        self.hideLiveRecordings = hideLiveRecordings
+        self.familyMode = familyMode
+        self.generatedAt = generatedAt
+    }
+}
+
+/// Query parameters for `GET /api/home/collections/:id`.
+public struct GetEditorialCollectionParams: Equatable, Sendable {
+    public var limit: Int?
+    public var hideLiveRecordings: Bool?
+    public var familyMode: Bool?
+
+    public init(limit: Int? = nil, hideLiveRecordings: Bool? = nil, familyMode: Bool? = nil) {
+        self.limit = limit
+        self.hideLiveRecordings = hideLiveRecordings
+        self.familyMode = familyMode
+    }
+}
+
 /// Vibe shelf entry returned by `GET /api/home`.
 public struct HomeVibeCard: Codable, Equatable, Sendable {
     public let vibe: Vibe
     public let trackCount: Int
+    public let artistNames: [String]
 
-    public init(vibe: Vibe, trackCount: Int) {
+    private enum CodingKeys: String, CodingKey {
+        case vibe
+        case trackCount
+        case artistNames
+    }
+
+    public init(vibe: Vibe, trackCount: Int, artistNames: [String] = []) {
         self.vibe = vibe
         self.trackCount = trackCount
+        self.artistNames = artistNames
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.vibe = try container.decode(Vibe.self, forKey: .vibe)
+        self.trackCount = try container.decode(Int.self, forKey: .trackCount)
+        self.artistNames = try container.decodeIfPresent([String].self, forKey: .artistNames) ?? []
     }
 }
 
@@ -85,9 +200,22 @@ public struct HomeFeedResponse: Codable, Equatable, Sendable {
     public let recentlyAdded: [AlbumSummary]
     public let unheardGems: [Track]
     public let vibes: [HomeVibeCard]
+    public let editorialCollections: [EditorialCollection]
     public let hideLiveRecordings: Bool
     public let familyMode: Bool
     public let generatedAt: String
+
+    private enum CodingKeys: String, CodingKey {
+        case recentlyPlayed
+        case rediscover
+        case recentlyAdded
+        case unheardGems
+        case vibes
+        case editorialCollections
+        case hideLiveRecordings
+        case familyMode
+        case generatedAt
+    }
 
     public init(
         recentlyPlayed: [HomeRecentlyPlayedItem],
@@ -95,6 +223,7 @@ public struct HomeFeedResponse: Codable, Equatable, Sendable {
         recentlyAdded: [AlbumSummary],
         unheardGems: [Track],
         vibes: [HomeVibeCard],
+        editorialCollections: [EditorialCollection] = [],
         hideLiveRecordings: Bool,
         familyMode: Bool,
         generatedAt: String
@@ -104,9 +233,24 @@ public struct HomeFeedResponse: Codable, Equatable, Sendable {
         self.recentlyAdded = recentlyAdded
         self.unheardGems = unheardGems
         self.vibes = vibes
+        self.editorialCollections = editorialCollections
         self.hideLiveRecordings = hideLiveRecordings
         self.familyMode = familyMode
         self.generatedAt = generatedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.recentlyPlayed = try container.decode([HomeRecentlyPlayedItem].self, forKey: .recentlyPlayed)
+        self.rediscover = try container.decode([Track].self, forKey: .rediscover)
+        self.recentlyAdded = try container.decode([AlbumSummary].self, forKey: .recentlyAdded)
+        self.unheardGems = try container.decode([Track].self, forKey: .unheardGems)
+        self.vibes = try container.decode([HomeVibeCard].self, forKey: .vibes)
+        self.editorialCollections =
+            try container.decodeIfPresent([EditorialCollection].self, forKey: .editorialCollections) ?? []
+        self.hideLiveRecordings = try container.decode(Bool.self, forKey: .hideLiveRecordings)
+        self.familyMode = try container.decode(Bool.self, forKey: .familyMode)
+        self.generatedAt = try container.decode(String.self, forKey: .generatedAt)
     }
 }
 

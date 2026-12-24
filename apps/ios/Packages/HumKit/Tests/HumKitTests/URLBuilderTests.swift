@@ -215,4 +215,22 @@ final class URLBuilderTests: XCTestCase {
             "https://gavins-pc.tail892ada.ts.net:4173/api/tracks/trk%2F001%3Fx%3D1/lyrics/offset"
         )
     }
+
+    func testEditorialCollectionURL() throws {
+        let baseURL = try ServerURLValidator.normalize("https://gavins-pc.tail892ada.ts.net:4173")
+        let builder = HumURLBuilder(baseURL: baseURL)
+
+        let url = try builder.editorialCollectionURL(
+            id: .yourEssentials,
+            params: GetEditorialCollectionParams(limit: 50, hideLiveRecordings: true, familyMode: false)
+        )
+        let components = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
+        XCTAssertEqual(components.percentEncodedPath, "/api/home/collections/your-essentials")
+        let queryMap = Dictionary(
+            uniqueKeysWithValues: (components.queryItems ?? []).map { ($0.name, $0.value ?? "") }
+        )
+        XCTAssertEqual(queryMap["limit"], "50")
+        XCTAssertEqual(queryMap["hideLiveRecordings"], "true")
+        XCTAssertEqual(queryMap["familyMode"], "false")
+    }
 }

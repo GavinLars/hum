@@ -58,6 +58,26 @@ public struct HumURLBuilder: Equatable, Sendable {
         return try endpointURL(path: "/api/home", queryItems: items)
     }
 
+    public func editorialCollectionURL(
+        id: EditorialCollectionId,
+        params: GetEditorialCollectionParams = GetEditorialCollectionParams()
+    ) throws -> URL {
+        var items: [URLQueryItem] = []
+        if let limit = params.limit {
+            items.append(URLQueryItem(name: "limit", value: String(limit)))
+        }
+        if let hideLive = params.hideLiveRecordings {
+            items.append(URLQueryItem(name: "hideLiveRecordings", value: hideLive ? "true" : "false"))
+        }
+        if let familyMode = params.familyMode {
+            items.append(URLQueryItem(name: "familyMode", value: familyMode ? "true" : "false"))
+        }
+        return try endpointURL(
+            path: "/api/home/collections/\(Self.encodePathSegment(id.rawValue))",
+            queryItems: items
+        )
+    }
+
     public func listTracksURL(params: ListTracksParams = ListTracksParams()) throws -> URL {
         var items: [URLQueryItem] = []
         if let q = params.q?.trimmingCharacters(in: .whitespacesAndNewlines), !q.isEmpty {

@@ -17,6 +17,7 @@ import {
   ListeningProfileNameSchema,
   MAX_ARTIST_TOP_TRACKS_LIMIT,
   MAX_CLEANUP_HISTORY_LIMIT,
+  MAX_EDITORIAL_COLLECTION_LIMIT,
   MAX_HOME_SHELF_LIMIT,
   MAX_RECAP_HISTORY_DAYS_LIMIT,
   MAX_SMART_PLAYLIST_LIMIT,
@@ -92,6 +93,12 @@ export const ListScansQuerySchema = z.strictObject({
 
 export const GetHomeFeedQuerySchema = z.strictObject({
   limit: createQueryIntSchema(1, MAX_HOME_SHELF_LIMIT, "limit").optional(),
+  hideLiveRecordings: QueryBooleanSchema.optional(),
+  familyMode: QueryBooleanSchema.optional(),
+});
+
+export const GetEditorialCollectionQuerySchema = z.strictObject({
+  limit: createQueryIntSchema(1, MAX_EDITORIAL_COLLECTION_LIMIT, "limit").optional(),
   hideLiveRecordings: QueryBooleanSchema.optional(),
   familyMode: QueryBooleanSchema.optional(),
 });

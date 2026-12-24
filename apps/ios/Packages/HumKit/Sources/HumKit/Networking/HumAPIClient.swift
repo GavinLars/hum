@@ -233,6 +233,14 @@ public actor HumAPIClient {
         return try await send(url: url, method: "GET", requiresAuth: true)
     }
 
+    public func getEditorialCollection(
+        id: EditorialCollectionId,
+        params: GetEditorialCollectionParams = GetEditorialCollectionParams()
+    ) async throws -> EditorialCollectionDetailResponse {
+        let url = try urlBuilder.editorialCollectionURL(id: id, params: params)
+        return try await send(url: url, method: "GET", requiresAuth: true)
+    }
+
     // MARK: - Library & Browse
 
     public func listTracks(params: ListTracksParams = ListTracksParams()) async throws -> TrackPage {

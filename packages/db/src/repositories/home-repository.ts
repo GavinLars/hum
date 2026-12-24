@@ -3,7 +3,11 @@ import {
   type AlbumSummary,
   ArtworkHashSchema,
   DEFAULT_HOME_SHELF_LIMIT,
+  type EditorialCollection,
+  type EditorialCollectionId,
+  EditorialCollectionIdSchema,
   type HomeRecentlyPlayedItem,
+  MAX_EDITORIAL_COLLECTION_LIMIT,
   MAX_HOME_SHELF_LIMIT,
   REDISCOVER_MIN_DAYS_UNPLAYED,
   type Track,
@@ -12,6 +16,11 @@ import { z } from "zod";
 import { HumDatabaseError } from "../errors.js";
 import type { NodeSQLiteDatabase } from "../node-sqlite-driver.js";
 import type { HumSchema } from "../schema.js";
+import {
+  type EditorialCollectionResult,
+  queryAllEditorialCollections,
+  queryEditorialCollection,
+} from "./editorial-collections.js";
 import { resolveProfileId } from "./profile-repository.js";
 import {
   EXCLUDE_UNCLEANED_EXPLICIT_SQL,
@@ -34,19 +43,39 @@ export interface GetHomeShelvesInput {
   readonly profileId?: string | undefined;
 }
 
+export interface GetEditorialCollectionInput {
+  readonly id: EditorialCollectionId;
+  readonly limit?: number | undefined;
+  readonly hideLiveRecordings?: boolean | undefined;
+  readonly familyMode?: boolean | undefined;
+  readonly now?: Date | undefined;
+  readonly profileId?: string | undefined;
+}
+
 export interface HomeShelvesData {
   readonly recentlyPlayed: readonly HomeRecentlyPlayedItem[];
   readonly rediscover: readonly Track[];
   readonly recentlyAdded: readonly AlbumSummary[];
   readonly unheardGems: readonly Track[];
+  readonly editorialCollections: readonly EditorialCollection[];
 }
 
 export interface HomeRepository {
   getHomeShelves(input?: GetHomeShelvesInput): HomeShelvesData;
+  getEditorialCollection(input: GetEditorialCollectionInput): EditorialCollectionResult;
 }
 
 const GetHomeShelvesInputSchema: z.ZodType<GetHomeShelvesInput> = z.strictObject({
   limit: z.int().min(1).max(MAX_HOME_SHELF_LIMIT).optional(),
+  hideLiveRecordings: z.boolean().optional(),
+  familyMode: z.boolean().optional(),
+  now: z.date().optional(),
+  profileId: z.string().trim().min(1).max(200).optional(),
+});
+
+const GetEditorialCollectionInputSchema: z.ZodType<GetEditorialCollectionInput> = z.strictObject({
+  id: EditorialCollectionIdSchema,
+  limit: z.int().min(1).max(MAX_EDITORIAL_COLLECTION_LIMIT).optional(),
   hideLiveRecordings: z.boolean().optional(),
   familyMode: z.boolean().optional(),
   now: z.date().optional(),
@@ -297,7 +326,44 @@ export function createHomeRepository(
         rediscover: queryRediscover(db, rawClient, parts, visibilityClauses, cutoffIso, limit),
         recentlyAdded: queryRecentlyAddedAlbums(rawClient, profileId, visibilityClauses, limit),
         unheardGems: queryUnheardGems(db, rawClient, parts, visibilityClauses, limit),
+        editorialCollections: queryAllEditorialCollections(
+          db,
+          rawClient,
+          parts,
+          visibilityClauses,
+          profileId,
+          now,
+        ),
       };
+    },
+
+    getEditorialCollection(input: GetEditorialCollectionInput): EditorialCollectionResult {
+      const parsed = GetEditorialCollectionInputSchema.safeParse(input);
+      if (!parsed.success) {
+        throw new HumDatabaseError(
+          "VALIDATION_ERROR",
+          `Invalid getEditorialCollection input: ${parsed.error.issues.map((i) => i.message).join("; ")}`,
+        );
+      }
+
+      const hideLiveRecordings = parsed.data.hideLiveRecordings ?? false;
+      const familyMode = parsed.data.familyMode ?? false;
+      const now = parsed.data.now ?? new Date();
+      const profileId = resolveProfileId(parsed.data.profileId);
+
+      const parts = buildProfileTrackQueryParts(profileId);
+      const visibilityClauses = buildVisibilityClauses(hideLiveRecordings, familyMode);
+
+      return queryEditorialCollection(
+        db,
+        rawClient,
+        parts,
+        visibilityClauses,
+        profileId,
+        parsed.data.id,
+        now,
+        parsed.data.limit,
+      );
     },
   };
 }

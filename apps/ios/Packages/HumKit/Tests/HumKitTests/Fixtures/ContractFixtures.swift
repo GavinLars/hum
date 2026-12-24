@@ -271,12 +271,78 @@ enum ContractFixtures {
       "vibes": [
         {
           "vibe": \(sampleVibeJSON),
-          "trackCount": 88
+          "trackCount": 88,
+          "artistNames": ["Daft Punk", "Kendrick Lamar"]
+        }
+      ],
+      "editorialCollections": [
+        {
+          "id": "heavy-rotation",
+          "title": "Heavy Rotation",
+          "subtitle": "Your most-played tracks lately",
+          "paletteKey": "amber-gold",
+          "artistNames": ["Daft Punk", "Kendrick Lamar"],
+          "trackCount": 24,
+          "previewTracks": [\(sampleTrackJSON)]
+        },
+        {
+          "id": "your-essentials",
+          "title": "Your Essentials",
+          "subtitle": "All-time staples and defining artists",
+          "paletteKey": "violet-rose",
+          "artistNames": ["Daft Punk"],
+          "trackCount": 40,
+          "previewTracks": [\(sampleTrackJSON)]
+        },
+        {
+          "id": "unheard-gems",
+          "title": "Unheard Gems",
+          "subtitle": "Fresh picks waiting in your library",
+          "paletteKey": "emerald-cyan",
+          "artistNames": ["Kendrick Lamar"],
+          "trackCount": 18,
+          "previewTracks": [\(explicitTrackWithCleanVariantJSON)]
         }
       ],
       "hideLiveRecordings": true,
       "familyMode": false,
       "generatedAt": "2026-12-23T11:00:00.000Z"
+    }
+    """
+
+    static let legacyHomeFeedResponseJSON = """
+    {
+      "recentlyPlayed": [],
+      "rediscover": [\(sampleTrackJSON)],
+      "recentlyAdded": [],
+      "unheardGems": [],
+      "vibes": [
+        {
+          "vibe": \(sampleVibeJSON),
+          "trackCount": 12
+        }
+      ],
+      "hideLiveRecordings": false,
+      "familyMode": false,
+      "generatedAt": "2026-12-23T11:00:00.000Z"
+    }
+    """
+
+    static let editorialCollectionDetailResponseJSON = """
+    {
+      "collection": {
+        "id": "your-essentials",
+        "title": "Your Essentials",
+        "subtitle": "All-time staples and defining artists",
+        "paletteKey": "violet-rose",
+        "artistNames": ["Daft Punk", "Kendrick Lamar"],
+        "trackCount": 2,
+        "previewTracks": [\(sampleTrackJSON), \(explicitTrackWithCleanVariantJSON)]
+      },
+      "tracks": [\(sampleTrackJSON), \(explicitTrackWithCleanVariantJSON)],
+      "hideLiveRecordings": true,
+      "familyMode": false,
+      "generatedAt": "2026-12-24T12:00:00.000Z"
     }
     """
 

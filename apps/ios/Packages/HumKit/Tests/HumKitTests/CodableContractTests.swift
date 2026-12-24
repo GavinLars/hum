@@ -102,6 +102,38 @@ final class CodableContractTests: XCTestCase {
         XCTAssertEqual(feed.vibes.count, 1)
         XCTAssertEqual(feed.vibes[0].vibe.id, .lateNight)
         XCTAssertEqual(feed.vibes[0].trackCount, 88)
+        XCTAssertEqual(feed.vibes[0].artistNames, ["Daft Punk", "Kendrick Lamar"])
+
+        XCTAssertEqual(feed.editorialCollections.count, 3)
+        XCTAssertEqual(feed.editorialCollections.map(\.id), [.heavyRotation, .yourEssentials, .unheardGems])
+        XCTAssertEqual(feed.editorialCollections[0].paletteKey, .amberGold)
+        XCTAssertEqual(feed.editorialCollections[0].artistNames, ["Daft Punk", "Kendrick Lamar"])
+        XCTAssertEqual(feed.editorialCollections[0].trackCount, 24)
+        XCTAssertEqual(feed.editorialCollections[0].previewTracks.count, 1)
+
+        // Backwards compatibility: older server payloads without `editorialCollections` or `vibes[].artistNames`
+        let legacyFeed = try decoder.decode(
+            HomeFeedResponse.self,
+            from: Data(ContractFixtures.legacyHomeFeedResponseJSON.utf8)
+        )
+        XCTAssertTrue(legacyFeed.editorialCollections.isEmpty)
+        XCTAssertEqual(legacyFeed.vibes.count, 1)
+        XCTAssertTrue(legacyFeed.vibes[0].artistNames.isEmpty)
+    }
+
+    func testDecodeEditorialCollectionDetailResponse() throws {
+        let detail = try decoder.decode(
+            EditorialCollectionDetailResponse.self,
+            from: Data(ContractFixtures.editorialCollectionDetailResponseJSON.utf8)
+        )
+        XCTAssertEqual(detail.collection.id, .yourEssentials)
+        XCTAssertEqual(detail.collection.title, "Your Essentials")
+        XCTAssertEqual(detail.collection.paletteKey, .violetRose)
+        XCTAssertEqual(detail.collection.artistNames, ["Daft Punk", "Kendrick Lamar"])
+        XCTAssertEqual(detail.collection.trackCount, 2)
+        XCTAssertEqual(detail.tracks.count, 2)
+        XCTAssertTrue(detail.hideLiveRecordings)
+        XCTAssertFalse(detail.familyMode)
     }
 
     func testDecodeDjNextSetResponse() throws {

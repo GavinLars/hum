@@ -950,8 +950,24 @@ describe("@hum/web HumApiClient <-> @hum/server Hono contract", () => {
     expect(homeFamilyOff.familyMode).toBe(false);
     expect(homeFamilyOff.hideLiveRecordings).toBe(true);
     expect(homeFamilyOff.vibes).toHaveLength(7);
+    expect(homeFamilyOff.editorialCollections.map((c) => c.id)).toEqual([
+      "heavy-rotation",
+      "your-essentials",
+      "unheard-gems",
+    ]);
     expect(homeFamilyOff.recentlyAdded.length).toBeGreaterThanOrEqual(1);
     expect(homeFamilyOff.recentlyPlayed.length).toBeGreaterThanOrEqual(1);
+
+    // EditorialCollection detail endpoint (Ticket 085)
+    const heavyRotationDetail = await client.getEditorialCollection("heavy-rotation", {
+      limit: 20,
+      hideLiveRecordings: true,
+      familyMode: false,
+    });
+    expect(heavyRotationDetail.collection.id).toBe("heavy-rotation");
+    expect(heavyRotationDetail.hideLiveRecordings).toBe(true);
+    expect(heavyRotationDetail.familyMode).toBe(false);
+    expect(heavyRotationDetail.tracks.length).toBe(heavyRotationDetail.collection.trackCount);
 
     // Multi-User Profiles CRUD & PIN selection round-trip (Ticket 053)
     const initialProfiles = await client.listProfiles();

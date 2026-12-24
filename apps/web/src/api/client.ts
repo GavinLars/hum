@@ -64,8 +64,10 @@ import {
   createFeedbackNotesApiMethods,
 } from "./feedback-notes-types.js";
 import {
+  type GetEditorialCollectionParams,
   type GetHomeFeedParams,
   type HomeApiClientMethods,
+  buildGetEditorialCollectionQueryString,
   buildGetHomeFeedQueryString,
   createHomeApiMethods,
 } from "./home-types.js";
@@ -121,7 +123,12 @@ export {
   buildFamilyModeReviewQueryString,
 };
 export type { ListFeedbackNotesParams };
-export { type GetHomeFeedParams, buildGetHomeFeedQueryString };
+export {
+  type GetEditorialCollectionParams,
+  type GetHomeFeedParams,
+  buildGetEditorialCollectionQueryString,
+  buildGetHomeFeedQueryString,
+};
 export type { CreateLibraryRootInput, UploadTrackResult };
 export type { StartMetadataEnrichmentRequestOptions } from "./metadata-types.js";
 export type {

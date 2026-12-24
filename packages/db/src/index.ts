@@ -74,7 +74,9 @@ export type {
   FeedbackNotesRepository,
   ListFeedbackNotesOptions,
 } from "./repositories/feedback-notes-repository.js";
+export type { EditorialCollectionResult } from "./repositories/editorial-collections.js";
 export type {
+  GetEditorialCollectionInput,
   GetHomeShelvesInput,
   HomeRepository,
   HomeShelvesData,

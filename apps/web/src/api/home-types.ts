@@ -1,7 +1,19 @@
-import { type HomeFeedResponse, HomeFeedResponseSchema } from "@hum/domain";
+import {
+  type EditorialCollectionDetailResponse,
+  EditorialCollectionDetailResponseSchema,
+  type EditorialCollectionId,
+  type HomeFeedResponse,
+  HomeFeedResponseSchema,
+} from "@hum/domain";
 import type { z } from "zod";
 
 export interface GetHomeFeedParams {
+  readonly limit?: number | undefined;
+  readonly hideLiveRecordings?: boolean | undefined;
+  readonly familyMode?: boolean | undefined;
+}
+
+export interface GetEditorialCollectionParams {
   readonly limit?: number | undefined;
   readonly hideLiveRecordings?: boolean | undefined;
   readonly familyMode?: boolean | undefined;
@@ -22,8 +34,19 @@ export function buildGetHomeFeedQueryString(params: GetHomeFeedParams = {}): str
   return serialized.length > 0 ? `?${serialized}` : "";
 }
 
+export function buildGetEditorialCollectionQueryString(
+  params: GetEditorialCollectionParams = {},
+): string {
+  return buildGetHomeFeedQueryString(params);
+}
+
 export interface HomeApiClientMethods {
   getHomeFeed(params?: GetHomeFeedParams, signal?: AbortSignal): Promise<HomeFeedResponse>;
+  getEditorialCollection(
+    id: EditorialCollectionId,
+    params?: GetEditorialCollectionParams,
+    signal?: AbortSignal,
+  ): Promise<EditorialCollectionDetailResponse>;
 }
 
 type RequestJsonFn = <T>(path: string, schema: z.ZodType<T>, init?: RequestInit) => Promise<T>;
@@ -36,6 +59,22 @@ export function createHomeApiMethods(requestJson: RequestJsonFn): HomeApiClientM
         method: "GET",
         ...(signal ? { signal } : {}),
       });
+    },
+
+    getEditorialCollection(
+      id: EditorialCollectionId,
+      params: GetEditorialCollectionParams = {},
+      signal?: AbortSignal,
+    ): Promise<EditorialCollectionDetailResponse> {
+      const qs = buildGetEditorialCollectionQueryString(params);
+      return requestJson(
+        `/api/home/collections/${encodeURIComponent(id)}${qs}`,
+        EditorialCollectionDetailResponseSchema,
+        {
+          method: "GET",
+          ...(signal ? { signal } : {}),
+        },
+      );
     },
   };
 }

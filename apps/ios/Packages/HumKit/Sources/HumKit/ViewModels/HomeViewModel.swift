@@ -161,12 +161,24 @@ public final class HomeViewModel {
         }
         let rediscover = currentFeed.rediscover.map { $0.id == updated.id ? updated : $0 }
         let unheardGems = currentFeed.unheardGems.map { $0.id == updated.id ? updated : $0 }
+        let editorialCollections = currentFeed.editorialCollections.map { collection in
+            EditorialCollection(
+                id: collection.id,
+                title: collection.title,
+                subtitle: collection.subtitle,
+                paletteKey: collection.paletteKey,
+                artistNames: collection.artistNames,
+                trackCount: collection.trackCount,
+                previewTracks: collection.previewTracks.map { $0.id == updated.id ? updated : $0 }
+            )
+        }
         feed = HomeFeedResponse(
             recentlyPlayed: recentlyPlayed,
             rediscover: rediscover,
             recentlyAdded: currentFeed.recentlyAdded,
             unheardGems: unheardGems,
             vibes: currentFeed.vibes,
+            editorialCollections: editorialCollections,
             hideLiveRecordings: currentFeed.hideLiveRecordings,
             familyMode: currentFeed.familyMode,
             generatedAt: currentFeed.generatedAt
@@ -187,12 +199,29 @@ public final class HomeViewModel {
                 return true
             }
         }
+        let filteredCollections = response.editorialCollections.map { collection in
+            let filteredPreview = AudioStreamResolver.filterPlayableTracks(
+                collection.previewTracks,
+                familyMode: true
+            )
+            let droppedCount = max(0, collection.previewTracks.count - filteredPreview.count)
+            return EditorialCollection(
+                id: collection.id,
+                title: collection.title,
+                subtitle: collection.subtitle,
+                paletteKey: collection.paletteKey,
+                artistNames: collection.artistNames,
+                trackCount: max(filteredPreview.count, collection.trackCount - droppedCount),
+                previewTracks: filteredPreview
+            )
+        }
         return HomeFeedResponse(
             recentlyPlayed: filteredRecentlyPlayed,
             rediscover: AudioStreamResolver.filterPlayableTracks(response.rediscover, familyMode: true),
             recentlyAdded: response.recentlyAdded,
             unheardGems: AudioStreamResolver.filterPlayableTracks(response.unheardGems, familyMode: true),
             vibes: response.vibes,
+            editorialCollections: filteredCollections,
             hideLiveRecordings: response.hideLiveRecordings,
             familyMode: true,
             generatedAt: response.generatedAt
