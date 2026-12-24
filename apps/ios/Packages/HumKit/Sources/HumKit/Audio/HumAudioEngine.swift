@@ -42,6 +42,8 @@ public final class HumAudioEngine {
     public private(set) var familyMode = false
     public private(set) var activeStreamVariant: StreamAudioVariant = .original
     public private(set) var activeSourceIsOffline = false
+    public private(set) var activeBackendKind: AudioPlaybackBackendKind = .humEngine
+    public private(set) var effectiveEq: EffectiveEqResult = .flat
     public private(set) var statusNotice: String?
     public private(set) var errorMessage: String?
 
@@ -52,7 +54,9 @@ public final class HumAudioEngine {
     public var onTrackPlayEventRecorded: (@MainActor (RecordPlayEventResult) -> Void)?
     public var onDeferredPlayEvent: (@Sendable (PendingPlayEvent) async -> Void)?
 
-    private let backend: QueuePlayerBackend
+    private var backend: QueuePlayerBackend
+    private let backendFactory: (@MainActor (AudioPlaybackBackendKind) -> QueuePlayerBackend)?
+    private let hasInjectedBackend: Bool
     private let audioSession: AudioSessionControlling
     private let nowPlayingPublisher: NowPlayingPublishing?
     private let remoteCommandController: RemoteCommandControlling?
@@ -81,6 +85,8 @@ public final class HumAudioEngine {
         sleepTimer: SleepTimer? = nil,
         dj: DjPlaybackCoordinator? = nil,
         backend: QueuePlayerBackend? = nil,
+        backendKind: AudioPlaybackBackendKind = .humEngine,
+        backendFactory: (@MainActor (AudioPlaybackBackendKind) -> QueuePlayerBackend)? = nil,
         audioSession: AudioSessionControlling? = nil,
         nowPlayingPublisher: NowPlayingPublishing? = nil,
         remoteCommandController: RemoteCommandControlling? = nil,
@@ -92,7 +98,25 @@ public final class HumAudioEngine {
         self.sleepTimer = sleepTimer ?? SleepTimer()
         self.dj = dj ?? DjPlaybackCoordinator()
         self.monotonicNow = monotonicNow
-        self.backend = backend ?? AVQueuePlayerBackend(monotonicNow: monotonicNow)
+        self.backendFactory = backendFactory
+        if let backend {
+            self.backend = backend
+            self.hasInjectedBackend = true
+            self.activeBackendKind = (backend is AVQueuePlayerBackend) ? .classicPlayer : backendKind
+        } else {
+            self.hasInjectedBackend = false
+            self.activeBackendKind = backendKind
+            if let backendFactory {
+                self.backend = backendFactory(backendKind)
+            } else {
+                switch backendKind {
+                case .humEngine:
+                    self.backend = AVAudioEngineBackend(monotonicNow: monotonicNow)
+                case .classicPlayer:
+                    self.backend = AVQueuePlayerBackend(monotonicNow: monotonicNow)
+                }
+            }
+        }
         if let audioSession {
             self.audioSession = audioSession
         } else {
@@ -160,6 +184,59 @@ public final class HumAudioEngine {
 
     public func updateBearerToken(_ token: String?) {
         cachedBearerToken = token
+    }
+
+    /// Applies computed 5-band EQ + `-11 LUFS` loudness normalization gains to the active DSP graph.
+    public func applyEqSettings(_ settings: EffectiveEqResult) {
+        effectiveEq = settings
+        backend.applyEqSettings(settings)
+    }
+
+    /// Switches between the default `AVAudioEngineBackend` (`.humEngine`) and the fallback
+    /// `AVQueuePlayerBackend` (`.classicPlayer`), seamlessly preserving the active Track and
+    /// playback position without double-counting `PlayEvent`s.
+    public func setPlaybackBackendKind(_ kind: AudioPlaybackBackendKind) {
+        guard activeBackendKind != kind else {
+            return
+        }
+        activeBackendKind = kind
+
+        guard !hasInjectedBackend || backendFactory != nil else {
+            return
+        }
+
+        let resumePosition = playbackState == .playing ? interpolatedPlaybackSeconds() : currentTimeSeconds
+        let shouldResume = isPlaying
+        let hasActiveTrack = currentTrack != nil
+
+        backend.onEvent = nil
+        backend.stopAndClear()
+
+        let nextBackend: QueuePlayerBackend
+        if let backendFactory {
+            nextBackend = backendFactory(kind)
+        } else {
+            switch kind {
+            case .humEngine:
+                nextBackend = AVAudioEngineBackend(monotonicNow: monotonicNow)
+            case .classicPlayer:
+                nextBackend = AVQueuePlayerBackend(monotonicNow: monotonicNow)
+            }
+        }
+
+        backend = nextBackend
+        backend.onEvent = { [weak self] event in
+            self?.handleBackendEvent(event)
+        }
+        backend.applyEqSettings(effectiveEq)
+
+        if hasActiveTrack {
+            loadCurrentTrack(
+                startAtSeconds: resumePosition,
+                autoPlay: shouldResume,
+                preservePlaySession: true
+            )
+        }
     }
 
     /// Updates preferred `AudioQualityTier` (`high`, `direct`, or `compact`).
@@ -703,6 +780,9 @@ public final class HumAudioEngine {
         sleepTimer.cancel()
         playEventTracker.reset()
         backend.stopAndClear()
+        ProgressiveAudioStreamReader.purgeAllTemporarySpoolFiles()
+        effectiveEq = .flat
+        backend.applyEqSettings(.flat)
         queue.reset()
         dj.reset()
 
@@ -901,7 +981,8 @@ public final class HumAudioEngine {
                 familyMode: familyMode,
                 urlBuilder: urlBuilder,
                 bearerToken: cachedBearerToken,
-                offlineResolver: offlineResolver
+                offlineResolver: offlineResolver,
+                deliveryMode: backend.prefersProgressiveStreaming ? .progressive : nil
             )
         } catch {
             return .missingAuthentication
@@ -1297,6 +1378,7 @@ public final class HumAudioEngine {
     // MARK: - Audio Interruptions, Route Changes & SleepTimer Expiry
 
     private func handleAudioInterruption(_ event: AudioInterruptionEvent) {
+        backend.handleAudioSessionInterruption(event)
         switch event {
         case let .began(wasSuspended):
             if wasSuspended {
@@ -1365,6 +1447,7 @@ public final class HumAudioEngine {
     }
 
     private func handleMediaServicesReset() {
+        backend.handleMediaServicesReset()
         guard let track = currentTrack else {
             return
         }

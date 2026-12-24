@@ -50,8 +50,24 @@ final class URLBuilderTests: XCTestCase {
             XCTAssertEqual(queryMap["quality"], tier.rawValue)
             XCTAssertEqual(queryMap["ios"], "1")
             XCTAssertEqual(queryMap["variant"], "clean")
+            XCTAssertNil(queryMap["mode"])
             XCTAssertNil(queryMap["token"])
         }
+
+        // Progressive mode attaches `?mode=progressive` without exposing credentials.
+        let progressiveURL = try builder.trackStreamURL(
+            trackId: "trk-prog",
+            options: StreamURLOptions(quality: .high, ios: true, variant: .original, mode: .progressive)
+        )
+        let progComponents = try XCTUnwrap(URLComponents(url: progressiveURL, resolvingAgainstBaseURL: false))
+        let progQuery = Dictionary(
+            uniqueKeysWithValues: (progComponents.queryItems ?? []).map { ($0.name, $0.value ?? "") }
+        )
+        XCTAssertEqual(progQuery["quality"], "high")
+        XCTAssertEqual(progQuery["ios"], "1")
+        XCTAssertEqual(progQuery["variant"], "original")
+        XCTAssertEqual(progQuery["mode"], "progressive")
+        XCTAssertNil(progQuery["token"])
     }
 
     func testArtworkSquareAndOriginalURLs() throws {

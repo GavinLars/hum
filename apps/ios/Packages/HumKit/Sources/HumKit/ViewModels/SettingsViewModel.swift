@@ -10,8 +10,9 @@ import Observation
 @MainActor
 @Observable
 public final class SettingsViewModel {
-    public static let streamingQualityStorageKey = "com.hum.ios.streamingAudioQualityTier"
-    public static let offlineQualityStorageKey = "com.hum.ios.offlineAudioQualityTier"
+    public nonisolated static let streamingQualityStorageKey = "com.hum.ios.streamingAudioQualityTier"
+    public nonisolated static let offlineQualityStorageKey = "com.hum.ios.offlineAudioQualityTier"
+    public nonisolated static let playbackBackendStorageKey = "com.hum.ios.playbackBackendKind"
 
     public static let offlineQualityOptions: [AudioQualityTier] = [.high, .compact]
 
@@ -20,6 +21,7 @@ public final class SettingsViewModel {
     public private(set) var hideLiveRecordings = false
     public private(set) var streamingQuality: AudioQualityTier
     public private(set) var offlineQuality: AudioQualityTier
+    public private(set) var playbackBackend: AudioPlaybackBackendKind
     public private(set) var isLoading = false
     public private(set) var isUpdatingFamilyMode = false
     public private(set) var isUpdatingHideLive = false
@@ -49,11 +51,17 @@ public final class SettingsViewModel {
         let savedOffline: AudioQualityTier = Self.offlineQualityOptions.contains(savedOfflineRaw)
             ? savedOfflineRaw
             : .high
+        let savedBackend = userDefaults.string(forKey: Self.playbackBackendStorageKey)
+            .flatMap(AudioPlaybackBackendKind.init(rawValue:)) ?? .humEngine
 
         self.streamingQuality = savedStreaming
         self.offlineQuality = savedOffline
+        self.playbackBackend = savedBackend
         self.familyMode = audioEngine.familyMode
         audioEngine.setAudioQualityTier(savedStreaming)
+        if savedBackend != audioEngine.activeBackendKind {
+            audioEngine.setPlaybackBackendKind(savedBackend)
+        }
     }
 
     public func load() async {
@@ -85,6 +93,13 @@ public final class SettingsViewModel {
         guard offlineQuality != resolved else { return }
         offlineQuality = resolved
         userDefaults.set(resolved.rawValue, forKey: Self.offlineQualityStorageKey)
+    }
+
+    public func setPlaybackBackend(_ kind: AudioPlaybackBackendKind) {
+        guard playbackBackend != kind else { return }
+        playbackBackend = kind
+        userDefaults.set(kind.rawValue, forKey: Self.playbackBackendStorageKey)
+        audioEngine.setPlaybackBackendKind(kind)
     }
 
     /// Syncs `FamilyMode` with `PATCH /api/settings` and reactively prunes the active `PlaybackQueue`

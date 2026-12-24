@@ -388,6 +388,7 @@ public struct StreamURLOptions: Equatable, Sendable {
     public var maxBitrateKbps: Int?
     public var format: TranscodeFormat?
     public var variant: StreamAudioVariant?
+    public var mode: StreamDeliveryMode?
 
     public init(
         quality: AudioQualityTier? = .high,
@@ -395,7 +396,8 @@ public struct StreamURLOptions: Equatable, Sendable {
         ios: Bool = true,
         maxBitrateKbps: Int? = nil,
         format: TranscodeFormat? = nil,
-        variant: StreamAudioVariant? = nil
+        variant: StreamAudioVariant? = nil,
+        mode: StreamDeliveryMode? = nil
     ) {
         self.quality = quality
         self.profile = profile
@@ -403,6 +405,7 @@ public struct StreamURLOptions: Equatable, Sendable {
         self.maxBitrateKbps = maxBitrateKbps
         self.format = format
         self.variant = variant
+        self.mode = mode
     }
 }
 

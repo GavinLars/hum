@@ -134,6 +134,35 @@ final class StreamResolverAndFamilyModeTests: XCTestCase {
         XCTAssertEqual(opusQuality, .high)
         XCTAssertEqual(queryMap(opusURL)["quality"], "high")
         XCTAssertEqual(queryMap(opusURL)["ios"], "1")
+        XCTAssertNil(queryMap(opusURL)["mode"])
+
+        // Progressive delivery mode attaches `?mode=progressive` on remote transcoded streams,
+        // while omitting it on direct lossless passthrough streams.
+        let opusProgressive = try AudioStreamResolver.resolveSource(
+            for: opusTrack,
+            preferredQuality: .high,
+            familyMode: false,
+            urlBuilder: urlBuilder,
+            bearerToken: "secret-token-123",
+            deliveryMode: .progressive
+        )
+        guard case let .remoteStream(progOpusURL, _, _, _) = opusProgressive else {
+            return XCTFail("Expected progressive .remoteStream for Opus")
+        }
+        XCTAssertEqual(queryMap(progOpusURL)["mode"], "progressive")
+
+        let flacDirectProgressive = try AudioStreamResolver.resolveSource(
+            for: flacTrack,
+            preferredQuality: .direct,
+            familyMode: false,
+            urlBuilder: urlBuilder,
+            bearerToken: "secret-token-123",
+            deliveryMode: .progressive
+        )
+        guard case let .remoteStream(progFlacURL, _, _, _) = flacDirectProgressive else {
+            return XCTFail("Expected direct .remoteStream for FLAC")
+        }
+        XCTAssertNil(queryMap(progFlacURL)["mode"])
     }
 
     @MainActor

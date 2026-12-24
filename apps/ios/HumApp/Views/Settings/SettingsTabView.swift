@@ -107,10 +107,21 @@ struct SettingsTabView: View {
                     Text("High 256k AAC").tag(AudioQualityTier.high)
                     Text("Compact 128k AAC").tag(AudioQualityTier.compact)
                 }
+
+                Picker(
+                    "Audio Engine",
+                    selection: Binding(
+                        get: { viewModel.playbackBackend },
+                        set: { viewModel.setPlaybackBackend($0) }
+                    )
+                ) {
+                    Text("Hum Engine (Fast + EQ)").tag(AudioPlaybackBackendKind.humEngine)
+                    Text("Classic Player").tag(AudioPlaybackBackendKind.classicPlayer)
+                }
             } header: {
                 Text("Audio Quality")
             } footer: {
-                Text("Direct plays original lossless or native files when supported and automatically uses High 256k AAC for other formats.")
+                Text("Direct plays original lossless or native files when supported and automatically uses High 256k AAC for other formats. Hum Engine enables instant progressive playback and built-in equalizer processing; switch to Classic Player as a fallback.")
             }
 
             // Listening Filters (FamilyMode & Hide Live Recordings)

@@ -120,6 +120,7 @@ public protocol QueuePlayerBackend: AnyObject {
     var currentTimeSeconds: Double { get }
     var durationSeconds: Double { get }
     var playbackAnchor: PlaybackTimeAnchor { get }
+    var prefersProgressiveStreaming: Bool { get }
 
     func loadAndPlay(
         _ descriptor: QueuePlayerItemDescriptor,
@@ -132,6 +133,9 @@ public protocol QueuePlayerBackend: AnyObject {
     func pause()
     func seek(toSeconds seconds: Double)
     func stopAndClear()
+    func applyEqSettings(_ settings: EffectiveEqResult)
+    func handleAudioSessionInterruption(_ event: AudioInterruptionEvent)
+    func handleMediaServicesReset()
 }
 
 public extension QueuePlayerBackend {
@@ -144,6 +148,14 @@ public extension QueuePlayerBackend {
             durationSeconds: durationSeconds
         )
     }
+
+    var prefersProgressiveStreaming: Bool {
+        false
+    }
+
+    func applyEqSettings(_: EffectiveEqResult) {}
+    func handleAudioSessionInterruption(_: AudioInterruptionEvent) {}
+    func handleMediaServicesReset() {}
 }
 
 /// Lock-protected cleanup container so `AVQueuePlayerBackend` tears down observers cleanly on `deinit`
@@ -213,17 +225,18 @@ private final class AVQueuePlayerObserverContainer: @unchecked Sendable {
     }
 }
 
-/// Production `AVQueuePlayer` backend using authenticated `AVURLAsset` HTTP headers
+/// Fallback `AVQueuePlayer` backend using authenticated `AVURLAsset` HTTP headers
 /// (`Authorization: Bearer <token>`) for remote streams, local `file://` assets for offline tracks,
-/// precise timing (`AVURLAssetPreferPreciseDurationAndTimingKey`) for accurate `256 kbps` AAC scrubbing,
+/// fast-start tuning (`remotePreferredForwardBufferDuration = 1.5s`, dropping
+/// `AVURLAssetPreferPreciseDurationAndTimingKey` on remote streams, disabling stall waiting when ready),
 /// and next-item pre-buffering for gapless background transitions.
 @MainActor
 public final class AVQueuePlayerBackend: QueuePlayerBackend {
     /// 10Hz periodic time observer interval for crisp playhead tracking and drift correction.
-    public static let periodicTimeObserverIntervalSeconds: Double = 0.1
-    /// Forward buffer target for remote streams: small enough for fast initial start on cached
-    /// `206` fast-start M4A streams while keeping a smooth lookahead cushion over Tailscale/cellular.
-    public static let remotePreferredForwardBufferDuration: TimeInterval = 5.0
+    public nonisolated static let periodicTimeObserverIntervalSeconds: Double = 0.1
+    /// Fast-start forward buffer target for remote streams (`1.5s` cuts initial stall latency over
+    /// Tailscale HTTPS / cellular while preserving smooth lookahead).
+    public nonisolated static let remotePreferredForwardBufferDuration: TimeInterval = 1.5
 
     public var onEvent: (@MainActor (QueuePlayerEvent) -> Void)?
 
@@ -243,6 +256,7 @@ public final class AVQueuePlayerBackend: QueuePlayerBackend {
     private let notificationBag: NotificationObserverBag
     private var descriptorsByItemId: [ObjectIdentifier: QueuePlayerItemDescriptor] = [:]
     private var prebufferedItemId: ObjectIdentifier?
+    private var wantsPlayback = false
 
     public init(
         player: AVQueuePlayer = AVQueuePlayer(),
@@ -288,6 +302,17 @@ public final class AVQueuePlayerBackend: QueuePlayerBackend {
 
         player.insert(item, after: nil)
         attachItemObservers(to: item, descriptor: descriptor)
+        wantsPlayback = autoPlay
+
+        // Local files are ready immediately; remote streams disable conservative stall waiting as
+        // soon as the item reports readyToPlay / likelyToKeepUp or has buffered media.
+        let disableStallWait = Self.shouldDisableStallWaiting(
+            for: descriptor.source,
+            itemStatus: item.status,
+            isPlaybackLikelyToKeepUp: item.isPlaybackLikelyToKeepUp,
+            hasLoadedMedia: !item.loadedTimeRanges.isEmpty
+        )
+        player.automaticallyWaitsToMinimizeStalling = !disableStallWait
 
         if let startAtSeconds, startAtSeconds.isFinite, startAtSeconds > 0 {
             let target = CMTime(seconds: startAtSeconds, preferredTimescale: 600)
@@ -296,7 +321,11 @@ public final class AVQueuePlayerBackend: QueuePlayerBackend {
 
         onEvent?(.statusChanged(autoPlay ? .loading : .paused))
         if autoPlay {
-            player.play()
+            if disableStallWait {
+                player.playImmediately(atRate: 1.0)
+            } else {
+                player.play()
+            }
         }
     }
 
@@ -342,10 +371,25 @@ public final class AVQueuePlayerBackend: QueuePlayerBackend {
     }
 
     public func play() {
+        wantsPlayback = true
+        if let item = player.currentItem,
+           let descriptor = currentDescriptor,
+           Self.shouldDisableStallWaiting(
+               for: descriptor.source,
+               itemStatus: item.status,
+               isPlaybackLikelyToKeepUp: item.isPlaybackLikelyToKeepUp,
+               hasLoadedMedia: !item.loadedTimeRanges.isEmpty
+           )
+        {
+            player.automaticallyWaitsToMinimizeStalling = false
+            player.playImmediately(atRate: 1.0)
+            return
+        }
         player.play()
     }
 
     public func pause() {
+        wantsPlayback = false
         player.pause()
     }
 
@@ -374,6 +418,7 @@ public final class AVQueuePlayerBackend: QueuePlayerBackend {
     }
 
     public func stopAndClear() {
+        wantsPlayback = false
         player.pause()
         player.removeAllItems()
         observerContainer.replaceItemObservations([])
@@ -389,28 +434,56 @@ public final class AVQueuePlayerBackend: QueuePlayerBackend {
 
     // MARK: - AVURLAsset Factory
 
-    /// Constructs an `AVPlayerItem` from a `ResolvedPlaybackSource`.
+    /// Constructs the options dictionary for `AVURLAsset(url:options:)`:
+    /// - Local offline `file://` files retain `AVURLAssetPreferPreciseDurationAndTimingKey: true` (0 RTT).
     /// - Remote streams attach `Authorization: Bearer <token>` via `AVURLAssetHTTPHeaderFieldsKey`
-    ///   (never embedding tokens in URLs) plus `AVURLAssetPreferPreciseDurationAndTimingKey: true`.
-    /// - Local offline files load directly from `file://` URLs with zero HTTP headers.
+    ///   (never embedding tokens in URLs) and intentionally omit
+    ///   `AVURLAssetPreferPreciseDurationAndTimingKey` to avoid extra Range probe round-trips.
+    public nonisolated static func assetOptions(for source: ResolvedPlaybackSource) -> [String: Any]? {
+        switch source {
+        case let .localFile(url, _):
+            guard url.isFileURL else {
+                return nil
+            }
+            return [AVURLAssetPreferPreciseDurationAndTimingKey: true]
+        case let .remoteStream(_, headers, _, _):
+            guard !headers.isEmpty else {
+                return nil
+            }
+            return [AudioStreamResolver.avURLAssetHTTPHeaderFieldsKey: headers]
+        case .blockedExplicitInFamilyMode, .missingAuthentication:
+            return nil
+        }
+    }
+
+    /// Returns `true` when `AVQueuePlayer.automaticallyWaitsToMinimizeStalling` can safely be
+    /// disabled for instant start without risking premature buffer underrun.
+    public nonisolated static func shouldDisableStallWaiting(
+        for source: ResolvedPlaybackSource,
+        itemStatus: AVPlayerItem.Status,
+        isPlaybackLikelyToKeepUp: Bool,
+        hasLoadedMedia: Bool
+    ) -> Bool {
+        switch source {
+        case .localFile:
+            return true
+        case .remoteStream:
+            return itemStatus == .readyToPlay || isPlaybackLikelyToKeepUp || hasLoadedMedia
+        case .blockedExplicitInFamilyMode, .missingAuthentication:
+            return false
+        }
+    }
+
+    /// Constructs an `AVURLAsset` from a `ResolvedPlaybackSource`.
     public static func makeAVURLAsset(for source: ResolvedPlaybackSource) -> AVURLAsset? {
         switch source {
         case let .localFile(url, _):
             guard url.isFileURL else {
                 return nil
             }
-            return AVURLAsset(
-                url: url,
-                options: [AVURLAssetPreferPreciseDurationAndTimingKey: true]
-            )
-        case let .remoteStream(url, headers, _, _):
-            var options: [String: Any] = [
-                AVURLAssetPreferPreciseDurationAndTimingKey: true,
-            ]
-            if !headers.isEmpty {
-                options[AudioStreamResolver.avURLAssetHTTPHeaderFieldsKey] = headers
-            }
-            return AVURLAsset(url: url, options: options)
+            return AVURLAsset(url: url, options: assetOptions(for: source))
+        case let .remoteStream(url, _, _, _):
+            return AVURLAsset(url: url, options: assetOptions(for: source))
         case .blockedExplicitInFamilyMode, .missingAuthentication:
             return nil
         }
@@ -509,13 +582,55 @@ public final class AVQueuePlayerBackend: QueuePlayerBackend {
         let itemId = ObjectIdentifier(item)
         let statusObs = item.observe(\.status, options: [.new]) { [weak self] observedItem, _ in
             let status = observedItem.status
+            let isLikelyToKeepUp = observedItem.isPlaybackLikelyToKeepUp
+            let hasLoaded = !observedItem.loadedTimeRanges.isEmpty
             let errorMessage = observedItem.error?.localizedDescription
             Task { @MainActor [weak self] in
-                guard let self, status == .failed else { return }
-                self.handleItemFailed(
-                    itemId: itemId,
-                    message: errorMessage ?? "Unable to play this track."
-                )
+                guard let self else { return }
+                if status == .failed {
+                    self.handleItemFailed(
+                        itemId: itemId,
+                        message: errorMessage ?? "Unable to play this track."
+                    )
+                    return
+                }
+                if status == .readyToPlay,
+                   self.currentDescriptor?.id == descriptor.id,
+                   Self.shouldDisableStallWaiting(
+                       for: descriptor.source,
+                       itemStatus: status,
+                       isPlaybackLikelyToKeepUp: isLikelyToKeepUp,
+                       hasLoadedMedia: hasLoaded
+                   )
+                {
+                    self.player.automaticallyWaitsToMinimizeStalling = false
+                    if self.wantsPlayback && self.player.timeControlStatus != .playing {
+                        self.player.playImmediately(atRate: 1.0)
+                    }
+                }
+            }
+        }
+        let likelyToKeepUpObs = item.observe(\.isPlaybackLikelyToKeepUp, options: [.new]) { [weak self] observedItem, _ in
+            let status = observedItem.status
+            let isLikelyToKeepUp = observedItem.isPlaybackLikelyToKeepUp
+            let hasLoaded = !observedItem.loadedTimeRanges.isEmpty
+            Task { @MainActor [weak self] in
+                guard let self,
+                      self.currentDescriptor?.id == descriptor.id,
+                      isLikelyToKeepUp,
+                      Self.shouldDisableStallWaiting(
+                          for: descriptor.source,
+                          itemStatus: status,
+                          isPlaybackLikelyToKeepUp: isLikelyToKeepUp,
+                          hasLoadedMedia: hasLoaded
+                      )
+                else {
+                    return
+                }
+                self.player.automaticallyWaitsToMinimizeStalling = false
+                if self.wantsPlayback && self.player.timeControlStatus != .playing {
+                    self.player.playImmediately(atRate: 1.0)
+                }
             }
         }
         let durationObs = item.observe(\.duration, options: [.new]) { [weak self] observedItem, _ in
@@ -528,7 +643,7 @@ public final class AVQueuePlayerBackend: QueuePlayerBackend {
                 }
             }
         }
-        observerContainer.replaceItemObservations([statusObs, durationObs])
+        observerContainer.replaceItemObservations([statusObs, likelyToKeepUpObs, durationObs])
     }
 
     private func handleTimeControlStatusChange(rawValue: Int) {

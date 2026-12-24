@@ -417,6 +417,9 @@ public struct HumURLBuilder: Equatable, Sendable {
         if let variant = options.variant {
             items.append(URLQueryItem(name: "variant", value: variant.rawValue))
         }
+        if let mode = options.mode {
+            items.append(URLQueryItem(name: "mode", value: mode.rawValue))
+        }
         return items
     }
 }

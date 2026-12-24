@@ -716,9 +716,53 @@ final class HumAudioEngineTests: XCTestCase {
         let (engine, backend, _, _, _, _, clock) = try makeHarness()
         let t1 = makeTrack(id: "t1", durationSeconds: 180)
 
-        // Verify AVQueuePlayerBackend fast-start constants (10Hz observer + 5s remote buffer).
+        // Verify AVQueuePlayerBackend fast-start constants (10Hz observer + 1.5s remote buffer).
         XCTAssertEqual(AVQueuePlayerBackend.periodicTimeObserverIntervalSeconds, 0.1, accuracy: 0.0001)
-        XCTAssertEqual(AVQueuePlayerBackend.remotePreferredForwardBufferDuration, 5.0, accuracy: 0.0001)
+        XCTAssertEqual(AVQueuePlayerBackend.remotePreferredForwardBufferDuration, 1.5, accuracy: 0.0001)
+
+        // Remote streams omit AVURLAssetPreferPreciseDurationAndTimingKey; local files keep it.
+        let remoteSource = ResolvedPlaybackSource.remoteStream(
+            url: URL(string: "https://gavins-pc.tail892ada.ts.net:4173/api/tracks/t1/stream?quality=high&ios=1")!,
+            headers: ["Authorization": "Bearer test-token"],
+            effectiveQuality: .high,
+            variant: .original
+        )
+        let remoteOpts = AVQueuePlayerBackend.assetOptions(for: remoteSource)
+        XCTAssertNil(remoteOpts?["AVURLAssetPreferPreciseDurationAndTimingKey"])
+        XCTAssertEqual(
+            (remoteOpts?[AudioStreamResolver.avURLAssetHTTPHeaderFieldsKey] as? [String: String])?["Authorization"],
+            "Bearer test-token"
+        )
+        let localSource = ResolvedPlaybackSource.localFile(
+            url: URL(fileURLWithPath: "/tmp/t1.m4a"),
+            variant: .original
+        )
+        let localOpts = AVQueuePlayerBackend.assetOptions(for: localSource)
+        XCTAssertEqual(localOpts?["AVURLAssetPreferPreciseDurationAndTimingKey"] as? Bool, true)
+        XCTAssertTrue(
+            AVQueuePlayerBackend.shouldDisableStallWaiting(
+                for: localSource,
+                itemStatus: .unknown,
+                isPlaybackLikelyToKeepUp: false,
+                hasLoadedMedia: false
+            )
+        )
+        XCTAssertFalse(
+            AVQueuePlayerBackend.shouldDisableStallWaiting(
+                for: remoteSource,
+                itemStatus: .unknown,
+                isPlaybackLikelyToKeepUp: false,
+                hasLoadedMedia: false
+            )
+        )
+        XCTAssertTrue(
+            AVQueuePlayerBackend.shouldDisableStallWaiting(
+                for: remoteSource,
+                itemStatus: .readyToPlay,
+                isPlaybackLikelyToKeepUp: false,
+                hasLoadedMedia: false
+            )
+        )
 
         engine.play(track: t1, in: [t1])
         XCTAssertTrue(engine.playbackAnchor.isPlaying)
@@ -819,5 +863,56 @@ final class HumAudioEngineTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(50))
         prewarms = await api.prewarmedRequests
         XCTAssertEqual(prewarms.count, countBeforeOfflineNext)
+    }
+
+    func testApplyEqSettingsAndSwitchPlaybackBackendKindPreservesTrackWithoutDoublePlayEvent() async throws {
+        let baseURL = try ServerURLValidator.normalize("https://gavins-pc.tail892ada.ts.net:4173")
+        let api = MockHumAudioAPIService(baseURL: baseURL)
+        let clock = TestClock(start: 2_000)
+
+        var createdKinds: [AudioPlaybackBackendKind] = []
+        var activeMocks: [AudioPlaybackBackendKind: MockQueuePlayerBackend] = [:]
+
+        let engine = HumAudioEngine(
+            backendKind: .humEngine,
+            backendFactory: { kind in
+                createdKinds.append(kind)
+                let mock = MockQueuePlayerBackend(monotonicNow: { clock.now() })
+                activeMocks[kind] = mock
+                return mock
+            },
+            audioSession: MockAudioSessionController(),
+            nowPlayingPublisher: MockNowPlayingPublisher(),
+            remoteCommandController: MockRemoteCommandController(),
+            playEventTracker: PlayEventTracker(monotonicNow: { clock.now() }),
+            monotonicNow: { clock.now() }
+        )
+        engine.configure(apiService: api, bearerToken: "test-bearer-token")
+
+        let track = makeTrack(id: "trk-switch", durationSeconds: 180)
+        engine.play(track: track, in: [track])
+        XCTAssertEqual(engine.activeBackendKind, .humEngine)
+        XCTAssertEqual(createdKinds, [.humEngine])
+
+        let customEq = EffectiveEqCalculator.computeEffectiveEq(
+            profile: EqSettings(bands: EqBands(hz60: 2.0, hz230: -1.0, hz910: 0.5, hz3600: 1.5, hz14000: 1.0), preampDb: -1.0),
+            eqEnabled: true
+        )
+        engine.applyEqSettings(customEq)
+        XCTAssertEqual(engine.effectiveEq, customEq)
+
+        clock.advance(by: 42.0)
+        activeMocks[.humEngine]?.simulateTimeTick(42.0)
+
+        // Switching to Classic Player reloads at 42s preserving PlayEvent session (zero duplicate flush!).
+        engine.setPlaybackBackendKind(.classicPlayer)
+        try await Task.sleep(for: .milliseconds(30))
+
+        XCTAssertEqual(engine.activeBackendKind, .classicPlayer)
+        XCTAssertEqual(createdKinds, [.humEngine, .classicPlayer])
+        XCTAssertEqual(engine.currentTrack?.id, "trk-switch")
+        XCTAssertEqual(engine.currentTimeSeconds, 42.0, accuracy: 0.5)
+        let recordedEvents = await api.recordedPlayEvents
+        XCTAssertEqual(recordedEvents.count, 0, "Switching playback backend mid-track must preserve the active PlayEvent session")
     }
 }

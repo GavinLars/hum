@@ -51,14 +51,20 @@ final class AppSessionController {
         urlSession: URLSession = .shared,
         userDefaults: UserDefaults = .standard,
         defaultServerURL: String? = nil,
-        audioEngine: HumAudioEngine = HumAudioEngine(),
+        audioEngine: HumAudioEngine? = nil,
         artworkCache: ArtworkCache = ArtworkCache()
     ) {
         self.sessionStore = sessionStore
         self.urlSession = urlSession
         self.userDefaults = userDefaults
         self.defaultServerURL = defaultServerURL ?? Self.resolveConfiguredDefaultServerURL()
-        self.audioEngine = audioEngine
+        if let audioEngine {
+            self.audioEngine = audioEngine
+        } else {
+            let savedBackend = userDefaults.string(forKey: SettingsViewModel.playbackBackendStorageKey)
+                .flatMap(AudioPlaybackBackendKind.init(rawValue:)) ?? .humEngine
+            self.audioEngine = HumAudioEngine(backendKind: savedBackend)
+        }
         self.artworkCache = artworkCache
     }
 

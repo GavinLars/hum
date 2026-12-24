@@ -96,6 +96,22 @@ public enum StreamAudioVariant: String, Codable, Equatable, Hashable, CaseIterab
     case clean
 }
 
+/// Delivery mode for `GET /api/tracks/:id/stream`:
+/// - `cached`: standard cached M4A / Range-capable response (used by Classic Player / offline downloads)
+/// - `progressive`: sub-150ms single-GET progressive streaming (live ADTS AAC on cold cache miss, cached faststart M4A on hit)
+public enum StreamDeliveryMode: String, Codable, Equatable, Hashable, CaseIterable, Sendable {
+    case cached
+    case progressive
+}
+
+/// Selectable native iOS playback backend:
+/// - `humEngine`: unified `AVAudioEngine` progressive single-GET streamer with 5-band EQ, `-11 LUFS` loudness normalization, and `-0.3 dBFS` peak limiting
+/// - `classicPlayer`: fallback `AVQueuePlayer` backend
+public enum AudioPlaybackBackendKind: String, Codable, Equatable, Hashable, CaseIterable, Sendable {
+    case humEngine = "hum_engine"
+    case classicPlayer = "classic_player"
+}
+
 /// Response returned by `GET /api/health`.
 public struct ServerHealthResponse: Codable, Equatable, Sendable {
     public let status: String

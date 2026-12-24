@@ -125,10 +125,13 @@ public enum AudioStreamResolver {
 
     /// Resolves `StreamURLOptions` for remote streaming or prewarming, returning `nil` if the Track
     /// is blocked fail-closed by `FamilyMode`.
+    /// When `deliveryMode == .progressive`, attaches `?mode=progressive` for remote transcoded
+    /// streams (`effectiveQuality != .direct`).
     public static func resolveStreamURLOptions(
         for track: Track,
         preferredQuality: AudioQualityTier,
-        familyMode: Bool
+        familyMode: Bool,
+        deliveryMode: StreamDeliveryMode? = nil
     ) -> (options: StreamURLOptions, effectiveQuality: AudioQualityTier, variant: StreamAudioVariant)? {
         // Fail closed: never produce a stream URL for an un-cleaned explicit Track in FamilyMode.
         if track.isHiddenInFamilyMode(familyMode) {
@@ -152,10 +155,21 @@ public enum AudioStreamResolver {
             queryVariant = nil
         }
 
+        let resolvedMode: StreamDeliveryMode?
+        switch deliveryMode {
+        case .progressive:
+            resolvedMode = effectiveQuality != .direct ? .progressive : nil
+        case .cached:
+            resolvedMode = .cached
+        case nil:
+            resolvedMode = nil
+        }
+
         let options = StreamURLOptions(
             quality: effectiveQuality,
             ios: true,
-            variant: queryVariant
+            variant: queryVariant,
+            mode: resolvedMode
         )
         return (options, effectiveQuality, variant)
     }
@@ -170,12 +184,14 @@ public enum AudioStreamResolver {
         familyMode: Bool,
         urlBuilder: HumURLBuilder,
         bearerToken: String?,
-        offlineResolver: OfflineMediaResolving? = nil
+        offlineResolver: OfflineMediaResolving? = nil,
+        deliveryMode: StreamDeliveryMode? = nil
     ) throws -> ResolvedPlaybackSource {
         guard let resolved = resolveStreamURLOptions(
             for: track,
             preferredQuality: preferredQuality,
-            familyMode: familyMode
+            familyMode: familyMode,
+            deliveryMode: deliveryMode
         ) else {
             return .blockedExplicitInFamilyMode(trackId: track.id)
         }
