@@ -1016,6 +1016,7 @@ public final class HumAudioEngine {
                 playEventTracker.onPlaying(mediaCurrentTimeSeconds: currentTimeSeconds)
             case .buffering, .loading:
                 let frozen = wasActivelyPlaying ? interpolatedPlaybackSeconds() : currentTimeSeconds
+                currentTimeSeconds = frozen
                 updatePlaybackAnchor(
                     mediaSeconds: frozen,
                     isPlaying: false,
