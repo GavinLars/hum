@@ -100,24 +100,30 @@ struct AlbumDetailView: View {
 
     // MARK: - Ambient Full-Bleed Wash
 
+    private var ambientCanvasColor: Color {
+        ArtworkAmbientColor.editorialCanvasColor(from: ambientColor)
+    }
+
     private var ambientBackdrop: some View {
         let stretch = max(0, scrollOffset)
         return ZStack(alignment: .top) {
+            // Continuous editorial ambient dissolve into `ambientCanvasColor` and gently down into
+            // `HumTheme.background` across the track list with zero hard horizontal seam.
             LinearGradient(
                 stops: [
-                    .init(color: ambientColor.opacity(0.92), location: 0.0),
-                    .init(color: ambientColor.opacity(0.54), location: 0.36),
-                    .init(color: ambientColor.opacity(0.16), location: 0.68),
+                    .init(color: ambientColor.opacity(0.84), location: 0.0),
+                    .init(color: ambientCanvasColor, location: 0.44),
+                    .init(color: ambientCanvasColor.opacity(0.76), location: 0.70),
                     .init(color: HumTheme.background, location: 1.0),
                 ],
                 startPoint: .top,
                 endPoint: .bottom
             )
-            .frame(height: 520 + stretch)
+            .frame(height: 680 + stretch)
 
             RadialGradient(
                 colors: [
-                    ambientColor.opacity(0.45),
+                    ambientColor.opacity(0.42),
                     Color.clear,
                 ],
                 center: .top,

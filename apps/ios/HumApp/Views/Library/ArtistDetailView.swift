@@ -39,55 +39,67 @@ struct ArtistDetailView: View {
     @State private var isSimilarSheetPresented = false
 
     private static let scrollSpaceName = "artistEditorialScroll"
-    private static let heroHeight: CGFloat = 430
     private static let collapsedTopTracksCount = 5
 
+    private var ambientCanvasColor: Color {
+        ArtworkAmbientColor.editorialCanvasColor(from: ambientColor)
+    }
+
     var body: some View {
-        ZStack(alignment: .top) {
-            HumTheme.background
-                .ignoresSafeArea()
+        GeometryReader { outerProxy in
+            let screenHeight = outerProxy.size.height + outerProxy.safeAreaInsets.top + outerProxy.safeAreaInsets.bottom
+            let heroHeight = min(510, max(440, (screenHeight * 0.56).rounded()))
+            let topSafeInset = max(HeroFocalFraming.defaultTopSafeInset, outerProxy.safeAreaInsets.top + 54)
 
-            ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 0) {
-                    heroHeader
+            ZStack(alignment: .top) {
+                HumTheme.background
+                    .ignoresSafeArea()
 
-                    ZStack(alignment: .top) {
-                        // Soft ambient wash flowing seamlessly beneath the hero into the page background.
-                        LinearGradient(
-                            colors: [
-                                ambientColor.opacity(0.30),
-                                ambientColor.opacity(0.08),
-                                HumTheme.background,
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                        .frame(height: 220)
-                        .allowsHitTesting(false)
+                ScrollView(showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        heroHeader(heroHeight: heroHeight, topSafeInset: topSafeInset)
 
-                        contentSections
+                        ZStack(alignment: .top) {
+                            // Continuous ambient canvas starting at exact 100% `ambientCanvasColor`
+                            // (zero seam below the hero!) and deepening gently into `HumTheme.background`
+                            // across Latest Release, Top Tracks, and Albums.
+                            LinearGradient(
+                                stops: [
+                                    .init(color: ambientCanvasColor, location: 0.0),
+                                    .init(color: ambientCanvasColor.opacity(0.86), location: 0.28),
+                                    .init(color: ambientCanvasColor.opacity(0.42), location: 0.68),
+                                    .init(color: HumTheme.background, location: 1.0),
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                            .frame(height: 480)
+                            .allowsHitTesting(false)
+
+                            contentSections
+                        }
+                    }
+                    .padding(.bottom, 32)
+                }
+                .coordinateSpace(name: Self.scrollSpaceName)
+                .ignoresSafeArea(edges: .top)
+                .onPreferenceChange(EditorialScrollOffsetKey.self) { newValue in
+                    if abs(newValue - scrollOffset) >= 0.5 {
+                        scrollOffset = newValue
                     }
                 }
-                .padding(.bottom, 32)
-            }
-            .coordinateSpace(name: Self.scrollSpaceName)
-            .ignoresSafeArea(edges: .top)
-            .onPreferenceChange(EditorialScrollOffsetKey.self) { newValue in
-                if abs(newValue - scrollOffset) >= 0.5 {
-                    scrollOffset = newValue
+                .refreshable {
+                    await artworkCache.clearMissingArtistPortraits(forArtist: artistName)
+                    await loadDetail()
                 }
-            }
-            .refreshable {
-                await artworkCache.clearMissingArtistPortraits(forArtist: artistName)
-                await loadDetail()
-            }
 
-            EditorialFloatingHeaderBar(
-                title: displayArtistName,
-                collapseProgress: headerCollapseProgress,
-                onBack: { dismiss() }
-            ) {
-                headerMenuItems
+                EditorialFloatingHeaderBar(
+                    title: displayArtistName,
+                    collapseProgress: headerCollapseProgress(for: heroHeight),
+                    onBack: { dismiss() }
+                ) {
+                    headerMenuItems
+                }
             }
         }
         .toolbar(.hidden, for: .navigationBar)
@@ -124,11 +136,11 @@ struct ArtistDetailView: View {
 
     // MARK: - Full-Bleed Stretchy Editorial Hero
 
-    private var heroHeader: some View {
+    private func heroHeader(heroHeight: CGFloat, topSafeInset: CGFloat) -> some View {
         GeometryReader { proxy in
             let minY = proxy.frame(in: .named(Self.scrollSpaceName)).minY
             let stretch = max(0, minY)
-            let visualHeight = Self.heroHeight + stretch
+            let visualHeight = heroHeight + stretch
             let visualOffsetY = minY >= 0 ? -minY : -minY * 0.24
 
             ZStack(alignment: .bottom) {
@@ -142,7 +154,9 @@ struct ArtistDetailView: View {
                         accentColor: ambientColor,
                         width: proxy.size.width,
                         height: visualHeight,
-                        baseHeight: Self.heroHeight,
+                        baseHeight: heroHeight,
+                        ambientCanvasColor: ambientCanvasColor,
+                        topSafeInset: topSafeInset,
                         enableKenBurns: !shouldShowActiveHeroVideo
                     )
 
@@ -168,25 +182,27 @@ struct ArtistDetailView: View {
                     VStack(spacing: 0) {
                         LinearGradient(
                             colors: [
-                                Color.black.opacity(0.52),
-                                Color.black.opacity(0.18),
+                                Color.black.opacity(0.46),
+                                Color.black.opacity(0.16),
                                 Color.clear,
                             ],
                             startPoint: .top,
                             endPoint: .bottom
                         )
-                        .frame(height: 120)
+                        .frame(height: max(116, topSafeInset + 16))
 
                         Spacer()
                     }
 
-                    // Bottom seamless color-extracted ambient dissolve into page background.
+                    // Bottom seamless cubic-feathered dissolve directly into `ambientCanvasColor`
+                    // (matching the top of the scrolling body below for zero horizontal seam).
                     LinearGradient(
                         stops: [
-                            .init(color: .clear, location: 0.34),
-                            .init(color: ambientColor.opacity(0.42), location: 0.64),
-                            .init(color: ambientColor.opacity(0.86), location: 0.86),
-                            .init(color: HumTheme.background, location: 1.0),
+                            .init(color: .clear, location: 0.0),
+                            .init(color: .clear, location: 0.42),
+                            .init(color: ambientCanvasColor.opacity(0.45), location: 0.66),
+                            .init(color: ambientCanvasColor.opacity(0.88), location: 0.86),
+                            .init(color: ambientCanvasColor, location: 1.0),
                         ],
                         startPoint: .top,
                         endPoint: .bottom
@@ -196,9 +212,9 @@ struct ArtistDetailView: View {
                 .clipped()
                 .offset(y: visualOffsetY)
 
-                // Centered Identity & Action Cluster
-                VStack(spacing: 14) {
-                    VStack(spacing: 6) {
+                // Centered Identity & Action Cluster nestled cleanly inside the lower ambient feather.
+                VStack(spacing: 13) {
+                    VStack(spacing: 5) {
                         ArtistHeroIdentityTitleView(
                             artistName: displayArtistName,
                             wordmarkURL: resolvedWordmarkURL,
@@ -216,34 +232,34 @@ struct ArtistDetailView: View {
 
                     heroActionCluster
                 }
-                .padding(.bottom, 22)
+                .padding(.bottom, 20)
             }
             .background(
                 Color.clear.preference(key: EditorialScrollOffsetKey.self, value: minY)
             )
         }
-        .frame(height: Self.heroHeight)
+        .frame(height: heroHeight)
     }
 
     private var heroActionCluster: some View {
         let hasPlayableTracks = !(detail?.tracks.isEmpty ?? true) || !(detail?.topTracks.isEmpty ?? true)
 
-        return HStack(spacing: 16) {
+        return HStack(spacing: 14) {
             // Circular Glass `i` (Artist Bio Sheet)
             Button {
                 HumHaptics.lightTick()
                 isBioSheetPresented = true
             } label: {
                 Image(systemName: "info")
-                    .font(.system(size: 18, weight: .semibold))
+                    .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(width: 48, height: 48)
+                    .frame(width: 46, height: 46)
                     .background(.ultraThinMaterial, in: Circle())
                     .overlay {
                         Circle()
                             .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.85)
                     }
-                    .shadow(color: .black.opacity(0.28), radius: 10, x: 0, y: 4)
+                    .shadow(color: .black.opacity(0.26), radius: 10, x: 0, y: 4)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("About \(displayArtistName)")
@@ -264,10 +280,10 @@ struct ArtistDetailView: View {
                 Label("Play", systemImage: "play.fill")
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(Color(red: 0.05, green: 0.06, blue: 0.09))
-                    .padding(.horizontal, 30)
-                    .frame(minWidth: 136, minHeight: 48)
+                    .padding(.horizontal, 32)
+                    .frame(minWidth: 140, minHeight: 46)
                     .background(Color.white, in: Capsule(style: .continuous))
-                    .shadow(color: .black.opacity(0.32), radius: 12, x: 0, y: 6)
+                    .shadow(color: .black.opacity(0.30), radius: 12, x: 0, y: 6)
             }
             .buttonStyle(EditorialSpringPressStyle())
             .disabled(!hasPlayableTracks)
@@ -284,15 +300,15 @@ struct ArtistDetailView: View {
                 }
             } label: {
                 Image(systemName: "dot.radiowaves.left.and.right")
-                    .font(.system(size: 18, weight: .semibold))
+                    .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(width: 48, height: 48)
+                    .frame(width: 46, height: 46)
                     .background(.ultraThinMaterial, in: Circle())
                     .overlay {
                         Circle()
                             .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.85)
                     }
-                    .shadow(color: .black.opacity(0.28), radius: 10, x: 0, y: 4)
+                    .shadow(color: .black.opacity(0.26), radius: 10, x: 0, y: 4)
             }
             .buttonStyle(.plain)
             .disabled(!hasPlayableTracks)
@@ -865,8 +881,8 @@ struct ArtistDetailView: View {
         heroVideoAsset != nil && isHeroVideoReady && !heroVideoFailed && !reduceMotion
     }
 
-    private var headerCollapseProgress: CGFloat {
-        min(1, max(0, (-scrollOffset - 235) / 85))
+    private func headerCollapseProgress(for heroHeight: CGFloat) -> CGFloat {
+        min(1, max(0, (-scrollOffset - (heroHeight - 195)) / 85))
     }
 
     private var fallbackArtworkHash: String? {

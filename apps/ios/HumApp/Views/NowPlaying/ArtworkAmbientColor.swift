@@ -76,6 +76,31 @@ enum ArtworkAmbientColor {
         )
     }
 
+    /// Derives a rich, darkened editorial canvas color from an extracted ambient accent `Color`
+    /// so primary and secondary white labels maintain >= 4.5:1 contrast while eliminating any
+    /// hard horizontal seam between full-bleed heroes and scrolling body sections.
+    static func editorialCanvasColor(from accent: Color) -> Color {
+        let uiColor = UIColor(accent)
+        var hue: CGFloat = 0
+        var saturation: CGFloat = 0
+        var brightness: CGFloat = 0
+        var alpha: CGFloat = 0
+        guard uiColor.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha) else {
+            return Color(red: 0.075, green: 0.082, blue: 0.125)
+        }
+
+        let canvasSaturation = min(max(saturation * 0.78, 0.18), 0.56)
+        let canvasBrightness = min(max(brightness * 0.42, 0.10), 0.19)
+        return Color(
+            UIColor(
+                hue: hue,
+                saturation: canvasSaturation,
+                brightness: canvasBrightness,
+                alpha: 1.0
+            )
+        )
+    }
+
     /// Resolves a contrast-safe ambient tint for `artworkHash` using a compact 64px downsampled
     /// thumbnail from `ArtworkCache` so CoreImage sampling stays instantaneous off the main decode path.
     static func resolveAccentColor(

@@ -89,7 +89,8 @@ struct EditorialFloatingHeaderBar<TrailingMenuContent: View>: View {
 // MARK: - Editorial Hero Image with Smooth Cinematic Ken Burns Motion
 
 /// Full-bleed high-resolution hero image loaded off the main thread via `ArtworkCache` with
-/// subtle, continuous Ken Burns scale & drift motion (respecting Reduce Motion).
+/// cached on-device Apple Vision face-aware top-safe framing and subtle Ken Burns motion
+/// (respecting Reduce Motion and `scenePhase`).
 struct EditorialHeroPhotoView: View {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -103,11 +104,16 @@ struct EditorialHeroPhotoView: View {
     let accentColor: Color
     let width: CGFloat
     let height: CGFloat
-    var baseHeight: CGFloat = 430
+    var baseHeight: CGFloat = 490
+    var ambientCanvasColor: Color = HumTheme.background
+    var topSafeInset: CGFloat = HeroFocalFraming.defaultTopSafeInset
     var enableKenBurns: Bool = true
+    var focalPointDetector: HeroFocalPointDetector = .shared
 
     @State private var loadedImage: DecodedArtworkImage?
     @State private var loadedKey: String?
+    @State private var detectedFaces: [NormalizedFaceBox]?
+    @State private var detectedFacesKey: String?
     @State private var kenBurnsExpanded = false
 
     var body: some View {
@@ -117,29 +123,75 @@ struct EditorialHeroPhotoView: View {
         let quantizedPixels = ((rawPixels + 63) / 64) * 64
         let pixelTarget = min(1440, max(480, quantizedPixels))
         let taskKey = "\(primaryURL?.absoluteString ?? "none")|\(fallbackArtistName ?? "")|\(fallbackArtworkHash ?? "")|\(pixelTarget)"
+        let focalKey = resolvedFocalCacheKey(fallbackTaskKey: taskKey)
+
+        let cachedFaces: [NormalizedFaceBox] = {
+            if detectedFacesKey == focalKey, let detectedFaces {
+                return detectedFaces
+            }
+            return focalPointDetector.cachedFaceBoxes(forKey: focalKey) ?? []
+        }()
+
+        let framing: HeroFocalFraming = {
+            guard let loadedImage, loadedKey == taskKey else {
+                return .noFaceFallback
+            }
+            return HeroFocalPointDetector.computeFraming(
+                imageSize: CGSize(width: loadedImage.pixelWidth, height: loadedImage.pixelHeight),
+                heroSize: CGSize(width: width, height: baseHeight),
+                topSafeInset: topSafeInset,
+                faces: cachedFaces
+            )
+        }()
 
         ZStack {
-            // Rich ambient gradient base so hero never flashes black or shows an empty box.
+            // Rich ambient gradient base matched to `ambientCanvasColor` so hero never flashes
+            // black or exposes a harsh edge behind top-safe-shifted portraits.
             LinearGradient(
                 colors: [
-                    accentColor.opacity(0.95),
-                    accentColor.opacity(0.55),
-                    HumTheme.background,
+                    ambientCanvasColor,
+                    accentColor.opacity(0.52),
+                    ambientCanvasColor,
                 ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
+                startPoint: .top,
+                endPoint: .bottom
             )
 
             if let loadedImage, loadedKey == taskKey {
+                let imageWidth = max(1, CGFloat(loadedImage.pixelWidth))
+                let imageHeight = max(1, CGFloat(loadedImage.pixelHeight))
+                let fillScale = max(width / imageWidth, height / imageHeight)
+                let renderedHeight = imageHeight * fillScale
+                let verticalOverflow = max(0, renderedHeight - height)
+
+                // SwiftUI's centered `.fill` places the image at verticalAnchor = 0.5.
+                // Shifting by `(0.5 - framing.verticalAnchor) * verticalOverflow` aligns to `verticalAnchor`.
+                let anchorOffsetY = (0.5 - framing.verticalAnchor) * verticalOverflow
+                let topSafeOffsetY = framing.needsTopSafeFeather ? framing.safeTopOffsetRatio * baseHeight : 0
+
+                // Tighten Ken Burns vertical drift when a face is detected so motion never drifts
+                // upward into the Dynamic Island or floating header pills.
+                let kenBurnsScale: CGFloat = effectiveKenBurnsActive
+                    ? (kenBurnsExpanded ? (framing.hasDetectedFace ? 1.05 : 1.075) : 1.0)
+                    : 1.0
+                let kenBurnsX: CGFloat = effectiveKenBurnsActive
+                    ? (kenBurnsExpanded ? (framing.hasDetectedFace ? -5 : -8) : (framing.hasDetectedFace ? 5 : 8))
+                    : 0
+                let kenBurnsY: CGFloat = effectiveKenBurnsActive
+                    ? (framing.hasDetectedFace
+                        ? (kenBurnsExpanded ? 4 : 0)
+                        : (kenBurnsExpanded ? -6 : 4))
+                    : 0
+
                 Image(decorative: loadedImage.cgImage, scale: max(1, displayScale))
                     .resizable()
                     .interpolation(.high)
                     .aspectRatio(contentMode: .fill)
                     .frame(width: width, height: height)
-                    .scaleEffect(effectiveKenBurnsActive ? (kenBurnsExpanded ? 1.075 : 1.0) : 1.0)
+                    .scaleEffect(kenBurnsScale)
                     .offset(
-                        x: effectiveKenBurnsActive ? (kenBurnsExpanded ? -8 : 8) : 0,
-                        y: effectiveKenBurnsActive ? (kenBurnsExpanded ? -6 : 4) : 0
+                        x: kenBurnsX,
+                        y: anchorOffsetY + topSafeOffsetY + kenBurnsY
                     )
                     .transition(.opacity)
                     .onAppear {
@@ -155,17 +207,51 @@ struct EditorialHeroPhotoView: View {
                             kenBurnsExpanded = false
                         }
                     }
+
+                // Soft upper ambient feather dissolves the shifted top edge of tightly cropped
+                // portraits seamlessly into the area behind the Dynamic Island & floating pills.
+                if framing.needsTopSafeFeather {
+                    VStack(spacing: 0) {
+                        LinearGradient(
+                            stops: [
+                                .init(color: ambientCanvasColor, location: 0.0),
+                                .init(color: ambientCanvasColor.opacity(0.96), location: 0.44),
+                                .init(color: ambientCanvasColor.opacity(0.68), location: 0.72),
+                                .init(color: Color.clear, location: 1.0),
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .frame(height: max(128, topSafeOffsetY + 72))
+
+                        Spacer(minLength: 0)
+                    }
+                    .allowsHitTesting(false)
+                }
             }
         }
         .frame(width: width, height: height)
         .clipped()
         .task(id: taskKey) {
-            await loadBackdrop(taskKey: taskKey, maxPixelSize: pixelTarget)
+            await loadBackdrop(taskKey: taskKey, focalKey: focalKey, maxPixelSize: pixelTarget)
         }
     }
 
     private var effectiveKenBurnsActive: Bool {
         enableKenBurns && !reduceMotion && scenePhase == .active
+    }
+
+    private func resolvedFocalCacheKey(fallbackTaskKey: String) -> String {
+        if let primaryURL {
+            return "url:\(primaryURL.absoluteString)"
+        }
+        if let fallbackArtistName, !fallbackArtistName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "artist:\(fallbackArtistName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())"
+        }
+        if let fallbackArtworkHash, !fallbackArtworkHash.isEmpty {
+            return "art:\(fallbackArtworkHash.lowercased())"
+        }
+        return fallbackTaskKey
     }
 
     private func startKenBurnsIfNeeded() {
@@ -176,7 +262,7 @@ struct EditorialHeroPhotoView: View {
         }
     }
 
-    private func loadBackdrop(taskKey: String, maxPixelSize: Int) async {
+    private func loadBackdrop(taskKey: String, focalKey: String, maxPixelSize: Int) async {
         var resolved: DecodedArtworkImage?
 
         if let primaryURL {
@@ -219,9 +305,28 @@ struct EditorialHeroPhotoView: View {
         }
 
         guard !Task.isCancelled else { return }
+
+        // Apply cached face boxes synchronously before presenting the image so repeat visits
+        // open on frame 0 with zero framing shift.
+        let cachedFaces = focalPointDetector.cachedFaceBoxes(forKey: focalKey)
         withAnimation(.easeOut(duration: 0.28)) {
+            if let cachedFaces {
+                detectedFaces = cachedFaces
+                detectedFacesKey = focalKey
+            }
             loadedImage = resolved
             loadedKey = resolved != nil ? taskKey : nil
+        }
+
+        guard let resolved, cachedFaces == nil else {
+            return
+        }
+
+        let faces = await focalPointDetector.detectFaces(in: resolved, cacheKey: focalKey)
+        guard !Task.isCancelled else { return }
+        withAnimation(.easeOut(duration: 0.28)) {
+            detectedFaces = faces
+            detectedFacesKey = focalKey
         }
     }
 }
