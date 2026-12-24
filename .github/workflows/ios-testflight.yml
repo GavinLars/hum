@@ -132,10 +132,12 @@ jobs:
         working-directory: apps/ios
         run: xcodegen generate
 
-      - name: Archive Release build (unsigned for Cloud Distribution export)
+      - name: Archive Release build (with Apple Cloud Signing & CarPlay entitlements)
         working-directory: apps/ios
         env:
           BUILD_NUMBER: ${{ inputs.build_number || github.run_number }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
         run: |
           xcodebuild archive \
             -project Hum.xcodeproj \
@@ -144,7 +146,20 @@ jobs:
             -destination 'generic/platform=iOS' \
             -archivePath "$RUNNER_TEMP/Hum.xcarchive" \
             CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
-            CODE_SIGNING_ALLOWED=NO
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+
+      - name: Verify embedded CarPlay Audio entitlement in archive
+        run: |
+          ENTITLEMENTS=$(codesign -d --entitlements :- "$RUNNER_TEMP/Hum.xcarchive/Products/Applications/Hum.app" 2>/dev/null || true)
+          echo "$ENTITLEMENTS"
+          if ! printf '%s' "$ENTITLEMENTS" | grep -q "com.apple.developer.carplay-audio"; then
+            echo "ERROR: com.apple.developer.carplay-audio entitlement is missing from archived Hum.app!"
+            exit 1
+          fi
+          echo "Verified com.apple.developer.carplay-audio entitlement in Hum.app."
 
       - name: Export & Upload to TestFlight
         working-directory: apps/ios
