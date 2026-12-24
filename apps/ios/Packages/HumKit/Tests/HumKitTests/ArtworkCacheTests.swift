@@ -135,9 +135,8 @@ final class ArtworkCacheTests: XCTestCase {
         XCTAssertEqual(fetchesAfterReject, 0)
 
         // Initial load fetches once, writes disk, downsamples off-main-thread, and populates NSCache.
-        let loaded = try XCTUnwrap(
-            await cache.thumbnail(forHash: hash, maxPixelSize: 144, fetcher: fetcher, square: true)
-        )
+        let loadedOpt = await cache.thumbnail(forHash: hash, maxPixelSize: 144, fetcher: fetcher, square: true)
+        let loaded = try XCTUnwrap(loadedOpt)
         XCTAssertEqual(loaded.pixelWidth, 144)
         XCTAssertEqual(loaded.pixelHeight, 144)
         let fetchesAfterFirst = await fetcher.artworkFetchCount
@@ -149,9 +148,8 @@ final class ArtworkCacheTests: XCTestCase {
         XCTAssertEqual(syncHit.pixelHeight, 144)
 
         // Subsequent async call hits NSCache with zero network traffic.
-        let second = try XCTUnwrap(
-            await cache.thumbnail(forHash: hash, maxPixelSize: 144, fetcher: fetcher, square: true)
-        )
+        let secondOpt = await cache.thumbnail(forHash: hash, maxPixelSize: 144, fetcher: fetcher, square: true)
+        let second = try XCTUnwrap(secondOpt)
         XCTAssertEqual(second.pixelWidth, 144)
         let fetchesAfterSecond = await fetcher.artworkFetchCount
         XCTAssertEqual(fetchesAfterSecond, 1)
@@ -160,9 +158,8 @@ final class ArtworkCacheTests: XCTestCase {
         await cache.clearMemoryCache()
         XCTAssertNil(cache.cachedThumbnail(forHash: hash, maxPixelSize: 144, square: true))
 
-        let diskReloaded = try XCTUnwrap(
-            await cache.thumbnail(forHash: hash, maxPixelSize: 144, fetcher: fetcher, square: true)
-        )
+        let diskReloadedOpt = await cache.thumbnail(forHash: hash, maxPixelSize: 144, fetcher: fetcher, square: true)
+        let diskReloaded = try XCTUnwrap(diskReloadedOpt)
         XCTAssertEqual(diskReloaded.pixelWidth, 144)
         let fetchesAfterDiskReload = await fetcher.artworkFetchCount
         XCTAssertEqual(fetchesAfterDiskReload, 1)
