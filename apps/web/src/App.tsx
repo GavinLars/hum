@@ -14,6 +14,7 @@ export function App(): React.JSX.Element {
   const {
     activeSection,
     setActiveSection,
+    selectedEditorialCollectionId,
     selectedTag,
     setSelectedTag,
     searchInput,
@@ -224,6 +225,7 @@ export function App(): React.JSX.Element {
 
           <MainSectionView
             activeSection={activeSection}
+            selectedEditorialCollectionId={selectedEditorialCollectionId}
             selectedTag={selectedTag}
             searchQuery={debouncedSearch}
             showBrowseView={derived.showBrowseView}
@@ -270,6 +272,8 @@ export function App(): React.JSX.Element {
             onNavigateToArtist={navigation.handleNavigateToArtist}
             onNavigateToAlbum={navigation.handleNavigateToAlbum}
             onOpenVibe={navigation.handleOpenVibeFromSearch}
+            onOpenEditorialCollection={navigation.handleOpenEditorialCollection}
+            onCloseEditorialCollection={navigation.handleCloseEditorialCollection}
             onOpenPlaylistById={navigation.handleSelectSidebarPlaylist}
             onSelectSection={navigation.handleSelectSection}
           />

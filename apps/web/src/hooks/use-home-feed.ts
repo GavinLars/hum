@@ -1,6 +1,7 @@
 import {
   type AlbumSummary,
   DEFAULT_PROFILE_ID,
+  type EditorialCollection,
   type HomeFeedResponse,
   type PlaybackContextSource,
   type Track,
@@ -36,6 +37,7 @@ export interface HomeFeedController {
   readonly syncTrack: (updated: Track) => void;
   readonly playAlbum: (album: AlbumSummary) => Promise<void>;
   readonly playVibe: (vibe: Vibe) => Promise<void>;
+  readonly playEditorialCollection: (collection: EditorialCollection) => Promise<void>;
   readonly playPlaylist: (playlistId: string, playlistName: string) => Promise<void>;
 }
 
@@ -132,6 +134,15 @@ export function useHomeFeed({
       }
       const nextRediscover = replaceTrackInList(prev.rediscover, updated);
       const nextUnheard = replaceTrackInList(prev.unheardGems, updated);
+      let collectionsChanged = false;
+      const nextCollections = prev.editorialCollections.map((collection) => {
+        const nextPreview = replaceTrackInList(collection.previewTracks, updated);
+        if (nextPreview !== collection.previewTracks) {
+          collectionsChanged = true;
+          return { ...collection, previewTracks: nextPreview };
+        }
+        return collection;
+      });
       let recentChanged = false;
       const nextRecentlyPlayed = prev.recentlyPlayed.map((item) => {
         if (item.kind === "track" && item.track.id === updated.id) {
@@ -142,6 +153,7 @@ export function useHomeFeed({
       });
       if (
         !recentChanged &&
+        !collectionsChanged &&
         nextRediscover === prev.rediscover &&
         nextUnheard === prev.unheardGems
       ) {
@@ -152,6 +164,7 @@ export function useHomeFeed({
         recentlyPlayed: recentChanged ? nextRecentlyPlayed : prev.recentlyPlayed,
         rediscover: nextRediscover,
         unheardGems: nextUnheard,
+        editorialCollections: collectionsChanged ? nextCollections : prev.editorialCollections,
       };
     });
   }, []);
@@ -210,6 +223,37 @@ export function useHomeFeed({
     [isOnline, onActionError, onPlayTrack],
   );
 
+  const playEditorialCollection = useCallback(
+    async (collection: EditorialCollection): Promise<void> => {
+      if (!isOnline) {
+        return;
+      }
+      const key = `collection:${collection.id}`;
+      setBusyKey(key);
+      try {
+        const detail = await defaultApiClient.getEditorialCollection(collection.id);
+        const tracks = detail.tracks.length > 0 ? detail.tracks : collection.previewTracks;
+        const first = tracks[0];
+        if (first) {
+          onPlayTrack(first, tracks, { kind: "library", label: collection.title });
+        }
+      } catch (err: unknown) {
+        const firstPreview = collection.previewTracks[0];
+        if (firstPreview) {
+          onPlayTrack(firstPreview, collection.previewTracks, {
+            kind: "library",
+            label: collection.title,
+          });
+          return;
+        }
+        onActionError?.(err instanceof Error ? err.message : `Failed to play ${collection.title}`);
+      } finally {
+        setBusyKey((prev) => (prev === key ? null : prev));
+      }
+    },
+    [isOnline, onActionError, onPlayTrack],
+  );
+
   const playPlaylist = useCallback(
     async (playlistId: string, playlistName: string): Promise<void> => {
       if (!isOnline) {
@@ -243,6 +287,7 @@ export function useHomeFeed({
       syncTrack,
       playAlbum,
       playVibe,
+      playEditorialCollection,
       playPlaylist,
     }),
     [
@@ -252,6 +297,7 @@ export function useHomeFeed({
       isLoading,
       persistedSession,
       playAlbum,
+      playEditorialCollection,
       playPlaylist,
       playVibe,
       refresh,

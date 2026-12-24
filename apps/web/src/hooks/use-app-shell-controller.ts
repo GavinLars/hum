@@ -1,5 +1,6 @@
 import {
   DEFAULT_PROFILE_ID,
+  type EditorialCollectionId,
   type Preference,
   type SortDirection,
   type Track,
@@ -48,6 +49,10 @@ export function useAppShellController() {
   const [activeSection, setActiveSection] = useState<NavigationSection>(() =>
     getInitialSectionFromRoute(initialRoute),
   );
+  const [selectedEditorialCollectionId, setSelectedEditorialCollectionId] =
+    useState<EditorialCollectionId | null>(() =>
+      initialRoute.kind === "collection" ? initialRoute.id : null,
+    );
   const [selectedTag, setSelectedTag] = useState<string | null>(() =>
     initialRoute.kind === "tags" ? initialRoute.tag : null,
   );
@@ -349,6 +354,7 @@ export function useAppShellController() {
     setEditingTrack(null);
     dismissAppOverlays();
     setSelectedTag(null);
+    setSelectedEditorialCollectionId(null);
     setSearchInput("");
     manualPlaylists.selectPlaylist(null);
     smartPlaylists.selectPlaylist(null);
@@ -384,6 +390,7 @@ export function useAppShellController() {
     selectManualPlaylist: manualPlaylists.selectPlaylist,
     selectSmartPlaylist: smartPlaylists.selectPlaylist,
     selectVibe: vibes.selectVibe,
+    selectEditorialCollection: setSelectedEditorialCollectionId,
     onClearSearch: clearInlineSearch,
     onDismissOverlays: dismissAppOverlays,
   });
@@ -412,13 +419,22 @@ export function useAppShellController() {
     () =>
       buildRouteStateSnapshot({
         activeSection,
+        selectedEditorialCollectionId,
         selectedTag,
         libraryBrowse,
         manualPlaylists,
         smartPlaylists,
         vibes,
       }),
-    [activeSection, libraryBrowse, manualPlaylists, selectedTag, smartPlaylists, vibes],
+    [
+      activeSection,
+      libraryBrowse,
+      manualPlaylists,
+      selectedEditorialCollectionId,
+      selectedTag,
+      smartPlaylists,
+      vibes,
+    ],
   );
 
   useUrlRouting({
@@ -434,6 +450,7 @@ export function useAppShellController() {
     selectManualPlaylist: manualPlaylists.selectPlaylist,
     selectSmartPlaylist: smartPlaylists.selectPlaylist,
     selectVibe: vibes.selectVibe,
+    selectEditorialCollection: setSelectedEditorialCollectionId,
     closeSmartPlaylistBuilder: smartPlaylists.closeBuilder,
   });
 
@@ -472,6 +489,7 @@ export function useAppShellController() {
   return {
     activeSection,
     setActiveSection,
+    selectedEditorialCollectionId,
     selectedTag,
     setSelectedTag,
     searchInput,

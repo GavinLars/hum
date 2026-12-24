@@ -366,6 +366,19 @@ struct AuthenticatedShellView: View {
                     makeTrackActions(for: track, onTab: tab)
                 }
             )
+        case let .editorialCollection(collection):
+            EditorialCollectionDetailView(
+                collection: collection,
+                homeViewModel: homeViewModel,
+                playlistsViewModel: playlistsViewModel,
+                libraryViewModel: libraryViewModel,
+                audioEngine: engine,
+                artworkCache: artworkCache,
+                fetcher: client,
+                makeTrackActions: { track in
+                    makeTrackActions(for: track, onTab: tab)
+                }
+            )
         case let .offlineBundle(bundleId):
             if let manager = controller.offlineDownloadManager {
                 OfflineBundleDetailView(

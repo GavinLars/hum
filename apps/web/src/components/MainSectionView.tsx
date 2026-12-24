@@ -1,4 +1,5 @@
 import type {
+  EditorialCollectionId,
   PlaybackContextSource,
   PlaylistSummary,
   Preference,
@@ -31,6 +32,9 @@ import type { NavigationSection } from "./Sidebar";
 import { TrackList } from "./TrackList";
 
 const LazyHomeView = lazy(() => import("./HomeView").then((m) => ({ default: m.HomeView })));
+const LazyEditorialCollectionView = lazy(() =>
+  import("./EditorialCollectionView").then((m) => ({ default: m.EditorialCollectionView })),
+);
 const LazyLibraryBrowseView = lazy(() =>
   import("./LibraryBrowseView").then((m) => ({ default: m.LibraryBrowseView })),
 );
@@ -44,6 +48,7 @@ const LazyPlaylistsView = lazy(() =>
 
 export interface MainSectionViewProps {
   readonly activeSection: NavigationSection;
+  readonly selectedEditorialCollectionId?: EditorialCollectionId | null | undefined;
   readonly selectedTag?: string | null | undefined;
   readonly searchQuery?: string | undefined;
   readonly showBrowseView: boolean;
@@ -92,6 +97,8 @@ export interface MainSectionViewProps {
   readonly onNavigateToArtist?: ((artistName: string) => void) | undefined;
   readonly onNavigateToAlbum?: ((albumName: string, artist?: string | null) => void) | undefined;
   readonly onOpenVibe?: ((vibe: Vibe) => void) | undefined;
+  readonly onOpenEditorialCollection?: ((collectionId: EditorialCollectionId) => void) | undefined;
+  readonly onCloseEditorialCollection?: (() => void) | undefined;
   readonly onOpenPlaylistById?: ((playlistId: string) => void) | undefined;
   readonly onSelectSection?: ((section: NavigationSection) => void) | undefined;
   readonly offlineResetNonce?: number | undefined;
@@ -99,6 +106,7 @@ export interface MainSectionViewProps {
 
 export function MainSectionView({
   activeSection,
+  selectedEditorialCollectionId = null,
   selectedTag = null,
   searchQuery = "",
   showBrowseView,
@@ -141,6 +149,8 @@ export function MainSectionView({
   onNavigateToArtist,
   onNavigateToAlbum,
   onOpenVibe,
+  onOpenEditorialCollection,
+  onCloseEditorialCollection,
   onOpenPlaylistById,
   onSelectSection,
   offlineResetNonce,
@@ -159,6 +169,54 @@ export function MainSectionView({
             : { kind: "library", label: "Library" };
 
   if (activeSection === "home") {
+    if (selectedEditorialCollectionId !== null) {
+      const initialCollection =
+        home.feed?.editorialCollections.find(
+          (entry) => entry.id === selectedEditorialCollectionId,
+        ) ?? null;
+      return (
+        <LazyViewBoundary
+          resetKey={`collection:${selectedEditorialCollectionId}`}
+          label="Collection"
+        >
+          <LazyEditorialCollectionView
+            key={selectedEditorialCollectionId}
+            collectionId={selectedEditorialCollectionId}
+            initialCollection={initialCollection}
+            profileId={auth.activeProfileId}
+            hideLiveRecordings={librarySettings.hideLiveRecordings}
+            isOnline={offline.isOnline}
+            activeTrackId={activeTrackId}
+            isPlaying={player.isPlaying}
+            isFlowOrdering={player.isFlowOrdering}
+            onBack={() => onCloseEditorialCollection?.()}
+            onPlayTrack={(track, contextTracks, contextSource) =>
+              player.playTrackFromList(track, contextTracks, contextSource)
+            }
+            onShuffleTracks={onShuffleTracks}
+            onPlayFlowOrder={(tracks, contextSource) =>
+              void player.playTracksInFlowOrder(tracks, contextSource)
+            }
+            onTogglePlayPause={player.togglePlayPause}
+            onPreferenceChange={onPreferenceChange}
+            onToggleVibe={onToggleVibe}
+            onEditMetadata={onEditMetadata}
+            onPlayTrackNext={player.playTrackNext}
+            onEnqueueTrack={player.enqueueTrack}
+            onStartRadio={(track) =>
+              void player.startRadio(
+                { kind: "track", trackId: track.id },
+                { seedTrack: track, label: `${track.metadata.title} Radio` },
+              )
+            }
+            onAddToPlaylist={onAddToPlaylist}
+            onNavigateToArtist={onNavigateToArtist}
+            onNavigateToAlbum={onNavigateToAlbum}
+          />
+        </LazyViewBoundary>
+      );
+    }
+
     return (
       <LazyViewBoundary resetKey="home" label="Home">
         <LazyHomeView
@@ -166,6 +224,7 @@ export function MainSectionView({
           player={player}
           isOnline={offline.isOnline}
           getBundleForVibe={offline.getBundleForVibe}
+          onOpenEditorialCollection={(collectionId) => onOpenEditorialCollection?.(collectionId)}
           onOpenAlbum={(albumName, artist) => onNavigateToAlbum?.(albumName, artist)}
           onOpenArtist={(artistName) => onNavigateToArtist?.(artistName)}
           onOpenVibe={(vibe) => onOpenVibe?.(vibe)}

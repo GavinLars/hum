@@ -82,7 +82,7 @@ public enum EditorialCollectionPaletteKey: String, Codable, CaseIterable, Equata
 }
 
 /// Personalized `Profile`-scoped editorial collection surfaced on Home.
-public struct EditorialCollection: Codable, Equatable, Identifiable, Sendable {
+public struct EditorialCollection: Codable, Equatable, Hashable, Identifiable, Sendable {
     public let id: EditorialCollectionId
     public let title: String
     public let subtitle: String

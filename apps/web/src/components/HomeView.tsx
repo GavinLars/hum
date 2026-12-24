@@ -1,17 +1,14 @@
-import type { HomeRecentlyPlayedItem, OfflineBundle, Vibe, VibeId } from "@hum/domain";
-import {
-  BarChart3,
-  CheckCircle2,
-  Disc3,
-  Heart,
-  ListMusic,
-  Pause,
-  Play,
-  RefreshCw,
-  Sparkles,
-} from "lucide-react";
+import type {
+  EditorialCollectionId,
+  HomeRecentlyPlayedItem,
+  OfflineBundle,
+  Vibe,
+  VibeId,
+} from "@hum/domain";
+import { BarChart3, Disc3, Heart, ListMusic, Pause, Play, RefreshCw, Sparkles } from "lucide-react";
 import type { HomeFeedController } from "../hooks/use-home-feed";
 import type { AudioPlayerController } from "../player/use-audio-player";
+import { EditorialPosterCard } from "./EditorialPosterCard";
 import { HomeDjHeroCard } from "./HomeDjHeroCard";
 import {
   HomeAlbumShelfCard,
@@ -22,11 +19,14 @@ import { TrackArtwork } from "./TrackArtwork";
 import { VibeIconGlyph } from "./VibeIconGlyph";
 import { PLAYLIST_COVER_PRESETS } from "./playlist-cover-presets";
 
+const MIN_HOME_VIBE_TRACK_COUNT = 3;
+
 export interface HomeViewProps {
   readonly home: HomeFeedController;
   readonly player: AudioPlayerController;
   readonly isOnline: boolean;
   readonly getBundleForVibe: (vibeId: VibeId) => OfflineBundle | null;
+  readonly onOpenEditorialCollection: (collectionId: EditorialCollectionId) => void;
   readonly onOpenAlbum: (albumName: string, artist?: string | null) => void;
   readonly onOpenArtist: (artistName: string) => void;
   readonly onOpenVibe: (vibe: Vibe) => void;
@@ -53,6 +53,7 @@ export function HomeView({
   player,
   isOnline,
   getBundleForVibe,
+  onOpenEditorialCollection,
   onOpenAlbum,
   onOpenArtist,
   onOpenVibe,
@@ -64,6 +65,10 @@ export function HomeView({
 }: HomeViewProps): React.JSX.Element {
   const activeTrackId = player.currentTrack?.id ?? null;
   const feed = home.feed;
+  const visibleHomeVibes = feed
+    ? feed.vibes.filter((entry) => entry.trackCount >= MIN_HOME_VIBE_TRACK_COUNT)
+    : [];
+  const hasEditorialCollections = Boolean(feed && feed.editorialCollections.length > 0);
 
   const renderRecentlyPlayedCard = (item: HomeRecentlyPlayedItem): React.JSX.Element => {
     if (item.kind === "album") {
@@ -238,6 +243,30 @@ export function HomeView({
         </section>
       ) : null}
 
+      {feed && feed.editorialCollections.length > 0 ? (
+        <section className="home-section" aria-label="Made for You">
+          <div className="home-section-header">
+            <h2>Made for You</h2>
+          </div>
+          <div className="editorial-poster-row editorial-poster-row--made-for-you">
+            {feed.editorialCollections.map((collection) => (
+              <EditorialPosterCard
+                key={collection.id}
+                title={collection.title}
+                subtitle={collection.subtitle}
+                artistNames={collection.artistNames}
+                paletteClass={collection.paletteKey}
+                variant="made-for-you"
+                isBusy={home.busyKey === `collection:${collection.id}`}
+                disabled={!isOnline || collection.trackCount === 0}
+                onOpen={() => onOpenEditorialCollection(collection.id)}
+                onPlay={() => void home.playEditorialCollection(collection)}
+              />
+            ))}
+          </div>
+        </section>
+      ) : null}
+
       {feed && feed.recentlyPlayed.length > 0 ? (
         <section className="home-section" aria-label="Recently Played">
           <div className="home-section-header">
@@ -247,62 +276,34 @@ export function HomeView({
         </section>
       ) : null}
 
-      {feed && feed.vibes.length > 0 ? (
-        <section className="home-section" aria-label="Vibes">
+      {feed && visibleHomeVibes.length > 0 ? (
+        <section className="home-section" aria-label="Quick Vibes">
           <div className="home-section-header">
-            <h2>Vibes</h2>
+            <h2>Quick Vibes</h2>
             <button type="button" className="home-section-link" onClick={onOpenPlaylists}>
               <Sparkles size={13} />
               <span>All Playlists</span>
             </button>
           </div>
-          <div className="home-vibes-row">
-            {feed.vibes.map(({ vibe, trackCount }) => {
-              const preset = PLAYLIST_COVER_PRESETS[vibe.coverPreset];
+          <div className="editorial-poster-row editorial-poster-row--quick-vibe">
+            {visibleHomeVibes.map(({ vibe, trackCount, artistNames }) => {
               const isOfflineReady = getBundleForVibe(vibe.id)?.status === "ready";
               const isBusy = home.busyKey === `vibe:${vibe.id}`;
               return (
-                <article
+                <EditorialPosterCard
                   key={vibe.id}
-                  className="home-vibe-card"
-                  style={{ background: preset.background }}
-                >
-                  <button
-                    type="button"
-                    className="home-vibe-card-main"
-                    onClick={() => onOpenVibe(vibe)}
-                    aria-label={`Open ${vibe.label} Vibe (${trackCount} tracks)`}
-                  >
-                    <span
-                      className="home-vibe-icon"
-                      style={{ color: preset.accent }}
-                      aria-hidden="true"
-                    >
-                      <VibeIconGlyph icon={vibe.icon} size={20} />
-                    </span>
-                    <span className="home-vibe-title">{vibe.label}</span>
-                    <span className="home-vibe-sub">
-                      {isOfflineReady ? (
-                        <span className="home-vibe-offline">
-                          <CheckCircle2 size={11} />
-                          Offline
-                        </span>
-                      ) : (
-                        `${trackCount.toLocaleString()} ${trackCount === 1 ? "track" : "tracks"}`
-                      )}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    className="home-vibe-play-btn"
-                    disabled={!isOnline || isBusy || trackCount === 0}
-                    onClick={() => void home.playVibe(vibe)}
-                    aria-label={`Play ${vibe.label} Vibe`}
-                    title={`Play ${vibe.label} Vibe`}
-                  >
-                    <Play size={14} />
-                  </button>
-                </article>
+                  title={vibe.label}
+                  subtitle={vibe.subtitle}
+                  artistNames={artistNames}
+                  paletteClass={`vibe-${vibe.id}`}
+                  variant="quick-vibe"
+                  leadingIcon={<VibeIconGlyph icon={vibe.icon} size={15} />}
+                  offlineReady={isOfflineReady}
+                  isBusy={isBusy}
+                  disabled={!isOnline || trackCount === 0}
+                  onOpen={() => onOpenVibe(vibe)}
+                  onPlay={() => void home.playVibe(vibe)}
+                />
               );
             })}
           </div>
@@ -332,7 +333,7 @@ export function HomeView({
         </section>
       ) : null}
 
-      {feed && feed.rediscover.length > 0 ? (
+      {feed && !hasEditorialCollections && feed.rediscover.length > 0 ? (
         <section className="home-section" aria-label="Rediscover">
           <div className="home-section-header">
             <div>
@@ -368,7 +369,7 @@ export function HomeView({
         </section>
       ) : null}
 
-      {feed && feed.unheardGems.length > 0 ? (
+      {feed && !hasEditorialCollections && feed.unheardGems.length > 0 ? (
         <section className="home-section" aria-label="Unheard Gems">
           <div className="home-section-header">
             <div>

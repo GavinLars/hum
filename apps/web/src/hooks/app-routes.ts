@@ -1,9 +1,15 @@
-import { type VibeId, VibeIdSchema } from "@hum/domain";
+import {
+  type EditorialCollectionId,
+  EditorialCollectionIdSchema,
+  type VibeId,
+  VibeIdSchema,
+} from "@hum/domain";
 import type { NavigationSection } from "../components/Sidebar";
 import type { LibraryBrowseMode } from "./library-browse-state";
 
 export type AppRoute =
   | { readonly kind: "home" }
+  | { readonly kind: "collection"; readonly id: EditorialCollectionId }
   | { readonly kind: "library"; readonly tab: LibraryBrowseMode }
   | { readonly kind: "album"; readonly album: string; readonly artist: string | null }
   | { readonly kind: "artist"; readonly name: string }
@@ -56,6 +62,16 @@ export function parseAppRoute(pathname: string, search = ""): AppRoute {
   const second = segments[1];
 
   if (!head || head === "home") {
+    return { kind: "home" };
+  }
+
+  if (head === "collections") {
+    if (second) {
+      const parsed = EditorialCollectionIdSchema.safeParse(decodeRouteSegment(second).trim());
+      if (parsed.success) {
+        return { kind: "collection", id: parsed.data };
+      }
+    }
     return { kind: "home" };
   }
 
@@ -147,6 +163,8 @@ export function formatAppRoute(route: AppRoute): string {
   switch (route.kind) {
     case "home":
       return "/";
+    case "collection":
+      return `/collections/${route.id}`;
     case "library":
       return route.tab === "albums" ? "/library" : `/library?tab=${route.tab}`;
     case "album": {
@@ -182,6 +200,7 @@ export function formatAppRoute(route: AppRoute): string {
 
 export interface RouteStateSnapshot {
   readonly activeSection: NavigationSection;
+  readonly selectedEditorialCollectionId: EditorialCollectionId | null;
   readonly selectedTag: string | null;
   readonly libraryBrowseMode: LibraryBrowseMode;
   readonly selectedAlbum: { readonly album: string; readonly artist: string | null } | null;
@@ -194,6 +213,9 @@ export interface RouteStateSnapshot {
 export function deriveAppRouteFromState(state: RouteStateSnapshot): AppRoute {
   switch (state.activeSection) {
     case "home":
+      if (state.selectedEditorialCollectionId) {
+        return { kind: "collection", id: state.selectedEditorialCollectionId };
+      }
       return { kind: "home" };
     case "library":
       if (state.selectedTag) {
@@ -241,6 +263,7 @@ export function deriveAppRouteFromState(state: RouteStateSnapshot): AppRoute {
 export function getInitialSectionFromRoute(route: AppRoute): NavigationSection {
   switch (route.kind) {
     case "home":
+    case "collection":
       return "home";
     case "library":
     case "album":

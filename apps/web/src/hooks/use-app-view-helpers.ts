@@ -1,4 +1,5 @@
 import type {
+  EditorialCollectionId,
   PlaybackContextSource,
   PlaylistSummary,
   Preference,
@@ -340,16 +341,25 @@ export function useAppActionHandlers(params: UseAppActionHandlersParams): AppAct
 
 export function buildRouteStateSnapshot(params: {
   readonly activeSection: NavigationSection;
+  readonly selectedEditorialCollectionId: EditorialCollectionId | null;
   readonly selectedTag: string | null;
   readonly libraryBrowse: LibraryBrowseController;
   readonly manualPlaylists: PlaylistsController;
   readonly smartPlaylists: SmartPlaylistsController;
   readonly vibes: VibesController;
 }): RouteStateSnapshot {
-  const { activeSection, selectedTag, libraryBrowse, manualPlaylists, smartPlaylists, vibes } =
-    params;
+  const {
+    activeSection,
+    selectedEditorialCollectionId,
+    selectedTag,
+    libraryBrowse,
+    manualPlaylists,
+    smartPlaylists,
+    vibes,
+  } = params;
   return {
     activeSection,
+    selectedEditorialCollectionId,
     selectedTag,
     libraryBrowseMode: libraryBrowse.mode,
     selectedAlbum: libraryBrowse.selectedAlbum

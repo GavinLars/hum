@@ -1,4 +1,4 @@
-import type { VibeId } from "@hum/domain";
+import type { EditorialCollectionId, VibeId } from "@hum/domain";
 import { type RefObject, useCallback, useEffect, useRef } from "react";
 import type { NavigationSection } from "../components/Sidebar";
 import {
@@ -24,6 +24,7 @@ export interface UseUrlRoutingOptions {
   readonly selectManualPlaylist: (playlistId: string | null) => void;
   readonly selectSmartPlaylist: (playlistId: string | null) => void;
   readonly selectVibe: (vibeId: VibeId | null) => void;
+  readonly selectEditorialCollection: (collectionId: EditorialCollectionId | null) => void;
   readonly closeSmartPlaylistBuilder: () => void;
 }
 
@@ -51,6 +52,7 @@ export function useUrlRouting({
   selectManualPlaylist,
   selectSmartPlaylist,
   selectVibe,
+  selectEditorialCollection,
   closeSmartPlaylistBuilder,
 }: UseUrlRoutingOptions): void {
   const hasHydratedRef = useRef(false);
@@ -63,13 +65,23 @@ export function useUrlRouting({
       switch (route.kind) {
         case "home":
           setSelectedTag(null);
+          selectEditorialCollection(null);
           selectManualPlaylist(null);
           selectSmartPlaylist(null);
           selectVibe(null);
           setActiveSection("home");
           break;
+        case "collection":
+          setSelectedTag(null);
+          selectManualPlaylist(null);
+          selectSmartPlaylist(null);
+          selectVibe(null);
+          selectEditorialCollection(route.id);
+          setActiveSection("home");
+          break;
         case "library":
           setSelectedTag(null);
+          selectEditorialCollection(null);
           selectManualPlaylist(null);
           selectSmartPlaylist(null);
           selectVibe(null);
@@ -79,6 +91,7 @@ export function useUrlRouting({
           break;
         case "album":
           setSelectedTag(null);
+          selectEditorialCollection(null);
           selectManualPlaylist(null);
           selectSmartPlaylist(null);
           selectVibe(null);
@@ -87,6 +100,7 @@ export function useUrlRouting({
           break;
         case "artist":
           setSelectedTag(null);
+          selectEditorialCollection(null);
           selectManualPlaylist(null);
           selectSmartPlaylist(null);
           selectVibe(null);
@@ -95,6 +109,7 @@ export function useUrlRouting({
           break;
         case "playlists":
           setSelectedTag(null);
+          selectEditorialCollection(null);
           selectManualPlaylist(null);
           selectSmartPlaylist(null);
           selectVibe(null);
@@ -102,6 +117,7 @@ export function useUrlRouting({
           break;
         case "playlist":
           setSelectedTag(null);
+          selectEditorialCollection(null);
           selectSmartPlaylist(null);
           selectVibe(null);
           selectManualPlaylist(route.id);
@@ -109,6 +125,7 @@ export function useUrlRouting({
           break;
         case "smart-playlist":
           setSelectedTag(null);
+          selectEditorialCollection(null);
           selectManualPlaylist(null);
           selectVibe(null);
           selectSmartPlaylist(route.id);
@@ -116,6 +133,7 @@ export function useUrlRouting({
           break;
         case "vibe":
           setSelectedTag(null);
+          selectEditorialCollection(null);
           selectManualPlaylist(null);
           selectSmartPlaylist(null);
           selectVibe(route.id);
@@ -123,29 +141,36 @@ export function useUrlRouting({
           break;
         case "recap":
           setSelectedTag(null);
+          selectEditorialCollection(null);
           setActiveSection("recap");
           break;
         case "offline":
           setSelectedTag(null);
+          selectEditorialCollection(null);
           setActiveSection("offline");
           break;
         case "settings":
           setSelectedTag(null);
+          selectEditorialCollection(null);
           setActiveSection("settings");
           break;
         case "queue":
           setSelectedTag(null);
+          selectEditorialCollection(null);
           setActiveSection("queue");
           break;
         case "liked":
           setSelectedTag(null);
+          selectEditorialCollection(null);
           setActiveSection("liked");
           break;
         case "disliked":
           setSelectedTag(null);
+          selectEditorialCollection(null);
           setActiveSection("disliked");
           break;
         case "tags":
+          selectEditorialCollection(null);
           selectManualPlaylist(null);
           selectSmartPlaylist(null);
           selectVibe(null);
@@ -159,6 +184,7 @@ export function useUrlRouting({
       openAlbumByKey,
       openArtistByName,
       resetLibraryBrowseToRoot,
+      selectEditorialCollection,
       selectManualPlaylist,
       selectSmartPlaylist,
       selectVibe,

@@ -3,8 +3,8 @@ import SwiftUI
 
 /// Tab 1 — Home & `hum` DJ:
 /// - Rich ambient Liquid Glass `hum` DJ hero card with live chapter banner & 1-tap pivot.
-/// - Crisp horizontal Continue Listening, Quick Vibes, and Recently Added carousels.
-/// - Tight Apple Music-grade Heavy Rotation & Unheard Gems track shelves.
+/// - Personalized Made for You & Quick Vibes fluid-mesh editorial poster carousels.
+/// - Crisp horizontal Continue Listening and Recently Added carousels.
 struct HomeTabView: View {
     let viewModel: HomeViewModel
     let audioEngine: HumAudioEngine
@@ -39,30 +39,37 @@ struct HomeTabView: View {
                         continueListeningSection(feed.recentlyPlayed)
                     }
 
-                    if !feed.vibes.isEmpty {
-                        quickVibesSection(feed.vibes)
+                    if !feed.editorialCollections.isEmpty {
+                        madeForYouSection(feed.editorialCollections)
+                    }
+
+                    let homeVibes = feed.vibes.filter { $0.trackCount >= 3 }
+                    if !homeVibes.isEmpty {
+                        quickVibesSection(homeVibes)
                     }
 
                     if !feed.recentlyAdded.isEmpty {
                         recentlyAddedSection(feed.recentlyAdded)
                     }
 
-                    if !feed.rediscover.isEmpty {
-                        trackShelfSection(
-                            title: "Heavy Rotation",
-                            subtitle: "Tracks you keep coming back to",
-                            tracks: feed.rediscover,
-                            contextLabel: "Heavy Rotation"
-                        )
-                    }
+                    if feed.editorialCollections.isEmpty {
+                        if !feed.rediscover.isEmpty {
+                            trackShelfSection(
+                                title: "Heavy Rotation",
+                                subtitle: "Tracks you keep coming back to",
+                                tracks: feed.rediscover,
+                                contextLabel: "Heavy Rotation"
+                            )
+                        }
 
-                    if !feed.unheardGems.isEmpty {
-                        trackShelfSection(
-                            title: "Unheard Gems",
-                            subtitle: "Fresh picks from your library",
-                            tracks: feed.unheardGems,
-                            contextLabel: "Unheard Gems"
-                        )
+                        if !feed.unheardGems.isEmpty {
+                            trackShelfSection(
+                                title: "Unheard Gems",
+                                subtitle: "Fresh picks from your library",
+                                tracks: feed.unheardGems,
+                                contextLabel: "Unheard Gems"
+                            )
+                        }
                     }
                 } else if viewModel.isLoading {
                     loadingPlaceholders
@@ -388,6 +395,37 @@ struct HomeTabView: View {
         }
     }
 
+    // MARK: - Made for You (Editorial Collections)
+
+    private func madeForYouSection(_ collections: [EditorialCollection]) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HumSectionHeader(title: "Made for You")
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 14) {
+                    ForEach(collections) { collection in
+                        EditorialPosterCardView(
+                            title: collection.title,
+                            subtitle: collection.subtitle,
+                            artistNames: collection.artistNames,
+                            palette: EditorialPosterPalette.forCollection(collection.paletteKey),
+                            style: .madeForYou,
+                            isStarting: viewModel.isStartingCollectionId == collection.id,
+                            isPlayDisabled: offlineNotice != nil || collection.trackCount == 0,
+                            onOpen: {
+                                onNavigate(.editorialCollection(collection))
+                            },
+                            onPlay: {
+                                Task { await viewModel.playEditorialCollection(collection) }
+                            }
+                        )
+                    }
+                }
+                .padding(.horizontal, HumTheme.horizontalPadding)
+            }
+        }
+    }
+
     // MARK: - Quick Vibes
 
     private func quickVibesSection(_ vibes: [HomeVibeCard]) -> some View {
@@ -399,79 +437,24 @@ struct HomeTabView: View {
             )
 
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 12) {
+                LazyHStack(spacing: 14) {
                     ForEach(vibes, id: \.vibe.id) { card in
-                        Button {
-                            HumHaptics.lightTick()
-                            Task { await viewModel.playVibe(card.vibe) }
-                        } label: {
-                            VStack(alignment: .leading, spacing: 8) {
-                                HStack {
-                                    Image(systemName: card.vibe.icon.systemImageName)
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(.white)
-                                        .frame(width: 32, height: 32)
-                                        .background(.white.opacity(0.18), in: Circle())
-                                        .overlay {
-                                            Circle()
-                                                .strokeBorder(.white.opacity(0.22), lineWidth: 0.75)
-                                        }
-
-                                    Spacer()
-
-                                    if viewModel.isStartingVibeId == card.vibe.id {
-                                        ProgressView()
-                                            .tint(.white)
-                                            .frame(width: 30, height: 30)
-                                    } else {
-                                        Image(systemName: "play.fill")
-                                            .font(.caption.weight(.bold))
-                                            .foregroundStyle(.white)
-                                            .frame(width: 30, height: 30)
-                                            .background(.ultraThinMaterial, in: Circle())
-                                            .overlay {
-                                                Circle()
-                                                    .strokeBorder(.white.opacity(0.22), lineWidth: 0.75)
-                                            }
-                                    }
-                                }
-
-                                Spacer(minLength: 4)
-
-                                Text(card.vibe.label)
-                                    .font(.headline.weight(.bold))
-                                    .foregroundStyle(.white)
-                                    .lineLimit(1)
-
-                                Text(HumFormatting.trackCountLabel(card.trackCount))
-                                    .font(.caption)
-                                    .foregroundStyle(.white.opacity(0.84))
-                                    .lineLimit(1)
-                            }
-                            .padding(14)
-                            .frame(width: 154, height: 116, alignment: .leading)
-                            .background {
-                                LinearGradient(
-                                    colors: card.vibe.coverPreset.gradientColors,
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                            }
-                            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                            .overlay {
-                                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                    .strokeBorder(HumTheme.glassHighlightGradient, lineWidth: 0.85)
-                            }
-                            .shadow(color: .black.opacity(0.24), radius: 10, x: 0, y: 5)
-                        }
-                        .buttonStyle(.plain)
-                        .contextMenu {
-                            Button {
+                        EditorialPosterCardView(
+                            title: card.vibe.label,
+                            subtitle: card.vibe.subtitle,
+                            artistNames: card.artistNames,
+                            palette: EditorialPosterPalette.forVibe(card.vibe.id),
+                            style: .quickVibe,
+                            leadingBadgeSystemImage: card.vibe.icon.systemImageName,
+                            isStarting: viewModel.isStartingVibeId == card.vibe.id,
+                            isPlayDisabled: offlineNotice != nil || card.trackCount == 0,
+                            onOpen: {
                                 onNavigate(.vibe(card.vibe))
-                            } label: {
-                                Label("Open Vibe", systemImage: "list.bullet")
+                            },
+                            onPlay: {
+                                Task { await viewModel.playVibe(card.vibe) }
                             }
-                        }
+                        )
                     }
                 }
                 .padding(.horizontal, HumTheme.horizontalPadding)
@@ -607,11 +590,11 @@ struct HomeTabView: View {
                     .padding(.horizontal, HumTheme.horizontalPadding)
 
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 12) {
+                    HStack(spacing: 14) {
                         ForEach(0 ..< 3, id: \.self) { _ in
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            RoundedRectangle(cornerRadius: 22, style: .continuous)
                                 .fill(HumTheme.elevatedSurface)
-                                .frame(width: 154, height: 116)
+                                .frame(width: 216, height: 272)
                         }
                     }
                     .padding(.horizontal, HumTheme.horizontalPadding)

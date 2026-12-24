@@ -1,6 +1,7 @@
 import type {
   AlbumSummary,
   ArtistSummary,
+  EditorialCollectionId,
   PlaylistSummary,
   SmartPlaylist,
   Vibe,
@@ -43,6 +44,7 @@ export interface UseAppNavigationOptions {
   readonly selectManualPlaylist: (playlistId: string | null) => void;
   readonly selectSmartPlaylist: (playlistId: string | null) => void;
   readonly selectVibe: (vibeId: VibeId | null) => void;
+  readonly selectEditorialCollection: (collectionId: EditorialCollectionId | null) => void;
   readonly onClearSearch?: (() => void) | undefined;
   readonly onDismissOverlays?: (() => void) | undefined;
 }
@@ -60,6 +62,8 @@ export interface AppNavigationHandlers {
   readonly handleOpenPlaylistFromSearch: (playlist: PlaylistSummary) => void;
   readonly handleOpenSmartPlaylistFromSearch: (playlist: SmartPlaylist) => void;
   readonly handleOpenVibeFromSearch: (vibe: Vibe) => void;
+  readonly handleOpenEditorialCollection: (collectionId: EditorialCollectionId) => void;
+  readonly handleCloseEditorialCollection: () => void;
 }
 
 export function useAppNavigation({
@@ -73,6 +77,7 @@ export function useAppNavigation({
   selectManualPlaylist,
   selectSmartPlaylist,
   selectVibe,
+  selectEditorialCollection,
   onClearSearch,
   onDismissOverlays,
 }: UseAppNavigationOptions): AppNavigationHandlers {
@@ -84,6 +89,7 @@ export function useAppNavigation({
       if (section !== "tags") {
         setSelectedTag(null);
       }
+      selectEditorialCollection(null);
       closeSmartPlaylistBuilder();
       selectManualPlaylist(null);
       selectSmartPlaylist(null);
@@ -101,6 +107,7 @@ export function useAppNavigation({
       mainContentRef,
       onClearSearch,
       resetLibraryBrowseToRoot,
+      selectEditorialCollection,
       selectManualPlaylist,
       selectSmartPlaylist,
       selectVibe,
@@ -112,6 +119,7 @@ export function useAppNavigation({
   const handleSelectSidebarPlaylist = useCallback(
     (playlistId: string | null): void => {
       onClearSearch?.();
+      selectEditorialCollection(null);
       closeSmartPlaylistBuilder();
       selectSmartPlaylist(null);
       selectVibe(null);
@@ -125,6 +133,7 @@ export function useAppNavigation({
       closeSmartPlaylistBuilder,
       mainContentRef,
       onClearSearch,
+      selectEditorialCollection,
       selectManualPlaylist,
       selectSmartPlaylist,
       selectVibe,
@@ -135,6 +144,7 @@ export function useAppNavigation({
   const handleSelectSidebarSmartPlaylist = useCallback(
     (playlistId: string | null): void => {
       onClearSearch?.();
+      selectEditorialCollection(null);
       closeSmartPlaylistBuilder();
       selectManualPlaylist(null);
       selectVibe(null);
@@ -148,6 +158,7 @@ export function useAppNavigation({
       closeSmartPlaylistBuilder,
       mainContentRef,
       onClearSearch,
+      selectEditorialCollection,
       selectManualPlaylist,
       selectSmartPlaylist,
       selectVibe,
@@ -159,6 +170,7 @@ export function useAppNavigation({
     (target: QuickAccessTarget): void => {
       onClearSearch?.();
       setSelectedTag(null);
+      selectEditorialCollection(null);
       closeSmartPlaylistBuilder();
       selectSmartPlaylist(null);
       if (target.kind === "liked") {
@@ -178,6 +190,7 @@ export function useAppNavigation({
       closeSmartPlaylistBuilder,
       mainContentRef,
       onClearSearch,
+      selectEditorialCollection,
       selectManualPlaylist,
       selectSmartPlaylist,
       selectVibe,
@@ -195,6 +208,7 @@ export function useAppNavigation({
       onDismissOverlays?.();
       onClearSearch?.();
       setSelectedTag(null);
+      selectEditorialCollection(null);
       closeSmartPlaylistBuilder();
       selectManualPlaylist(null);
       selectSmartPlaylist(null);
@@ -209,6 +223,7 @@ export function useAppNavigation({
       onClearSearch,
       onDismissOverlays,
       openAlbumByKey,
+      selectEditorialCollection,
       selectManualPlaylist,
       selectSmartPlaylist,
       selectVibe,
@@ -226,6 +241,7 @@ export function useAppNavigation({
       onDismissOverlays?.();
       onClearSearch?.();
       setSelectedTag(null);
+      selectEditorialCollection(null);
       closeSmartPlaylistBuilder();
       selectManualPlaylist(null);
       selectSmartPlaylist(null);
@@ -240,6 +256,7 @@ export function useAppNavigation({
       onClearSearch,
       onDismissOverlays,
       openArtistByName,
+      selectEditorialCollection,
       selectManualPlaylist,
       selectSmartPlaylist,
       selectVibe,
@@ -266,6 +283,7 @@ export function useAppNavigation({
     (playlist: PlaylistSummary): void => {
       onClearSearch?.();
       setSelectedTag(null);
+      selectEditorialCollection(null);
       closeSmartPlaylistBuilder();
       selectSmartPlaylist(null);
       selectVibe(null);
@@ -277,6 +295,7 @@ export function useAppNavigation({
       closeSmartPlaylistBuilder,
       mainContentRef,
       onClearSearch,
+      selectEditorialCollection,
       selectManualPlaylist,
       selectSmartPlaylist,
       selectVibe,
@@ -289,6 +308,7 @@ export function useAppNavigation({
     (playlist: SmartPlaylist): void => {
       onClearSearch?.();
       setSelectedTag(null);
+      selectEditorialCollection(null);
       closeSmartPlaylistBuilder();
       selectManualPlaylist(null);
       selectVibe(null);
@@ -300,6 +320,7 @@ export function useAppNavigation({
       closeSmartPlaylistBuilder,
       mainContentRef,
       onClearSearch,
+      selectEditorialCollection,
       selectManualPlaylist,
       selectSmartPlaylist,
       selectVibe,
@@ -312,6 +333,7 @@ export function useAppNavigation({
     (vibe: Vibe): void => {
       onClearSearch?.();
       setSelectedTag(null);
+      selectEditorialCollection(null);
       closeSmartPlaylistBuilder();
       selectManualPlaylist(null);
       selectSmartPlaylist(null);
@@ -323,6 +345,7 @@ export function useAppNavigation({
       closeSmartPlaylistBuilder,
       mainContentRef,
       onClearSearch,
+      selectEditorialCollection,
       selectManualPlaylist,
       selectSmartPlaylist,
       selectVibe,
@@ -330,6 +353,39 @@ export function useAppNavigation({
       setSelectedTag,
     ],
   );
+
+  const handleOpenEditorialCollection = useCallback(
+    (collectionId: EditorialCollectionId): void => {
+      onDismissOverlays?.();
+      onClearSearch?.();
+      setSelectedTag(null);
+      closeSmartPlaylistBuilder();
+      selectManualPlaylist(null);
+      selectSmartPlaylist(null);
+      selectVibe(null);
+      selectEditorialCollection(collectionId);
+      setActiveSection("home");
+      scrollMainContentToTop(mainContentRef.current);
+    },
+    [
+      closeSmartPlaylistBuilder,
+      mainContentRef,
+      onClearSearch,
+      onDismissOverlays,
+      selectEditorialCollection,
+      selectManualPlaylist,
+      selectSmartPlaylist,
+      selectVibe,
+      setActiveSection,
+      setSelectedTag,
+    ],
+  );
+
+  const handleCloseEditorialCollection = useCallback((): void => {
+    selectEditorialCollection(null);
+    setActiveSection("home");
+    scrollMainContentToTop(mainContentRef.current);
+  }, [mainContentRef, selectEditorialCollection, setActiveSection]);
 
   return useMemo(
     (): AppNavigationHandlers => ({
@@ -345,12 +401,16 @@ export function useAppNavigation({
       handleOpenPlaylistFromSearch,
       handleOpenSmartPlaylistFromSearch,
       handleOpenVibeFromSearch,
+      handleOpenEditorialCollection,
+      handleCloseEditorialCollection,
     }),
     [
+      handleCloseEditorialCollection,
       handleNavigateToAlbum,
       handleNavigateToArtist,
       handleOpenAlbumFromSearch,
       handleOpenArtistFromSearch,
+      handleOpenEditorialCollection,
       handleOpenPlaylistFromSearch,
       handleOpenSmartPlaylistFromSearch,
       handleOpenVibeFromSearch,

@@ -13,6 +13,9 @@ describe("app-routes", () => {
   it("parses and formats all canonical application routes", () => {
     const cases: ReadonlyArray<{ readonly url: string; readonly route: AppRoute }> = [
       { url: "/", route: { kind: "home" } },
+      { url: "/collections/heavy-rotation", route: { kind: "collection", id: "heavy-rotation" } },
+      { url: "/collections/your-essentials", route: { kind: "collection", id: "your-essentials" } },
+      { url: "/collections/unheard-gems", route: { kind: "collection", id: "unheard-gems" } },
       { url: "/library", route: { kind: "library", tab: "albums" } },
       { url: "/library?tab=artists", route: { kind: "library", tab: "artists" } },
       { url: "/library?tab=tracks", route: { kind: "library", tab: "tracks" } },
@@ -48,6 +51,7 @@ describe("app-routes", () => {
     expect(parseAppRoute("/home")).toEqual({ kind: "home" });
     expect(parseAppRoute("/folders")).toEqual({ kind: "settings" });
     expect(parseAppRoute("/vibes/nonexistent")).toEqual({ kind: "playlists" });
+    expect(parseAppRoute("/collections/nonexistent")).toEqual({ kind: "home" });
     expect(parseAppRoute("/unknown/path")).toEqual({ kind: "home" });
   });
 
@@ -89,6 +93,7 @@ describe("app-routes", () => {
   it("derives AppRoute from view state and maps back to NavigationSection", () => {
     const route = deriveAppRouteFromState({
       activeSection: "library",
+      selectedEditorialCollectionId: null,
       selectedTag: null,
       libraryBrowseMode: "albums",
       selectedAlbum: { album: "Hybrid Theory", artist: "Linkin Park" },
@@ -99,5 +104,19 @@ describe("app-routes", () => {
     });
     expect(route).toEqual({ kind: "album", album: "Hybrid Theory", artist: "Linkin Park" });
     expect(getInitialSectionFromRoute(route)).toBe("library");
+
+    const collectionRoute = deriveAppRouteFromState({
+      activeSection: "home",
+      selectedEditorialCollectionId: "your-essentials",
+      selectedTag: null,
+      libraryBrowseMode: "albums",
+      selectedAlbum: null,
+      selectedArtistName: null,
+      selectedPlaylistId: null,
+      selectedSmartPlaylistId: null,
+      selectedVibeId: null,
+    });
+    expect(collectionRoute).toEqual({ kind: "collection", id: "your-essentials" });
+    expect(getInitialSectionFromRoute(collectionRoute)).toBe("home");
   });
 });
