@@ -93,6 +93,12 @@ final class CarPlayCoordinator: NSObject, CPTabBarTemplateDelegate {
             guard let self else { return }
             await self.sessionController.bootstrap()
             guard self.isConnected else { return }
+            // Wireless CarPlay ad-hoc Wi-Fi + Tailscale VPN handoffs can briefly put the app into
+            // `.offlineCached`; always re-verify once on CarPlay connect so online tabs recover.
+            if self.sessionController.isOfflineSession {
+                await self.sessionController.retryConnection()
+                guard self.isConnected else { return }
+            }
             self.syncRootPresentation(animated: true)
             await self.refreshOnlineTabsIfNeeded(force: false)
         }
@@ -138,17 +144,29 @@ final class CarPlayCoordinator: NSObject, CPTabBarTemplateDelegate {
         case .home:
             updateHomeRootTemplate()
             Task { @MainActor [weak self] in
-                await self?.loadHomeFeedIfNeeded(force: false)
+                guard let self else { return }
+                if self.sessionController.isOfflineSession {
+                    await self.sessionController.retryConnection()
+                }
+                await self.loadHomeFeedIfNeeded(force: false)
             }
         case .library:
             updateLibraryRootTemplate()
             Task { @MainActor [weak self] in
-                await self?.loadLibraryCountsIfNeeded(force: false)
+                guard let self else { return }
+                if self.sessionController.isOfflineSession {
+                    await self.sessionController.retryConnection()
+                }
+                await self.loadLibraryCountsIfNeeded(force: false)
             }
         case .playlists:
             updatePlaylistsRootTemplate()
             Task { @MainActor [weak self] in
-                await self?.loadPlaylistsIfNeeded(force: false)
+                guard let self else { return }
+                if self.sessionController.isOfflineSession {
+                    await self.sessionController.retryConnection()
+                }
+                await self.loadPlaylistsIfNeeded(force: false)
             }
         }
     }
@@ -1343,7 +1361,10 @@ final class CarPlayCoordinator: NSObject, CPTabBarTemplateDelegate {
     private var isOnlineAvailable: Bool {
         switch sessionController.state {
         case .authenticated:
-            return sessionController.offlineSyncCoordinator?.isOnline ?? true
+            // Do not gate authenticated CarPlay tabs on `NWPathMonitor.isOnline`: wireless CarPlay
+            // connects iPhone to a local no-internet Wi-Fi AP while routing traffic over Cellular +
+            // Tailscale VPN, which can cause false `.unsatisfied` reports even when API calls succeed.
+            return true
         case .offlineCached, .bootstrapping, .unauthenticated:
             return false
         }

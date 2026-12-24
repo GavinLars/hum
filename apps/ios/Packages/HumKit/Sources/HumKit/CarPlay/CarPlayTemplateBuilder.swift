@@ -46,8 +46,8 @@ public enum CarPlayTemplateBuilder {
         case .offlineCached:
             return .tabBar(
                 tabs: CarPlayTabId.allCases,
-                selectedTab: .offline,
-                isOfflinePrioritized: true
+                selectedTab: hasOfflineBundles ? .offline : .home,
+                isOfflinePrioritized: hasOfflineBundles
             )
 
         case .authenticated:

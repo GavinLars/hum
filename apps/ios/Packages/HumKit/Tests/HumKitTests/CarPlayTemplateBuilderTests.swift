@@ -51,6 +51,20 @@ final class CarPlayTemplateBuilderTests: XCTestCase {
                 isOfflinePrioritized: true
             )
         )
+
+        let noOfflineBundles = CarPlayTemplateBuilder.resolveRootPresentation(
+            authState: .offlineCached(profileName: "Gavin"),
+            isOnline: false,
+            hasOfflineBundles: false
+        )
+        XCTAssertEqual(
+            noOfflineBundles,
+            .tabBar(
+                tabs: [.home, .library, .playlists, .offline],
+                selectedTab: .home,
+                isOfflinePrioritized: false
+            )
+        )
     }
 
     func testAuthenticatedDeadZoneWithOfflineBundlesPrioritizesOfflineTab() {
